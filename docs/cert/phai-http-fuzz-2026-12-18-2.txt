@@ -1,0 +1,19 @@
+# phai-http fuzz, 2026-12-18 14:38:05 +0700
+# commit: d49e322
+# command: PHAI_FUZZ_ROUNDS=1000000 cargo test --offline -p phai-http --test fuzz --release -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: release (test)
+
+    Finished `release` profile [optimized] target(s) in 1.49s
+     Running tests\fuzz.rs (target\release\build\phai-http/3da951f97512f47a\out\fuzz-3da951f97512f47a.exe)
+
+running 1 test
+test no_input_panics_or_spins has been running for over 60 seconds
+1000000 rounds, slowest 78.0999ms
+test no_input_panics_or_spins ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 194.39s
+
+
+# exit code: 0
+# took: 201 s

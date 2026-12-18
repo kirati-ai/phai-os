@@ -1,0 +1,44 @@
+# phai-http lib, 2026-12-18 13:45:57 +0700
+# commit: d49e322
+# command: cargo test --offline -p phai-http --lib -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 01s
+     Running unittests src\lib.rs (target\debug\build\phai-http/487dcc65da007339\out\phai_http-487dcc65da007339.exe)
+
+running 27 tests
+test date::tests::the_rfc_example ... ok
+test date::tests::leap_days_and_centuries ... ok
+test tests::chunked_that_is_wrong ... ok
+test tests::a_head_then_its_body_a_piece_at_a_time ... ok
+test tests::absolute_form_and_asterisk ... ok
+test tests::a_large_number_takes_no_memory_until_its_bytes_come ... ok
+test tests::chunked_bodies ... ok
+test tests::response_heads ... ok
+test tests::responses_on_the_wire ... ok
+test tests::send_refuses_what_would_split_its_request ... ok
+test tests::chunked_both_ways ... ok
+test tests::grammar_errors_are_400 ... ok
+test tests::lf_alone_and_leading_empty_lines ... ok
+test tests::controls_and_fragments_are_refused ... ok
+test tests::limits ... ok
+test tests::responses_read_by_the_asker ... ok
+test tests::the_same_request_one_byte_at_a_time ... ok
+test url::tests::decoding ... ok
+test tests::where_an_address_is ... ok
+test url::tests::encoding_round_trips ... ok
+test tests::a_plain_get ... ok
+test tests::every_value_of_one_name ... ok
+test tests::framing_is_never_guessed ... ok
+test tests::a_status_out_of_range_is_sent_as_500 ... ok
+test tests::a_replys_own_fields_cannot_split_or_reframe_it ... ok
+test url::tests::forms ... ok
+test tests::over_a_real_socket ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+# exit code: 0
+# took: 192 s

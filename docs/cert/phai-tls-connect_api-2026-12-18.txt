@@ -1,0 +1,19 @@
+# phai-tls connect_api, 2026-12-18 13:41:13 +0700
+# commit: f2b4d37
+# command: cargo test --offline -p phai-tls --test connect_api -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.15s
+     Running tests\connect_api.rs (target\debug\build\phai-tls/814e5d9faf47845f\out\connect_api-814e5d9faf47845f.exe)
+
+running 3 tests
+test a_refusal_names_its_kind_and_carries_the_certificates ... ok
+test an_accepted_certificate_opens_only_its_host_and_only_its_bytes ... ok
+test nothing_to_read_now_is_said_as_would_block_and_the_stream_goes_on ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+
+# exit code: 0
+# took: 10 s

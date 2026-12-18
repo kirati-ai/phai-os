@@ -6,7 +6,23 @@ phai-tls มีฝั่งขอเดียว (2026-12-18): handshake ขอ�
 ใบรับรองอ่านด้วยตัวอ่านเดียว (`cert.rs`) ลายเซ็นของแต่ละ scheme ตรวจที่เดียว (`signature_alg` + `cert::verify`) ฝั่งตอบ `Tls::accept`
 (`server.rs`, TLS 1.3) ใช้ record layer เดียวกัน
 
-ชุดทดสอบ (`cargo test -p phai-tls`, 2026-12-18: lib 54, rfc8446 10, rfc5246 21, fuzz 6 ผ่านทั้งหมด):
+ชุดทดสอบ (`cargo test -p phai-tls`, 2026-12-18: lib 57, connect_api 3, rfc8446 10, rfc5246 22, fuzz 6 ผ่านทั้งหมด):
+
+## ผลดิบ (README.md: "ผ่าน" ต้องมีไฟล์ดิบของรอบที่นับ)
+
+| ตัวเลขในใบนี้ | ไฟล์ดิบ |
+|---|---|
+| lib 57 ผ่าน (รวม RFC 8448 ส่วน 3-7 และการเพิกถอนนอก handshake) | [phai-tls-lib-2026-12-18.txt](phai-tls-lib-2026-12-18.txt) |
+| connect_api 3 ผ่าน | [phai-tls-connect_api-2026-12-18.txt](phai-tls-connect_api-2026-12-18.txt) |
+| RFC 8446 10 ผ่าน, RFC 5246 22 ผ่าน | [phai-tls-rfc8446-2026-12-18.txt](phai-tls-rfc8446-2026-12-18.txt), [phai-tls-rfc5246-2026-12-18.txt](phai-tls-rfc5246-2026-12-18.txt) |
+| fuzz 6 เป้า ค่าเริ่มต้น (5,000 / 1,000 / 250 input) | [phai-tls-fuzz-2026-12-18.txt](phai-tls-fuzz-2026-12-18.txt) |
+| fuzz 20,000 รอบต่อเป้าบนโค้ดหลังรวม | **ยังไม่มีผลดิบ** |
+| เว็บจริง และ badssl.com (ตามส่วน 1.2) | [phai-tls-sites-2026-12-17.txt](phai-tls-sites-2026-12-17.txt), [phai-tls-sites-2026-12-18.txt](phai-tls-sites-2026-12-18.txt) |
+| ClientHello แบบเบราว์เซอร์ badssl 22/22 (ส่วน 1.4) | [phai-tls-sites-browser-hello-2026-12-18.txt](phai-tls-sites-browser-hello-2026-12-18.txt) |
+| หลังย้ายการเพิกถอน: 12/13 ตอบ ต่อซ้ำ 10 badssl 21/23 (ส่วน 1.5) | [phai-tls-sites-2026-12-18-2.txt](phai-tls-sites-2026-12-18-2.txt) |
+| ฝั่งตอบกับ OpenSSL และ Schannel 15/15 (ส่วน 1.3) | [phai-tls-clients-2026-12-18.txt](phai-tls-clients-2026-12-18.txt) |
+| ความเร็วเทียบ rustls ก่อนและหลัง (ส่วน 1.5) | [phai-tls-speed-2026-12-18-before.txt](phai-tls-speed-2026-12-18-before.txt), [phai-tls-speed-2026-12-18.txt](phai-tls-speed-2026-12-18.txt) |
+| เวลาคงที่ของ Finished และ padding (0.97 เท่า) | [phai-crypto-ct-2026-12-18.txt](phai-crypto-ct-2026-12-18.txt) |
 
 | ไฟล์ | อะไร |
 |---|---|

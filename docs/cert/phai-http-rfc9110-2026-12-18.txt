@@ -1,0 +1,27 @@
+# phai-http rfc9110, 2026-12-18 14:04:03 +0700
+# commit: d49e322
+# command: cargo test --offline -p phai-http --test rfc9110 -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.65s
+     Running tests\rfc9110.rs (target\debug\build\phai-http/f8c0c9f74f7292bb\out\rfc9110-f8c0c9f74f7292bb.exe)
+
+running 11 tests
+test s15_the_status_line_written_reads_back ... ok
+test s5_1_field_names_are_case_insensitive ... ok
+test s15_4_304_has_no_body ... ok
+test s5_5_leading_and_trailing_whitespace_is_not_part_of_the_value ... ok
+test s5_6_2_a_field_name_must_be_a_token ... ok
+test s8_6_no_content_length_in_204_or_1xx ... ok
+test s6_6_1_an_origin_server_with_a_clock_sends_date ... ok
+test s7_2_host_with_a_port_is_kept_whole ... ok
+test s8_6_content_length_matches_the_body_sent ... ok
+test s9_3_2_head_gets_the_fields_of_get_and_no_body ... ok
+test s5_5_a_value_with_cr_lf_or_nul_is_refused ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+
+# exit code: 0
+# took: 59 s

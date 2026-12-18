@@ -1,0 +1,35 @@
+# phai-crypto limits, 2026-12-18 13:35:23 +0700
+# commit: f2b4d37
+# command: cargo test --offline -p phai-crypto --test limits -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 19s
+     Running tests\limits.rs (target\debug\build\phai-crypto/29c61c922c927a51\out\limits-29c61c922c927a51.exe)
+
+running 7 tests
+
+thread 'chacha20_never_uses_its_key_stream_twice' (12400) panicked at crates\phai-crypto\src\chacha.rs:49:5:
+ChaCha20: more data than the block counter can count
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'hkdf_expand_gives_all_it_is_asked_or_refuses' (10964) panicked at crates\phai-crypto\src\mac.rs:170:5:
+HKDF-Expand: at most 255 hash lengths
+
+thread 'hkdf_expand_gives_all_it_is_asked_or_refuses' (10964) panicked at crates\phai-crypto\src\mac.rs:114:5:
+HKDF-Expand: at most 255 hash lengths
+test an_rsa_modulus_outside_1024_to_8192_bits_and_a_signature_of_another_length_are_refused ... ok
+test chacha20_never_uses_its_key_stream_twice ... ok
+test hkdf_expand_gives_all_it_is_asked_or_refuses ... ok
+test a_der_signature_is_bounded_by_its_own_bytes ... ok
+test a_password_longer_than_the_ceiling_is_refused_at_once ... ok
+test an_rsa_exponent_longer_than_32_bits_is_refused_at_once ... ok
+test a_peer_point_of_any_other_length_is_refused ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+
+# exit code: 0
+# took: 87 s

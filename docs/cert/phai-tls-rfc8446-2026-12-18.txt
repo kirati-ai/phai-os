@@ -1,0 +1,26 @@
+# phai-tls rfc8446, 2026-12-18 13:44:50 +0700
+# commit: d49e322
+# command: cargo test --offline -p phai-tls --test rfc8446 -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.33s
+     Running tests\rfc8446.rs (target\debug\build\phai-tls/5294063e6b9e8f72\out\rfc8446-5294063e6b9e8f72.exe)
+
+running 10 tests
+test s4_1_4_a_hello_with_no_share_the_server_takes_gets_a_hello_retry_request ... ok
+test s7_4_2_an_all_zero_x25519_result_must_abort_with_illegal_parameter ... ok
+test s4_2_8_2_a_p256_share_not_on_the_curve_must_abort_with_illegal_parameter ... ok
+test s5_1_a_record_over_the_limit_is_refused ... ok
+test s4_2_1_a_hello_without_supported_versions_gets_protocol_version ... ok
+test rfc6125_a_certificate_for_another_name_is_refused ... ok
+test s4_4_2_a_certificate_from_an_untrusted_root_is_refused ... ok
+test s4_handshake_and_application_data_both_ways ... ok
+test rfc7301_the_server_picks_from_the_clients_list_by_its_own_preference ... ok
+test s5_garbage_and_truncated_hellos_end_in_an_error_not_a_hang ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+# exit code: 0
+# took: 6 s

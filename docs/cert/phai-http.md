@@ -2,6 +2,17 @@
 
 ชุดทดสอบ: `crates/phai-http/tests/rfc9112.rs` (27 test), `rfc9112_response.rs` (7 test), `fuzz.rs`: ผ่านทั้งหมด (2026-12-15) · รัน: `cargo test -p phai-http --test rfc9112`
 
+## ผลดิบ (README.md: "ผ่าน" ต้องมีไฟล์ดิบของรอบที่นับ)
+
+| ตัวเลขในใบนี้ | ไฟล์ดิบ |
+|---|---|
+| RFC 9112 27 ผ่าน, ฝั่งตอบ 7, ฝั่งขอ 11 | [phai-http-rfc9112-2026-12-18.txt](phai-http-rfc9112-2026-12-18.txt), [phai-http-rfc9112_response-2026-12-18.txt](phai-http-rfc9112_response-2026-12-18.txt), [phai-http-rfc9112_client-2026-12-18.txt](phai-http-rfc9112_client-2026-12-18.txt) |
+| RFC 9110 11 ผ่าน | [phai-http-rfc9110-2026-12-18.txt](phai-http-rfc9110-2026-12-18.txt) |
+| เวลา (deadline) 3 ผ่าน, lib 27 ผ่าน | [phai-http-deadline-2026-12-18.txt](phai-http-deadline-2026-12-18.txt), [phai-http-lib-2026-12-18.txt](phai-http-lib-2026-12-18.txt) |
+| fuzz 20,000 รอบ (ค่าเริ่มต้น) | [phai-http-fuzz-2026-12-18.txt](phai-http-fuzz-2026-12-18.txt) |
+| fuzz 1,000,000 รอบ (release) | [phai-http-fuzz-2026-12-18-2.txt](phai-http-fuzz-2026-12-18-2.txt) (`PHAI_FUZZ_ROUNDS=1000000 RAW_PROFILE=release sh docs/cert/raw.sh phai-http fuzz`) |
+| เว็บจริง | [phai-http-sites-2026-12-18.txt](phai-http-sites-2026-12-18.txt) |
+
 ## 1. มาตรฐาน: RFC 9112 (ฝั่งเซิร์ฟเวอร์ อ่านคำขอ)
 
 | ข้อ | RFC บอก | ไผ่ทำ | test |
@@ -105,6 +116,8 @@ zstd (facebook, instagram)
 `tests/fuzz.rs`: คำขอและคำตอบที่สุ่มและกลายพันธุ์จากตัวอย่างที่ถูก (ไบต์ที่มีความหมายต่อไวยากรณ์ถูกเลือกบ่อยกว่า, บรรทัดยาวถึง 20,000 ไบต์, ขยะล้วน)
 ผ่านทุกตัวอ่าน (read_request ต่อกันจนหมด, read_response ทั้งแบบ HEAD และไม่ใช่)
 ผล: 20,000 รอบ ไม่ panic ตัวที่ช้าที่สุด 3.7 ms · รอบยาว (release): 1,000,000 รอบ ไม่ panic ตัวที่ช้าที่สุด 3.1 ms ใช้เวลา 29 วินาที
+(รอบนั้นไม่มีผลดิบ) · รอบที่มีผลดิบ 2026-12-18 ตอนเครื่องมีงาน build อื่นรัน: 20,000 รอบ (debug) ไม่ panic ช้าสุด 245 ms
+([ผลดิบ](phai-http-fuzz-2026-12-18.txt)), 1,000,000 รอบ (release) ไม่ panic ช้าสุด 78 ms ใช้ 194 วินาที ([ผลดิบ](phai-http-fuzz-2026-12-18-2.txt))
 
 
 ## ผล (2026-12-15)

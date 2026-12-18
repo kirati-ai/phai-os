@@ -1,0 +1,23 @@
+# phai-http rfc9112_response, 2026-12-18 14:17:29 +0700
+# commit: d49e322
+# command: cargo test --offline -p phai-http --test rfc9112_response -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.83s
+     Running tests\rfc9112_response.rs (target\debug\build\phai-http/43f8e4f20cd12db3\out\rfc9112_response-43f8e4f20cd12db3.exe)
+
+running 7 tests
+test s6_3_1_head_1xx_204_304_have_no_body_whatever_their_fields_say ... ok
+test s6_3_7_a_response_with_neither_field_runs_to_the_close ... ok
+test s4_status_code_is_three_digits ... ok
+test s6_3_chunked_and_length_framed_responses ... ok
+test s4_status_line_and_reason ... ok
+test s5_field_rules_hold_for_responses_too ... ok
+test s2_3_a_major_version_other_than_1_is_refused ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+# exit code: 0
+# took: 5 s
