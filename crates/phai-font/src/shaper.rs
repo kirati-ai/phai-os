@@ -1075,6 +1075,7 @@ pub fn language_tag(bcp47: &str) -> Option<[u8; 4]> {
         "ar" => b"ARA ",
         "fa" => b"FAR ",
         "ur" => b"URD ",
+        "ug" => b"UYG ",
         "hi" => b"HIN ",
         "mr" => b"MAR ",
         "ne" => b"NEP ",
@@ -1103,6 +1104,8 @@ mod tests {
         assert_eq!(language_tag("zh-Hant-TW"), Some(*b"ZHT "));
         assert_eq!(language_tag("zh-CN"), Some(*b"ZHS "));
         assert_eq!(language_tag("tr_TR"), Some(*b"TRK "));
+        // Uyghur: Microsoft Uighur's local forms (its heh goal) come with it, as with HarfBuzz
+        assert_eq!(language_tag("ug-Arab-CN"), Some(*b"UYG "));
         assert_eq!(language_tag("xx"), None);
         assert_eq!(language_tag(""), None);
         assert_eq!(&script_of("12 ไผ่"), b"Thai");

@@ -324,6 +324,77 @@ fn every_extension_subtable_is_followed() {
     }
 }
 
+/// After a pair applies, the lookup goes on at its second glyph, or past it when the pair moved that
+/// glyph too (HarfBuzz's PairPos: a second glyph moved is not the first of another pair). Glyphs 1, 2,
+/// 3: pairs (1,2) and (2,3); the first moving both glyphs (value formats 4 and 4), the second only its
+/// first.
+#[test]
+fn a_pair_that_moves_its_second_glyph_is_not_followed_by_one_starting_there() {
+    // a PairPos format 1 of `pairs` (first, second, first's x advance, second's x advance), value
+    // formats `vf1`, `vf2` (4: x advance, 0: none)
+    fn pair_table(vf1: u16, vf2: u16, pairs: &[(u16, u16, i16, i16)]) -> Vec<u8> {
+        let mut firsts: Vec<u16> = pairs.iter().map(|p| p.0).collect();
+        firsts.dedup();
+        let sets: Vec<Vec<u8>> = firsts
+            .iter()
+            .map(|&f| {
+                let mine: Vec<_> = pairs.iter().filter(|p| p.0 == f).collect();
+                let mut v = (mine.len() as u16).to_be_bytes().to_vec();
+                for p in mine {
+                    v.extend(p.1.to_be_bytes());
+                    if vf1 != 0 {
+                        v.extend(p.2.to_be_bytes());
+                    }
+                    if vf2 != 0 {
+                        v.extend(p.3.to_be_bytes());
+                    }
+                }
+                v
+            })
+            .collect();
+        let head = 10 + 2 * firsts.len();
+        let cov_at = head + sets.iter().map(|s| s.len()).sum::<usize>();
+        let mut t = Vec::new();
+        for v in [1u16, cov_at as u16, vf1, vf2, firsts.len() as u16] {
+            t.extend(v.to_be_bytes());
+        }
+        let mut at = head;
+        for s in &sets {
+            t.extend((at as u16).to_be_bytes());
+            at += s.len();
+        }
+        for s in &sets {
+            t.extend(s);
+        }
+        for v in [1u16, firsts.len() as u16] {
+            t.extend(v.to_be_bytes());
+        }
+        for f in &firsts {
+            t.extend(f.to_be_bytes());
+        }
+        t
+    }
+    // one lookup of kind 2 with this one subtable
+    fn gpos(sub: &[u8]) -> Vec<u8> {
+        let mut t = Vec::new();
+        for v in [1u16, 0, 0, 0, 10, 1, 4, 2, 0, 1, 8] {
+            t.extend(v.to_be_bytes());
+        }
+        t.extend(sub);
+        t
+    }
+    for (vf2, want) in [(4u16, [-50, -10, 0]), (0, [-50, -70, 0])] {
+        let t = gpos(&pair_table(4, vf2, &[(1, 2, -50, -10), (2, 3, -70, -30)]));
+        let infos = crate::ot::lookup_infos(&t, true);
+        for table in [crate::ot::Table::new(&t, &[], true), crate::ot::Table::new(&t, &[], true).with_lookups(&infos)] {
+            let buf: Vec<_> = (1..=3).map(|id| crate::ot::Info { id, cluster: id as usize, class: 1, ..Default::default() }).collect();
+            let mut pos = vec![crate::ot::Pos::default(); 3];
+            table.position(0, &buf, &mut pos);
+            assert_eq!(pos.iter().map(|p| p.x_adv).collect::<Vec<_>>(), want, "second value format {vf2}");
+        }
+    }
+}
+
 /// The coverages kept as tables indexed by glyph answer every glyph as the search over the coverage,
 /// for every subtable of GSUB and GPOS in the fonts at hand; a coverage that is not well formed, or
 /// spans too many glyphs, gets no table (and is searched as before).

@@ -377,6 +377,10 @@ pub struct Table<'a> {
     rtl: bool,
     /// The last ligature id given.
     lig_ids: std::cell::Cell<u16>,
+    /// Where a pair that applied leaves the lookup to go on (`usize::MAX`: the next glyph): its second
+    /// glyph, or the one after when the pair moved that one too, as HarfBuzz (a second glyph moved is not
+    /// the first of another pair).
+    resume: std::cell::Cell<usize>,
     /// The feature being applied, and the syllable of the glyph its lookup started at (0: any).
     feat: std::cell::Cell<Feat>,
     syl: std::cell::Cell<u8>,
@@ -634,7 +638,7 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[], infos: &[], classes: &[] }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), resume: std::cell::Cell::new(usize::MAX), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[], infos: &[], classes: &[] }
     }
 
     /// At a variable font's instance: its feature variations, and GPOS's deltas from GDEF's item
@@ -1460,14 +1464,23 @@ impl<'a> Table<'a> {
         let Some(l) = self.lookup(li) else { return };
         self.feat.set(*feat);
         let f = *feat;
-        for i in 0..buf.len() {
+        let mut i = 0;
+        while i < buf.len() {
             if self.ops.get() == 0 {
                 break;
             }
             let g = &buf[i];
             if (f.mask == u32::MAX || g.mask & f.mask != 0) && digest.may_have(g.id) && !self.skip_props(&l, g) {
-                self.pos_at(&l, buf, pos, i, 0);
+                self.resume.set(usize::MAX);
+                if self.pos_at(&l, buf, pos, i, 0) {
+                    let r = self.resume.get();
+                    if r != usize::MAX && r > i {
+                        i = r;
+                        continue;
+                    }
+                }
             }
+            i += 1;
         }
     }
 
@@ -1557,6 +1570,7 @@ impl<'a> Table<'a> {
                             if u16be(set, r) == buf[j].id {
                                 self.value(set, r + 2, vf1, &mut pos[i]);
                                 self.value(set, r + 2 + s1, vf2, &mut pos[j]);
+                                self.resume.set(if vf2 != 0 { j + 1 } else { j });
                                 return true;
                             }
                         }
@@ -1566,6 +1580,7 @@ impl<'a> Table<'a> {
                         let r = 16 + (c1 * n2 + c2) * (s1 + s2);
                         self.value(s, r, vf1, &mut pos[i]);
                         self.value(s, r + s1, vf2, &mut pos[j]);
+                        self.resume.set(if vf2 != 0 { j + 1 } else { j });
                         return true;
                     }
                 }
@@ -1611,7 +1626,11 @@ impl<'a> Table<'a> {
                     let Some(mi) = c1.find_at(s, 2, g) else { continue };
                     // the glyph it attaches to: the base before any marks (4, 5), or the mark just before (6)
                     let j = if l.kind == 6 {
-                        let Some(j) = self.prev(l, buf, i) else { continue };
+                        // the mark before, searched without the lookup's ignore-flags (bases, ligatures,
+                        // marks), as HarfBuzz: a base between ends the search, so a mark never reaches
+                        // back over its own letter to the mark of the letter before
+                        let back = Lookup { kind: l.kind, flag: l.flag & !0x000E, filter: l.filter, t: l.t, subs: std::borrow::Cow::Borrowed(&[]), pool: &[] };
+                        let Some(j) = self.prev(&back, buf, i) else { continue };
                         if buf[j].class != 3 {
                             continue;
                         }
@@ -1685,6 +1704,8 @@ impl<'a> Table<'a> {
                             self.pos_at(&nl, buf, pos, at, depth + 1);
                         }
                     }
+                    // a pair applied inside leaves the outer lookup where it was
+                    self.resume.set(usize::MAX);
                     return true;
                 }
                 _ => {}

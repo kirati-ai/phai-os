@@ -63,6 +63,9 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
         // old Indic specification in a font made for both; a table hidden, as GSUB and morx)
         // "FILE@wght=700,opsz=8": a variable font's instance
         // "FILE!liga=0,dlig": features asked
+        // "FILE~ug": the run's language (BCP 47), as a page's lang gives it
+        let (path, lang) = path.split_once('~').unwrap_or((path, ""));
+        let language = phai_font::shaper::language_tag(lang);
         let (path, feats) = path.split_once('!').unwrap_or((path, ""));
         let feats: Vec<([u8; 4], u32)> = feats
             .split(',')
@@ -108,7 +111,7 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
         for line in want.lines() {
             let (w, glyphs) = line.split_once('\t').unwrap();
             words += 1;
-            let got = shape(&font, w, &ShapeOptions { direction, features: &feats, ..Default::default() })
+            let got = shape(&font, w, &ShapeOptions { direction, features: &feats, language, ..Default::default() })
                 .iter()
                 .map(|g| format!("{}:{}:{}:{}:{}:{}", g.id, g.cluster, g.x_advance, g.y_advance, g.x_offset, g.y_offset))
                 .collect::<Vec<_>>()
@@ -147,7 +150,8 @@ fn other_scripts_match_the_reference() {
 /// shadda on their letters, Quranic marks, modifier marks (UAX #53), cursive attachment, TATWEEL, ZWJ and
 /// ZWNJ; Mongolian (left to right, its variation selectors) and N'Ko and Adlam (Windows' Mongolian Baiti and
 /// Ebrima). Scheherazade (SIL, OFL) is kept in
-/// tests/fonts; Windows' Arial, Times New Roman, Tahoma and Segoe UI are used when the machine has them.
+/// tests/fonts; Windows' Arial, Times New Roman, Tahoma, Segoe UI and Microsoft Uighur are used when the
+/// machine has them.
 #[test]
 fn arabic_matches_the_reference() {
     use phai_font::shaper::Direction::*;
@@ -161,6 +165,10 @@ fn arabic_matches_the_reference() {
             ("segoeui", "C:/Windows/Fonts/segoeui.ttf", RightToLeft),
             ("monbaiti", "C:/Windows/Fonts/monbaiti.ttf", LeftToRight),
             ("ebrima", "C:/Windows/Fonts/ebrima.ttf", RightToLeft),
+            // Microsoft Uighur: a mark on a mark is looked for back to its own letter, no further (its
+            // mark-to-mark lookup ignores bases); in Uyghur (ug) its local forms
+            ("msuighur", "C:/Windows/Fonts/MSUIGHUR.TTF", RightToLeft),
+            ("msuighur-ug", "C:/Windows/Fonts/MSUIGHUR.TTF~ug", RightToLeft),
         ],
     );
     assert!(words >= 44, "{words}");
