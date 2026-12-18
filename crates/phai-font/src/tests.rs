@@ -417,6 +417,51 @@ fn a_pair_class_past_the_counts_leaves_it_to_the_next_subtable() {
     }
 }
 
+/// A thread's last plan is never another font's: two fonts asked in turns with the same script, language
+/// and features, a font parsed again from the same bytes, and a variable font moved to another instance
+/// and back, each shape as on a thread of its own that never shaped before.
+#[test]
+fn a_threads_last_plan_is_only_its_fonts() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let noto = std::fs::read(dir.join("NotoSansThai-Regular.ttf")).unwrap();
+    let plex = std::fs::read(dir.join("IBMPlexSansThai-Latin-Regular.ttf")).unwrap();
+    let text = "Wave ไผ่ fi";
+    let o = crate::shaper::ShapeOptions { language: crate::shaper::language_tag("th"), ..Default::default() };
+    let fresh = |bytes: &Vec<u8>, coords: Vec<i16>| {
+        let bytes = bytes.clone();
+        let o = crate::shaper::ShapeOptions { language: crate::shaper::language_tag("th"), ..Default::default() };
+        std::thread::spawn(move || {
+            let mut f = Font::parse(bytes).unwrap();
+            f.set_coords(&coords);
+            crate::shaper::shape(&f, text, &o)
+        })
+        .join()
+        .unwrap()
+    };
+    let (a, b) = (Font::parse(noto.clone()).unwrap(), Font::parse(plex.clone()).unwrap());
+    let (want_a, want_b) = (fresh(&noto, vec![]), fresh(&plex, vec![]));
+    assert_ne!(want_a, want_b);
+    for _ in 0..3 {
+        assert_eq!(crate::shaper::shape(&a, text, &o), want_a);
+        assert_eq!(crate::shaper::shape(&b, text, &o), want_b);
+    }
+    // the same bytes parsed again: a font of its own, the same shapes
+    let a2 = Font::parse(noto.clone()).unwrap();
+    assert_eq!(crate::shaper::shape(&a2, text, &o), want_a);
+    // a variable font (Segoe UI Variable, when the machine has it): another instance, then back
+    if let Ok(var) = std::fs::read("C:/Windows/Fonts/SegUIVar.ttf") {
+        let mut v = Font::parse(var.clone()).unwrap();
+        let light = { let mut t = Font::parse(var.clone()).unwrap(); t.set_variations(&[(*b"wght", 300.0)]); t.coords().to_vec() };
+        let (want_0, want_light) = (fresh(&var, vec![]), fresh(&var, light.clone()));
+        assert_ne!(want_0, want_light, "the instances should differ for the test to mean anything");
+        assert_eq!(crate::shaper::shape(&v, text, &o), want_0);
+        v.set_coords(&light);
+        assert_eq!(crate::shaper::shape(&v, text, &o), want_light);
+        v.set_coords(&[]);
+        assert_eq!(crate::shaper::shape(&v, text, &o), want_0);
+    }
+}
+
 /// The coverages kept as tables indexed by glyph answer every glyph as the search over the coverage,
 /// for every subtable of GSUB and GPOS in the fonts at hand; a coverage that is not well formed, or
 /// spans too many glyphs, gets no table (and is searched as before).

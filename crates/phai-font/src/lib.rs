@@ -150,6 +150,9 @@ pub struct Font {
     cmap_format: u16,
     /// The cmap's Unicode Variation Sequences subtable (format 14), as (start, length); length 0 none.
     uvs: (usize, usize),
+    /// Which font and instance this is: a number no other font or instance has had in this process (a
+    /// thread's last plan is kept by it, `plan`; an address could be a dropped font's again).
+    id: u64,
     /// Shaping plans made for this font, the latest last (`plan`).
     plans: std::sync::Mutex<Vec<(shaper::PlanKey, std::sync::Arc<shaper::Compiled>)>>,
     /// A variable font's instance: normalized coordinates (F2Dot14, `fvar`'s axis order); empty for
@@ -162,6 +165,20 @@ pub struct Font {
     glyph_cache: Box<[std::sync::atomic::AtomicU64]>,
     /// GDEF's classes of each glyph, made once (`gdef_classes`).
     gdef_classes: std::sync::OnceLock<Box<[[u8; 2]]>>,
+}
+
+/// The next font's or instance's `id`.
+fn next_font_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+thread_local! {
+    /// The plan this thread shaped with last, with its font's `id` and its key: a line after a line in the
+    /// same font, script and features (most of a page) takes it without the font's lock, so threads
+    /// shaping with one font do not wait on each other.
+    /// One plan a thread at most: a dropped font's last plan stays only until the thread shapes again.
+    static LAST_PLAN: std::cell::RefCell<Option<(u64, shaper::PlanKey, std::sync::Arc<shaper::Compiled>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Slots in a font's cache of characters' glyphs (8 KB).
@@ -194,6 +211,8 @@ impl Font {
         }
         if c != self.coords {
             self.coords = c;
+            // another instance: plans kept anywhere for the old one are not its
+            self.id = next_font_id();
             self.plans.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
@@ -249,8 +268,19 @@ impl Font {
     pub(crate) fn plan(&self, key: shaper::PlanAsk<'_>, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
         let lock = || self.plans.lock().unwrap_or_else(|e| e.into_inner());
         let same = |k: &shaper::PlanKey| k.0 == key.0 && k.1 == key.1 && k.2 == key.2 && k.3 == key.3;
-        if let Some(p) = lock().iter().find(|p| same(&p.0)) {
-            return p.1.clone();
+        // (a thread being torn down has no thread-local any more: the lock then, as before)
+        let last = LAST_PLAN.try_with(|l| l.borrow().as_ref().filter(|l| l.0 == self.id && same(&l.1)).map(|l| l.2.clone())).ok().flatten();
+        if let Some(p) = last {
+            return p;
+        }
+        let keep = |p: &std::sync::Arc<shaper::Compiled>| {
+            let k: shaper::PlanKey = (key.0, key.1, key.2, key.3.to_vec());
+            let _ = LAST_PLAN.try_with(|l| *l.borrow_mut() = Some((self.id, k, p.clone())));
+        };
+        let found = lock().iter().find(|p| same(&p.0)).map(|p| p.1.clone());
+        if let Some(p) = found {
+            keep(&p);
+            return p;
         }
         let key: shaper::PlanKey = (key.0, key.1, key.2, key.3.to_vec());
         let made = std::sync::Arc::new(make());
@@ -259,6 +289,8 @@ impl Font {
             plans.remove(0);
         }
         plans.push((key, made.clone()));
+        drop(plans);
+        keep(&made);
         made
     }
 
@@ -305,7 +337,7 @@ impl Font {
         tables.reverse();
         tables.sort_by_key(|t| t.0);
         tables.dedup_by_key(|t| t.0);
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, hmtx: (0, 0), loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, hmtx: (0, 0), loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), id: next_font_id(), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;

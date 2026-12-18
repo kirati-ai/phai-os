@@ -953,9 +953,18 @@ impl<'a> Table<'a> {
         }
     }
 
+    /// The next glyph the lookup does not skip (`find` forward, outside a context, any glyph): on its
+    /// own for the pair and mark lookups that ask it at nearly every glyph.
     #[inline]
-    fn next(&self, l: &Lookup, buf: &[Info], i: usize) -> Option<usize> {
-        self.find(l, buf, i, true, false, None)
+    fn next(&self, l: &Lookup, buf: &[Info], mut i: usize) -> Option<usize> {
+        loop {
+            i += 1;
+            let g = buf.get(i)?;
+            // skipped, or may be (an invisible glyph): passed over; any other is the one if the feature is on it
+            if self.may_skip(l, g, false) == 0 {
+                return self.on(g).then_some(i);
+            }
+        }
     }
 
     #[inline]
