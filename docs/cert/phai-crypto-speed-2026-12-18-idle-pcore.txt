@@ -1,0 +1,25 @@
+# phai-crypto speed, the same build as phai-crypto-speed-2026-12-18-idle.txt, pinned to logical CPU 2 (a P-core of the Ultra 7 155H) at high priority, 2026-12-18 21:06:42 +0700
+# command: cmd /c start /wait /b /high /affinity 4 target\release\examples\speed.exe
+# why: the unpinned round's medians were 1.3-2.6x its fastest rounds; this CPU has P, E and LP-E cores, and a thread moved between them changes speed
+# other processes:       2 phs-fuzz.exe 
+
+# phai-crypto speed, release build, wall clock per operation
+rsa-2048 verify_pkcs1 (SHA-256)            88.5 us   (fastest       69.1 us; 15 rounds of 200)
+rsa-2048 sign_pkcs1 (SHA-256)          101835.5 us   (fastest    75555.0 us; 15 rounds of 10)
+rsa-3072 verify_pkcs1 (SHA-256)           166.7 us   (fastest      140.1 us; 15 rounds of 200)
+rsa-3072 sign_pkcs1 (SHA-256)          382454.1 us   (fastest   255876.2 us; 15 rounds of 3)
+rsa-4096 verify_pkcs1 (SHA-256)           309.4 us   (fastest      255.4 us; 15 rounds of 200)
+rsa-4096 sign_pkcs1 (SHA-256)          764121.6 us   (fastest   568454.4 us; 15 rounds of 3)
+x25519                                    138.1 us   (fastest      114.3 us; 15 rounds of 1000)
+ed25519 sign                              144.1 us   (fastest      121.6 us; 15 rounds of 1000)
+ed25519 verify                            316.8 us   (fastest      258.5 us; 15 rounds of 1000)
+p256 sign                                 120.9 us   (fastest      103.2 us; 15 rounds of 1000)
+p256 verify                               330.2 us   (fastest      286.4 us; 15 rounds of 1000)
+p256 ecdh                                 274.8 us   (fastest      216.1 us; 15 rounds of 1000)
+p384 ecdh                                 845.2 us   (fastest      744.4 us; 15 rounds of 300)
+aes-128-gcm seal 1 MiB                    717.5 us   (fastest      613.2 us; 15 rounds of 20)
+aes-128-gcm open 1 MiB                    734.4 us   (fastest      566.6 us; 15 rounds of 20)
+aes-256-gcm seal 1 MiB                    812.9 us   (fastest      646.8 us; 15 rounds of 20)
+aes-256-gcm open 1 MiB                    703.0 us   (fastest      594.5 us; 15 rounds of 20)
+chacha20-poly1305 open 1 MiB             6241.6 us   (fastest     5522.7 us; 15 rounds of 10)
+# exit 0

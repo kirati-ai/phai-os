@@ -1,0 +1,52 @@
+# phai-crypto constant_time, 2026-12-18 20:54:15 +0700
+# commit: 473af2e
+# command: PHAI_CT_ROUNDS=10 cargo test --offline -p phai-crypto --test constant_time -- --nocapture --test-threads=1
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+warning: method `mul` is never used
+   --> crates\phai-crypto\src\ed25519.rs:263:8
+    |
+229 | impl Point {
+    | ---------- method in this implementation
+...
+263 |     fn mul(&self, k: &[u8; 32], c: &Consts) -> Point {
+    |        ^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phai-crypto` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running tests\constant_time.rs (target\debug\build\phai-crypto/4861cc769010760c\out\constant_time-4861cc769010760c.exe)
+
+running 12 tests
+test a_secret_exponent_takes_the_same_steps ... RSA's secret exponent (Mont::pow_secret): 1500 + 1500 runs, mean 970.4 / 1003.8 us (fixed / random), t = -2.12
+ok
+test aes_ccm_checks_the_whole_tag ... AES-CCM tag (ccm_open): 30000 + 30000 runs, mean 5.0 / 5.0 us (fixed / random), t = 1.73
+ok
+test aes_does_not_follow_the_key_or_the_block ... AES-256 key + encrypt (bitsliced): 20000 + 20000 runs, mean 2.2 / 2.2 us (fixed / random), t = 1.46
+ok
+test aes_gcm_checks_the_whole_tag ... AES-GCM tag (gcm_open): 30000 + 30000 runs, mean 1.0 / 1.0 us (fixed / random), t = -1.08
+ok
+test aes_gcm_does_not_follow_the_key_or_the_data ... AES-128-GCM seal (AES-NI): 20000 + 20000 runs, mean 1.0 / 1.0 us (fixed / random), t = 0.67
+ok
+test chacha20_poly1305_checks_the_whole_tag ... ChaCha20-Poly1305 tag (open): 30000 + 30000 runs, mean 0.4 / 0.4 us (fixed / random), t = 0.38
+ok
+test ed25519_signing_does_not_follow_the_key ... Ed25519 sign: 2000 + 2000 runs, mean 87.7 / 90.7 us (fixed / random), t = -4.75
+ok
+test p256_ecdh_does_not_follow_the_scalar ... P-256 ECDH (p256::shared): 1500 + 1500 runs, mean 154.6 / 154.0 us (fixed / random), t = 0.56
+ok
+test p256_signing_does_not_follow_the_key ... P-256 sign (p256::sign): 1000 + 1000 runs, mean 66.9 / 67.7 us (fixed / random), t = -0.71
+ok
+test p384_ecdh_does_not_follow_the_scalar ... P-384 ECDH (p384::shared): 1000 + 1000 runs, mean 560.5 / 560.6 us (fixed / random), t = -1.37
+ok
+test the_control_a_variable_time_exponent_leaks_so_the_test_can_see_one ... control: Mont::pow (variable time on purpose): 1000 + 1000 runs, mean 4293.9 / 8847.9 us (fixed / random), t = -37.10
+ok
+test x25519_does_not_follow_the_scalar ... X25519: 3000 + 3000 runs, mean 230.5 / 227.5 us (fixed / random), t = -2.14
+ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.43s
+
+
+# exit code: 0
+# took: 21 s

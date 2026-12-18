@@ -1,0 +1,140 @@
+# Ed25519 verify at b1a7d83 ([k]A by double-and-add) and now (32518cd, a 4-bit window), idle machine, 2026-12-18 21:05:34 +0700
+# commit: 473af2e; the old code is b1a7d83's crates/phai-crypto (git archive) as phai-crypto-old
+# command: cargo run --release (a scratch crate outside the repository; its source is at the end of this file)
+# unit: wall clock per operation (median of 15 rounds of 1000) and this thread's own cycles (best round), old and new in turns
+
+rsa-2048 verify_pkcs1 (SHA-256)         101.0 us  (best      200 k cycles; 15 rounds of 200)
+rsa-3072 verify_pkcs1 (SHA-256)         262.3 us  (best      493 k cycles; 15 rounds of 200)
+rsa-4096 verify_pkcs1 (SHA-256)         377.6 us  (best      820 k cycles; 15 rounds of 200)
+x25519                                   96.1 us  (best      182 k cycles; 15 rounds of 1000)
+ed25519 sign                            122.6 us  (best      232 k cycles; 15 rounds of 1000)
+ed25519 verify at b1a7d83               299.1 us  (best      702 k cycles; 15 rounds of 1000)
+ed25519 verify now (32518cd)            213.9 us  (best      412 k cycles; 15 rounds of 1000)
+ed25519 verify: b1a7d83 / now            1.40x wall clock, 1.70x cycles
+p256 verify                             358.4 us  (best      881 k cycles; 15 rounds of 1000)
+p256 sign                               109.9 us  (best      214 k cycles; 15 rounds of 1000)
+aes-128-gcm open 1 MiB                  947.9 us  (best     2142 k cycles; 15 rounds of 20)
+aes-128-gcm seal 1 MiB                  774.1 us  (best     2034 k cycles; 15 rounds of 20)
+# exit 0
+
+# ---- source: src/main.rs ----
+// phai-crypto in real time on an idle machine (after a restart, nothing else compiling or testing).
+// Each line: wall-clock time per operation (Instant), the median of 15 rounds, and this thread's own
+// CPU cycles per operation (QueryThreadCycleTime), the best of the same 15 rounds. Ed25519 verify is
+// timed as it was at b1a7d83 ([k]A by double-and-add, as phai-crypto-old) and as it is now (32518cd's
+// 4-bit window), in turns on the same thread; the answers are checked equal first.
+use phai_crypto::{aes, ed25519, p256, rsa, x25519};
+use phai_crypto_old::ed25519 as ed_old;
+use std::hint::black_box;
+use std::time::Instant;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThread() -> isize;
+    fn QueryThreadCycleTime(t: isize, c: *mut u64) -> i32;
+}
+fn cycles() -> u64 {
+    let mut c = 0;
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut c) };
+    c
+}
+
+struct Timer { name: String, per: u64, ns: Vec<f64>, cyc: Vec<u64> }
+impl Timer {
+    fn new(name: &str, per: u64) -> Timer { Timer { name: name.into(), per, ns: vec![], cyc: vec![] } }
+    fn round(&mut self, f: &mut dyn FnMut()) {
+        let (t, c) = (Instant::now(), cycles());
+        for _ in 0..self.per { f(); }
+        let (c2, t2) = (cycles(), t.elapsed());
+        self.ns.push(t2.as_nanos() as f64 / self.per as f64);
+        self.cyc.push((c2 - c) / self.per);
+    }
+    fn median_us(&self) -> f64 { let mut v = self.ns.clone(); v.sort_by(|a, b| a.total_cmp(b)); v[v.len() / 2] / 1e3 }
+    fn best_kcyc(&self) -> f64 { *self.cyc.iter().min().unwrap() as f64 / 1e3 }
+    fn line(&self) -> String {
+        format!("{:<34} {:>10.1} us  (best {:>8.0} k cycles; {} rounds of {})", self.name, self.median_us(), self.best_kcyc(), self.ns.len(), self.per)
+    }
+}
+
+const ROUNDS: usize = 15;
+
+fn main() {
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    let mut rand = |b: &mut [u8]| for x in b { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; *x = seed as u8; };
+
+    for bits in [2048usize, 3072, 4096] {
+        let key = rsa::PrivateKey::generate(bits, &mut rand);
+        let sig = key.sign_pkcs1(rsa::Hash::Sha256, b"phai", &mut rand).unwrap();
+        let p = key.public();
+        assert!(p.verify_pkcs1(rsa::Hash::Sha256, b"phai", &sig));
+        let mut t = Timer::new(&format!("rsa-{bits} verify_pkcs1 (SHA-256)"), 200);
+        for _ in 0..ROUNDS { t.round(&mut || { black_box(p.verify_pkcs1(rsa::Hash::Sha256, b"phai", black_box(&sig))); }); }
+        println!("{}", t.line());
+    }
+
+    let k = [0x42u8; 32];
+    let u = x25519::public(&[7u8; 32]);
+    let mut t = Timer::new("x25519", 1000);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(x25519::x25519(black_box(&k), &u)); }); }
+    println!("{}", t.line());
+
+    let sd = [9u8; 32];
+    let sig = ed25519::sign(&sd, b"phai");
+    assert_eq!(sig, ed_old::sign(&sd, b"phai"));
+    let pk = ed25519::public_key(&sd);
+    assert!(ed25519::verify(&pk, b"phai", &sig) && ed_old::verify(&pk, b"phai", &sig));
+    let mut bad = sig;
+    bad[5] ^= 1;
+    assert!(!ed25519::verify(&pk, b"phai", &bad) && !ed_old::verify(&pk, b"phai", &bad));
+    let mut t = Timer::new("ed25519 sign", 1000);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(ed25519::sign(black_box(&sd), b"phai")); }); }
+    println!("{}", t.line());
+    let mut vo = Timer::new("ed25519 verify at b1a7d83", 1000);
+    let mut vn = Timer::new("ed25519 verify now (32518cd)", 1000);
+    for _ in 0..ROUNDS {
+        vo.round(&mut || { black_box(ed_old::verify(&pk, b"phai", black_box(&sig))); });
+        vn.round(&mut || { black_box(ed25519::verify(&pk, b"phai", black_box(&sig))); });
+    }
+    println!("{}", vo.line());
+    println!("{}", vn.line());
+    println!("{:<34} {:>10.2}x wall clock, {:.2}x cycles", "ed25519 verify: b1a7d83 / now", vo.median_us() / vn.median_us(), vo.best_kcyc() / vn.best_kcyc());
+
+    let pr = [0x11u8; 32];
+    let pubk = p256::public_key(&pr).unwrap();
+    let h = [0x5au8; 32];
+    let (r, s) = p256::sign(&pr, &h).unwrap();
+    assert!(p256::verify(&pubk, &h, &r, &s));
+    let mut t = Timer::new("p256 verify", 1000);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(p256::verify(&pubk, black_box(&h), &r, &s)); }); }
+    println!("{}", t.line());
+    let mut t = Timer::new("p256 sign", 1000);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(p256::sign(&pr, black_box(&h))); }); }
+    println!("{}", t.line());
+
+    let key = [3u8; 16];
+    let nonce = [4u8; 12];
+    let plain = vec![0xa5u8; 1 << 20];
+    let sealed = aes::gcm_seal(&key, &nonce, b"", &plain);
+    assert_eq!(aes::gcm_open(&key, &nonce, b"", &sealed).as_deref(), Some(&plain[..]));
+    let mut t = Timer::new("aes-128-gcm open 1 MiB", 20);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(aes::gcm_open(&key, &nonce, b"", black_box(&sealed))); }); }
+    println!("{}", t.line());
+    let mut t = Timer::new("aes-128-gcm seal 1 MiB", 20);
+    for _ in 0..ROUNDS { t.round(&mut || { black_box(aes::gcm_seal(&key, &nonce, b"", black_box(&plain))); }); }
+    println!("{}", t.line());
+}
+# ---- source: Cargo.toml ----
+[package]
+name = "speedidle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+phai-crypto = { path = "D:/Project.Rust/phai-os/crates/phai-crypto" }
+phai-crypto-old = { path = "old/crates/phai-crypto" }
+
+[profile.release]
+opt-level = 3
+
+[workspace]

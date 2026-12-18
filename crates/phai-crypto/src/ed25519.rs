@@ -260,6 +260,8 @@ impl Point {
 
     /// [k]P, k little-endian; every step adds and then keeps or drops the sum. The last sum
     /// (it follows k's bits) is wiped; the caller wipes the point it gets when k is secret.
+    /// Kept for the tests alone, as the plain reference the table and the window are checked against.
+    #[cfg(test)]
     fn mul(&self, k: &[u8; 32], c: &Consts) -> Point {
         let mut q = Point::IDENTITY;
         let mut s = Point::IDENTITY;

@@ -16,7 +16,7 @@ phai-tls มีฝั่งขอเดียว (2026-12-18): handshake ขอ�
 | connect_api 3 ผ่าน | [phai-tls-connect_api-2026-12-18.txt](phai-tls-connect_api-2026-12-18.txt) |
 | RFC 8446 10 ผ่าน, RFC 5246 22 ผ่าน | [phai-tls-rfc8446-2026-12-18.txt](phai-tls-rfc8446-2026-12-18.txt), [phai-tls-rfc5246-2026-12-18.txt](phai-tls-rfc5246-2026-12-18.txt) |
 | fuzz 6 เป้า ค่าเริ่มต้น (5,000 / 1,000 / 250 input) | [phai-tls-fuzz-2026-12-18.txt](phai-tls-fuzz-2026-12-18.txt) |
-| fuzz 20,000 รอบต่อเป้าบนโค้ดหลังรวม | **ยังไม่มีผลดิบ** |
+| fuzz 20,000 รอบต่อเป้าบนโค้ดหลังรวม (473af2e, เครื่องว่างหลัง restart): 6 เป้าไม่ panic, ClientHello 400,000 input ช้าสุด 0.83 ms, accept 80,000 ช้าสุด 7.3 ms, x509/CRL/OCSP 80,000 ช้าสุด 23.0 ms, connect 1.3 ช้าสุด 24.7 ms (933 handshake ผ่านครบ), 1.3 คีย์ถูก 21.7 ms (946), 1.2 ช้าสุด 40.3 ms (727) | [phai-tls-fuzz-2026-12-18-2.txt](phai-tls-fuzz-2026-12-18-2.txt) |
 | เว็บจริง และ badssl.com (ตามส่วน 1.2) | [phai-tls-sites-2026-12-17.txt](phai-tls-sites-2026-12-17.txt), [phai-tls-sites-2026-12-18.txt](phai-tls-sites-2026-12-18.txt) |
 | ClientHello แบบเบราว์เซอร์ badssl 22/22 (ส่วน 1.4) | [phai-tls-sites-browser-hello-2026-12-18.txt](phai-tls-sites-browser-hello-2026-12-18.txt) |
 | หลังย้ายการเพิกถอน: 12/13 ตอบ ต่อซ้ำ 10 badssl 21/23 (ส่วน 1.5) | [phai-tls-sites-2026-12-18-2.txt](phai-tls-sites-2026-12-18-2.txt) |
