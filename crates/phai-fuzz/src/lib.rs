@@ -3,7 +3,8 @@
 //!
 //!   phai-fuzz list
 //!   phai-fuzz all [--minutes M] [--only a,b] [--seeds DIR] [--out DIR]
-//!       every reader M minutes (default 2), in blocks, each block in a child process
+//!       every reader M minutes (default 2), in blocks, each block in a child process; it ends
+//!       with 1 when anything was found (a release's step stops on it), else 0
 //!   phai-fuzz run NAME [--seed S] [--from K] [--iters N] [--seeds DIR] [--out DIR] [--save-each FILE]
 //!       one block in this process (what `all` runs)
 //!   phai-fuzz replay NAME FILE      one input again, as the reader gets it (for a test)
@@ -180,6 +181,7 @@ fn all(a: &[String]) -> i32 {
     let seeds_dir = opt(a, "--seeds").map(str::to_string);
     let me = std::env::current_exe().expect("this program");
     let mut summary = Vec::new();
+    let mut found_all = 0usize;
     for (k, t) in targets_all().into_iter().enumerate() {
         if only.as_ref().is_some_and(|o| !o.iter().any(|n| n == t.name)) {
             continue;
@@ -214,6 +216,7 @@ fn all(a: &[String]) -> i32 {
             let _ = std::io::stdout().flush();
             from += BLOCK;
         }
+        found_all += found;
         let line = format!("{:<14} {:>9} inputs in {:>5.1} min, {found} found", t.name, from, t0.elapsed().as_secs_f64() / 60.0);
         println!("....  {line}");
         summary.push(line);
@@ -222,7 +225,8 @@ fn all(a: &[String]) -> i32 {
     for l in &summary {
         println!("{l}");
     }
-    0
+    // what a script (a release's fuzzing) reads: anything found is a stop
+    i32::from(found_all > 0)
 }
 
 fn replay(a: &[String]) -> i32 {
