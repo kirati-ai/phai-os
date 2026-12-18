@@ -189,7 +189,7 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let iso = o.script.unwrap_or(*b"Zyyy");
     let rtl = o.direction == Direction::RightToLeft;
     let vertical = o.direction == Direction::TopToBottom;
-    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
+    let plan = font.plan((iso, o.direction as u8, o.language, o.features), || compile(font, iso, rtl, vertical, o));
     // a morx font's language settings (`ltag`) are not read yet
     if plan.morx && has(b"ltag") {
         return false;
@@ -208,9 +208,12 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let iso = o.script.unwrap_or_else(|| script_of(text));
     let rtl = o.direction == Direction::RightToLeft;
     let vertical = o.direction == Direction::TopToBottom;
-    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
+    let plan = font.plan((iso, o.direction as u8, o.language, o.features), || compile(font, iso, rtl, vertical, o));
+    // the vectors of this thread's last call, reused (allocating them each time cost more than shaping a word)
+    let mut sc = SCRATCH.with(|c| c.take()).unwrap_or_default();
     // characters (2, 3)
-    let mut chars: Vec<(char, usize)> = Vec::with_capacity(text.len());
+    let mut chars = reuse(&mut sc.chars);
+    chars.reserve(text.len());
     let am = match &iso {
         _ if !plan.thai => None,
         b"Thai" => Some(('\u{0E33}', '\u{0E4D}', '\u{0E32}', THAI_ABOVE)),
@@ -242,7 +245,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         }
     }
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
-    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).with_coords(font.coords()).with_lookups(font.lookups(false)).right_to_left(rtl));
+    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).with_coords(font.coords()).with_lookups(font.lookups(false)).with_classes(font.gdef_classes()).right_to_left(rtl));
     let rules = match &plan.complex {
         Complex::Indic(_) => {
             indic::vowel_constraints(&iso, &mut chars);
@@ -268,10 +271,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         let tags = crate::hangul::preprocess(font, &mut chars);
         (chars.clone(), tags)
     });
-    normalize(font, &mut chars, &mut mapped, &rules);
+    normalize(font, &mut chars, &mut mapped, &rules, &mut sc.norm);
     // a letter and the variation selector after it: the font's variant glyph for the pair, when its
     // cmap has one (format 14), else both kept (the selector hidden later)
-    let mut variant: Vec<Option<u16>> = vec![None; chars.len()];
+    let mut variant = reuse(&mut sc.variant);
+    variant.resize(chars.len(), None);
     if chars.iter().any(|c| is_variation_selector(c.0)) {
         let (mut out, mut vo, mut mo) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()), vec![]);
         let mut k = 0;
@@ -302,11 +306,17 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let forms = match &hangul {
         Some((pre, tags)) => crate::hangul::masks(pre, tags, &chars),
         None if plan.joining => joining_forms(&chars),
-        None => vec![0; chars.len()],
+        None => {
+            let mut f = reuse(&mut sc.forms);
+            f.resize(chars.len(), 0);
+            f
+        }
     };
     // what each character is, for its kind and class: a private-use form is the Thai one it stands for
-    let props: Vec<(char, usize)> = chars.iter().enumerate().map(|(k, &(c, cl))| (props_of(c, mapped.get(k).copied().unwrap_or(false)), cl)).collect();
-    let mut buf: Vec<Info> = chars
+    let mut props = reuse(&mut sc.props);
+    props.extend(chars.iter().enumerate().map(|(k, &(c, cl))| (props_of(c, mapped.get(k).copied().unwrap_or(false)), cl)));
+    let mut buf = reuse(&mut sc.buf);
+    buf.extend(chars
         .iter()
         .zip(&props)
         .zip(&forms)
@@ -316,7 +326,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
                 Some(v) => (v, 0),
                 None => glyph_or_stand_in(font, g),
             };
-            let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::shaping_ignorable(c) { 3 } else { 1 };
+            let class = if has_classes { font.glyph_class(id) } else if ucd::mn(c) && !ucd::shaping_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
             let (cat, ipos) = match &plan.complex {
@@ -328,8 +338,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             let (umark, mn) = (ucd::mark(c), ucd::mn(c));
             let cc = if !umark { 0 } else if plan.fallback_marks && mn { crate::fallback::recategorize(c, modified_class(c)) } else { modified_class(c) };
             Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), cc, umark, mn, space, ..Default::default() }
-        })
-        .collect();
+        }));
     unhide_cgj(&props, &mut buf);
     // a font with Apple's `morx` is shaped by it, GSUB left alone (as HarfBuzz and Core Text)
     if plan.morx {
@@ -380,10 +389,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     }
     // positions (6)
     let line = font.ascender as i32 - font.descender as i32;
-    let mut pos: Vec<Pos> = buf
-        .iter()
-        .map(|g| if vertical { Pos { y_adv: -font.varied_v_advance(g.id).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } })
-        .collect();
+    let mut pos = reuse(&mut sc.pos);
+    pos.extend(buf.iter().map(|g| if vertical { Pos { y_adv: -font.varied_v_advance(g.id).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } }));
     // spaces drawn with the space glyph take their own widths (not a ligature's)
     if buf.iter().any(|g| g.space != 0) {
         fallback_spaces(font, &buf, &mut pos, vertical, line);
@@ -407,7 +414,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         zero(&buf, &mut pos);
     }
     if let Some(t) = font.table(b"GPOS") {
-        let gpos = Table::new(t, gdef, true).with_coords(font.coords()).with_lookups(font.lookups(true)).right_to_left(rtl);
+        let gpos = Table::new(t, gdef, true).with_coords(font.coords()).with_lookups(font.lookups(true)).with_classes(font.gdef_classes()).right_to_left(rtl);
         let held = crate::ot::buffer_digest(&buf);
         for &l in &plan.gpos {
             gpos.position_in(l, &buf, &mut pos, &crate::ot::Feat::default(), &held);
@@ -435,7 +442,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     }
     // invisible characters: a glyph that is still one such character alone
     let space = font.glyph(' ');
-    let mut keep = vec![true; buf.len()];
+    let mut keep = reuse(&mut sc.keep);
+    keep.resize(buf.len(), true);
     for (k, g) in buf.iter_mut().enumerate() {
         if g.ign & crate::ot::IGN_DEFAULT != 0 {
             if space != 0 {
@@ -448,8 +456,14 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     }
     // draw order (8) and offsets from the pen
     let n = buf.len();
-    let order: Vec<usize> = if rtl { (0..n).rev().collect() } else { (0..n).collect() };
-    let mut pen = vec![(0i32, 0i32); n];
+    let mut order = reuse(&mut sc.order);
+    if rtl {
+        order.extend((0..n).rev());
+    } else {
+        order.extend(0..n);
+    }
+    let mut pen = reuse(&mut sc.pen);
+    pen.resize(n, (0, 0));
     let (mut x, mut y) = (0i32, 0i32);
     for &i in &order {
         if !keep[i] {
@@ -460,11 +474,13 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         y += pos[i].y_adv;
     }
     // cursive chains: each glyph's y rides on its parent's
-    let mut done = vec![false; n];
+    let mut done = reuse(&mut sc.done);
+    done.resize(n, false);
     for i in 0..n {
         cursive_y(&mut pos, &mut done, i, 0);
     }
-    let mut abs = vec![(0i32, 0i32); n];
+    let mut abs = reuse(&mut sc.abs);
+    abs.resize(n, (0, 0));
     for i in 0..n {
         abs[i] = match pos[i].attach {
             Some((j, dx, dy)) if j < i => (abs[j].0 + dx + pos[i].x_off, abs[j].1 + dy + pos[i].y_off),
@@ -477,7 +493,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     // taking the origins away). A mark attached to a glyph takes that glyph's origin, not its own: its
     // offset is the anchors' difference from the glyph it sits on (HarfBuzz sets it so, over the mark's
     // own origin, then adds the base's offset)
-    let mut origin = vec![(0i32, 0i32); if vertical { n } else { 0 }];
+    let mut origin = reuse(&mut sc.origin);
+    origin.resize(if vertical { n } else { 0 }, (0, 0));
     if vertical {
         for i in 0..n {
             origin[i] = match pos[i].attach {
@@ -487,8 +504,9 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             };
         }
     }
-    order
-        .into_iter()
+    let out = order
+        .iter()
+        .copied()
         .filter(|&i| keep[i])
         .map(|i| {
             let (mut xo, mut yo) = (abs[i].0 - pen[i].0, abs[i].1 - pen[i].1);
@@ -498,7 +516,69 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             }
             ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
         })
-        .collect()
+        .collect();
+    // the vectors kept for the next call, but none grown past a long text's (`give_back`)
+    give_back(&mut sc.chars, chars);
+    give_back(&mut sc.variant, variant);
+    if plan.kind != Kind::Hangul && !plan.joining {
+        give_back(&mut sc.forms, forms);
+    }
+    give_back(&mut sc.props, props);
+    give_back(&mut sc.buf, buf);
+    give_back(&mut sc.pos, pos);
+    give_back(&mut sc.keep, keep);
+    give_back(&mut sc.order, order);
+    give_back(&mut sc.pen, pen);
+    give_back(&mut sc.done, done);
+    give_back(&mut sc.abs, abs);
+    give_back(&mut sc.origin, origin);
+    if sc.norm.capacity() > SCRATCH_MAX {
+        sc.norm = Vec::new();
+    }
+    SCRATCH.with(|c| c.set(Some(sc)));
+    out
+}
+
+/// Each thread's vectors for shaping, kept from one call to the next.
+#[derive(Default)]
+struct Scratch {
+    chars: Vec<(char, usize)>,
+    variant: Vec<Option<u16>>,
+    forms: Vec<u32>,
+    props: Vec<(char, usize)>,
+    buf: Vec<Info>,
+    pos: Vec<Pos>,
+    keep: Vec<bool>,
+    order: Vec<usize>,
+    pen: Vec<(i32, i32)>,
+    done: Vec<bool>,
+    abs: Vec<(i32, i32)>,
+    origin: Vec<(i32, i32)>,
+    norm: Vec<Nc>,
+}
+
+thread_local! {
+    /// Taken by a call and given back at its end (a call inside a call, which does not happen, would
+    /// find none and make its own).
+    static SCRATCH: std::cell::Cell<Option<Box<Scratch>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Elements a kept vector may hold room for: one that grew past this (a huge text) is dropped, so a
+/// thread does not hold a long text's memory for good.
+const SCRATCH_MAX: usize = 1 << 16;
+
+/// A kept vector, emptied.
+fn reuse<T>(v: &mut Vec<T>) -> Vec<T> {
+    let mut x = std::mem::take(v);
+    x.clear();
+    x
+}
+
+/// Keeps `v` for the next call, unless it grew past `SCRATCH_MAX`.
+fn give_back<T>(slot: &mut Vec<T>, v: Vec<T>) {
+    if v.capacity() <= SCRATCH_MAX {
+        *slot = v;
+    }
 }
 
 /// A shaper's normalization: its mode, Arabic's mark reordering, and its own decomposition and
@@ -610,13 +690,14 @@ fn decompose_into(font: &Font, dec: fn(char) -> Option<(char, Option<char>)>, ab
 ///
 /// `mapped` (empty, or one flag per character) marks Thai private-use forms the shaper put there: they
 /// keep their place by their origin's class (`props_of`); it is reordered with the characters.
-pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>, rules: &NormRules) {
+fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>, rules: &NormRules, kept: &mut Vec<Nc>) {
     let (mode, arabic, dec) = (rules.mode, rules.arabic, rules.decompose);
     let n = chars.len();
     let tagged = mapped.len() == n && mapped.iter().any(|&m| m);
     let m_at = |i: usize| tagged && mapped[i];
     let is_mark = |i: usize| ucd::mark(props_of(chars[i].0, m_at(i)));
-    let mut v: Vec<Nc> = Vec::with_capacity(n + n / 4);
+    let mut v = reuse(kept);
+    v.reserve(n + n / 4);
     let mut all_simple = true;
     let decompose_one = |v: &mut Vec<Nc>, (c, cl): (char, usize), m: bool, shortest: bool| {
         if m {
@@ -698,10 +779,12 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
         }
         // compose: a mark with the letter before it, when nothing between blocks it
         if always {
-            *chars = v.iter().map(|x| (x.c, x.cl)).collect();
+            chars.clear();
+            chars.extend(v.iter().map(|x| (x.c, x.cl)));
             if tagged {
                 *mapped = v.iter().map(|x| x.m).collect();
             }
+            *kept = v;
             return;
         }
         let mut w = 0usize;
@@ -735,6 +818,7 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
     } else {
         mapped.clear();
     }
+    *kept = v;
 }
 
 /// While composing: the written `v[start..end]` (the last being the mark composed away) made one
@@ -1089,6 +1173,8 @@ fn joining_forms(chars: &[(char, usize)]) -> Vec<u32> {
 
 /// A shaping plan's key: script, direction, language, the caller's features.
 pub(crate) type PlanKey = ([u8; 4], u8, Option<[u8; 4]>, Vec<([u8; 4], u32)>);
+/// A plan's key as asked, the features borrowed (copied only when a plan is made).
+pub(crate) type PlanAsk<'a> = ([u8; 4], u8, Option<[u8; 4]>, &'a [([u8; 4], u32)]);
 
 /// What shaping a run needs that depends only on the font, the script, the language, the direction and
 /// the features: the shaper, each GSUB stage's lookups and pause, GPOS's lookups. Worked out once and

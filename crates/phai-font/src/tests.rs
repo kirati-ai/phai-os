@@ -1,6 +1,6 @@
 use crate::raster::rasterize;
 use crate::shape::{caret_stops, layout, shape_run, Words};
-use crate::{Cmd, Font};
+use crate::{u16be, Cmd, Font};
 
 fn noto() -> Font {
     Font::parse(include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf").to_vec()).unwrap()
@@ -311,11 +311,81 @@ fn every_extension_subtable_is_followed() {
     t.extend(ext(8 + p1.len() as u32));
     t.extend(&p1);
     t.extend(&p2);
-    let gpos = crate::ot::Table::new(&t, &[], true);
-    for (a, b, want) in [(1, 2, -50), (3, 4, -70), (1, 4, 0)] {
-        let buf = [crate::ot::Info { id: a, cluster: 0, class: 1, ..Default::default() }, crate::ot::Info { id: b, cluster: 1, class: 1, ..Default::default() }];
-        let mut pos = vec![crate::ot::Pos::default(); 2];
-        gpos.position(0, &buf, &mut pos);
-        assert_eq!(pos[0].x_adv, want, "{a} then {b}");
+    // read when asked, and read once with each subtable's digest (`lookup_infos`): the same pairs
+    let infos = crate::ot::lookup_infos(&t, true);
+    assert!(infos[0].is_some());
+    for gpos in [crate::ot::Table::new(&t, &[], true), crate::ot::Table::new(&t, &[], true).with_lookups(&infos)] {
+        for (a, b, want) in [(1, 2, -50), (3, 4, -70), (1, 4, 0), (3, 2, 0)] {
+            let buf = [crate::ot::Info { id: a, cluster: 0, class: 1, ..Default::default() }, crate::ot::Info { id: b, cluster: 1, class: 1, ..Default::default() }];
+            let mut pos = vec![crate::ot::Pos::default(); 2];
+            gpos.position(0, &buf, &mut pos);
+            assert_eq!(pos[0].x_adv, want, "{a} then {b}");
+        }
+    }
+}
+
+/// GDEF's classes kept for each glyph (`Font::gdef_classes`) are what the class definitions give, for
+/// every glyph.
+#[test]
+fn every_glyph_keeps_its_gdef_classes() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let mut fonts = vec![dir.join("NotoSansThai-Regular.ttf")];
+    fonts.extend(["C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/LeelawUI.ttf"].map(std::path::PathBuf::from).into_iter().filter(|p| p.exists()));
+    for path in fonts {
+        let f = Font::parse(std::fs::read(&path).unwrap()).unwrap();
+        let gdef = crate::ot::Gdef(f.table(b"GDEF").unwrap());
+        assert_eq!(f.gdef_classes().len(), f.num_glyphs as usize);
+        for g in 0..f.num_glyphs {
+            assert_eq!(f.glyph_class(g), gdef.class(g), "{} glyph {g}", path.display());
+            assert_eq!(f.gdef_classes()[g as usize][1] as u16, gdef.attach_class(g).min(255), "{} glyph {g}", path.display());
+        }
+    }
+}
+
+/// The cmap's glyph for every code point, through the cache and the search by halves, is what reading
+/// format 4 segment by segment (as before) or format 12 gives, asked twice (the second from the cache).
+#[test]
+fn every_character_finds_its_glyph() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let mut fonts = vec![dir.join("NotoSansThai-Regular.ttf"), dir.join("IBMPlexSansThai-Latin-Regular.ttf")];
+    // the machine's, when present: format 12 (Arial) and long format 4 tables
+    fonts.extend(["C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/LeelawUI.ttf", "C:/Windows/Fonts/tahoma.ttf"].map(std::path::PathBuf::from).into_iter().filter(|p| p.exists()));
+    for path in fonts {
+        let f = Font::parse(std::fs::read(&path).unwrap()).unwrap();
+        let t = &f.data[f.cmap.0..f.cmap.0 + f.cmap.1];
+        let slow = |c: u32| -> u16 {
+            if f.cmap_format == 12 {
+                // unchanged: only the cache is new
+                return f.cmap_glyph(char::from_u32(c).unwrap());
+            }
+            if c > 0xFFFF {
+                return 0;
+            }
+            let seg2 = u16be(t, 6) as usize;
+            for i in 0..seg2 / 2 {
+                if (u16be(t, 14 + i * 2) as u32) < c {
+                    continue;
+                }
+                let start = u16be(t, 16 + seg2 + i * 2) as u32;
+                if start > c {
+                    return 0;
+                }
+                let delta = u16be(t, 16 + seg2 * 2 + i * 2) as u32;
+                let ro_at = 16 + seg2 * 3 + i * 2;
+                let ro = u16be(t, ro_at) as usize;
+                if ro == 0 {
+                    return ((c + delta) & 0xFFFF) as u16;
+                }
+                let g = u16be(t, ro_at + ro + 2 * (c - start) as usize) as u32;
+                return if g == 0 { 0 } else { ((g + delta) & 0xFFFF) as u16 };
+            }
+            0
+        };
+        let last = if f.cmap_format == 12 { 0x10FFFF } else { 0x1FFFF };
+        for c in (0..=last).filter_map(char::from_u32) {
+            let want = slow(c as u32);
+            assert_eq!(f.glyph(c), want, "{} U+{:04X}", path.display(), c as u32);
+            assert_eq!(f.glyph(c), want, "{} U+{:04X} from the cache", path.display(), c as u32);
+        }
     }
 }

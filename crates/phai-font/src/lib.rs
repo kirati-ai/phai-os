@@ -156,7 +156,14 @@ pub struct Font {
     /// GSUB's and GPOS's lookups read once, with the glyphs each subtable can start at, the first time
     /// they are needed (`lookups`).
     lookups: [std::sync::OnceLock<Vec<Option<ot::LookupInfo>>>; 2],
+    /// The cmap's last answers (`glyph`): shaping asks each character's glyph several times.
+    glyph_cache: Box<[std::sync::atomic::AtomicU64]>,
+    /// GDEF's classes of each glyph, made once (`gdef_classes`).
+    gdef_classes: std::sync::OnceLock<Box<[[u8; 2]]>>,
 }
+
+/// Slots in a font's cache of characters' glyphs (8 KB).
+const GLYPH_CACHE: usize = 1024;
 
 /// At most this many shaping plans are kept per font (scripts × languages × feature sets a page uses).
 const MAX_PLANS: usize = 32;
@@ -203,6 +210,27 @@ impl Font {
         }
     }
 
+    /// GDEF's glyph class and mark attachment class of every glyph, two bytes a glyph (255: past a byte,
+    /// asked of the table), made the first time they are needed: shaping asks them of every glyph in every
+    /// lookup, each a search of the class definitions. Empty for a font without GDEF.
+    pub(crate) fn gdef_classes(&self) -> &[[u8; 2]] {
+        self.gdef_classes.get_or_init(|| match self.table(b"GDEF") {
+            Some(t) => {
+                let g = ot::Gdef(t);
+                (0..self.num_glyphs).map(|i| [g.class(i).min(255) as u8, g.attach_class(i).min(255) as u8]).collect()
+            }
+            None => Box::new([]),
+        })
+    }
+
+    /// GDEF's class of glyph `g` (1 base, 2 ligature, 3 mark, 4 component; 0 none).
+    pub(crate) fn glyph_class(&self, g: u16) -> u16 {
+        match self.gdef_classes().get(g as usize) {
+            Some(&[c, _]) if c != 255 => c as u16,
+            _ => self.table(b"GDEF").map_or(0, |t| ot::Gdef(t).class(g)),
+        }
+    }
+
     /// `GSUB`'s (`gpos` false) or `GPOS`'s lookups, read once (`ot::lookup_infos`).
     pub(crate) fn lookups(&self, gpos: bool) -> &[Option<ot::LookupInfo>] {
         self.lookups[gpos as usize].get_or_init(|| match self.table(if gpos { b"GPOS" } else { b"GSUB" }) {
@@ -213,11 +241,13 @@ impl Font {
 
     /// The shaping plan for `key`, made by `make` the first time; the oldest is let go when more than
     /// `MAX_PLANS` are kept. Made outside the lock, so a slow plan never holds other threads.
-    pub(crate) fn plan(&self, key: shaper::PlanKey, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
+    pub(crate) fn plan(&self, key: shaper::PlanAsk<'_>, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
         let lock = || self.plans.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = lock().iter().find(|p| p.0 == key) {
+        let same = |k: &shaper::PlanKey| k.0 == key.0 && k.1 == key.1 && k.2 == key.2 && k.3 == key.3;
+        if let Some(p) = lock().iter().find(|p| same(&p.0)) {
             return p.1.clone();
         }
+        let key: shaper::PlanKey = (key.0, key.1, key.2, key.3.to_vec());
         let made = std::sync::Arc::new(make());
         let mut plans = lock();
         if plans.len() >= MAX_PLANS {
@@ -270,7 +300,7 @@ impl Font {
         tables.reverse();
         tables.sort_by_key(|t| t.0);
         tables.dedup_by_key(|t| t.0);
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default() };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
@@ -375,6 +405,20 @@ impl Font {
 
     /// The glyph for a character (0, the missing glyph, if none).
     pub fn glyph(&self, c: char) -> u16 {
+        // the last characters asked, each in a slot of its own by a hash of the code point: (c + 1) << 16 |
+        // glyph in one atomic word, so threads sharing the font read a whole entry or none
+        let slot = &self.glyph_cache[(c as usize ^ (c as usize >> 7)) % GLYPH_CACHE];
+        let seen = slot.load(std::sync::atomic::Ordering::Relaxed);
+        if seen >> 16 == c as u64 + 1 {
+            return seen as u16;
+        }
+        let g = self.cmap_glyph(c);
+        slot.store((c as u64 + 1) << 16 | g as u64, std::sync::atomic::Ordering::Relaxed);
+        g
+    }
+
+    /// The glyph for `c` from the cmap itself.
+    fn cmap_glyph(&self, c: char) -> u16 {
         let t = &self.data[self.cmap.0..self.cmap.0 + self.cmap.1];
         let c = c as u32;
         match self.cmap_format {
@@ -399,11 +443,18 @@ impl Font {
                     return 0;
                 }
                 let seg2 = u16be(t, 6) as usize;
-                for i in 0..seg2 / 2 {
-                    let end = u16be(t, 14 + i * 2) as u32;
-                    if end < c {
-                        continue;
+                // the first segment ending at or after c, by halves over endCode (sorted, as the spec says;
+                // a font that lies gets some segment, read within the table)
+                let (mut lo, mut hi) = (0usize, seg2 / 2);
+                while lo < hi {
+                    let m = (lo + hi) / 2;
+                    if (u16be(t, 14 + m * 2) as u32) < c {
+                        lo = m + 1;
+                    } else {
+                        hi = m;
                     }
+                }
+                if let Some(i) = (lo < seg2 / 2).then_some(lo) {
                     let start = u16be(t, 16 + seg2 + i * 2) as u32;
                     if start > c {
                         return 0;

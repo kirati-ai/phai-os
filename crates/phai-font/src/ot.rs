@@ -90,39 +90,21 @@ pub struct Pos {
 }
 
 pub fn coverage(t: &[u8], g: u16) -> Option<usize> {
+    let n = u16be(t, 2) as usize;
+    let body = t.get(4..).unwrap_or(&[]);
     match u16be(t, 0) {
         1 => {
-            let n = u16be(t, 2) as usize;
-            let (mut lo, mut hi) = (0, n);
-            while lo < hi {
-                let m = (lo + hi) / 2;
-                let v = u16be(t, 4 + m * 2);
-                if g < v {
-                    hi = m;
-                } else if g > v {
-                    lo = m + 1;
-                } else {
-                    return Some(m);
-                }
-            }
-            None
+            // the glyphs, as many as the table holds, sorted: found by halves
+            let (a, _) = body.as_chunks::<2>();
+            a[..n.min(a.len())].binary_search_by(|e| u16::from_be_bytes(*e).cmp(&g)).ok()
         }
         2 => {
-            let n = u16be(t, 2) as usize;
-            let (mut lo, mut hi) = (0, n);
-            while lo < hi {
-                let m = (lo + hi) / 2;
-                let r = 4 + m * 6;
-                let (s, e) = (u16be(t, r), u16be(t, r + 2));
-                if g < s {
-                    hi = m;
-                } else if g > e {
-                    lo = m + 1;
-                } else {
-                    return Some(u16be(t, r + 4) as usize + (g - s) as usize);
-                }
-            }
-            None
+            // ranges (start, end, first index), sorted: the first ending at or after g
+            let (r, _) = body.as_chunks::<6>();
+            let r = &r[..n.min(r.len())];
+            let e = r.get(r.partition_point(|e| u16::from_be_bytes([e[2], e[3]]) < g))?;
+            let start = u16::from_be_bytes([e[0], e[1]]);
+            (g >= start).then(|| u16::from_be_bytes([e[4], e[5]]) as usize + (g - start) as usize)
         }
         _ => None,
     }
@@ -139,21 +121,14 @@ pub fn class_of(t: &[u8], g: u16) -> u16 {
             }
         }
         2 => {
+            // ranges (start, end, class), sorted: the first ending at or after g
             let n = u16be(t, 2) as usize;
-            let (mut lo, mut hi) = (0, n);
-            while lo < hi {
-                let m = (lo + hi) / 2;
-                let r = 4 + m * 6;
-                let (s, e) = (u16be(t, r), u16be(t, r + 2));
-                if g < s {
-                    hi = m;
-                } else if g > e {
-                    lo = m + 1;
-                } else {
-                    return u16be(t, r + 4);
-                }
+            let (r, _) = t.get(4..).unwrap_or(&[]).as_chunks::<6>();
+            let r = &r[..n.min(r.len())];
+            match r.get(r.partition_point(|e| u16::from_be_bytes([e[2], e[3]]) < g)) {
+                Some(e) if g >= u16::from_be_bytes([e[0], e[1]]) => u16::from_be_bytes([e[4], e[5]]),
+                _ => 0,
             }
-            0
         }
         _ => 0,
     }
@@ -168,7 +143,7 @@ impl Gdef<'_> {
         let o = u16be(self.0, 4) as usize;
         if o == 0 { 0 } else { class_of(from(self.0, o), g) }
     }
-    fn attach_class(&self, g: u16) -> u16 {
+    pub(crate) fn attach_class(&self, g: u16) -> u16 {
         let o = u16be(self.0, 10) as usize;
         if o == 0 { 0 } else { class_of(from(self.0, o), g) }
     }
@@ -266,6 +241,8 @@ pub struct Table<'a> {
     coords: &'a [i16],
     /// Each lookup read once (`lookup_infos`; empty or None: read when asked, every subtable tried).
     infos: &'a [Option<LookupInfo>],
+    /// GDEF's classes of each glyph (`Font::gdef_classes`; empty: asked of GDEF).
+    classes: &'a [[u8; 2]],
 }
 
 /// Which glyphs a set may hold, as HarfBuzz's set digest: three 64-bit masks over the glyph id shifted by
@@ -425,7 +402,7 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[], infos: &[] }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[], infos: &[], classes: &[] }
     }
 
     /// At a variable font's instance: its feature variations, and GPOS's deltas from GDEF's item
@@ -435,6 +412,28 @@ impl<'a> Table<'a> {
     pub fn with_lookups(mut self, infos: &'a [Option<LookupInfo>]) -> Self {
         self.infos = infos;
         self
+    }
+
+    /// With GDEF's classes of each glyph read once (`Font::gdef_classes`, from this table's GDEF).
+    pub fn with_classes(mut self, classes: &'a [[u8; 2]]) -> Self {
+        self.classes = classes;
+        self
+    }
+
+    /// GDEF's glyph class of `g`.
+    fn glyph_class(&self, g: u16) -> u16 {
+        match self.classes.get(g as usize) {
+            Some(&[c, _]) if c != 255 => c as u16,
+            _ => self.gdef.class(g),
+        }
+    }
+
+    /// GDEF's mark attachment class of `g`.
+    fn mark_class(&self, g: u16) -> u16 {
+        match self.classes.get(g as usize) {
+            Some(&[_, c]) if c != 255 => c as u16,
+            _ => self.gdef.attach_class(g),
+        }
     }
 
     /// The digest of lookup `li` (everything when it was not read before).
@@ -589,10 +588,9 @@ impl<'a> Table<'a> {
     pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
         if let Some(Some(l)) = self.infos.get(i as usize) {
             // the steps reading it would have taken, so a broken font's budget runs out as before
-            for _ in 0..l.subs.len() {
-                if !self.step() {
-                    break;
-                }
+            let n = self.ops.get();
+            if n != usize::MAX {
+                self.ops.set(n.saturating_sub(l.subs.len()));
             }
             return Some(Lookup { kind: l.kind, flag: l.flag, filter: l.filter, t: self.t, subs: Subs::Cached(&l.subs) });
         }
@@ -653,7 +651,7 @@ impl<'a> Table<'a> {
         (l.flag & 2 != 0 && c == 1)
             || (l.flag & 4 != 0 && c == 2)
             || (l.flag & 8 != 0 && c == 3)
-            || (c == 3 && l.flag & 0xFF00 != 0 && self.gdef.attach_class(g.id) != l.flag >> 8)
+            || (c == 3 && l.flag & 0xFF00 != 0 && self.mark_class(g.id) != l.flag >> 8)
             || (c == 3 && l.flag & 0x10 != 0 && !self.gdef.in_set(l.filter, g.id))
     }
 
@@ -705,7 +703,7 @@ impl<'a> Table<'a> {
 
     /// `old` become glyph `id`: its class from GDEF (kept when GDEF has none), the rest kept.
     fn swap(&self, old: &Info, id: u16) -> Info {
-        let class = if u16be(self.gdef.0, 4) == 0 { old.class } else { self.gdef.class(id) };
+        let class = if u16be(self.gdef.0, 4) == 0 { old.class } else { self.glyph_class(id) };
         Info { id, class, ign: 0, done: old.done | SUBSTITUTED, ..*old }
     }
 
@@ -969,7 +967,7 @@ impl<'a> Table<'a> {
         }
         let mut i = 0;
         while i < buf.len() && self.ops.get() > 0 {
-            if !digest.may_have(buf[i].id) || self.skip_props(&l, &buf[i]) || !on(&buf[i]) {
+            if !on(&buf[i]) || !digest.may_have(buf[i].id) || self.skip_props(&l, &buf[i]) {
                 i += 1;
                 continue;
             }
@@ -1204,7 +1202,8 @@ impl<'a> Table<'a> {
             if self.ops.get() == 0 {
                 break;
             }
-            if digest.may_have(buf[i].id) && !self.skip_props(&l, &buf[i]) && (f.mask == u32::MAX || buf[i].mask & f.mask != 0) {
+            let g = &buf[i];
+            if (f.mask == u32::MAX || g.mask & f.mask != 0) && digest.may_have(g.id) && !self.skip_props(&l, g) {
                 self.pos_at(&l, buf, pos, i, 0);
             }
         }

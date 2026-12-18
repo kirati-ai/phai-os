@@ -309,6 +309,11 @@ pub fn decompose(c: char) -> Option<(char, Option<char>)> {
             Some((char::from_u32(S_BASE + s - t)?, char::from_u32(T_BASE + t)))
         };
     }
+    // most characters have no decomposition: a trie says so before the search
+    static HAS: std::sync::OnceLock<Trie<u8>> = std::sync::OnceLock::new();
+    if HAS.get_or_init(|| marked(DECOMPOSE.iter().map(|d| d.0))).get(c) == 0 {
+        return None;
+    }
     let i = DECOMPOSE.binary_search_by_key(&(c as u32), |d| d.0).ok()?;
     let (_, a, b) = DECOMPOSE[i];
     Some((char::from_u32(a)?, if b == 0 { None } else { char::from_u32(b) }))
@@ -324,8 +329,33 @@ pub fn compose(a: char, b: char) -> Option<char> {
     if s < S_COUNT && s % T_COUNT == 0 && (T_BASE + 1..T_BASE + T_COUNT).contains(&ub) {
         return char::from_u32(ua + (ub - T_BASE));
     }
+    // most characters are never the second of a pair: a trie says so before the search
+    static SECOND: std::sync::OnceLock<Trie<u8>> = std::sync::OnceLock::new();
+    if SECOND.get_or_init(|| marked(COMPOSE.iter().map(|c| c.1))).get(b) == 0 {
+        return None;
+    }
     let i = COMPOSE.binary_search_by_key(&(ua, ub), |c| (c.0, c.1)).ok()?;
     char::from_u32(COMPOSE[i].2)
+}
+
+/// A trie that gives 1 for the code points listed and 0 for every other.
+fn marked(points: impl Iterator<Item = u32>) -> Trie<u8> {
+    let mut points: Vec<u32> = points.collect();
+    points.sort_unstable();
+    points.dedup();
+    let (mut starts, mut vals) = (vec![0u32], vec![0u8]);
+    for p in points {
+        // a run of 1 from p, then 0 again after it (runs next to each other joined)
+        if starts.last() == Some(&p) {
+            *vals.last_mut().unwrap() = 1;
+        } else {
+            starts.push(p);
+            vals.push(1);
+        }
+        starts.push(p + 1);
+        vals.push(0);
+    }
+    Trie::build(&starts, &vals)
 }
 
 /// Joining_Type (Unicode 9.2, ArabicShaping.txt): how a letter of a joining script joins its neighbours.
@@ -377,6 +407,24 @@ pub fn opentype_script(iso: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The quick checks before the searches change no answer: every code point's decomposition, and
+    /// composition with every character that is ever a pair's second, as the plain searches give them.
+    #[test]
+    fn decompose_and_compose_answer_as_the_searches() {
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            let plain = DECOMPOSE.binary_search_by_key(&(c as u32), |d| d.0).ok().map(|i| DECOMPOSE[i]);
+            if !(0xAC00..0xAC00 + 11172).contains(&(c as u32)) {
+                assert_eq!(decompose(c), plain.and_then(|(_, a, b)| Some((char::from_u32(a)?, if b == 0 { None } else { char::from_u32(b) }))), "{c:?}");
+            }
+        }
+        for &(a, b, k) in COMPOSE.iter() {
+            assert_eq!(compose(char::from_u32(a).unwrap(), char::from_u32(b).unwrap()), char::from_u32(k));
+        }
+        // a pair's second with a first it does not go with, and a character that is never a second
+        assert_eq!(compose('a', '\u{0E48}'), None);
+        assert_eq!(compose('e', '\u{0301}'), Some('é'));
+    }
 
     /// The block index gives every code point the same value as searching all the runs, for every table.
     #[test]
