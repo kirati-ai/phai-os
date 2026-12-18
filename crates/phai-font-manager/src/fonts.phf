@@ -1,4 +1,4 @@
-# ฟอนต์ (phai-fonts): every family of the machine, each name in its own face, as Windows'
+# ฟอนต์ (phai-font-manager): every family of the machine, each name in its own face, as Windows'
 # Settings > Fonts. A form for Phai OS, designed in Phai Studio; Studio writes fonts_ui.rs.
 format = 1
 

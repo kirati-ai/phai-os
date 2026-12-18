@@ -1,4 +1,4 @@
-# ฟอนต์ (phai-fonts FILE): a font file looked at before it is installed, as Windows' font viewer.
+# ฟอนต์ (phai-font-manager FILE): a font file looked at before it is installed, as Windows' font viewer.
 # A form for Phai OS, designed in Phai Studio; Studio writes font_ui.rs.
 format = 1
 

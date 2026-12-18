@@ -3438,7 +3438,7 @@ mod desk {
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Keys => self.launch("phai-keys"),
                 Cp::Install => self.launch("phai-center"),
-                Cp::Fonts => self.launch("phai-fonts"),
+                Cp::Fonts => self.launch("phai-font-manager"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 Cp::Shutdown => self.ask_power(phai_display::power_ask::Act::Shutdown),
                 Cp::Logout => {
@@ -6391,7 +6391,7 @@ mod desk {
                     // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
                     SUDO_WIN if self.sudo_host.is_some() => "server-manager",
                     SUDO_WIN => {
-                        // the program that will run (phai-fonts --for-all FILE is ฟอนต์'s)
+                        // the program that will run (phai-font-manager --for-all FILE is ฟอนต์'s)
                         let asked = self.sudo_then.first().map(String::as_str).unwrap_or("");
                         let asked = if asked == "phai-users" { "users" } else { asked };
                         if let Some(i) = shell::app_index(&asked) {

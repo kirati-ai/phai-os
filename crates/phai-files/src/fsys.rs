@@ -128,7 +128,7 @@ pub enum Opener {
     Music,
     /// A Windows program (phai-win).
     Windows,
-    /// ฟอนต์ (phai-fonts): looked at and installed.
+    /// ฟอนต์ (phai-font-manager): looked at and installed.
     Font,
     /// Nothing known yet.
     None,
@@ -148,7 +148,7 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
         Opener::Media => &[("phai-player", &[]), ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
         // `phai-win open FILE`: the Thai window (phai-win without `open` only prints its usage)
         Opener::Windows => &[("phai-win", &["open"])],
-        Opener::Font => &[("phai-fonts", &[])],
+        Opener::Font => &[("phai-font-manager", &[])],
         Opener::Folder | Opener::None => &[],
     }
 }

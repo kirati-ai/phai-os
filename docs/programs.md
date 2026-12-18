@@ -29,7 +29,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | ดูรูปไผ่ · Phai Photos | `phai-view` | Photos, Eye of GNOME | D | `assets/apps/photos.svg` |
 | วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D | `assets/apps/media.svg` |
 | เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | `assets/apps/music.svg` (drawn 2026-12-12) |
-| ฟอนต์ไผ่ · Phai Fonts | `phai-fonts` | Fonts | D | `assets/apps/fonts.svg` |
+| ฟอนต์ไผ่ · Phai Fonts | `phai-font-manager` | Fonts | D | `assets/apps/fonts.svg` |
 | คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | `assets/apps/guide-logo.svg` (Studio's `ribbon-icons/help.svg`) |
 | ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | `assets/apps/center.svg` (drawn 2026-12-12) |
 | ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | `assets/apps/users-logo.svg` (Studio's `ribbon-icons/recipients.svg`) |

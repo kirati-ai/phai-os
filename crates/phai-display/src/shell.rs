@@ -369,7 +369,14 @@ pub fn pins_among(list: &[App], cmds: Option<&[String]>, default: usize) -> Vec<
         Some(cmds) => {
             for c in cmds {
                 // a dock pinned before 2026-12-12 holds mpv's command: its place is วิดีโอไผ่'s
-                let c = if c.starts_with("mpv ") || c == "mpv" { "phai-player" } else { c.as_str() };
+                // and one pinned before 2026-12-18 holds ฟอนต์'s old name (phai-fonts): its new one
+                let c = if c.starts_with("mpv ") || c == "mpv" {
+                    "phai-player"
+                } else if c == "phai-fonts" {
+                    "phai-font-manager"
+                } else {
+                    c.as_str()
+                };
                 if let Some(i) = list.iter().position(|a| a.cmd == c) {
                     if !v.contains(&i) && v.len() < MAX_PINS {
                         v.push(i);
@@ -578,8 +585,8 @@ pub const APPS: [App; 26] = [
     // last, so no program's place in the list moves
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
     App { th: "ผู้ใช้ไผ่", en: "Phai Users", cmd: "users", icon: "users" },
-    // the machine's fonts, looked at, installed and taken out (phai-fonts, 2026-12-11)
-    App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-fonts", icon: "fonts" },
+    // the machine's fonts, looked at, installed and taken out (phai-font-manager, 2026-12-11)
+    App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-font-manager", icon: "fonts" },
     // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
     App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
     // กุญแจ SSH ไผ่ (phai-keys, 2026-12-15): the person's own SSH key and the keys that may log in as
@@ -625,7 +632,7 @@ const OWNERS: [(&str, &str); 29] = [
     ("phai-keys", "phai-keys"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
-    ("phai-fonts", "phai-fonts"),
+    ("phai-font-manager", "phai-font-manager"),
     ("phai-help", "phai-help"),
     ("phai-center", "phai-center"),
     (".exe", "wine winefile"),
@@ -902,9 +909,9 @@ pub enum OwnerAsk {
     /// A folder shared (or no longer) by the Server's file sharing.
     Share(String),
     Unshare(String),
-    /// A font file installed for everyone on the machine (ฟอนต์, phai-fonts --for-all).
+    /// A font file installed for everyone on the machine (ฟอนต์, phai-font-manager --for-all).
     Font(String),
-    /// A family of the fonts installed for everyone taken out (phai-fonts --remove-for-all).
+    /// A family of the fonts installed for everyone taken out (phai-font-manager --remove-for-all).
     Unfont(String),
 }
 
@@ -953,8 +960,8 @@ impl OwnerAsk {
             OwnerAsk::Share(p) => (format!("แชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--share".into(), p.clone()]),
             OwnerAsk::Unshare(p) => (format!("เลิกแชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--unshare".into(), p.clone()]),
             // the file's own name is what people know (the folder is theirs); short, so the line fits
-            OwnerAsk::Font(p) => (format!("ติดตั้งฟอนต์ {} ให้ทุกคน", short_words(p.rsplit('/').next().unwrap_or(p), 26)), vec!["phai-fonts".into(), "--for-all".into(), p.clone()]),
-            OwnerAsk::Unfont(f) => (format!("เอาฟอนต์ {} ออกจากเครื่อง", short_words(f, 26)), vec!["phai-fonts".into(), "--remove-for-all".into(), f.clone()]),
+            OwnerAsk::Font(p) => (format!("ติดตั้งฟอนต์ {} ให้ทุกคน", short_words(p.rsplit('/').next().unwrap_or(p), 26)), vec!["phai-font-manager".into(), "--for-all".into(), p.clone()]),
+            OwnerAsk::Unfont(f) => (format!("เอาฟอนต์ {} ออกจากเครื่อง", short_words(f, 26)), vec!["phai-font-manager".into(), "--remove-for-all".into(), f.clone()]),
         }
     }
 
@@ -1142,7 +1149,7 @@ pub struct Faces {
     /// No free font stands in for a missing one (to measure what the stand-ins give).
     no_stand_ins: bool,
     /// When the fonts folders were last looked at, and their [`phai_font::system::stamp`] then: a
-    /// font installed or taken out (ฟอนต์, phai-fonts) is drawn at once, no restart.
+    /// font installed or taken out (ฟอนต์, phai-font-manager) is drawn at once, no restart.
     looked: Option<(std::time::Instant, u64)>,
     /// The lists were given (tests, [`Faces::with_list`]): never read again from the machine.
     given: bool,
@@ -3091,7 +3098,7 @@ mod tests {
         assert!(!run.fake_bold && run.font.weight() == own.weight());
     }
 
-    /// A font file looked at before it is installed (ฟอนต์, phai-fonts): given as a private face
+    /// A font file looked at before it is installed (ฟอนต์, phai-font-manager): given as a private face
     /// under a name of its own, its name in a list is drawn in it (text_face), not in the regular
     /// fonts; a face not given is the regular fonts' width.
     #[test]
@@ -3100,7 +3107,7 @@ mod tests {
         let Ok(bold) = std::fs::read(dir.join("Kanit-Bold.ttf")) else { return eprintln!("skipped: no Kanit here") };
         let mut look = crate::look(400, 60);
         look.faces = Faces::with_list(Vec::new());
-        let name = "phai-fonts preview 1";
+        let name = "phai-font-manager preview 1";
         let s = "Kanit ภาษาไทย";
         let plain = look.width_face(name, s, 20.0, false);
         assert!(!look.faces.load(name));
@@ -3444,9 +3451,9 @@ timezone = {tz}
         assert_eq!(OwnerAsk::parse("notes\t/etc/hosts\trelative"), None, "a draft must be absolute too");
         // fonts (ฟอนต์): a file installed for everyone, a family taken out of the machine's folder only
         assert_eq!(OwnerAsk::parse("font\t/home/rung/ดาวน์โหลด/Kanit-Bold.ttf"), Some(OwnerAsk::Font("/home/rung/ดาวน์โหลด/Kanit-Bold.ttf".into())));
-        assert_eq!(OwnerAsk::Font("/home/rung/a.ttf".into()).plan().1, ["phai-fonts", "--for-all", "/home/rung/a.ttf"]);
+        assert_eq!(OwnerAsk::Font("/home/rung/a.ttf".into()).plan().1, ["phai-font-manager", "--for-all", "/home/rung/a.ttf"]);
         assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts\tTH Sarabun New"), Some(OwnerAsk::Unfont("TH Sarabun New".into())));
-        assert_eq!(OwnerAsk::Unfont("Kanit".into()).plan().1, ["phai-fonts", "--remove-for-all", "Kanit"]);
+        assert_eq!(OwnerAsk::Unfont("Kanit".into()).plan().1, ["phai-font-manager", "--remove-for-all", "Kanit"]);
         assert!(OwnerAsk::Unfont("Kanit".into()).plan().0.contains("Kanit"));
         // the file's name alone, a long one cut in the middle, so the window's line fits
         assert_eq!(OwnerAsk::Font("/home/rung/ดาวน์โหลด/Kanit-Bold.ttf".into()).plan().0, "ติดตั้งฟอนต์ Kanit-Bold.ttf ให้ทุกคน");
@@ -3581,6 +3588,9 @@ timezone = {tz}
         // mpv pinned before วิดีโอไผ่ came: วิดีโอไผ่ in its place
         let p = pins_among(list, Some(&s(&["mpv --player-operation-mode=pseudo-gui", "phai-player"])), DOCK_APPS);
         assert_eq!(p.iter().map(|&i| list[i].cmd).collect::<Vec<_>>(), ["programs", "phai-player"], "once");
+        // ฟอนต์ pinned by its name before 2026-12-18 (phai-fonts): the same tile by its new name, once
+        let p = pins_among(list, Some(&s(&["phai-fonts", "phai-font-manager"])), DOCK_APPS);
+        assert_eq!(p.iter().map(|&i| list[i].cmd).collect::<Vec<_>>(), ["programs", "phai-font-manager"], "once");
         assert_eq!(pins_among(list, Some(&[]), DOCK_APPS), vec![0], "ไผ่ alone");
         assert!(pins_among(&[], None, DOCK_APPS).is_empty());
         let many: Vec<String> = list.iter().map(|a| a.cmd.to_string()).cycle().take(5000).collect();

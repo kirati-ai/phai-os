@@ -1,5 +1,5 @@
 [package]
-name = "phai-fonts"
+name = "phai-font-manager"
 description = "ฟอนต์ · Fonts: Phai Desktop's fonts, looked at, installed and taken out (a font file opened in ไฟล์, or every family of the machine), its windows Phai Studio forms"
 version.workspace = true
 edition.workspace = true

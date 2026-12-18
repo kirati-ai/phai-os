@@ -39,7 +39,7 @@ pub enum Cp {
     Users,
     /// กุญแจ SSH ไผ่, the person's own keys
     Keys,
-    /// ฟอนต์ (phai-fonts): the machine's fonts.
+    /// ฟอนต์ (phai-font-manager): the machine's fonts.
     Fonts,
     /// ศูนย์โปรแกรม: to install programs, Windows ones and updates.
     Install,

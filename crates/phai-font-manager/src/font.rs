@@ -1,4 +1,4 @@
-//! Font: a font file looked at before it is installed, as Windows' font viewer (`phai-fonts FILE`,
+//! Font: a font file looked at before it is installed, as Windows' font viewer (`phai-font-manager FILE`,
 //! what ไฟล์ opens a `.ttf .otf .ttc .otc` in). Phai Studio made this file once; it is yours.
 //! The form itself is in font_ui.rs, which Phai Studio writes from font.phf.
 //!
@@ -81,7 +81,7 @@ impl Font {
         match &self.read {
             Ok((data, c)) => {
                 // a name of its own, so the file's face is drawn, not an installed one of the family
-                self.face = format!("phai-fonts {}", c.families[0]);
+                self.face = format!("phai-font-manager {}", c.families[0]);
                 phai_font::private::add(&self.face, data.clone());
                 self.live.set_text("family", c.families.join(" · "));
                 let mut about = vec![file, if c.thai { "มีภาษาไทย".into() } else { "ไม่มีภาษาไทย".into() }];

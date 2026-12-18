@@ -56,7 +56,7 @@ id = "g_look"
 class = "group"
 bounds = [260, 244, 720, 216]
 
-# the machine's fonts (phai-fonts, 2026-12-11): a row of ปรับแต่ง that opens ฟอนต์
+# the machine's fonts (phai-font-manager, 2026-12-11): a row of ปรับแต่ง that opens ฟอนต์
 [[control]]
 kind = "panel"
 id = "g_fonts"

@@ -23,7 +23,7 @@ pub const PROGRAMS: [(&str, &str, &str); 10] = [
     ("phai-calc", "เครื่องคิดเลขไผ่ · Phai Calculator", "ออกแบบด้วยสตูดิโอไผ่"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "ออกแบบด้วยสตูดิโอไผ่"),
     ("phai-view", "ดูรูปไผ่ · Phai Photos", "PNG และ JPEG อ่านเองจากสเปก"),
-    ("phai-fonts", "ฟอนต์ไผ่ · Phai Fonts", "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"),
+    ("phai-font-manager", "ฟอนต์ไผ่ · Phai Fonts", "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"),
     ("phai-help", "คู่มือไผ่ · Phai Guide", "ภาษาไทย อ่านได้ไม่ต้องมีเน็ต"),
     ("phai-center", "ศูนย์โปรแกรมไผ่ · Phai Software", "โปรแกรมในเครื่องและอัปเดต"),
     ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องเป็น root"),

@@ -57,7 +57,7 @@ apk tzdata
 /usr/local/bin/phai-calc
 /usr/local/bin/phai-view
 /usr/local/bin/phai-help
-/usr/local/bin/phai-fonts
+/usr/local/bin/phai-font-manager
 
 # เบราว์เซอร์ไผ่ · Phai Browser, on every role to see the web (the owner, 2026-12-12: "browser ก็ต้องมีไหมล่ะ
 # ดูเว็บต่างๆ"; decision 50 for the Server). Not on any CD yet: Phai Browser (Servo, the phai-browser

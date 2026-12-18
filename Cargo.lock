@@ -1295,7 +1295,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "phai-fonts"
+name = "phai-font-manager"
 version = "1.0.0"
 dependencies = [
  "phai-font",

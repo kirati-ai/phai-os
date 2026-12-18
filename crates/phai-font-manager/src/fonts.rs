@@ -1,5 +1,5 @@
 //! Fonts: every family of the machine, each name in its own face, as Windows' Settings > Fonts
-//! (`phai-fonts`, opened from แผงควบคุม > หน้าตา > ฟอนต์). Phai Studio made this file once; it is
+//! (`phai-font-manager`, opened from แผงควบคุม > หน้าตา > ฟอนต์). Phai Studio made this file once; it is
 //! yours. The form itself is in fonts_ui.rs, which Phai Studio writes from fonts.phf.
 //!
 //! A search box and มีภาษาไทย narrow the list; the family chosen is shown in its own face beside
@@ -330,7 +330,7 @@ mod tests {
     fn the_owner_s_removal_is_followed() {
         let k = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai/kanit/Kanit-Bold.ttf");
         let Ok((data, c)) = install::read_checked(&k) else { return eprintln!("skipped: no Kanit here") };
-        let machine = std::env::temp_dir().join(format!("phai-fonts-machine-{}", std::process::id()));
+        let machine = std::env::temp_dir().join(format!("phai-font-manager-machine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&machine);
         let file = install::install(&data, &c, &machine, &[]).unwrap();
         let mut l = Fonts::with_folders(None, machine.clone());
@@ -338,7 +338,7 @@ mod tests {
         // asked, the password not typed yet: nothing said
         l.taking = Some(("Kanit".into(), Instant::now()));
         assert!(!l.taken());
-        // the owner's phai-fonts took it out: the list read again, the line says so
+        // the owner's phai-font-manager took it out: the list read again, the line says so
         std::fs::remove_file(&file).unwrap();
         l.read();
         assert!(l.taken());
