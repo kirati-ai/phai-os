@@ -328,6 +328,58 @@ fn base(c: &Consts) -> Point {
     Point::decode(&b, c).unwrap_or(Point::IDENTITY)
 }
 
+/// What every signature and check uses, made once per process: the constants and B's table,
+/// 64 windows of 4 bits, row i holding [j 16^i]B for j = 0..15 (1,024 points, 160 KiB).
+struct Shared {
+    c: Consts,
+    table: Vec<[Point; 16]>,
+}
+
+fn shared() -> &'static Shared {
+    static SHARED: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
+        let c = consts();
+        let mut step = base(&c); // 16^i B
+        let mut table = Vec::with_capacity(64);
+        for _ in 0..64 {
+            let mut row = [Point::IDENTITY; 16];
+            for j in 1..16 {
+                row[j] = row[j - 1].add(&step, &c);
+            }
+            table.push(row);
+            step = step.double().double().double().double();
+        }
+        Shared { c, table }
+    })
+}
+
+/// row[i] for a secret i in 0..16, read without an index on i: every entry is read and kept or
+/// dropped by a mask.
+fn select_point(row: &[Point; 16], i: u8) -> Point {
+    let mut out = Point::IDENTITY;
+    for (j, e) in row.iter().enumerate() {
+        let d = (j as u64) ^ (i as u64);
+        // 1 when d is 0, without a comparison: d | -d has its top bit set for any d but 0
+        let same = (((d | d.wrapping_neg()) >> 63) ^ 1) == 1;
+        out = Point { x: Fe::select(out.x, e.x, same), y: Fe::select(out.y, e.y, same), z: Fe::select(out.z, e.z, same), t: Fe::select(out.t, e.t, same) };
+    }
+    out
+}
+
+/// [k]B for k of 256 bits, little-endian: 64 additions of entries picked from the table, the same
+/// steps whatever k is. The caller wipes what it gets when k is secret.
+fn base_mul(k: &[u8; 32]) -> Point {
+    let sh = shared();
+    let mut q = Point::IDENTITY;
+    for (i, row) in sh.table.iter().enumerate() {
+        let nibble = (k[i / 2] >> (4 * (i % 2))) & 15;
+        let mut e = select_point(row, nibble);
+        q = q.add(&e, &sh.c);
+        e.wipe();
+    }
+    q
+}
+
 /// L = 2^252 + 27742317777372353535851937790883648493, little-endian 64-bit words.
 const L: [u64; 4] = [0x5812_631a_5cf5_d3ed, 0x14de_f9de_a2f7_9cd6, 0, 0x1000_0000_0000_0000];
 
@@ -432,7 +484,7 @@ fn hash_mod_l(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 /// What a 32-byte secret seed expands to (5.1.5): the clamped scalar, the prefix, the public key.
-fn expand(seed: &[u8; 32], c: &Consts) -> ([u8; 32], [u8; 32], [u8; 32]) {
+fn expand(seed: &[u8; 32]) -> ([u8; 32], [u8; 32], [u8; 32]) {
     let mut h = Sha512::digest(seed);
     let mut s = [0u8; 32];
     s.copy_from_slice(&h[..32]);
@@ -442,7 +494,7 @@ fn expand(seed: &[u8; 32], c: &Consts) -> ([u8; 32], [u8; 32], [u8; 32]) {
     let mut prefix = [0u8; 32];
     prefix.copy_from_slice(&h[32..]);
     crate::zeroize(&mut h);
-    let mut sb = base(c).mul(&s, c);
+    let mut sb = base_mul(&s);
     let a = sb.encode();
     sb.wipe();
     (s, prefix, a)
@@ -450,7 +502,7 @@ fn expand(seed: &[u8; 32], c: &Consts) -> ([u8; 32], [u8; 32], [u8; 32]) {
 
 /// The public key of a secret seed (5.1.5).
 pub fn public_key(seed: &[u8; 32]) -> [u8; 32] {
-    let (mut s, mut prefix, a) = expand(seed, &consts());
+    let (mut s, mut prefix, a) = expand(seed);
     crate::zeroize(&mut s);
     crate::zeroize(&mut prefix);
     crate::wipe_stack();
@@ -459,11 +511,10 @@ pub fn public_key(seed: &[u8; 32]) -> [u8; 32] {
 
 /// The signature of `msg` with the secret `seed` (5.1.6).
 pub fn sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
-    let c = consts();
-    let (mut s, mut prefix, a) = expand(seed, &c);
+    let (mut s, mut prefix, a) = expand(seed);
     let mut r = hash_mod_l(&[&prefix, msg]);
     crate::zeroize(&mut prefix);
-    let mut rb = base(&c).mul(&r, &c);
+    let mut rb = base_mul(&r);
     let big_r = rb.encode();
     rb.wipe();
     let k = hash_mod_l(&[&big_r, &a, msg]);
@@ -488,11 +539,11 @@ fn small_order(p: &Point) -> bool {
 /// key or an R of small order is refused (as libsodium does): with the identity as the key and
 /// as R, S = 0 would "sign" every message.
 pub fn verify(public: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
-    let c = consts();
-    let Some(a) = Point::decode(public, &c) else { return false };
+    let c = &shared().c;
+    let Some(a) = Point::decode(public, c) else { return false };
     let mut r_bytes = [0u8; 32];
     r_bytes.copy_from_slice(&sig[..32]);
-    let Some(r) = Point::decode(&r_bytes, &c) else { return false };
+    let Some(r) = Point::decode(&r_bytes, c) else { return false };
     if small_order(&a) || small_order(&r) {
         return false;
     }
@@ -511,8 +562,8 @@ pub fn verify(public: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
         return false;
     }
     let k = hash_mod_l(&[&r_bytes, public, msg]);
-    let left = base(&c).mul(&s, &c).encode();
-    let right = r.add(&a.mul(&k, &c), &c).encode();
+    let left = base_mul(&s).encode();
+    let right = r.add(&a.mul(&k, c), c).encode();
     left == right
 }
 
@@ -628,6 +679,73 @@ mod tests {
                     assert_eq!(value(a.invert().mul(a)), value(Fe::ONE), "a / a = 1, case {i}");
                 }
             }
+        }
+    }
+
+    /// [k]B by the table is [k]B by double-and-add: k = 0, 1, 2, 15, 16, 17, each single nibble
+    /// set to every value in turn (each row's every entry), L - 1, L, L + 1, 2^255 - 1, 2^256 - 1,
+    /// clamped scalars and 200 random ones; and the table's rows are 16^i B apart.
+    #[test]
+    fn the_base_table_agrees_with_double_and_add() {
+        let c = consts();
+        let b = base(&c);
+        let plain = |k: &[u8; 32]| b.mul(k, &c).encode();
+        let mut ks: Vec<[u8; 32]> = Vec::new();
+        for v in [0u8, 1, 2, 15, 16, 17] {
+            let mut k = [0u8; 32];
+            k[0] = v;
+            ks.push(k);
+        }
+        for nib in 0..64 {
+            for v in 1..16u8 {
+                let mut k = [0u8; 32];
+                k[nib / 2] = v << (4 * (nib % 2));
+                ks.push(k);
+            }
+        }
+        let mut l = [0u8; 32];
+        for (i, w) in L.iter().enumerate() {
+            l[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+        }
+        let add = |k: [u8; 32], d: i16| {
+            let mut k = k;
+            let mut carry = d;
+            for x in k.iter_mut() {
+                let v = *x as i16 + carry;
+                *x = v.rem_euclid(256) as u8;
+                carry = v.div_euclid(256);
+            }
+            k
+        };
+        ks.extend([add(l, -1), l, add(l, 1), [0xff; 32]]);
+        let mut top = [0xff; 32];
+        top[31] = 0x7f;
+        ks.push(top);
+        let mut seed = 0x0bad_5eed_u64;
+        for i in 0..200 {
+            let mut k = [0u8; 32];
+            for x in k.iter_mut() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *x = seed as u8;
+            }
+            if i % 2 == 0 {
+                k[0] &= 248;
+                k[31] &= 127;
+                k[31] |= 64;
+            }
+            ks.push(k);
+        }
+        for k in &ks {
+            assert_eq!(base_mul(k).encode(), plain(k), "k = {:02x?}", k);
+        }
+        let t = &shared().table;
+        assert_eq!(t.len(), 64);
+        for i in 0..63 {
+            // row i + 1's first step is 16 times row i's
+            let sixteen = t[i][1].double().double().double().double();
+            assert_eq!(t[i + 1][1].encode(), sixteen.encode(), "row {i}");
         }
     }
 

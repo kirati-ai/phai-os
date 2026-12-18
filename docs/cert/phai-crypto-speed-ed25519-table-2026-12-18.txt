@@ -1,0 +1,9 @@
+# phai-crypto: X25519 and Ed25519 before (fad1da1: the old field, k·B by double-and-add) and after (d91043f's field + the base-point table, the commit with this file)
+# commit: 255a2b4 with crates/phai-crypto/src/ed25519.rs uncommitted (committed with this file); the old code is fad1da1's crates/phai-crypto (git archive) as phai-crypto-old
+# command: cargo run --release --offline --example x2 (a scratch crate outside the repository; its source is in phai-crypto-speed-x25519-2026-12-18.txt)
+# machine: Intel(R) Core(TM) Ultra 7 155H, 22 threads, Windows 11, rustc 1.100.0; profile release, opt-level 3
+# unit: this thread's own CPU cycles, best of 7 rounds of 200, old and new in turns, answers checked equal; busy machine (Servo builds): the ratio counts
+
+x25519: old 1517 k cycles, new 423 k cycles (3.59x)
+ed25519 sign: old 6351 k cycles, new 889 k cycles (7.15x)
+ed25519 verify: old 7459 k cycles, new 1972 k cycles (3.78x)

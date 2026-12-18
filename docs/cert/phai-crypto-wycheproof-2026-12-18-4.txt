@@ -1,0 +1,97 @@
+# phai-crypto wycheproof, 2026-12-18 18:42:34 +0700
+# commit: 2f694ad (changed and not committed:  M crates/phai-crypto/src/ed25519.rs )
+# command: cargo test --offline -p phai-crypto --test wycheproof -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+     Running tests\wycheproof.rs (target\debug\build\phai-crypto/daf981839f5d62cc\out\wycheproof-daf981839f5d62cc.exe)
+
+running 35 tests
+aes_cmac: 306 cases, 306 right, acceptable 0 taken / 0 refused, 5 skipped (a key AES does not have (0, 1, 8, 20, 40 bytes): aes_cmac takes 16/24/32 bytes from its caller)
+test aes_cmac ... ok
+chacha20_poly1305: 325 cases, 325 right, acceptable 0 taken / 0 refused, 0 skipped
+aes_xts: 42 cases, 42 right, acceptable 0 taken / 0 refused, 81 skipped (AES-192 keys (384-bit XTS key): Xts takes the 256- and 512-bit keys dm-crypt uses; data unit not whole blocks: no ciphertext stealing, disk sectors are whole blocks)
+test chacha20_poly1305 ... ok
+test aes_xts ... ok
+aes_gcm: 197 cases, 197 right, acceptable 0 taken / 0 refused, 119 skipped (nonce other than 96 bits: gcm_seal/gcm_open take 12 bytes, as TLS 1.3 and SSH use)
+hmac_sha256: 174 cases, 174 right, acceptable 0 taken / 0 refused, 0 skipped
+test aes_gcm ... ok
+test hmac_sha256 ... ok
+hkdf_sha384: 83 cases, 83 right, acceptable 0 taken / 0 refused, 0 skipped
+hmac_sha1: 170 cases, 170 right, acceptable 0 taken / 0 refused, 0 skipped
+hmac_sha512: 174 cases, 174 right, acceptable 0 taken / 0 refused, 0 skipped
+hkdf_sha256: 86 cases, 86 right, acceptable 0 taken / 0 refused, 0 skipped
+hkdf_sha512: 83 cases, 83 right, acceptable 0 taken / 0 refused, 0 skipped
+test hkdf_sha384 ... ok
+test hmac_sha1 ... ok
+test hkdf_sha256 ... ok
+test hkdf_sha512 ... ok
+hmac_sha512: 174 cases, 174 right, acceptable 0 taken / 0 refused, 0 skipped
+test hmac_sha512 ... ok
+aes_ccm: 552 cases, 552 right, acceptable 0 taken / 0 refused, 0 skipped
+ed25519: 210 cases, 181 right, acceptable 21 taken / 8 refused, 0 skipped
+rsa_signature_3072_sha384: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+test ed25519 ... ok
+test rsa_pkcs1_3072_sha384 ... ok
+test aes_ccm ... ok
+test the_json_reader ... ok
+ecdh_secp256r1_ecpoint: 355 cases, 354 right, acceptable 0 taken / 1 refused, 0 skipped
+ecdsa_secp256r1_sha512_p1363: 332 cases, 332 right, acceptable 0 taken / 0 refused, 0 skipped
+rsa_pss_2048_sha256_mgf1_32: 108 cases, 108 right, acceptable 0 taken / 0 refused, 0 skipped
+rsa_pss_2048_sha384_mgf1_48: 141 cases, 141 right, acceptable 0 taken / 0 refused, 0 skipped
+ecdsa_secp256r1_sha256_p1363: 262 cases, 262 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdh_secp256r1 ... ok
+test ecdsa_secp256r1_sha512_p1363 ... ok
+test rsa_pss_2048_sha256 ... ok
+test rsa_pss_2048_sha384 ... ok
+test ecdsa_secp256r1_sha256_p1363 ... ok
+hmac_sha384: 174 cases, 174 right, acceptable 0 taken / 0 refused, 0 skipped
+test hmac_sha384 ... ok
+rsa_signature_4096_sha512: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+test rsa_pkcs1_4096_sha512 ... ok
+ecdsa_secp256r1_sha512: 554 cases, 554 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp256r1_sha512_der ... ok
+ecdsa_secp256r1_sha256: 484 cases, 484 right, acceptable 0 taken / 0 refused, 0 skipped
+xchacha20_poly1305: 315 cases, 315 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp256r1_sha256_der ... ok
+test xchacha20_poly1305 ... ok
+ecdsa_secp384r1_sha512_p1363: 318 cases, 318 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp384r1_sha512_p1363 ... ok
+rsa_pss_3072_sha256_mgf1_32: 108 cases, 108 right, acceptable 0 taken / 0 refused, 0 skipped
+rsa_signature_2048_sha384: 258 cases, 257 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_signature_2048_sha256: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+test rsa_pkcs1_2048_sha256 ... ok
+ecdsa_secp384r1_sha384_p1363: 280 cases, 280 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp384r1_sha384_p1363 ... ok
+ecdsa_secp384r1_sha512: 542 cases, 542 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp384r1_sha512_der ... ok
+ecdsa_secp384r1_sha256: 472 cases, 472 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp384r1_sha256_der ... ok
+ecdsa_secp384r1_sha384: 504 cases, 504 right, acceptable 0 taken / 0 refused, 0 skipped
+test ecdsa_secp384r1_sha384_der ... ok
+x25519: 518 cases, 264 right, acceptable 254 taken / 0 refused, 0 skipped
+test x25519 ... ok
+rsa_signature_2048_sha512: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_pss_4096_sha256_mgf1_32: 108 cases, 108 right, acceptable 0 taken / 0 refused, 0 skipped
+rsa_signature_3072_sha256: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_pss_4096_sha512_mgf1_64: 179 cases, 179 right, acceptable 0 taken / 0 refused, 0 skipped
+test rsa_pss_4096_sha512 ... ok
+rsa_signature_3072_sha512: 260 cases, 259 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_pss_4096_sha384_mgf1_48: 141 cases, 141 right, acceptable 0 taken / 0 refused, 0 skipped
+ecdh_secp384r1_ecpoint: 790 cases, 789 right, acceptable 0 taken / 1 refused, 0 skipped
+test ecdh_secp384r1 ... ok
+rsa_pss_misc: 54 cases, 54 right, acceptable 0 taken / 0 refused, 96 skipped (MGF1 over a hash rsa does not take (SHA-1, SHA-224, SHA-512/t); a hash rsa does not take (SHA-1, SHA-224, SHA-512/t; TLS signs with none of them))
+test rsa_pss_every_size_and_hash_tls_uses ... ok
+rsa_signature_4096_sha256: 258 cases, 257 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_signature_4096_sha384: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_signature_8192_sha256: 258 cases, 257 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_signature_8192_sha384: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+rsa_signature_8192_sha512: 259 cases, 258 right, acceptable 0 taken / 1 refused, 0 skipped
+test rsa_pkcs1_every_size_and_hash_tls_uses ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.60s
+
+
+# exit code: 0
+# took: 11 s
