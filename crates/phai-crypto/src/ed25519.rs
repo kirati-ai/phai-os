@@ -8,7 +8,9 @@
 
 use crate::sha512::Sha512;
 
-/// An element of GF(2^255 - 19): five 51-bit limbs, little-end first.
+/// An element of GF(2^255 - 19): five 51-bit limbs, little-end first. Every operation gives limbs
+/// below 2^52 and takes any below 2^52 (`mul`'s products then fit in 128 bits with room, `sub`'s
+/// 4p stays above the subtrahend): nothing outside the field operations builds one with more.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fe(pub(crate) [u64; 5]);
 
@@ -75,13 +77,12 @@ impl Fe {
     }
 
     pub(crate) fn sub(self, o: Fe) -> Fe {
-        // add 4p first so nothing goes below zero
+        // add 4p first so nothing goes below zero: its limbs (2^53 - 76, 2^53 - 4) are above any
+        // limb below 2^52
         let four_p = [0x1F_FFFF_FFFF_FFB4u64, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC];
-        let a = self.carry();
-        let b = o.carry();
         let mut r = [0u64; 5];
         for i in 0..5 {
-            r[i] = a.0[i] + four_p[i] - b.0[i];
+            r[i] = self.0[i] + four_p[i] - o.0[i];
         }
         Fe(r).carry()
     }
@@ -90,9 +91,24 @@ impl Fe {
         Fe::ZERO.sub(self)
     }
 
+    /// The five sums of products (each below 2^111 for limbs below 2^52) carried down to limbs below
+    /// 2^52: r4's top (below 2^56) comes back as 19 times itself into r0, which carries once into r1.
+    fn reduce(r: [u128; 5]) -> Fe {
+        let mut r = r;
+        for i in 0..4 {
+            r[i + 1] += r[i] >> 51;
+            r[i] &= MASK51 as u128;
+        }
+        let top = (r[4] >> 51) as u64;
+        let mut h = [r[0] as u64, r[1] as u64, r[2] as u64, r[3] as u64, r[4] as u64 & MASK51];
+        h[0] += top * 19;
+        h[1] += h[0] >> 51;
+        h[0] &= MASK51;
+        Fe(h)
+    }
+
     pub(crate) fn mul(self, o: Fe) -> Fe {
-        let a = self.carry().0;
-        let b = o.carry().0;
+        let (a, b) = (self.0, o.0);
         let m = |x: u64, y: u64| x as u128 * y as u128;
         let b19 = [b[0], b[1] * 19, b[2] * 19, b[3] * 19, b[4] * 19];
         let r0 = m(a[0], b[0]) + m(a[1], b19[4]) + m(a[2], b19[3]) + m(a[3], b19[2]) + m(a[4], b19[1]);
@@ -100,19 +116,37 @@ impl Fe {
         let r2 = m(a[0], b[2]) + m(a[1], b[1]) + m(a[2], b[0]) + m(a[3], b19[4]) + m(a[4], b19[3]);
         let r3 = m(a[0], b[3]) + m(a[1], b[2]) + m(a[2], b[1]) + m(a[3], b[0]) + m(a[4], b19[4]);
         let r4 = m(a[0], b[4]) + m(a[1], b[3]) + m(a[2], b[2]) + m(a[3], b[1]) + m(a[4], b[0]);
-        let mut r = [r0, r1, r2, r3, r4];
-        for i in 0..4 {
-            r[i + 1] += r[i] >> 51;
-            r[i] &= MASK51 as u128;
-        }
-        let top = r[4] >> 51;
-        r[4] &= MASK51 as u128;
-        r[0] += top * 19;
-        Fe([r[0] as u64, r[1] as u64, r[2] as u64, r[3] as u64, r[4] as u64]).carry()
+        Fe::reduce([r0, r1, r2, r3, r4])
     }
 
+    /// self^2 with 15 products instead of mul's 25 (the cross terms once, doubled).
     pub(crate) fn square(self) -> Fe {
-        self.mul(self)
+        let a = self.0;
+        let m = |x: u64, y: u64| x as u128 * y as u128;
+        let (a0_2, a1_2) = (a[0] * 2, a[1] * 2);
+        let (a1_38, a2_38, a3_38) = (a[1] * 38, a[2] * 38, a[3] * 38);
+        let (a3_19, a4_19) = (a[3] * 19, a[4] * 19);
+        let r0 = m(a[0], a[0]) + m(a1_38, a[4]) + m(a2_38, a[3]);
+        let r1 = m(a0_2, a[1]) + m(a2_38, a[4]) + m(a3_19, a[3]);
+        let r2 = m(a0_2, a[2]) + m(a[1], a[1]) + m(a3_38, a[4]);
+        let r3 = m(a0_2, a[3]) + m(a1_2, a[2]) + m(a4_19, a[4]);
+        let r4 = m(a0_2, a[4]) + m(a1_2, a[3]) + m(a[2], a[2]);
+        Fe::reduce([r0, r1, r2, r3, r4])
+    }
+
+    /// self squared `n` times.
+    fn square_n(self, n: usize) -> Fe {
+        let mut r = self;
+        for _ in 0..n {
+            r = r.square();
+        }
+        r
+    }
+
+    /// self times a small constant (below 2^32): five products instead of 25.
+    pub(crate) fn mul_small(self, c: u32) -> Fe {
+        let a = self.0;
+        Fe::reduce([0, 1, 2, 3, 4].map(|i| a[i] as u128 * c as u128))
     }
 
     /// self^e for an exponent given little-endian.
@@ -127,12 +161,22 @@ impl Fe {
         r
     }
 
-    /// 1/self by Fermat: self^(p-2).
+    /// 1/self by Fermat: self^(p-2), p - 2 = 2^255 - 21, by the usual chain of 254 squarings and
+    /// 11 multiplications (the same steps whatever self is).
     pub(crate) fn invert(self) -> Fe {
-        let mut e = [0xffu8; 32];
-        e[0] = 0xeb; // p - 2 = 2^255 - 21
-        e[31] = 0x7f;
-        self.pow(&e)
+        let z = self;
+        let z2 = z.square();
+        let z9 = z2.square_n(2).mul(z);
+        let z11 = z9.mul(z2);
+        let z_5_0 = z11.square().mul(z9); // z^(2^5 - 1)
+        let z_10_0 = z_5_0.square_n(5).mul(z_5_0);
+        let z_20_0 = z_10_0.square_n(10).mul(z_10_0);
+        let z_40_0 = z_20_0.square_n(20).mul(z_20_0);
+        let z_50_0 = z_40_0.square_n(10).mul(z_10_0);
+        let z_100_0 = z_50_0.square_n(50).mul(z_50_0);
+        let z_200_0 = z_100_0.square_n(100).mul(z_100_0);
+        let z_250_0 = z_200_0.square_n(50).mul(z_50_0);
+        z_250_0.square_n(5).mul(z11) // 2^255 - 2^5 + 11
     }
 
     pub(crate) fn is_zero(self) -> bool {
@@ -490,6 +534,102 @@ mod tests {
         ("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
         ("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
     ];
+
+    /// A field element from a seed, with limbs up to just below 2^52 (the most any operation
+    /// takes), or canonical, or one of the edge values (0, 1, p - 1, p, p + 1 as limbs).
+    fn fe(seed: &mut u64, kind: u64) -> Fe {
+        let mut next = || {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        };
+        let p = [MASK51 - 18, MASK51, MASK51, MASK51, MASK51];
+        match kind % 6 {
+            0 => Fe([0, 1, 2, 3, 4].map(|_| next() & ((1 << 52) - 1))),
+            1 => Fe([0, 1, 2, 3, 4].map(|_| next() & MASK51)),
+            2 => Fe([(1 << 52) - 1; 5]),
+            3 => Fe(p),
+            4 => Fe([p[0] - 1, p[1], p[2], p[3], p[4]]),
+            _ => Fe([0, 1, 2, 3, 4].map(|i| if i == 0 { next() % 3 } else { 0 })),
+        }
+    }
+
+    /// The value of a field element (limbs may be over 51 bits) as a number below p, by plain
+    /// arithmetic on 32-bit limbs (bignum.rs), not by the field's own code.
+    fn value(f: Fe) -> Vec<u8> {
+        use crate::bignum;
+        let mut acc = bignum::Limbs::zero(10);
+        for (i, &l) in f.0.iter().enumerate() {
+            // l * 2^(51 i), added in
+            let mut t = bignum::Limbs::zero(10);
+            let shift = 51 * i;
+            let wide = (l as u128) << (shift % 32);
+            for k in 0..4 {
+                let at = shift / 32 + k;
+                if at < 10 {
+                    t[at] = (wide >> (32 * k)) as u32;
+                }
+            }
+            bignum::add_in(&mut acc, &t);
+        }
+        let p = bignum::from_be(&{
+            let mut b = [0xffu8; 32];
+            b[0] = 0x7f;
+            b[31] = 0xed;
+            b
+        }, 10)
+        .unwrap();
+        let m = bignum::Mont::new(p);
+        bignum::to_be(&m.reduce(&acc), 32)
+    }
+
+    /// mul, square, mul_small, sub, add and invert give the right value for limbs up to 2^52,
+    /// their results' limbs stay below 2^52, and square and invert agree with mul and pow.
+    #[test]
+    fn the_field_s_operations_are_right_at_their_limits() {
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let p = {
+            let mut b = [0xffu8; 32];
+            b[0] = 0x7f;
+            b[31] = 0xed;
+            b
+        };
+        let below = |f: Fe| f.0.iter().all(|&l| l < 1 << 52);
+        for i in 0..3000u64 {
+            let (a, b) = (fe(&mut seed, i), fe(&mut seed, i / 6));
+            let (va, vb) = (value(a), value(b));
+            // reference products by bignum: (va * vb) mod p
+            let reference = |x: &[u8], y: &[u8]| {
+                use crate::bignum;
+                let pm = bignum::Mont::new(bignum::from_be(&p, 8).unwrap());
+                let (x, y) = (bignum::from_be(x, 8).unwrap(), bignum::from_be(y, 8).unwrap());
+                bignum::to_be(&pm.reduce_long(&bignum::mul(&x, &y)), 32)
+            };
+            let ab = a.mul(b);
+            assert!(below(ab), "mul's limbs, case {i}");
+            assert_eq!(value(ab), reference(&va, &vb), "mul, case {i}");
+            let aa = a.square();
+            assert!(below(aa), "square's limbs, case {i}");
+            assert_eq!(value(aa), value(a.mul(a)), "square = mul by itself, case {i}");
+            let c = (seed as u32) | 1;
+            let ac = a.mul_small(c);
+            assert!(below(ac), "mul_small's limbs, case {i}");
+            assert_eq!(value(ac), value(a.mul(Fe::from_u64(c as u64))), "mul_small, case {i}");
+            let s = a.sub(b);
+            assert!(below(s), "sub's limbs, case {i}");
+            assert_eq!(value(s.add(b)), va, "sub then add, case {i}");
+            if i % 20 == 0 {
+                let mut e = [0xffu8; 32];
+                e[0] = 0xeb;
+                e[31] = 0x7f;
+                assert_eq!(value(a.invert()), value(a.pow(&e)), "invert = a^(p-2), case {i}");
+                if !a.is_zero() {
+                    assert_eq!(value(a.invert().mul(a)), value(Fe::ONE), "a / a = 1, case {i}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_rfcs_test_vectors() {

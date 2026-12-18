@@ -1,0 +1,49 @@
+# phai-crypto nist_cavp, 2026-12-18 18:20:35 +0700
+# commit: de01b3b (changed and not committed:  M crates/phai-crypto/src/ed25519.rs  M crates/phai-crypto/src/x25519.rs )
+# command: cargo test --offline -p phai-crypto --test nist_cavp -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.61s
+     Running tests\nist_cavp.rs (target\debug\build\phai-crypto/b1d58166d8400a86\out\nist_cavp-b1d58166d8400a86.exe)
+
+running 13 tests
+test the_rsp_reader ... ok
+NIST SHA1ShortMsg: 65 cases, 65 right, 0 skipped
+NIST SHA384ShortMsg: 129 cases, 129 right, 0 skipped
+NIST SHA256ShortMsg: 65 cases, 65 right, 0 skipped
+NIST SHA512ShortMsg: 129 cases, 129 right, 0 skipped
+NIST SHA1LongMsg: 64 cases, 64 right, 0 skipped
+NIST SHA256LongMsg: 64 cases, 64 right, 0 skipped
+NIST SHA384LongMsg: 128 cases, 128 right, 0 skipped
+NIST HMAC: 1200 cases, 1200 right, 375 skipped (375 HMAC over SHA-224: not in phai-crypto (no TLS suite or Phai program uses it))
+test hmac_hmacvs ... ok
+NIST SigVerPSS_186-3: 162 cases, 162 right, 108 skipped (108 SHA-1 or SHA-224 (no TLS signature scheme phai-tls takes))
+test rsa_pss_sigver ... ok
+NIST SigVer15_186-3: 162 cases, 162 right, 108 skipped (108 SHA-1 or SHA-224 (no TLS signature scheme phai-tls takes))
+test rsa_pkcs1_sigver ... ok
+NIST SHA512LongMsg: 128 cases, 128 right, 0 skipped
+NIST gcmEncryptExtIV128: 2625 cases, 2625 right, 5250 skipped (5250 an IV other than 96 bits: gcm_seal/gcm_open take 12 bytes, as TLS and SSH use)
+test aes_128_gcm_encrypt_gcmvs ... ok
+NIST gcmDecrypt256: 375 cases, 375 right, 7500 skipped (2250 a tag shorter than 128 bits: gcm_open checks the whole tag, as TLS sends it; 5250 an IV other than 96 bits: gcm_seal/gcm_open take 12 bytes, as TLS and SSH use)
+test aes_256_gcm_decrypt_gcmvs ... ok
+NIST gcmDecrypt128: 375 cases, 375 right, 7500 skipped (2250 a tag shorter than 128 bits: gcm_open checks the whole tag, as TLS sends it; 5250 an IV other than 96 bits: gcm_seal/gcm_open take 12 bytes, as TLS and SSH use)
+test aes_128_gcm_decrypt_gcmvs ... ok
+NIST gcmEncryptExtIV256: 2625 cases, 2625 right, 5250 skipped (5250 an IV other than 96 bits: gcm_seal/gcm_open take 12 bytes, as TLS and SSH use)
+test aes_256_gcm_encrypt_gcmvs ... ok
+NIST ECDSA SigVer: 90 cases, 90 right, 1035 skipped (60 SHA-1 or SHA-224 (no TLS 1.2/1.3 signature scheme phai-tls takes); 975 a curve other than P-256 and P-384 (P-192, P-224, P-521, K-, B-: not in TLS's groups phai-tls takes))
+test ecdsa_sigver ... ok
+NIST SHA256Monte: 100 cases, 100 right, 0 skipped
+test sha256_shavs ... ok
+NIST SHA384Monte: 100 cases, 100 right, 0 skipped
+test sha384_shavs ... ok
+NIST SHA1Monte: 100 cases, 100 right, 0 skipped
+test sha1_shavs ... ok
+NIST SHA512Monte: 100 cases, 100 right, 0 skipped
+test sha512_shavs ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s
+
+
+# exit code: 0
+# took: 18 s

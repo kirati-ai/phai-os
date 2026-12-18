@@ -21,7 +21,6 @@ pub fn x25519(k: &[u8; 32], u: &[u8; 32]) -> [u8; 32] {
     k[31] |= 64;
     let x1 = Fe::from_bytes(u);
     let (mut x2, mut z2, mut x3, mut z3) = (Fe::ONE, Fe::ZERO, x1, Fe::ONE);
-    let a24 = Fe::from_u64(121_665);
     let mut swap = 0u64;
     for t in (0..255).rev() {
         let kt = ((k[t / 8] >> (t % 8)) & 1) as u64;
@@ -41,7 +40,7 @@ pub fn x25519(k: &[u8; 32], u: &[u8; 32]) -> [u8; 32] {
         x3 = da.add(cb).square();
         z3 = x1.mul(da.sub(cb).square());
         x2 = aa.mul(bb);
-        z2 = e.mul(aa.add(a24.mul(e)));
+        z2 = e.mul(aa.add(e.mul_small(121_665)));
     }
     cswap(swap, &mut x2, &mut x3);
     cswap(swap, &mut z2, &mut z3);

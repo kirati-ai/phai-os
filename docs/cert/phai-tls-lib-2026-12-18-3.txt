@@ -1,0 +1,75 @@
+# phai-tls lib, 2026-12-18 18:25:05 +0700
+# commit: de01b3b
+# command: cargo test --offline -p phai-tls --lib -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.14s
+     Running unittests src\lib.rs (target\debug\build\phai-tls/dc020085e27e7821\out\phai_tls-dc020085e27e7821.exe)
+
+running 57 tests
+test cert::pss_tests::rfc4055_3_1_odd_fields_are_refused ... ok
+test cert::pss_tests::rfc4055_3_1_other_salts_and_mgf_hashes_are_kept ... ok
+test cert::pss_tests::rfc4055_3_1_sha1_by_default_or_named_is_refused ... ok
+test client::tests::expand_label_is_built_as_7_1_says ... ok
+test client::tests::names_match_as_rfc_6125_says ... ok
+test client::tests::an_unprotected_record_after_the_keys_changed_is_refused ... ok
+test client::tests::pem_bundles_are_read ... ok
+test client::tests::the_tls_1_2_prf_gives_the_known_answer ... ok
+test cert::pss_tests::rfc4055_3_1_the_tls_profile_is_rsa_pss ... ok
+test certtests::wrong_name_dates_and_roots_are_refused ... ok
+test client::tests::certificates_say_where_to_ask ... ok
+test client::tests::a_chain_is_checked_link_by_link ... ok
+test client::tests::rfc8446_4_2_3_a_scheme_goes_with_its_key ... ok
+test cert::unsupported_tests::a_certificate_signed_with_an_algorithm_not_verified_is_read_and_proves_nothing ... ok
+test client::tests::rfc8448_3_records_through_the_asking_sides_stream ... ok
+test client::tests::crls_are_read_and_proven ... ok
+test client::tests::ocsp_answers_are_believed_only_when_they_should_be ... ok
+test certtests::wildcards_cover_one_label ... ok
+test starttls::tests::imap_as_rfc9051 ... ok
+test starttls::tests::a_line_never_ends_and_is_refused ... ok
+test rfc8448tests::rfc8446_5_an_unprotected_record_after_the_keys_changed_is_refused ... ok
+test rfc8448tests::rfc8448_the_traces_are_whole ... ok
+test certtests::real_chains_are_accepted ... ok
+test rfc8448tests::rfc8448_3_the_servers_data_read_through_tls ... ok
+test rfc8448tests::rfc8448_3_a_full_handshake_replayed ... ok
+test rfc8448tests::rfc8446_5_4_padding_of_any_length_is_taken_off ... ok
+test server::chacha20_chosen_first ... ok
+test starttls::tests::pop3_as_rfc2595 ... ok
+test starttls::tests::smtp_as_rfc3207 ... ok
+test starttls::tests::smtp_without_starttls_is_refused ... ok
+test tests::a_ticket_offered ... ok
+test rfc8448tests::rfc8448_6_the_client_proves_itself_replayed ... ok
+test tests::a_hello_retry_request ... ok
+test rfc8448tests::rfc8448_7_middlebox_compatibility_replayed ... ok
+test tests::alpn_and_key_update_by_their_specifications ... ok
+test rfc8448tests::rfc8448_4_resumption_with_a_psk_binder_and_early_data_replayed ... ok
+test rfc8448tests::rfc8448_5_a_hello_retry_request_to_p256_replayed ... ok
+test tests::compressed_certificates ... ok
+test tests::hello_is_well_formed ... ok
+test tests::key_schedule_rfc8448 ... ok
+test client::tests::the_machines_roots_are_found ... ok
+test x509::handshake_tests::requests_from_other_machines ... ok
+test x509::tests::a_key_as_openssl_writes_it ... ok
+test x509::tests::a_chain_phai_tls_itself_accepts ... ok
+test x509::tests::macs_are_compared_whole ... ok
+test x509::tests::oids_and_times_encode_as_x690 ... ok
+test x509::tests::an_address_is_checked_against_the_certificates_addresses ... ok
+test x509::tests::a_cas_name_constraints_hold_below_it ... ok
+test x509::tests::an_unknown_critical_extension_is_refused ... ok
+test x509::handshake_tests::a_record_at_a_time_and_many_names ... ok
+test x509::handshake_tests::the_client_accepts_the_server ... ok
+test x509::handshake_tests::a_machine_proves_itself_and_can_be_revoked ... ok
+compare: same() late/early 1.16, memcmp late/early 52.6
+test x509::tests::a_ca_signs_only_as_its_extensions_allow ... ok
+test tests::the_hello_has_a_browsers_extensions ... ok
+test x509::tests::an_offices_authority_is_limited_to_its_names ... ok
+test client::tests::soft_asks_on_the_side_and_hard_waits ... ok
+padding: 16,000 bytes / 1 byte 0.92
+test rfc8448tests::compares_and_padding_take_the_same_steps ... ok
+
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
+
+# exit code: 0
+# took: 22 s

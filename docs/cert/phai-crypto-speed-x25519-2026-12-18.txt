@@ -1,0 +1,58 @@
+# phai-crypto: X25519 and Ed25519 speed, the field of GF(2^255-19) before (fad1da1) and after (the commit with this file)
+# commit: fad1da1 with crates/phai-crypto/src/{ed25519.rs, x25519.rs} uncommitted (committed with this file); the old code is fad1da1's crates/phai-crypto (git archive) as the crate phai-crypto-old
+# command: cargo run --release --offline --example x2 (a scratch crate outside the repository; its source is at the end of this file)
+# machine: Intel(R) Core(TM) Ultra 7 155H, 22 threads, Windows 11, rustc 1.100.0
+# profile: release, opt-level 3
+# unit: this thread's own CPU cycles (QueryThreadCycleTime), best of 7 rounds of 200, old and new in turns; the answers checked equal first
+# the machine was busy (Servo builds of another session): the ratio is what counts, not the absolute cycles
+
+x25519: old 867 k cycles, new 265 k cycles (3.27x)
+ed25519 sign: old 4209 k cycles, new 2782 k cycles (1.51x)
+ed25519 verify: old 6074 k cycles, new 2681 k cycles (2.27x)
+
+# ---- source: examples/x2.rs ----
+// X25519 and Ed25519, the field as it was (phai-crypto at fad1da1, copied by git archive) and as it
+// is now, in turns on the same thread so a busy machine slows both alike. Unit: this thread's own
+// CPU cycles (QueryThreadCycleTime), best of 7 rounds of 200. The answers must be equal.
+use phai_crypto::{ed25519, x25519};
+use phai_crypto_old::{ed25519 as ed_old, x25519 as x_old};
+include!("../cyc_fn.rs");
+fn best(f: &mut dyn FnMut()) -> u64 {
+    let r = 200u64;
+    let t = cycles();
+    for _ in 0..r { f(); }
+    (cycles() - t) / r
+}
+fn main() {
+    let k = [0x42u8; 32];
+    let u = x25519::public(&[7u8; 32]);
+    assert_eq!(x25519::x25519(&k, &u), x_old::x25519(&k, &u));
+    let seed = [9u8; 32];
+    let sig = ed25519::sign(&seed, b"phai");
+    assert_eq!(sig, ed_old::sign(&seed, b"phai"));
+    let pk = ed25519::public_key(&seed);
+    assert!(ed25519::verify(&pk, b"phai", &sig) && ed_old::verify(&pk, b"phai", &sig));
+    let mut b = [[u64::MAX; 2]; 3];
+    for _ in 0..7 {
+        b[0][0] = b[0][0].min(best(&mut || { std::hint::black_box(x_old::x25519(std::hint::black_box(&k), &u)); }));
+        b[0][1] = b[0][1].min(best(&mut || { std::hint::black_box(x25519::x25519(std::hint::black_box(&k), &u)); }));
+        b[1][0] = b[1][0].min(best(&mut || { std::hint::black_box(ed_old::sign(std::hint::black_box(&seed), b"phai")); }));
+        b[1][1] = b[1][1].min(best(&mut || { std::hint::black_box(ed25519::sign(std::hint::black_box(&seed), b"phai")); }));
+        b[2][0] = b[2][0].min(best(&mut || { std::hint::black_box(ed_old::verify(&pk, b"phai", std::hint::black_box(&sig))); }));
+        b[2][1] = b[2][1].min(best(&mut || { std::hint::black_box(ed25519::verify(&pk, b"phai", std::hint::black_box(&sig))); }));
+    }
+    for (name, [o, n]) in ["x25519", "ed25519 sign", "ed25519 verify"].iter().zip(b) {
+        println!("{name}: old {:.0} k cycles, new {:.0} k cycles ({:.2}x)", o as f64 / 1e3, n as f64 / 1e3, o as f64 / n as f64);
+    }
+}
+# ---- source: cyc_fn.rs ----
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentThread() -> isize;
+    fn QueryThreadCycleTime(t: isize, c: *mut u64) -> i32;
+}
+fn cycles() -> u64 {
+    let mut c = 0;
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut c) };
+    c
+}
