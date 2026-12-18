@@ -273,6 +273,25 @@ impl Point {
         q
     }
 
+    /// [k]P for a public k and P (a check's [k]A): 16 multiples of P, then per 4-bit window four
+    /// doublings and one addition, the entry picked by k's bits (no secret here, so an index is
+    /// fine). 256 doublings and 79 additions, where `mul` adds 256 times.
+    fn mul_public(&self, k: &[u8; 32], c: &Consts) -> Point {
+        let mut multiples = [Point::IDENTITY; 16];
+        for j in 1..16 {
+            multiples[j] = multiples[j - 1].add(self, c);
+        }
+        let mut q = Point::IDENTITY;
+        for i in (0..64).rev() {
+            q = q.double().double().double().double();
+            let nibble = (k[i / 2] >> (4 * (i % 2))) & 15;
+            if nibble != 0 {
+                q = q.add(&multiples[nibble as usize], c);
+            }
+        }
+        q
+    }
+
     /// 5.1.2: y, with x's lowest bit in the top bit.
     fn encode(&self) -> [u8; 32] {
         let mut zi = self.z.invert();
@@ -563,7 +582,7 @@ pub fn verify(public: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
     }
     let k = hash_mod_l(&[&r_bytes, public, msg]);
     let left = base_mul(&s).encode();
-    let right = r.add(&a.mul(&k, c), c).encode();
+    let right = r.add(&a.mul_public(&k, c), c).encode();
     left == right
 }
 
@@ -746,6 +765,46 @@ mod tests {
             // row i + 1's first step is 16 times row i's
             let sixteen = t[i][1].double().double().double().double();
             assert_eq!(t[i + 1][1].encode(), sixteen.encode(), "row {i}");
+        }
+    }
+
+    /// [k]P by the window is [k]P by double-and-add, for points other than B (B times a few
+    /// scalars, so the table's rows are not what is tested) and k = 0, 1, 15, 16, L - 1, 2^256 - 1
+    /// and 100 random.
+    #[test]
+    fn the_public_window_agrees_with_double_and_add() {
+        let c = consts();
+        let mut seed = 0x5eed_0f_a11_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut ks: Vec<[u8; 32]> = Vec::new();
+        for v in [0u8, 1, 15, 16] {
+            let mut k = [0u8; 32];
+            k[0] = v;
+            ks.push(k);
+        }
+        let mut l1 = [0u8; 32];
+        for (i, w) in L.iter().enumerate() {
+            l1[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+        }
+        l1[0] -= 1;
+        ks.push(l1);
+        ks.push([0xff; 32]);
+        for _ in 0..100 {
+            let mut k = [0u8; 32];
+            k.iter_mut().for_each(|x| *x = next() as u8);
+            ks.push(k);
+        }
+        let b = base(&c);
+        for (n, k) in ks.iter().enumerate() {
+            let mut pk = [0u8; 32];
+            pk.iter_mut().for_each(|x| *x = next() as u8);
+            let p = b.mul(&pk, &c);
+            assert_eq!(p.mul_public(k, &c).encode(), p.mul(k, &c).encode(), "case {n}");
         }
     }
 

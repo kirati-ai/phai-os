@@ -1,0 +1,122 @@
+# phai-crypto lib, 2026-12-18 18:51:31 +0700
+# commit: b1a7d83 (changed and not committed:  M crates/phai-crypto/src/ed25519.rs )
+# command: cargo test --offline -p phai-crypto --lib -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.02s
+     Running unittests src\lib.rs (target\debug\build\phai-crypto/22fdd061ede596ec\out\phai_crypto-22fdd061ede596ec.exe)
+
+running 102 tests
+
+thread 'aes::tests::wrong_key_sizes_are_refused' (26604) panicked at crates\phai-crypto\src\aes.rs:329:27:
+AES: a key of 16, 24 or 32 bytes
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test aes::tests::ccm_sp800_38c_and_rfc3610 ... ok
+test aes::tests::decrypt_fips197 ... ok
+test aes::tests::the_circuit_is_the_sbox_for_every_byte ... ok
+test aes::tests::four_blocks_at_once_are_four_blocks_one_by_one ... ok
+test aes::tests::xts_ieee1619 ... ok
+test aes::tests::planes_pack_and_unpack_bit_by_bit ... ok
+test aes::tests::the_planes_give_the_sbox_of_its_definition_for_every_byte ... ok
+test argon2::tests::limits ... ok
+test aes::tests::wrong_key_sizes_are_refused ... ok
+test af::tests::diffusion_by_definition ... ok
+test argon2::tests::one_lane_and_long_tag_against_openssl ... ok
+test bignum::tests::a_dropped_number_is_wiped ... ok
+test aes::tests::cbc_decrypts_as_sp800_38a_and_openssl ... ok
+test bignum::tests::debug_does_not_print_the_value ... ok
+test aes::tests::fips197_examples ... ok
+test blake2b::tests::rfc7693_abc ... ok
+test aes::tests::gcm_spec_test_cases ... ok
+test blake2b::tests::lengths_and_keys ... ok
+test blake2b::tests::streaming ... ok
+test bignum::tests::the_wipe_reaches_the_spare_capacity ... ok
+test blake2s::tests::rfc7693_abc_and_empty ... ok
+test blake2s::tests::rfc7693_appendix_e_selftest ... ok
+test blake2s::tests::streaming_piece_by_piece_matches_whole ... ok
+test chacha::tests::aead_round_trip_and_tamper ... ok
+test chacha::tests::chacha20_block_rfc8439 ... ok
+test des::tests::as_fips_46_and_openssl ... ok
+test ecdsa::tests::der_signatures_are_strict ... ok
+test af::tests::round_trip ... ok
+test ecdsa::tests::ecdh_matches_openssl ... ok
+test ecdsa::tests::n_times_g_is_infinity ... ok
+test blake2s::tests::wireguard_construction_hash_and_kdf ... ok
+test chacha::tests::hchacha20_and_xchacha20_poly1305_vectors ... ok
+test chacha::tests::poly1305_rfc8439 ... ok
+test cmac::tests::aes_cmac_by_rfc_4493_4 ... ok
+test cmac::tests::the_kdf_against_its_definition ... ok
+test ecdsa::tests::the_base_points_are_on_their_curves ... ok
+test ed25519::tests::matches_openssl ... ok
+test ed25519::tests::anything_changed_is_refused ... ok
+test ecdsa::tests::twin_wipes_its_numbers ... ok
+test ed25519::tests::scalars_mod_l ... ok
+test ed25519::tests::the_rfcs_test_vectors ... ok
+test ed25519::tests::reduce_is_n_mod_l ... ok
+test ed25519::tests::small_order_keys_and_r_are_refused ... ok
+test mac::tests::hkdf_rfc5869 ... ok
+test ed25519::tests::the_public_window_agrees_with_double_and_add ... ok
+test elligator::tests::every_input_lands_on_the_curve ... ok
+test mac::tests::hmac_sha384_rfc4231 ... ok
+test mac::tests::hmac_rfc4231 ... ok
+test md::sha1_tests::sha1_from_fips_180_examples ... ok
+test md::tests::hmac_md5_by_rfc_2202 ... ok
+test md::tests::md4_by_rfc_1320_a5 ... ok
+test md::sha1_tests::hmac_sha1_from_rfc_2202 ... ok
+test ed25519::tests::the_field_s_operations_are_right_at_their_limits ... ok
+test argon2::tests::rfc9106_vectors ... ok
+test md::tests::md5_by_rfc_1321_a5 ... ok
+test mont64::tests::odd_moduli_are_refused ... ok
+test p256::tests::rfc_6979_a_2_5_p256_sha256_sample ... ok
+test p384::tests::keys_and_points_out_of_range_are_refused ... ok
+test p384::tests::the_constants_are_sp_800_186s ... ok
+test p256::tests::signatures_verify_with_the_variable_time_verifier ... ok
+test mont64::tests::r_squared_is_r_squared ... ok
+test pbkdf2::tests::sha384_and_php ... ok
+test rc2::tests::as_rfc_2268 ... ok
+test recovery::tests::a_backup_key ... ok
+test otp::tests::totp_of_rfc_6238 ... ok
+test p256::tests::complete_formulas_handle_doubling_and_infinity ... ok
+test p256::tests::der_signatures_get_their_zero_bytes ... ok
+test p256::tests::keys_out_of_range_are_refused ... ok
+test otp::tests::base32_of_rfc_4648 ... ok
+test otp::tests::a_code_counts_once ... ok
+test otp::tests::hotp_of_rfc_4226 ... ok
+test recovery::tests::a_recovery_key ... ok
+test pbkdf2::tests::hmac_rfc4231 ... ok
+test sigtests::rsa_pkcs1_and_pss ... ok
+test tests::constants_from_their_definition ... ok
+test sigtests::ecdsa_p256_and_p384 ... ok
+test tests::in_pieces_is_the_same_as_at_once ... ok
+test sha512::tests::sha384_fips_examples ... ok
+test sha512::tests::the_standards_examples ... ok
+test rsa::private_tests::for_openssl ... ok
+test rsa::private_tests::known_primes_and_composites ... ok
+test sha512::tests::in_pieces_and_at_the_edges ... ok
+test sha512::tests::matches_another_program ... ok
+test tests::timings ... ignored
+test tests::the_secret_paths_wipe ... ok
+test tests::wiping_leaves_the_answers_alone ... ok
+test x25519::tests::rfc7748_diffie_hellman ... ok
+test x25519::tests::rfc7748_vectors ... ok
+test x25519::tests::small_order_points_are_refused ... ok
+test tests::the_wipe_clears_and_unsafe_is_only_in_aes_ni ... ok
+test shacrypt::tests::as_the_specification_and_openssl ... ok
+test tests::the_standards_examples ... ok
+test weierstrass::tests::the_window_the_table_and_the_doubling_agree_with_plain_addition ... ok
+test pbkdf2::tests::rfc6070_sha1 ... ok
+test p384::tests::the_ladder_agrees_with_the_variable_time_code ... ok
+test shacrypt::tests::verify_takes_the_right_password_only ... ok
+test pbkdf2::tests::rfc7914_and_hashlib ... ok
+test rsa::private_tests::a_key_is_made_signs_and_is_read_back ... ok
+test ed25519::tests::the_base_table_agrees_with_double_and_add ... ok
+test mont64::tests::the_same_power_as_the_32_bit_arithmetic ... ok
+test rsa::private_tests::signs_as_openssl_signs ... ok
+test weierstrass::tests::verify_agrees_with_the_reference ... ok
+
+test result: ok. 101 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.00s
+
+
+# exit code: 0
+# took: 10 s
