@@ -66,10 +66,12 @@ fn hard_breaks_and_options() {
 /// Time for `f` on text of `n` repeats eight times over, against once on text of `8n`: the same work
 /// if it is linear (about 1x, seen up to 2.3x), eight times as much if it grows as the square; the
 /// limit is 3x. Equal
-/// work, timed in turns and the fastest of three rounds each, so both see the same machine: other
+/// work, timed in turns and the fastest of each kept, so both see the same machine: other
 /// sessions' builds keep its CPUs busy, and a short run fitting in one time slice against a long one
 /// cut many times measured a one-pass scan at 11-36x (2026-12-18), though it took the same time a
-/// byte at every size from 33 KB to 1 MB.
+/// byte at every size from 33 KB to 1 MB; three rounds were still not enough under that load (4x
+/// once). So the rounds go on, up to fifteen, until the fastest of each are within the limit: work
+/// that grows as the square (8x) stays above it however many rounds are tried, a busy moment does not.
 fn linear(name: &str, unit: &str, n: usize, f: impl Fn(&str)) {
     let small = unit.repeat(n);
     let big = unit.repeat(8 * n);
@@ -82,12 +84,15 @@ fn linear(name: &str, unit: &str, n: usize, f: impl Fn(&str)) {
         t.elapsed().as_secs_f64()
     };
     let (mut a, mut b) = (f64::MAX, f64::MAX);
-    for _ in 0..3 {
+    let within = |a: f64, b: f64| b < a * 3.0 + 0.02;
+    let mut rounds = 0;
+    while rounds < 3 || (rounds < 15 && !within(a, b)) {
         a = a.min(time(&small, 8));
         b = b.min(time(&big, 1));
+        rounds += 1;
     }
-    eprintln!("{name}: {} bytes 8 times {:.1} ms, {} bytes once {:.1} ms", small.len(), a * 1e3, big.len(), b * 1e3);
-    assert!(b < a * 3.0 + 0.02, "{name}: {a} s then {b} s for the same text in one piece");
+    eprintln!("{name}: {} bytes 8 times {:.1} ms, {} bytes once {:.1} ms ({rounds} rounds)", small.len(), a * 1e3, big.len(), b * 1e3);
+    assert!(within(a, b), "{name}: {a} s then {b} s for the same text in one piece");
 }
 
 #[test]

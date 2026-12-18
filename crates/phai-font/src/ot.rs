@@ -1562,12 +1562,22 @@ impl<'a> Table<'a> {
                     let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
                     let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
                     if fmt == 1 {
+                        // the pair set's records are in the order of their second glyphs (the spec):
+                        // searched by halves, as HarfBuzz (a set out of order finds what halving finds)
                         let set = from(s, u16be(s, 10 + ci * 2) as usize);
-                        let n = u16be(set, 0) as usize;
                         let rec = 2 + s1 + s2;
-                        for k in 0..n {
-                            let r = 2 + k * rec;
-                            if u16be(set, r) == buf[j].id {
+                        // no more records than the set's bytes hold
+                        let (mut lo, mut hi) = (0, (u16be(set, 0) as usize).min(set.len().saturating_sub(2) / rec));
+                        let want = buf[j].id;
+                        while lo < hi {
+                            let mid = (lo + hi) / 2;
+                            let r = 2 + mid * rec;
+                            let got = u16be(set, r);
+                            if got < want {
+                                lo = mid + 1;
+                            } else if got > want {
+                                hi = mid;
+                            } else {
                                 self.value(set, r + 2, vf1, &mut pos[i]);
                                 self.value(set, r + 2 + s1, vf2, &mut pos[j]);
                                 self.resume.set(if vf2 != 0 { j + 1 } else { j });

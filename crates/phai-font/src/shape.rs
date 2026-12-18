@@ -134,10 +134,79 @@ pub fn caret_stops(text: &str) -> Vec<usize> {
 /// The default is Phai's own list (`words.txt`, about 980 words) with ICU's Thai dictionary (`thaidict.txt`,
 /// 26,390 words, Unicode License V3: `thaidict-LICENSE.txt`), read once and shared: a `Words::default()` costs a
 /// pointer, however often a program asks for one.
+///
+/// The words are kept as a tree of their letters: at each letter of a line the tree is walked only as
+/// far as some word goes on, a few letters for most, so a line's breaks take time in step with its
+/// letters (before, every length up to the longest word was made into a string and looked up: about 2 µs
+/// a byte of Thai, 45 ms for 20 KB).
 #[derive(Clone)]
 pub struct Words {
-    set: std::sync::Arc<std::collections::HashSet<String>>,
-    longest: usize,
+    tree: std::sync::Arc<Tree>,
+}
+
+/// The words' letters as a tree: node 0 the start; each node's edges side by side in `labels` and `to`
+/// (a letter as its place in the Thai block, `c - U+0E00`, in rising order), from `start` for `count`,
+/// and whether a word ends there.
+struct Tree {
+    start: Vec<u32>,
+    /// the number of edges, and 0x80 when a word ends at the node
+    count: Vec<u8>,
+    labels: Vec<u8>,
+    to: Vec<u32>,
+}
+
+impl Tree {
+    /// From the words, all of Thai letters (U+0E01-U+0E5B, three bytes each in UTF-8, whose order is
+    /// the letters'), sorted and without repeats.
+    fn build(words: &[&str]) -> Tree {
+        // letter `d` of a word: its place in the Thai block, from its three bytes
+        let letter = |w: &str, d: usize| -> u8 {
+            let b = &w.as_bytes()[d * 3..d * 3 + 3];
+            ((((b[0] as u32 & 0x0F) << 12 | (b[1] as u32 & 0x3F) << 6 | (b[2] as u32 & 0x3F)) - 0x0E00) & 0xFF) as u8
+        };
+        let mut t = Tree { start: vec![0], count: vec![0], labels: Vec::new(), to: Vec::new() };
+        // (node, the words below it, how deep): a node's edges are written together, then its children
+        let mut todo = vec![(0usize, 0usize, words.len(), 0usize)];
+        while let Some((node, mut a, b, depth)) = todo.pop() {
+            if a < b && words[a].len() == depth * 3 {
+                t.count[node] |= 0x80;
+                a += 1;
+            }
+            t.start[node] = t.labels.len() as u32;
+            let mut edges = 0u8;
+            while a < b {
+                let here = letter(words[a], depth);
+                let mut e = a + 1;
+                while e < b && letter(words[e], depth) == here {
+                    e += 1;
+                }
+                let child = t.start.len();
+                t.start.push(0);
+                t.count.push(0);
+                t.labels.push(here);
+                t.to.push(child as u32);
+                todo.push((child, a, e, depth + 1));
+                edges += 1;
+                a = e;
+            }
+            t.count[node] |= edges;
+        }
+        t
+    }
+
+    /// The node after `letter` from `node`, if a word goes on that way.
+    #[inline]
+    fn step(&self, node: usize, letter: u8) -> Option<usize> {
+        let s = self.start[node] as usize;
+        let n = (self.count[node] & 0x7F) as usize;
+        let labels = &self.labels[s..s + n];
+        labels.binary_search(&letter).ok().map(|k| self.to[s + k] as usize)
+    }
+
+    #[inline]
+    fn word(&self, node: usize) -> bool {
+        self.count[node] & 0x80 != 0
+    }
 }
 
 impl Default for Words {
@@ -163,14 +232,12 @@ fn no_end(c: char) -> bool {
 
 impl Words {
     pub fn from_list(list: &str) -> Words {
-        let mut set = std::collections::HashSet::new();
-        let mut longest = 0;
-        // a byte-order mark at a list's start is not a letter; lines with `#` are notes
-        for w in list.lines().map(|l| l.trim_start_matches('\u{FEFF}').trim()).filter(|w| !w.is_empty() && !w.starts_with('#')) {
-            longest = longest.max(w.chars().count());
-            set.insert(w.to_string());
-        }
-        Words { set: std::sync::Arc::new(set), longest }
+        // a byte-order mark at a list's start is not a letter; lines with `#` are notes; a word with a
+        // letter outside Thai's (U+0E01-U+0E5B) is never met inside a run of Thai, so is not kept
+        let mut words: Vec<&str> = list.lines().map(|l| l.trim_start_matches('\u{FEFF}').trim()).filter(|w| !w.is_empty() && !w.starts_with('#') && w.chars().all(thai)).collect();
+        words.sort_unstable();
+        words.dedup();
+        Words { tree: std::sync::Arc::new(Tree::build(&words)) }
     }
 
     /// Byte offsets inside `text` where a line may break (between words; after spaces).
@@ -218,10 +285,12 @@ impl Words {
                     best[to] = Some(cand);
                 }
             };
-            let mut word = String::new();
-            for (e, &ch) in s.iter().enumerate().skip(k).take(self.longest) {
-                word.push(ch);
-                if self.set.contains(&word) && ok_cut(e + 1) {
+            // the words starting here: the tree walked as far as one goes on (the run is all Thai letters)
+            let mut node = 0;
+            for (e, &ch) in s.iter().enumerate().skip(k) {
+                let Some(next) = self.tree.step(node, (ch as u32).wrapping_sub(0x0E00) as u8) else { break };
+                node = next;
+                if self.tree.word(node) && ok_cut(e + 1) {
                     better(e + 1, (u, w + 1, k, true));
                 }
             }
@@ -360,4 +429,110 @@ pub fn draw(fonts: &[&Font], cache: &mut Cache, text: &str, px: f32, x: i32, y: 
         }
     }
     w
+}
+
+#[cfg(test)]
+mod word_tree_tests {
+    use super::*;
+
+    /// The breaks of one run of Thai as they were found before the tree: every length up to the longest
+    /// word made into a string and looked up in a set.
+    fn by_set(set: &std::collections::HashSet<String>, longest: usize, run: &[(usize, char)]) -> Vec<usize> {
+        let n = run.len();
+        let s: Vec<char> = run.iter().map(|c| c.1).collect();
+        let ok_cut = |k: usize| k == 0 || k == n || (!no_start(s[k]) && !no_end(s[k - 1]));
+        let mut best: Vec<Option<(usize, usize, usize, bool)>> = vec![None; n + 1];
+        best[0] = Some((0, 0, 0, true));
+        for k in 0..n {
+            let Some((u, w, _, _)) = best[k] else { continue };
+            let mut better = |to: usize, cand: (usize, usize, usize, bool)| {
+                if best[to].is_none_or(|b| (cand.0, cand.1) < (b.0, b.1)) {
+                    best[to] = Some(cand);
+                }
+            };
+            let mut word = String::new();
+            for (e, &ch) in s.iter().enumerate().skip(k).take(longest) {
+                word.push(ch);
+                if set.contains(&word) && ok_cut(e + 1) {
+                    better(e + 1, (u, w + 1, k, true));
+                }
+            }
+            let mut e = k + 1;
+            while e < n && !ok_cut(e) {
+                e += 1;
+            }
+            better(e, (u + (e - k), w + 1, k, false));
+        }
+        let mut cuts = Vec::new();
+        let mut k = n;
+        let mut prev_known = true;
+        while k > 0 {
+            let Some((_, _, from, known)) = best[k] else { break };
+            if k < n && (known || prev_known) {
+                cuts.push(k);
+            }
+            prev_known = known;
+            k = from;
+        }
+        cuts.reverse();
+        cuts
+    }
+
+    /// The tree finds the same breaks as the set, on lines of the dictionary's words side by side, with
+    /// letters between them that make no word, marks where no word starts, and pieces of words; and on
+    /// a small list of its own (words inside words, one word a prefix of the next, a list with a word
+    /// that is not Thai and one written twice).
+    #[test]
+    fn the_word_tree_breaks_as_the_set_did() {
+        let lists = [
+            [include_str!("words.txt"), include_str!("thaidict.txt")].join("\n"),
+            "\u{FEFF}ก\nกา\nกาง\nกางเกง\nเกง\nง\n# a note\nhello\nกา\n".to_string(),
+        ];
+        for list in &lists {
+            let w = Words::from_list(list);
+            let mut set = std::collections::HashSet::new();
+            let mut longest = 0;
+            for word in list.lines().map(|l| l.trim_start_matches('\u{FEFF}').trim()).filter(|w| !w.is_empty() && !w.starts_with('#')) {
+                longest = longest.max(word.chars().count());
+                set.insert(word.to_string());
+            }
+            let dict: Vec<&str> = list.lines().map(|l| l.trim_start_matches('\u{FEFF}').trim()).filter(|w| !w.is_empty() && !w.starts_with('#') && w.chars().all(thai)).collect();
+            // a small generator of its own (no outside crate): the same lines every run
+            let mut seed = 0x2545_F491_4F6C_DD1Du64;
+            let mut next = |m: usize| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % m as u64) as usize
+            };
+            let odd = ['ั', '่', 'ะ', 'า', 'ๆ', 'ฯ', 'เ', 'ฮ', 'ฤ', '๑'];
+            for _ in 0..600 {
+                let mut line = String::new();
+                for _ in 0..1 + next(12) {
+                    match next(10) {
+                        0 => line.push(odd[next(odd.len())]),
+                        1 => {
+                            let d = dict[next(dict.len())];
+                            line.extend(d.chars().take(1 + next(d.chars().count())));
+                        }
+                        _ => line.push_str(dict[next(dict.len())]),
+                    }
+                }
+                let run: Vec<(usize, char)> = line.char_indices().filter(|c| thai(c.1)).collect();
+                assert_eq!(w.thai_breaks(&run), by_set(&set, longest, &run), "{line}");
+            }
+        }
+    }
+
+    /// A tree's nodes: one for each different beginning of a word, the words found again from it.
+    #[test]
+    fn the_tree_holds_each_word_once() {
+        let w = Words::from_list("กา\nกาง\nกา\nขา\nเกง\nhello\nกx");
+        let t = &w.tree;
+        // the start, ก, กา, กาง, ข, ขา, เ, เก, เกง
+        assert_eq!(t.start.len(), 9);
+        let find = |s: &str| s.chars().try_fold(0, |node, c| t.step(node, (c as u32 - 0x0E00) as u8)).is_some_and(|n| t.word(n));
+        assert!(find("กา") && find("กาง") && find("ขา") && find("เกง"));
+        assert!(!find("ก") && !find("เก") && !find("กางเกง"));
+    }
 }

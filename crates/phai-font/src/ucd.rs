@@ -33,24 +33,60 @@ pub(crate) struct Trie<T> {
 const BLOCK: usize = 128;
 
 impl<T: Copy + Eq + std::hash::Hash + Default> Trie<T> {
+    /// Built in well under a millisecond (it is built in every process that shapes, on its first line):
+    /// a block one run covers (most of them) is known by one comparison and shares the one block of its
+    /// value; the others are filled from their runs and kept once, found again by a quick hash of their
+    /// values (no copy made to look one up).
     fn build(starts: &[u32], vals: &[T]) -> Trie<T> {
         let n = 0x110000 / BLOCK;
-        let (mut blocks, mut data) = (Vec::with_capacity(n), Vec::new());
-        let mut seen: std::collections::HashMap<Vec<T>, u16> = std::collections::HashMap::new();
+        let (mut blocks, mut data) = (Vec::with_capacity(n), Vec::<T>::new());
+        // the block of one value, for each value met so far (few: a table's values are few)
+        let mut whole: Vec<(T, u16)> = Vec::new();
+        // the mixed blocks kept, by the hash of their values: where each is in `data`
+        let mut seen: std::collections::HashMap<u64, Vec<u16>, std::hash::BuildHasherDefault<Quick>> = Default::default();
+        let keep = |data: &mut Vec<T>, block: &[T]| -> u16 {
+            data.extend_from_slice(block);
+            (data.len() / BLOCK - 1) as u16
+        };
         let mut run = 0;
-        let mut block = vec![T::default(); BLOCK];
+        let mut block = [T::default(); BLOCK];
         for b in 0..n {
-            for (k, v) in block.iter_mut().enumerate() {
-                let c = (b * BLOCK + k) as u32;
-                while run + 1 < starts.len() && starts[run + 1] <= c {
-                    run += 1;
-                }
-                *v = vals.get(run).copied().unwrap_or_default();
+            let lo = (b * BLOCK) as u32;
+            while run + 1 < starts.len() && starts[run + 1] <= lo {
+                run += 1;
             }
-            let at = *seen.entry(block.clone()).or_insert_with(|| {
-                data.extend_from_slice(&block);
-                (data.len() / BLOCK - 1) as u16
-            });
+            let at = if run + 1 >= starts.len() || starts[run + 1] >= lo + BLOCK as u32 {
+                // one run covers the block
+                let v = vals.get(run).copied().unwrap_or_default();
+                match whole.iter().find(|w| w.0 == v) {
+                    Some(w) => w.1,
+                    None => {
+                        let at = keep(&mut data, &[v; BLOCK]);
+                        whole.push((v, at));
+                        at
+                    }
+                }
+            } else {
+                let mut r = run;
+                for (k, v) in block.iter_mut().enumerate() {
+                    let c = lo + k as u32;
+                    while r + 1 < starts.len() && starts[r + 1] <= c {
+                        r += 1;
+                    }
+                    *v = vals.get(r).copied().unwrap_or_default();
+                }
+                let mut h = Quick::default();
+                std::hash::Hash::hash(&block[..], &mut h);
+                let ats = seen.entry(std::hash::Hasher::finish(&h)).or_default();
+                match ats.iter().find(|&&at| data[at as usize * BLOCK..][..BLOCK] == block[..]) {
+                    Some(&at) => at,
+                    None => {
+                        let at = keep(&mut data, &block);
+                        ats.push(at);
+                        at
+                    }
+                }
+            };
             blocks.push(at);
         }
         Trie { blocks: blocks.into(), data: data.into() }
@@ -59,6 +95,45 @@ impl<T: Copy + Eq + std::hash::Hash + Default> Trie<T> {
     fn get(&self, c: char) -> T {
         let c = c as usize;
         self.data[self.blocks[c / BLOCK] as usize * BLOCK + c % BLOCK]
+    }
+}
+
+/// A quick hash for the trie's blocks (FxHash's step: a multiply and a rotate a word); the blocks are
+/// the tables' own, never anyone's input, so nothing can be made to collide on purpose.
+#[derive(Default)]
+struct Quick(u64);
+
+impl std::hash::Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            self.add(u64::from_le_bytes(c.try_into().unwrap()));
+        }
+        for &b in chunks.remainder() {
+            self.add(b as u64);
+        }
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.add(v as u64);
+    }
+    fn write_u16(&mut self, v: u16) {
+        self.add(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.add(v);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.add(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Quick {
+    #[inline]
+    fn add(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 }
 
@@ -456,6 +531,42 @@ mod tests {
             assert_eq!(find!(u8; JG_START, JG_VAL, c), find(&JG_START, &JG_VAL, c), "{c:?}");
             assert_eq!(find!(u8; INSC_START, INSC_VAL, c), find(&INSC_START, &INSC_VAL, c), "{c:?}");
         }
+    }
+
+    /// Built from runs that start inside a block, at a block's edge, next to each other with the same
+    /// value, a first run after 0, one run alone, and the last run reaching the end: every code point
+    /// as the search gives it; blocks of one value shared, mixed blocks kept once.
+    #[test]
+    fn a_trie_from_odd_runs_answers_as_the_search() {
+        let tables: [(&[u32], &[u16]); 5] = [
+            (&[0, 5, 128, 256, 300, 301, 0x10FF80, 0x10FFFF], &[1, 2, 3, 3, 4, 3, 5, 6]),
+            (&[0], &[7]),
+            (&[10, 20], &[1, 2]),
+            (&[0, 128 * 3 + 1, 128 * 5 + 1, 128 * 7 + 1], &[0, 9, 0, 9]),
+            (&[0, 64, 128, 192, 256, 320], &[1, 2, 1, 2, 1, 2]),
+        ];
+        for (starts, vals) in tables {
+            let t = Trie::build(starts, vals);
+            for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+                assert_eq!(t.get(c), find(starts, vals, c), "{c:?} in {starts:?}");
+            }
+            assert!(t.data.len() <= 4 * BLOCK, "{} values kept for {starts:?}", t.data.len());
+        }
+    }
+
+    /// Every table's trie is built quickly (once a process, on its first line): all ten together in
+    /// a debug build, the slowest, well within a second (before: about 140 ms in a release build).
+    #[test]
+    fn the_tries_are_built_quickly() {
+        let t = std::time::Instant::now();
+        let mut kept = 0;
+        for (starts, vals) in [(&LB_START[..], &LB_VAL[..]), (&GCB_START, &GCB_VAL), (&SCRIPT_START, &SCRIPT_VAL), (&CCC_START, &CCC_VAL), (&JT_START, &JT_VAL), (&JG_START, &JG_VAL), (&INSC_START, &INSC_VAL)] {
+            kept += Trie::build(starts, vals).data.len();
+        }
+        kept += Trie::build(&FLAGS_START, &FLAGS_VAL).data.len();
+        let took = t.elapsed();
+        assert!(took < std::time::Duration::from_millis(900), "{took:?}");
+        assert!(kept < 400_000, "{kept}");
     }
 
     #[test]
