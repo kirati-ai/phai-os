@@ -36,6 +36,7 @@ mod use_shaper;
 mod use_table;
 mod var;
 mod gvar;
+pub mod hint;
 
 
 pub(crate) fn u16be(d: &[u8], o: usize) -> u16 {
@@ -184,6 +185,43 @@ thread_local! {
 
 /// Slots in a font's cache of characters' glyphs (8 KB).
 const GLYPH_CACHE: usize = 1024;
+
+/// A glyph's points as `glyf` gives them (`Font::glyph_shape`), in font units.
+pub(crate) enum GlyphShape<'a> {
+    Empty,
+    Simple(SimpleGlyph<'a>),
+    Composite(CompositeGlyph<'a>),
+}
+
+/// A simple glyph: its points, which are on the curve, each contour's last point, its instructions
+/// and its four phantom points (left, right, top, bottom).
+pub(crate) struct SimpleGlyph<'a> {
+    pub pts: Vec<(i32, i32)>,
+    pub on: Vec<bool>,
+    pub ends: Vec<usize>,
+    pub ins: &'a [u8],
+    pub phantom: [(i32, i32); 4],
+    /// At a variable font's instance, every point (the phantom ones last) in 26.6 font units, its
+    /// delta not rounded to a whole unit (what the hinter scales).
+    pub fine: Option<Vec<(i32, i32)>>,
+}
+
+/// A composite glyph: its components, its instructions, its phantom points.
+pub(crate) struct CompositeGlyph<'a> {
+    pub parts: Vec<Component>,
+    pub ins: &'a [u8],
+    pub phantom: [(i32, i32); 4],
+}
+
+/// One component: its flags (`glyf`'s), glyph, its two arguments (an offset with ARGS_ARE_XY_VALUES,
+/// else the points to match: the parent's, then the component's) and its matrix in 16.16 (xx, yx, xy,
+/// yy: x' = m0 x + m2 y, y' = m1 x + m3 y).
+pub(crate) struct Component {
+    pub flags: u16,
+    pub glyph: u16,
+    pub args: (i32, i32),
+    pub matrix: [i32; 4],
+}
 
 /// A composite glyph's components read at most (a font may say "more" forever).
 const MAX_COMPONENTS: usize = 1024;
@@ -540,24 +578,91 @@ impl Font {
     /// The glyph's outline in font units.
     pub fn outline(&self, g: u16) -> Vec<Cmd> {
         let mut out = Vec::new();
-        self.outline_into(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut out);
+        // the origin is the left phantom point (xMin less hmtx's side bearing; 0 in most fonts), as
+        // every rasterizer places a glyph
+        let left = self.outline_into(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut out);
+        if left != 0 {
+            let dx = left as f32;
+            for c in &mut out {
+                match c {
+                    Cmd::Move(x, _) | Cmd::Line(x, _) => *x -= dx,
+                    Cmd::Quad(a, _, x, _) => {
+                        *a -= dx;
+                        *x -= dx;
+                    }
+                    Cmd::Close => {}
+                }
+            }
+        }
         out
     }
 
-    fn outline_into(&self, g: u16, m: [f32; 6], depth: u32, out: &mut Vec<Cmd>) {
-        let d = self.glyph_data(g);
-        if d.len() < 10 || depth > 8 {
-            return;
+    /// Draws glyph `g` under `m`; gives its left phantom point's x (a part marked USE_MY_METRICS gives
+    /// its own).
+    fn outline_into(&self, g: u16, m: [f32; 6], depth: u32, out: &mut Vec<Cmd>) -> i32 {
+        if depth > 8 {
+            return 0;
         }
         let tf = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        match self.glyph_shape(g) {
+            GlyphShape::Empty => 0,
+            GlyphShape::Simple(s) => {
+                let mut start = 0;
+                for &e in &s.ends {
+                    let pts: Vec<(f32, f32, bool)> = (start..=e).map(|i| {
+                        let (x, y) = tf(s.pts[i].0 as f32, s.pts[i].1 as f32);
+                        (x, y, s.on[i])
+                    }).collect();
+                    contour(&pts, out);
+                    start = e + 1;
+                }
+                s.phantom[0].0
+            }
+            GlyphShape::Composite(c) => {
+                let mut left = c.phantom[0].0;
+                for p in &c.parts {
+                    // component matrix, then this glyph's; a component placed by matching points is not
+                    // moved here (the hinter places it)
+                    let cm = p.matrix.map(|v| v as f32 / 65536.0);
+                    let (dx, dy) = if p.flags & 2 != 0 { (p.args.0 as f32, p.args.1 as f32) } else { (0.0, 0.0) };
+                    let mm = [
+                        m[0] * cm[0] + m[2] * cm[1],
+                        m[1] * cm[0] + m[3] * cm[1],
+                        m[0] * cm[2] + m[2] * cm[3],
+                        m[1] * cm[2] + m[3] * cm[3],
+                        m[0] * dx + m[2] * dy + m[4],
+                        m[1] * dx + m[3] * dy + m[5],
+                    ];
+                    let l = self.outline_into(p.glyph, mm, depth + 1, out);
+                    if p.flags & 0x200 != 0 {
+                        left = l;
+                    }
+                }
+                left
+            }
+        }
+    }
+
+    /// Glyph `g`'s points as `glyf` gives them, moved by gvar at the font's instance: a simple glyph's
+    /// points, on-curve flags, contours and instructions, or a composite's components (their offsets
+    /// moved) and instructions; each with its four phantom points (moved). Nothing for a glyph with no
+    /// data, a font with no `glyf`, or a count past the data (a glyph cut short gives the points read).
+    pub(crate) fn glyph_shape(&self, g: u16) -> GlyphShape<'_> {
+        let d = self.glyph_data(g);
+        if d.len() < 10 {
+            return GlyphShape::Empty;
+        }
+        let varied = (!self.coords.is_empty()).then(|| self.table(b"gvar")).flatten();
         let nc = i16be(d, 0);
         if nc >= 0 {
             let nc = nc as usize;
-            let ends: Vec<usize> = (0..nc).map(|i| u16be(d, 10 + i * 2) as usize).collect();
+            let mut ends: Vec<usize> = (0..nc).map(|i| u16be(d, 10 + i * 2) as usize).collect();
             let npts = ends.last().map(|e| e + 1).unwrap_or(0);
             let mut p = 10 + nc * 2;
-            p += 2 + u16be(d, p) as usize;
-            let mut flags = Vec::with_capacity(npts);
+            let ins_len = u16be(d, p) as usize;
+            let ins = d.get(p + 2..(p + 2 + ins_len).min(d.len())).unwrap_or(&[]);
+            p += 2 + ins_len;
+            let mut flags = Vec::with_capacity(npts.min(d.len()));
             while flags.len() < npts && p < d.len() {
                 let f = d[p];
                 p += 1;
@@ -590,87 +695,106 @@ impl Font {
             };
             let xs = coords(2, 16, &mut p);
             let ys = coords(4, 32, &mut p);
-            let mut at: Vec<(i32, i32)> = xs.iter().zip(&ys).map(|(&x, &y)| (x, y)).collect();
-            // at an instance: the points moved by gvar (the phantom points after them only to be read)
-            if let (false, Some(gv)) = (self.coords.is_empty(), self.table(b"gvar")) {
-                let mut orig = at.clone();
-                orig.extend(self.phantom(g, d));
-                if let Some(dd) = gvar::glyph_deltas(gv, g, &self.coords, &orig, &ends) {
-                    at.iter_mut().zip(&dd).for_each(|(p, d)| *p = (p.0.saturating_add(d.0), p.1.saturating_add(d.1)));
+            let mut pts: Vec<(i32, i32)> = xs.iter().zip(&ys).map(|(&x, &y)| (x, y)).collect();
+            // contours in order and within the points read; the rest let go
+            let mut last = None;
+            let keep = ends.iter().take_while(|&&e| { let ok = e < pts.len() && last.is_none_or(|l| e >= l); last = Some(e); ok }).count();
+            ends.truncate(keep);
+            pts.truncate(ends.last().map_or(0, |e| e + 1));
+            let on: Vec<bool> = flags.iter().take(pts.len()).map(|f| f & 1 != 0).collect();
+            let mut phantom = self.phantom(g, d);
+            let mut fine = None;
+            if let Some(gv) = varied {
+                let mut orig = pts.clone();
+                orig.extend(phantom);
+                let dd = gvar::glyph_deltas_fine(gv, g, &self.coords, &orig, &ends).unwrap_or_else(|| vec![(0, 0); orig.len()]);
+                // 26.6 font units: the point plus its delta in 16.16, rounded to 1/64 (every glyph at an
+                // instance, with deltas or not, so all are scaled alike)
+                let to26 = |o: i32, d: i64| ((o as i64) << 6).wrapping_add((d + 0x200) >> 10) as i32;
+                fine = Some(orig.iter().zip(&dd).map(|(o, d)| (to26(o.0, d.0), to26(o.1, d.1))).collect());
+                let round = |v: i64| ((v + 0x8000) >> 16) as i32;
+                for (p, d) in pts.iter_mut().chain(phantom.iter_mut()).zip(&dd) {
+                    *p = (p.0.saturating_add(round(d.0)), p.1.saturating_add(round(d.1)));
                 }
             }
-            let mut s = 0;
-            for &e in &ends {
-                if e < s || e >= flags.len() || e >= at.len() {
-                    break;
-                }
-                let pts: Vec<(f32, f32, bool)> = (s..=e).map(|i| {
-                    let (x, y) = tf(at[i].0 as f32, at[i].1 as f32);
-                    (x, y, flags[i] & 1 != 0)
-                }).collect();
-                contour(&pts, out);
-                s = e + 1;
-            }
+            GlyphShape::Simple(SimpleGlyph { pts, on, ends, ins, phantom, fine })
         } else {
-            // composite (glyf: component flags): the components read first, so gvar can move their offsets
-            let mut parts: Vec<(u16, u16, [f32; 6])> = Vec::new();
+            // composite (glyf: component flags)
+            let mut parts: Vec<Component> = Vec::new();
             let mut p = 10;
+            let mut has_ins = false;
             loop {
                 let fl = u16be(d, p);
                 let gi = u16be(d, p + 2);
                 p += 4;
-                let (dx, dy) = if fl & 1 != 0 {
-                    p += 4;
-                    (i16be(d, p - 4) as f32, i16be(d, p - 2) as f32)
-                } else {
-                    p += 2;
-                    (*d.get(p - 2).unwrap_or(&0) as i8 as f32, *d.get(p - 1).unwrap_or(&0) as i8 as f32)
+                let args = match (fl & 1 != 0, fl & 2 != 0) {
+                    (true, true) => (i16be(d, p) as i32, i16be(d, p + 2) as i32),
+                    (true, false) => (u16be(d, p) as i32, u16be(d, p + 2) as i32),
+                    (false, true) => (*d.get(p).unwrap_or(&0) as i8 as i32, *d.get(p + 1).unwrap_or(&0) as i8 as i32),
+                    (false, false) => (*d.get(p).unwrap_or(&0) as i32, *d.get(p + 1).unwrap_or(&0) as i32),
                 };
-                let (dx, dy) = if fl & 2 != 0 { (dx, dy) } else { (0.0, 0.0) };
-                let f2 = |o: usize| i16be(d, o) as f32 / 16384.0;
-                let (a, b, c, dd) = if fl & 8 != 0 {
+                p += if fl & 1 != 0 { 4 } else { 2 };
+                let f2 = |o: usize| i16be(d, o) as i32 * 4;
+                let matrix = if fl & 8 != 0 {
                     p += 2;
-                    (f2(p - 2), 0.0, 0.0, f2(p - 2))
+                    [f2(p - 2), 0, 0, f2(p - 2)]
                 } else if fl & 0x40 != 0 {
                     p += 4;
-                    (f2(p - 4), 0.0, 0.0, f2(p - 2))
+                    [f2(p - 4), 0, 0, f2(p - 2)]
                 } else if fl & 0x80 != 0 {
                     p += 8;
-                    (f2(p - 8), f2(p - 6), f2(p - 4), f2(p - 2))
+                    [f2(p - 8), f2(p - 6), f2(p - 4), f2(p - 2)]
                 } else {
-                    (1.0, 0.0, 0.0, 1.0)
+                    [65536, 0, 0, 65536]
                 };
-                parts.push((fl, gi, [a, b, c, dd, dx, dy]));
+                has_ins |= fl & 0x100 != 0;
+                parts.push(Component { flags: fl, glyph: gi, args, matrix });
                 if fl & 0x20 == 0 || p >= d.len() || parts.len() > MAX_COMPONENTS {
                     break;
                 }
             }
-            if let (false, Some(gv)) = (self.coords.is_empty(), self.table(b"gvar")) {
+            let ins = if has_ins {
+                let n = u16be(d, p) as usize;
+                d.get(p + 2..(p + 2 + n).min(d.len())).unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let mut phantom = self.phantom(g, d);
+            let mut moved = vec![(0, 0); parts.len()];
+            if let Some(gv) = varied {
                 // one point a component (its offset), then the phantom points
-                let mut orig: Vec<(i32, i32)> = parts.iter().map(|q| (q.2[4] as i32, q.2[5] as i32)).collect();
-                orig.extend(self.phantom(g, d));
+                let mut orig: Vec<(i32, i32)> = parts.iter().map(|q| q.args).collect();
+                orig.extend(phantom);
                 if let Some(dd) = gvar::glyph_deltas(gv, g, &self.coords, &orig, &[]) {
-                    for (q, d) in parts.iter_mut().zip(&dd) {
-                        // only an offset given as x and y moves (not one given as two points to match)
-                        if q.0 & 2 != 0 {
-                            q.2[4] += d.0 as f32;
-                            q.2[5] += d.1 as f32;
-                        }
+                    moved.iter_mut().zip(&dd).for_each(|(m, d)| *m = *d);
+                    for (p, d) in phantom.iter_mut().zip(&dd[parts.len().min(dd.len())..]) {
+                        *p = (p.0.saturating_add(d.0), p.1.saturating_add(d.1));
                     }
                 }
             }
-            for &(_, gi, cm) in &parts {
-                // component matrix, then this glyph's
-                let mm = [
-                    m[0] * cm[0] + m[2] * cm[1],
-                    m[1] * cm[0] + m[3] * cm[1],
-                    m[0] * cm[2] + m[2] * cm[3],
-                    m[1] * cm[2] + m[3] * cm[3],
-                    m[0] * cm[4] + m[2] * cm[5] + m[4],
-                    m[1] * cm[4] + m[3] * cm[5] + m[5],
-                ];
-                self.outline_into(gi, mm, depth + 1, out);
+            for (q, d) in parts.iter_mut().zip(moved) {
+                // only an offset given as x and y moves (not one given as two points to match)
+                if q.flags & 2 == 0 {
+                    continue;
+                }
+                // SCALED_COMPONENT_OFFSET without UNSCALED_COMPONENT_OFFSET: the offset is scaled with the
+                // part, each axis by the length of its column, taken as the longer side plus 3/8 of the
+                // shorter (as FreeType and skrifa, so parts land where theirs do)
+                if q.flags & 0xC8 != 0 && q.flags & 0x1800 == 0x800 {
+                    let len = |a: i32, b: i32| {
+                        let (a, b) = (a.unsigned_abs() as i64, b.unsigned_abs() as i64);
+                        if a > b { a + (3 * b >> 3) } else { b + (3 * a >> 3) }
+                    };
+                    let mul = |v: i32, m: i64| {
+                        let p = v as i64 * m;
+                        ((p + 0x8000 - (p < 0) as i64) >> 16) as i32
+                    };
+                    let m = q.matrix;
+                    q.args = (mul(q.args.0, len(m[0], m[2])), mul(q.args.1, len(m[3], m[1])));
+                }
+                q.args = (q.args.0.saturating_add(d.0), q.args.1.saturating_add(d.1));
             }
+            GlyphShape::Composite(CompositeGlyph { parts, ins, phantom })
         }
     }
 
@@ -907,15 +1031,18 @@ fn contour(pts: &[(f32, f32, bool)], out: &mut Vec<Cmd>) {
         return;
     }
     let mid = |a: (f32, f32, bool), b: (f32, f32, bool)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-    // where to start: an on-curve point, else the middle of the first two
-    let (start, first) = match pts.iter().position(|p| p.2) {
-        Some(i) => (i, (pts[i].0, pts[i].1)),
-        None => (0, mid(pts[n - 1], pts[0])),
+    // where to start (as FreeType and skrifa, so outlines are the same command for command): the first
+    // point when it is on the curve, else the last when it is, else the middle of the two
+    let (first, begin, count) = if pts[0].2 {
+        ((pts[0].0, pts[0].1), 1, n - 1)
+    } else if pts[n - 1].2 {
+        ((pts[n - 1].0, pts[n - 1].1), 0, n - 1)
+    } else {
+        (mid(pts[n - 1], pts[0]), 0, n)
     };
     out.push(Cmd::Move(first.0, first.1));
     let mut ctrl: Option<(f32, f32)> = None;
-    let begin = if pts[start].2 { start + 1 } else { start };
-    for k in 0..n {
+    for k in 0..count {
         let p = pts[(begin + k) % n];
         if p.2 {
             match ctrl.take() {
@@ -930,15 +1057,8 @@ fn contour(pts: &[(f32, f32, bool)], out: &mut Vec<Cmd>) {
             ctrl = Some((p.0, p.1));
         }
     }
-    match ctrl {
-        Some(c) => out.push(Cmd::Quad(c.0, c.1, first.0, first.1)),
-        None => {
-            if let Some(Cmd::Line(x, y)) = out.last() {
-                if (*x, *y) == first {
-                    out.pop();
-                }
-            }
-        }
+    if let Some(c) = ctrl {
+        out.push(Cmd::Quad(c.0, c.1, first.0, first.1));
     }
     out.push(Cmd::Close);
 }

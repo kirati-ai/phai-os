@@ -393,6 +393,23 @@ pub fn all() -> Vec<Target> {
             },
         },
         Target {
+            // the TrueType interpreter: a font's fpgm, prep and glyph programs run on changed bytes
+            name: "font-hint",
+            text: false,
+            seeds: || vec![include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf").to_vec()],
+            run: |b| {
+                use phai_font::raster::{draw_glyph_hinted, GlyphStyle};
+                if let Ok(f) = phai_font::Font::parse(b.to_vec()) {
+                    for size in [9.0, 16.0] {
+                        let h = phai_font::hint::Hinter::new(&f, size);
+                        for g in 0..f.num_glyphs.min(48) {
+                            let _ = draw_glyph_hinted(&f, &h, g, &GlyphStyle::new(size));
+                        }
+                    }
+                }
+            },
+        },
+        Target {
             name: "font-shape",
             text: false,
             seeds: || {

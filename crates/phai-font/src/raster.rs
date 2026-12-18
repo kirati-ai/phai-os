@@ -223,3 +223,25 @@ pub fn draw_glyph(font: &crate::Font, g: u16, style: &GlyphStyle) -> Bitmap {
 pub fn glyph_box(font: &crate::Font, g: u16, style: &GlyphStyle) -> Option<(i32, i32, usize, usize)> {
     bounds_affine(&font.outline(g), style.affine(font))
 }
+
+/// Glyph `g` of `font` hinted by `hinter` (made for `font` at a size: the font's own TrueType instructions at the hinter's size, moving
+/// points up and down only, as smooth text on today's screens is hinted: what FreeType's light hinting
+/// and DirectWrite's natural modes do), then drawn as `style` says. `style.size` may differ from the
+/// hinter's (the hinted outline is scaled by their ratio: a zoom between hinted sizes); its matrix and
+/// offset apply after hinting. A font without instructions, or a size its `prep` leaves unhinted, gives
+/// the outline as [`draw_glyph`] does.
+pub fn draw_glyph_hinted(font: &crate::Font, hinter: &crate::hint::Hinter, g: u16, style: &GlyphStyle) -> Bitmap {
+    rasterize_affine(&hinter.outline(font, g), hinted_affine(hinter, style))
+}
+
+/// The box [`draw_glyph_hinted`] gives, without drawing it.
+pub fn glyph_box_hinted(font: &crate::Font, hinter: &crate::hint::Hinter, g: u16, style: &GlyphStyle) -> Option<(i32, i32, usize, usize)> {
+    bounds_affine(&hinter.outline(font, g), hinted_affine(hinter, style))
+}
+
+/// Pixels at the hinter's size to the style's.
+fn hinted_affine(hinter: &crate::hint::Hinter, style: &GlyphStyle) -> [f32; 6] {
+    let k = style.size / hinter.size();
+    let m = style.matrix;
+    [m[0] * k, m[1] * k, m[2] * k, m[3] * k, style.offset.0, style.offset.1]
+}

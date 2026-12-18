@@ -306,8 +306,10 @@ impl Words {
         let mut prev_known = true;
         while k > 0 {
             let Some((_, _, from, known)) = best[k] else { break };
-            // unknown pieces side by side stay one piece
-            if k < n && (known || prev_known) {
+            // letters the dictionary does not know stay with the word before them (แอด|มิน, not
+            // แอด|มิ|น: a lone letter never begins a line), or with the word after them at the start of
+            // a run; a cut falls before each known word that follows
+            if k < n && prev_known && (known || from > 0) {
                 cuts.push(k);
             }
             prev_known = known;
@@ -468,7 +470,7 @@ mod word_tree_tests {
         let mut prev_known = true;
         while k > 0 {
             let Some((_, _, from, known)) = best[k] else { break };
-            if k < n && (known || prev_known) {
+            if k < n && prev_known && (known || from > 0) {
                 cuts.push(k);
             }
             prev_known = known;

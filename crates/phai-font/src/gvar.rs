@@ -141,6 +141,80 @@ fn deltas(d: &[u8], p: &mut usize, count: usize) -> Vec<i32> {
     out
 }
 
+/// The control values at the font's instance, in 26.6 font units: `cvt`'s values times 64 plus `cvar`'s
+/// deltas (OpenType 1.9 "cvar": tuple variation headers with embedded peaks, packed CVT numbers and one
+/// delta a value), summed in 16.16 and rounded to 26.6 (as FreeType). Without coordinates or `cvar`,
+/// the values times 64.
+pub(crate) fn cvt_deltas(font: &crate::Font, cvt: &[i32]) -> Vec<i32> {
+    let mut out: Vec<i32> = cvt.iter().map(|v| v * 64).collect();
+    let (Some(cvar), Some(fvar)) = (font.table(b"cvar"), font.table(b"fvar")) else { return out };
+    let coords = &font.coords;
+    if coords.is_empty() || cvar.len() < 8 || fvar.len() < 10 {
+        return out;
+    }
+    let axes = u16be(fvar, 8) as usize;
+    let n = cvt.len();
+    let tuples = (u16be(cvar, 4) & 0x0FFF) as usize;
+    let mut serial = u16be(cvar, 6) as usize;
+    let shared = if u16be(cvar, 4) & 0x8000 != 0 { points(cvar, &mut serial, n) } else { None };
+    let axis_list = |at: usize| -> Vec<i16> { (0..axes).map(|k| i16be(cvar, at + k * 2)).collect() };
+    let mut sum = vec![0i64; n];
+    let mut h = 8;
+    for _ in 0..tuples {
+        if h + 4 > cvar.len() {
+            break;
+        }
+        let size = u16be(cvar, h) as usize;
+        let index = u16be(cvar, h + 2);
+        h += 4;
+        // cvar has no shared tuples: a peak not given here is passed over
+        let peak = (index & 0x8000 != 0).then(|| axis_list(h));
+        if index & 0x8000 != 0 {
+            h += axes * 2;
+        }
+        let region = if index & 0x4000 != 0 {
+            h += axes * 4;
+            Some((axis_list(h - axes * 4), axis_list(h - axes * 2)))
+        } else {
+            None
+        };
+        let this = serial;
+        serial = serial.saturating_add(size);
+        let Some(peak) = peak else { continue };
+        let s = scalar(&peak, region.as_ref().map(|(a, b)| (&a[..], &b[..])), coords);
+        if s == 0 {
+            continue;
+        }
+        let Some(body) = cvar.get(this..serial.min(cvar.len())) else { continue };
+        let mut p = 0;
+        let own;
+        let list = if index & 0x2000 != 0 {
+            own = points(body, &mut p, n);
+            own.as_deref()
+        } else {
+            shared.as_deref()
+        };
+        match list {
+            None => {
+                for (i, d) in deltas(body, &mut p, n).into_iter().enumerate() {
+                    sum[i] += mul_fix((d as i64) << 16, s);
+                }
+            }
+            Some(list) => {
+                for (k, d) in deltas(body, &mut p, list.len()).into_iter().enumerate() {
+                    if let Some(v) = sum.get_mut(list[k] as usize) {
+                        *v += mul_fix((d as i64) << 16, s);
+                    }
+                }
+            }
+        }
+    }
+    for (o, s) in out.iter_mut().zip(sum) {
+        *o = o.wrapping_add(((s + 0x200) >> 10) as i32);
+    }
+    out
+}
+
 /// Glyph `g`'s point deltas at `coords`, one a point of `orig` (its outline's points, or one a
 /// component's offset, then the four phantom points), in whole font units rounded as FreeType and
 /// skrifa leave them (so a glyph at an instance draws the platform's pixels); None when nothing moves
@@ -148,6 +222,12 @@ fn deltas(d: &[u8], p: &mut usize, count: usize) -> Vec<i32> {
 /// (empty for a composite glyph): a tuple that names only some points moves the others of a contour
 /// by the interpolation the spec gives ("Inferred deltas for un-referenced point numbers").
 pub(crate) fn glyph_deltas(gvar: &[u8], g: u16, coords: &[i16], orig: &[(i32, i32)], ends: &[usize]) -> Option<Vec<(i32, i32)>> {
+    let round = |v: i64| ((v + 0x8000) >> 16) as i32;
+    glyph_deltas_fine(gvar, g, coords, orig, ends).map(|d| d.iter().map(|&(x, y)| (round(x), round(y))).collect())
+}
+
+/// The same deltas before rounding, in 16.16 font units (the hinter scales them as they are).
+pub(crate) fn glyph_deltas_fine(gvar: &[u8], g: u16, coords: &[i16], orig: &[(i32, i32)], ends: &[usize]) -> Option<Vec<(i64, i64)>> {
     if coords.is_empty() || gvar.len() < 20 {
         return None;
     }
@@ -252,8 +332,7 @@ pub(crate) fn glyph_deltas(gvar: &[u8], g: u16, coords: &[i16], orig: &[(i32, i3
         }
         moved = true;
     }
-    let round = |v: i64| ((v + 0x8000) >> 16) as i32;
-    moved.then(|| sum.iter().map(|&(x, y)| (round(x), round(y))).collect())
+    moved.then_some(sum)
 }
 
 /// Where each contour's points a tuple leaves out (`has` false) go, from the two it names on either
