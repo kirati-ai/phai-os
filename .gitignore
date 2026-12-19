@@ -62,6 +62,7 @@ CLAUDE.md
 /server/iso/overlay/etc/skel/
 /server/iso/overlay/etc/xdg/
 /server/iso/overlay/etc/fonts/
+/server/iso/overlay/etc/firefox/
 /server/iso/overlay/etc/init.d/phai-bluetooth
 /server/iso/overlay/usr/share/applications/
 /server/iso/overlay/usr/share/fonts/

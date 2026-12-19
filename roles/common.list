@@ -106,6 +106,7 @@ apk dbus-openrc
 # TH Sarabun PSK were on the Desktop's CD since 2026-12-09 and never on the disk until 2026-12-19)
 /etc/xdg/gtk-3.0
 /etc/xdg/gtk-4.0
+/etc/firefox/policies
 /etc/fonts/conf.d/60-phai.conf
 /etc/profile.d/phai-look.sh
 /root/.config

@@ -5,7 +5,7 @@
 //! close), frame callbacks answered after each repaint, and the pointer and keyboard (wl_seat).
 //! Every request is read by the tables `build.rs` makes from the protocol XML.
 
-use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, wp_fractional_scale_v1, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
+use crate::protocol::{interface, org_kde_kwin_server_decoration as kwin, org_kde_kwin_server_decoration_manager as kwin_manager, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, wp_fractional_scale_v1, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
 use crate::socket;
 use crate::{decode, encode, header, Arg, Fixed, Message};
 use std::collections::{HashMap, VecDeque};
@@ -163,6 +163,8 @@ enum Obj {
     Popup { xdg: u32 },
     Subsurface,
     Decoration,
+    /// GTK 3's way to ask for a frame, for this surface.
+    KwinDecoration(u32),
     DataSource { mimes: Vec<String> },
     DataDevice,
     DataOffer,
@@ -264,6 +266,7 @@ impl Obj {
             Obj::Popup { .. } => "xdg_popup",
             Obj::Subsurface => "wl_subsurface",
             Obj::Decoration => "zxdg_toplevel_decoration_v1",
+            Obj::KwinDecoration(_) => "org_kde_kwin_server_decoration",
             Obj::DataSource { .. } => "wl_data_source",
             Obj::DataDevice => "wl_data_device",
             Obj::DataOffer => "wl_data_offer",
@@ -275,7 +278,7 @@ impl Obj {
 }
 
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 10] = [(10, "wp_fractional_scale_manager_v1", 1), (9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
+pub const GLOBALS: [(u32, &str, u32); 11] = [(11, "org_kde_kwin_server_decoration_manager", 1), (10, "wp_fractional_scale_manager_v1", 1), (9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -411,6 +414,9 @@ pub struct Client {
     /// message leave(uo)"; Firefox on the owner's Dell, 2026-12-19).
     pointer_on: Option<u32>,
     keys_on: Option<u32>,
+    /// Surfaces whose program asked for Phai's frame by org_kde_kwin_server_decoration (true) or draws
+    /// its own (false): GTK asks before the window is made.
+    asked_frame: HashMap<u32, bool>,
     waiting_frames: Vec<u32>,
     configure_sent: Vec<u32>,
     screen: Screen,
@@ -500,6 +506,7 @@ impl Client {
             versions: HashMap::new(),
             pointer_on: None,
             keys_on: None,
+            asked_frame: HashMap::new(),
             serial: 0,
             start: std::time::Instant::now(),
             waiting_frames: vec![],
@@ -706,6 +713,9 @@ impl Client {
                         self.send(id, wl_shm::event::FORMAT, vec![Arg::Uint(wl_shm::format::ARGB8888)])?;
                         self.send(id, wl_shm::event::FORMAT, vec![Arg::Uint(wl_shm::format::XRGB8888)])?;
                     }
+                    "org_kde_kwin_server_decoration_manager" => {
+                        self.send(id, kwin_manager::event::DEFAULT_MODE, vec![Arg::Uint(kwin_manager::mode::SERVER)])?;
+                    }
                     "wl_seat" => {
                         self.send(id, wl_seat::event::CAPABILITIES, vec![Arg::Uint(wl_seat::capability::POINTER | wl_seat::capability::KEYBOARD)])?;
                         if version >= 2 {
@@ -865,7 +875,8 @@ impl Client {
                     _ => 0,
                 };
                 self.objects.insert(u(0), Obj::Toplevel { xdg: m.object });
-                self.windows.push(Window { toplevel: u(0), surface, ..Default::default() });
+                let framed = self.asked_frame.get(&surface).copied().unwrap_or(false);
+                self.windows.push(Window { toplevel: u(0), surface, framed, ..Default::default() });
                 self.seen.toplevels += 1;
                 self.changed = true;
             }
@@ -982,6 +993,26 @@ impl Client {
             ("zxdg_toplevel_decoration_v1", "set_mode") | ("zxdg_toplevel_decoration_v1", "unset_mode") => {
                 self.send(m.object, zxdg_toplevel_decoration_v1::event::CONFIGURE, vec![Arg::Uint(zxdg_toplevel_decoration_v1::mode::SERVER_SIDE)])?;
             }
+            ("org_kde_kwin_server_decoration_manager", "create") => {
+                self.objects.insert(u(0), Obj::KwinDecoration(u(1)));
+                self.frame_asked(u(1), Some(true));
+                self.send(u(0), kwin::event::MODE, vec![Arg::Uint(kwin::mode::SERVER)])?;
+            }
+            ("org_kde_kwin_server_decoration", "request_mode") => {
+                // a program that draws its own title bar (GTK's header bars) says so and keeps it
+                let server = u(0) == kwin::mode::SERVER;
+                if let Some(Obj::KwinDecoration(s)) = self.objects.get(&m.object) {
+                    let s = *s;
+                    self.frame_asked(s, Some(server));
+                }
+                self.send(m.object, kwin::event::MODE, vec![Arg::Uint(if server { kwin::mode::SERVER } else { kwin::mode::CLIENT })])?;
+            }
+            ("org_kde_kwin_server_decoration", "release") => {
+                if let Some(Obj::KwinDecoration(s)) = self.objects.get(&m.object) {
+                    let s = *s;
+                    self.frame_asked(s, None);
+                }
+            }
             ("wl_data_device_manager", "create_data_source") => {
                 self.objects.insert(u(0), Obj::DataSource { mimes: vec![] });
             }
@@ -1039,6 +1070,7 @@ impl Client {
         }
         if destructor && m.object != 1 {
             self.objects.remove(&m.object);
+            self.asked_frame.remove(&m.object);
             if self.pointer_on == Some(m.object) {
                 self.pointer_on = None;
             }
@@ -1050,6 +1082,18 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    /// `surface`'s program asked for Phai's frame, for its own, or takes back what it asked (None).
+    fn frame_asked(&mut self, surface: u32, server: Option<bool>) {
+        match server {
+            Some(on) => self.asked_frame.insert(surface, on),
+            None => self.asked_frame.remove(&surface),
+        };
+        if let Some(w) = self.windows.iter_mut().find(|w| w.surface == surface) {
+            w.framed = server == Some(true);
+        }
+        self.changed = true;
     }
 
     fn commit(&mut self, surface: u32) -> io::Result<()> {
@@ -1588,6 +1632,40 @@ mod tests {
     fn pair() -> (Peer, Client) {
         let (a, b) = UnixStream::pair().unwrap();
         (Peer::new(a), Client::new(b))
+    }
+
+    /// GTK 3's way to a frame: asked for the surface before its window is made (Firefox with its title
+    /// bar), or declined (a header bar of its own); changed while open; a surface's id used again
+    /// asks anew.
+    #[test]
+    fn gtk_asks_for_phai_s_frame() {
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        let num = |name: &str| GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+        for (name, v, id) in [("wl_compositor", 4, 4), ("xdg_wm_base", 2, 5), ("org_kde_kwin_server_decoration_manager", 1, 6)] {
+            c.req(2, "bind", vec![Arg::Uint(num(name)), Arg::String(Some(name.into())), Arg::Uint(v), Arg::NewId(id)], &[]);
+        }
+        let window = |c: &mut Peer, surface: u32, deco: u32, mode: u32| {
+            c.req(4, "create_surface", vec![Arg::NewId(surface)], &[]);
+            c.req(6, "create", vec![Arg::NewId(deco), Arg::Object(surface)], &[]);
+            c.req(deco, "request_mode", vec![Arg::Uint(mode)], &[]);
+            c.req(5, "get_xdg_surface", vec![Arg::NewId(deco + 1), Arg::Object(surface)], &[]);
+            c.req(deco + 1, "get_toplevel", vec![Arg::NewId(deco + 2)], &[]);
+        };
+        window(&mut c, 10, 11, kwin::mode::SERVER);
+        window(&mut c, 20, 21, kwin::mode::CLIENT);
+        assert!(pump(&mut s));
+        let ev = c.events();
+        assert!(ev.iter().any(|e| e.1 == "default_mode" && e.2 == vec![Arg::Uint(2)]));
+        let framed = |s: &Client, surface: u32| s.windows.iter().find(|w| w.surface == surface).unwrap().framed;
+        assert!(framed(&s, 10) && !framed(&s, 20));
+        c.req(11, "request_mode", vec![Arg::Uint(kwin::mode::CLIENT)], &[]);
+        c.req(21, "request_mode", vec![Arg::Uint(kwin::mode::SERVER)], &[]);
+        assert!(pump(&mut s));
+        assert!(!framed(&s, 10) && framed(&s, 20));
+        c.req(21, "release", vec![], &[]);
+        assert!(pump(&mut s));
+        assert!(!framed(&s, 20) && !s.asked_frame.contains_key(&20));
     }
 
     /// A menu closed under the pointer: its surface is gone, so no leave names it, and its id used

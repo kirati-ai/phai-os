@@ -26,6 +26,7 @@ pub mod power_ask_ui;
 pub mod secure;
 pub mod secure_ui;
 pub mod phai_menu;
+pub mod gtk_look;
 pub mod personalize;
 pub mod installed;
 pub mod power;

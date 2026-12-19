@@ -67,7 +67,7 @@ done
 # What the Desktop has, the Server has too, as far as it fits a server (the owner, 2026-12-19: "ใน desktop
 # มีอะไร server ก็ต้องมีด้วย เท่าที่ควรจะเป็น"): others' programs in Phai's look, what opens each file, Bluetooth's
 # service and the fonts. The Desktop's own files, copied at each build, so the two never drift apart
-for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts usr/share/applications etc/init.d/phai-bluetooth; do
+for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts etc/firefox usr/share/applications etc/init.d/phai-bluetooth; do
 	rm -rf "$server/iso/overlay/$p"
 	mkdir -p "$(dirname "$server/iso/overlay/$p")"
 	cp -R "$root/desktop/iso/overlay/$p" "$server/iso/overlay/$p"

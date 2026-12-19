@@ -35,6 +35,7 @@ phai-bluetooth = { path = "../phai-bluetooth" }
 phai-x11 = { path = "../phai-x11" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-theme = { path = "../../../phai-studio/crates/phai-theme" }
 # The login curtain's grove put together by the graphics card (the feature gpu)
 phai-gpu = { path = "../../../phai-studio/crates/phai-gpu", optional = true }
 

@@ -2313,9 +2313,11 @@ mod desk {
         fn command_as(&self, prog: &str, root: bool) -> std::process::Command {
             use std::os::unix::process::CommandExt;
             let mut c = std::process::Command::new(prog);
-            // every program in Phai's look: dark, Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
+            // every program in the person's look (gtk_look.rs), Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
             // ~/.config from etc/skel, etc/fonts/conf.d/60-phai.conf on the CD)
-            let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
+            phai_display::gtk_look::write();
+            let (gtk, adw) = phai_display::gtk_look::theme();
+            let look = [("GTK_THEME", gtk), ("ADW_DEBUG_COLOR_SCHEME", adw), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
             c.envs(look).env_remove("DISPLAY");
             // X programs reach Phai through Xwayland, started when the first one connects
             if let Some(s) = &self.x_sockets {

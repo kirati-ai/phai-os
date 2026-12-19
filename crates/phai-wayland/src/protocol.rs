@@ -59,8 +59,8 @@ mod tests {
 
     #[test]
     fn the_core_interfaces() {
-        // 23 in wayland.xml, 5 in xdg-shell.xml, 26 in the 11 files from wayland-protocols
-        assert_eq!(INTERFACES.len(), 54);
+        // 23 in wayland.xml, 5 in xdg-shell.xml, 26 in the 11 files from wayland-protocols, 2 of Phai's own file for GTK
+        assert_eq!(INTERFACES.len(), 56);
         for name in ["wp_viewporter", "zwp_linux_dmabuf_v1", "zxdg_decoration_manager_v1", "zwp_text_input_manager_v3", "zwp_primary_selection_device_manager_v1", "xdg_activation_v1", "wp_cursor_shape_manager_v1", "wp_fractional_scale_manager_v1"] {
             assert!(interface(name).is_some(), "{name}");
         }
