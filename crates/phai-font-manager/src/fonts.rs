@@ -297,7 +297,8 @@ impl Program for Fonts {
     /// The family chosen in its own face, in the card beside the list.
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         let Some(card) = FORM.rect(area, "sample") else { return };
-        let t = self.live.theme;
+        // the words on the card in the person's look (the theme's own were white on a light one)
+        let t = phai_surface::look::theme(self.live.theme);
         let (x, room) = (card.x + 20, (card.w - 40) as f32);
         let Some(family) = self.chosen_family() else {
             p.text("เลือกฟอนต์ทางซ้ายเพื่อดูตัวอย่าง", 14.0, x, card.y + 40, t.dim, false);

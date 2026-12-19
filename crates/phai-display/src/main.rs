@@ -2191,21 +2191,13 @@ mod desk {
             let c = &self.canvas;
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
             let png = phai_image::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba });
-            let (home, ids) = match &self.person {
-                Some(a) => (std::path::PathBuf::from(&a.home), Some((a.uid, a.gid))),
-                None => (std::path::PathBuf::from("/root"), None),
-            };
+            let home = std::path::PathBuf::from(self.person.as_ref().map_or("/root", |a| a.home.as_str()));
             let pictures = phai_sys::home::folder(&home, "XDG_PICTURES_DIR");
-            let dir = if ids.is_some() && pictures.is_dir() { pictures } else { home };
+            let dir = if self.person.is_some() && pictures.is_dir() { pictures } else { home };
             let name = shell::shot_name(now_unix());
             let path = dir.join(&name);
-            match std::fs::write(&path, png) {
-                Ok(()) => {
-                    if let Some((uid, gid)) = ids {
-                        let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
-                    }
-                    self.toast(format!("บันทึกภาพหน้าจอแล้ว: {name}"));
-                }
+            match self.keep_for_person(&path, &png) {
+                Ok(()) => self.toast(format!("บันทึกภาพหน้าจอแล้ว: {name}")),
                 Err(e) => self.toast(format!("บันทึกภาพหน้าจอไม่ได้: {}", phai_sys::words::said(&e.to_string()))),
             }
         }
@@ -2363,7 +2355,7 @@ mod desk {
                     }
                 }
                 None => {
-                    c.env("HOME", "/root").env("XDG_CONFIG_HOME", "/root/.config").env("XDG_RUNTIME_DIR", &self.runtime).env("USER", "root").env("LOGNAME", "root").current_dir("/root");
+                    c.env("HOME", "/root").env("XDG_CONFIG_HOME", "/root/.config").env("PHAI_LOOK", phai_display::personalize::SHARED).env("XDG_RUNTIME_DIR", &self.runtime).env("USER", "root").env("LOGNAME", "root").current_dir("/root");
                 }
             }
             c
@@ -3526,12 +3518,13 @@ mod desk {
                     }
                     if let Some(f) = shell::names_file() {
                         let old = std::fs::read_to_string(&f).unwrap_or_default();
-                        let _ = std::fs::create_dir_all(f.parent().unwrap_or(std::path::Path::new("/")));
                         let text = format!("{old}{} = {name}\n", row.id);
-                        if std::fs::write(&f, text).is_ok() {
-                            self.chown_to_person(&f);
-                            self.toast(format!("เปลี่ยนชื่อเป็น {name} แล้ว"));
-                            self.cp.edits.remove("new_name");
+                        match self.keep_for_person(&f, text.as_bytes()) {
+                            Ok(()) => {
+                                self.toast(format!("เปลี่ยนชื่อเป็น {name} แล้ว"));
+                                self.cp.edits.remove("new_name");
+                            }
+                            Err(e) => self.toast(format!("เปลี่ยนชื่อไม่ได้: {}", phai_sys::words::said(&e.to_string()))),
                         }
                     }
                 }
@@ -4806,16 +4799,20 @@ mod desk {
             }
         }
 
-        /// A file made for the person (theirs, not root's).
-        fn chown_to_person(&self, f: &std::path::Path) {
-            if let Some(a) = &self.person {
-                let _ = std::os::unix::fs::chown(f, Some(a.uid), Some(a.gid));
+        /// Writes a file in the person's home, its folder made when missing, with their rights and
+        /// never root's (account::as_person); as root only when there is no person.
+        fn keep_for_person(&self, f: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+            let write = || {
                 if let Some(d) = f.parent() {
-                    let _ = std::os::unix::fs::chown(d, Some(a.uid), Some(a.gid));
+                    std::fs::create_dir_all(d)?;
                 }
+                std::fs::write(f, bytes)
+            };
+            match &self.person {
+                Some(a) => account::as_person(a, write),
+                None => write(),
             }
         }
-
 
         /// The Thai layout: the desktop's own typing and every program's keymap.
         fn apply_layout(&mut self, l: u8) {
@@ -7085,10 +7082,12 @@ mod desk {
                 let name = drives::folder(&label, &dev);
                 let base = format!("/media/{}", a.name);
                 let _ = std::fs::create_dir_all(&base);
-                let _ = std::os::unix::fs::chown(&base, Some(a.uid), Some(a.gid));
+                // root's: in a folder of theirs a program of theirs could put a link where the drive is
+                // about to be mounted (earlier versions gave it to them)
+                let _ = std::os::unix::fs::chown(&base, Some(0), Some(0));
                 let mut at = format!("{base}/{name}");
                 let mut n = 2;
-                while std::path::Path::new(&at).exists() && std::fs::read_dir(&at).map(|mut d| d.next().is_some()).unwrap_or(true) {
+                while std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_dir() || std::fs::read_dir(&at).map(|mut d| d.next().is_some()).unwrap_or(true)) {
                     at = format!("{base}/{name} {n}");
                     n += 1;
                 }

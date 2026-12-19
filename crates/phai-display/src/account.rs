@@ -41,6 +41,47 @@ impl Account {
     }
 }
 
+/// Does `job` with the person's own rights on files, not root's: in a thread of its own whose file
+/// system uid, gid and groups are theirs (setfsuid(2), credentials(7): each thread has its own), so
+/// whatever a program of theirs put in the way (a link from ~/.config/phai to /etc) reaches
+/// nothing they could not write themselves, and what is made is theirs with no chown after.
+/// An error, and nothing done, when the rights could not be taken.
+#[cfg(target_os = "linux")]
+pub fn as_person<T: Send>(a: &Account, job: impl FnOnce() -> std::io::Result<T> + Send) -> std::io::Result<T> {
+    extern "C" {
+        fn syscall(n: i64, ...) -> i64;
+    }
+    // asm/unistd.h's numbers; the raw calls change this thread alone (the C library's setgroups
+    // changes every thread of the program)
+    #[cfg(target_arch = "x86_64")]
+    const CALLS: (i64, i64, i64) = (116, 123, 122);
+    #[cfg(not(target_arch = "x86_64"))]
+    const CALLS: (i64, i64, i64) = (159, 152, 151);
+    let (setgroups, setfsgid, setfsuid) = CALLS;
+    let run = || {
+        // SAFETY: setgroups reads `groups.len()` u32s of a live slice; the other two take an id. They
+        // change this thread's rights only, and the thread ends with the job.
+        let (groups, gid, uid) = unsafe {
+            let groups = syscall(setgroups, a.groups.len(), a.groups.as_ptr());
+            syscall(setfsgid, a.gid as i64);
+            syscall(setfsuid, a.uid as i64);
+            // they say nothing of a failure: asked for an id that cannot be, they tell the one now
+            (groups, syscall(setfsgid, -1i64), syscall(setfsuid, -1i64))
+        };
+        if groups != 0 || (gid, uid) != (a.gid as i64, a.uid as i64) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        job()
+    };
+    std::thread::scope(|s| s.spawn(run).join().unwrap_or_else(|_| Err(std::io::Error::other("the job ended badly"))))
+}
+
+/// Anywhere else (the pictures and tests on Windows) there is one person.
+#[cfg(not(target_os = "linux"))]
+pub fn as_person<T: Send>(_: &Account, job: impl FnOnce() -> std::io::Result<T> + Send) -> std::io::Result<T> {
+    job()
+}
+
 /// `name`'s account from the texts of /etc/passwd and /etc/group; None if there is none, or it is
 /// root's (uid 0), since no program of the desktop runs as root.
 pub fn find(passwd: &str, group: &str, name: &str) -> Option<Account> {
@@ -147,6 +188,32 @@ mod tests {
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\nbin:x:1:1:bin:/bin:/sbin/nologin\nrung:x:1000:1000:รุ่ง กิตติคุณ:/home/rung:/bin/sh\nphai:x:1001:1001::/home/phai:/bin/sh\n";
     const GROUP: &str = "root:x:0:root\nwheel:x:10:root,rung\naudio:x:18:rung\nvideo:x:27:rung,phai\nrung:x:1000:\nphai:x:1001:\n";
+
+    /// What is done for a person is done with their rights: theirs is written, root's is not, through
+    /// a link of theirs neither; the program keeps its own rights after. Run as root (on the VM).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_in_a_person_s_home_reaches_nothing_of_root_s() {
+        use std::os::unix::fs::{chown, symlink, MetadataExt};
+        let dir = std::env::temp_dir().join(format!("phai-as-person-{}", std::process::id()));
+        let (home, roots) = (dir.join("home"), dir.join("roots"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&roots).unwrap();
+        if chown(&home, Some(1000), Some(1000)).is_err() {
+            eprintln!("not root: nothing to try");
+            return;
+        }
+        let a = find(PASSWD, GROUP, "rung").unwrap();
+        symlink(&roots, home.join("phai")).unwrap();
+        as_person(&a, || std::fs::write(home.join("mine"), "x")).unwrap();
+        let m = std::fs::metadata(home.join("mine")).unwrap();
+        assert_eq!((m.uid(), m.gid()), (1000, 1000), "theirs with no chown");
+        assert!(as_person(&a, || std::fs::write(home.join("phai/look"), "x")).is_err(), "root's folder through their link");
+        assert!(std::fs::read_dir(&roots).unwrap().next().is_none());
+        assert_eq!(std::fs::metadata(&roots).unwrap().uid(), 0);
+        std::fs::write(roots.join("root"), "x").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_person_and_their_groups() {

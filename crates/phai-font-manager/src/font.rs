@@ -239,7 +239,8 @@ impl Program for Font {
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         let Some(card) = FORM.rect(area, "sample") else { return };
         let Ok((_, c)) = &self.read else { return };
-        let t = self.live.theme;
+        // the words on the card in the person's look (the theme's own were white on a light one)
+        let t = phai_surface::look::theme(self.live.theme);
         let (x, room) = (card.x + 20, (card.w - 40) as f32);
         let mut y = card.y + 16;
         for (size, words) in sample_lines(c.thai) {

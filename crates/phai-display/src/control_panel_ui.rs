@@ -563,6 +563,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lbl_sound.Text", "Volume"),
     ("lbl_switch.Text", "Switch language: press ~ (left of 1) or click ไทย/EN on the menu bar"),
     ("lbl_text.Text", "Text size"),
+    ("lbl_upd.Text", "Look for new versions and tell me"),
     ("lbl_wake_lock.Text", "Ask for the password on wake"),
     ("lbl_win.Text", "Windows opening and closing"),
     ("lbl_wine.Text", "Drawn on Phai's screen (Wayland)"),

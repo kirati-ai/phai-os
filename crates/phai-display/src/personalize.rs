@@ -50,7 +50,7 @@ struct Decoded {
 struct State {
     /// Whose look: their file and who they are (to give them the file); None: the machine's.
     file: PathBuf,
-    owner: Option<(u32, u32)>,
+    owner: Option<crate::account::Account>,
     /// Whether what is chosen is written to `file` (not while only tried on: the preview, tests).
     keep: bool,
     /// The person's home, for their pictures (None: the login page's machine).
@@ -75,6 +75,8 @@ struct State {
     preview: Option<(Look, u64, Vec<u8>)>,
     /// หน้าแรก's: its smaller theme tiles, and the machine's wallpaper small (with what it was made for).
     home_tiles: Vec<Vec<u8>>,
+    /// Whether the tiles are of the light looks; None: none made yet.
+    tiles_light: Option<bool>,
     home_wall: Option<(Look, u64, Vec<u8>)>,
 }
 
@@ -99,6 +101,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
         tiles: Vec::new(),
         preview: None,
         home_tiles: Vec::new(),
+        tiles_light: None,
         home_wall: None,
     });
     f(s)
@@ -144,7 +147,7 @@ pub fn for_person() {
     let home = PathBuf::from(&a.home);
     with(|s| {
         s.file = home.join(".config/phai/look");
-        s.owner = Some((a.uid, a.gid));
+        s.owner = Some(a);
         s.keep = true;
         s.home = Some(home);
         s.follow = sl::Follow::new(Some(s.file.clone()));
@@ -187,7 +190,20 @@ fn apply(s: &mut State, look: Look) {
         s.page_gen += 1;
     }
     s.look = look;
+    #[cfg(target_os = "linux")]
+    if s.owner.is_some() {
+        // root's own folder: the programs run as root read it there, never in the person's home
+        if let Err(e) = sl::write(Path::new(SHARED), &s.look) {
+            eprintln!("phai-display: {SHARED}: {e}");
+        }
+    }
 }
+
+/// The look of the person at the screen, for the programs phai-display runs as root after the
+/// owner's password (Phai Users...): given to them as `PHAI_LOOK` (phai_surface::look::person_path),
+/// so their windows follow it; theirs was root's own, whatever the person had chosen. Beside the
+/// GTK look (gtk_look.rs) in the folder phai-display keeps there.
+pub const SHARED: &str = "/run/phai-look/look";
 
 /// The look chosen in แผงควบคุม: drawn at once and written to the person's file (theirs, so their
 /// programs follow it).
@@ -199,16 +215,14 @@ fn choose(s: &mut State, look: Look) {
     if !s.keep {
         return;
     }
-    if let Err(e) = sl::write(&s.file, &s.look) {
+    // in the person's home with the person's rights: written as root and given to them after, a link
+    // from ~/.config/phai to /etc gave them /etc (found 2026-12-19)
+    let kept = match &s.owner {
+        Some(a) => crate::account::as_person(a, || sl::write(&s.file, &s.look)),
+        None => sl::write(&s.file, &s.look),
+    };
+    if let Err(e) = kept {
         eprintln!("phai-display: the look could not be kept in {}: {e}", s.file.display());
-    }
-    #[cfg(unix)]
-    if let Some((uid, gid)) = s.owner {
-        // the file and its folders are the person's (phai-display writes as root)
-        let _ = std::os::unix::fs::chown(&s.file, Some(uid), Some(gid));
-        if let Some(d) = s.file.parent() {
-            let _ = std::os::unix::fs::chown(d, Some(uid), Some(gid));
-        }
     }
     // the follower has seen what was written: not read again as a change
     s.follow.seen_now();
@@ -481,8 +495,9 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
         Sub::Colours => l.set_text("title", format!("{page} › {}", if en { "Colours" } else { "สี" })),
     }
     // the themes: each its own picture, the chosen one ringed
+    tiles_as_now(s);
     if s.tiles.is_empty() {
-        s.tiles = PRESETS.iter().map(|p| theme_tile(p, TILE)).collect();
+        s.tiles = PRESETS.iter().map(|p| theme_tile(&s.look.choose(p.id), TILE)).collect();
     }
     for (i, (p, px)) in PRESETS.iter().zip(&s.tiles).enumerate() {
         let id = format!("lk_t{i}");
@@ -602,14 +617,24 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     }
 }
 
+/// The tiles show what choosing each theme gives now: light ones on a light desktop, dark on a dark.
+fn tiles_as_now(s: &mut State) {
+    let light = Some(s.look.is_light(local_hour()));
+    if s.tiles_light != light {
+        s.tiles_light = light;
+        s.tiles.clear();
+        s.home_tiles.clear();
+    }
+}
+
 /// A theme's tile: its own wallpaper (the grove in its colour, or its plain colour) with a window
 /// of its glass and its accent on it.
-fn theme_tile(p: &sl::Preset, (w, h): (usize, usize)) -> Vec<u8> {
-    let look = Look::of(p);
-    let pal = look.palette(12, None);
-    let wall: Vec<u32> = match p.plain {
-        Some(c) => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; w * h],
-        None => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
+fn theme_tile(look: &Look, (w, h): (usize, usize)) -> Vec<u8> {
+    let pal = look.palette(local_hour(), None);
+    let c = pal.plain;
+    let wall: Vec<u32> = match look.wallpaper {
+        Wallpaper::Plain => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; w * h],
+        _ => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
     };
     rgba_of(&phai_surface::look::tile(&wall, w, h, &pal))
 }
@@ -618,8 +643,9 @@ fn theme_tile(p: &sl::Preset, (w, h): (usize, usize)) -> Vec<u8> {
 /// click on one choosing it as on ปรับแต่ง, and the machine's own wallpaper small beside its name.
 pub fn fill_home(l: &mut Live, en: bool) {
     with(|s| {
+        tiles_as_now(s);
         if s.home_tiles.is_empty() {
-            s.home_tiles = PRESETS.iter().map(|p| theme_tile(p, HOME_TILE)).collect();
+            s.home_tiles = PRESETS.iter().map(|p| theme_tile(&s.look.choose(p.id), HOME_TILE)).collect();
         }
         for (i, (p, px)) in PRESETS.iter().zip(&s.home_tiles).enumerate() {
             let id = format!("h_t{i}");
@@ -735,6 +761,25 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A theme's tile is the desktop it gives: light ones while the desktop is light, so nobody thinks a
+    /// colour has no light look; made again when the mode changes.
+    #[test]
+    fn the_themes_tiles_are_light_on_a_light_desktop() {
+        let mean = |px: &[u8]| px.chunks_exact(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>() / (px.len() as u64 / 4 * 3);
+        let shades = |mode| {
+            try_on(Look { mode, ..Look::default().choose("ocean") });
+            let mut l = Live::default();
+            fill_home(&mut l, false);
+            with(|s| s.home_tiles.iter().map(|t| mean(t)).collect::<Vec<_>>())
+        };
+        let (dark, light) = (shades(Mode::Dark), shades(Mode::Light));
+        // ocean, sunset, royal, graphite follow; the bamboo's two are always one dark, one light
+        for i in 2..PRESETS.len() {
+            assert!(dark[i] < 110 && light[i] > 150, "{}: {} {}", PRESETS[i].id, dark[i], light[i]);
+        }
+        assert!(light[0] < 110 && dark[1] > 150, "{light:?} {dark:?}");
+    }
 
     #[test]
     fn a_picture_is_laid_as_the_look_says() {

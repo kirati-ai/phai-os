@@ -18,7 +18,7 @@ fn main() {
         u.choose(i);
     }
     if let Some(out) = args.iter().position(|a| a == "--picture").and_then(|i| args.get(i + 1)) {
-        let pic = phai_ui::drawn::picture(&mut u, None);
+        let pic = phai_ui::drawn::picture_scaled(&mut u, None);
         if let Err(e) = phai_ui::drawn::save_png(&pic, std::path::Path::new(out)) {
             eprintln!("phai-users: {out}: {e}");
             std::process::exit(1);

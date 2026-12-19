@@ -2199,8 +2199,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None => {
                 let r = win.rect;
                 let mut y = r.y + crate::shell::tx(32);
+                // in the person's look: the fixed pale words were not read on a light one
+                let t = phai_surface::look::theme(phai_surface::Theme { text: TEXT, dim: DIM, ..phai_surface::Theme::PHAI });
                 for (n, l) in win.lines.iter().enumerate() {
-                    let (size, col, bold) = if n == 0 { (18.0, TEXT, true) } else { (13.0, DIM, false) };
+                    let (size, col, bold) = if n == 0 { (18.0, t.text, true) } else { (13.0, t.dim, false) };
                     text(c, look, l, size, r.x + 20, y, col, bold);
                     y += crate::shell::tx(if n == 0 { 32 } else { 23 });
                 }

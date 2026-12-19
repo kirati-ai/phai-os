@@ -320,23 +320,29 @@ impl Canvas {
         }
     }
 
-    /// A soft shadow around a rounded rectangle, `spread` pixels wide, dropped by `dy`.
+    /// A soft shadow around a rounded rectangle, `spread` pixels wide, dropped by `dy`; nothing under
+    /// the rectangle itself, full right to its edge all the same (the hole once dropped with the
+    /// shadow: a lip of bare wallpaper below every window). Lighter on a light look, where the
+    /// same black looks far heavier.
     pub fn shadow(&mut self, r: Rect, radius: f32, spread: f32, dy: i32, strength: f32) {
         let rr = self.phys(Rect::new(r.x, r.y + dy, r.w, r.h));
         let (radius, spread) = (radius * self.scale, spread * self.scale);
         let s = spread.ceil() as i32;
         let area = self.visible_px(rr.grow(s));
         let inner = radius as i32 + 2;
+        // the box itself, under which nothing is drawn
+        let own = self.phys(r);
+        let strength = if phai_surface::look::palette().is_some_and(|p| p.light) { strength * 0.45 } else { strength };
         for y in area.y..area.bottom() {
-            let mid = y >= rr.y + inner && y < rr.bottom() - inner;
+            let mid = y >= own.y + inner && y < own.bottom() - inner;
             let mut x = area.x;
             while x < area.right() {
-                if mid && x >= rr.x + inner && x < rr.right() - inner {
-                    x = rr.right() - inner;
+                if mid && x >= own.x + inner && x < own.right() - inner {
+                    x = own.right() - inner;
                     continue;
                 }
                 let d = round_rect_distance(&rr, radius, x as f32 + 0.5, y as f32 + 0.5);
-                if d > -2.0 && d < spread {
+                if d < spread && round_rect_distance(&own, radius, x as f32 + 0.5, y as f32 + 0.5) > -2.0 {
                     let t = 1.0 - (d.max(0.0) / spread);
                     let a = (strength * t * t * 255.0) as u8;
                     let i = y as usize * self.w + x as usize;
@@ -969,6 +975,22 @@ fn pass(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: 
 mod blur_on_cores_tests {
     /// The blur on several cores gives the very pixels it gives on one, at odd sizes too (rows and
     /// columns not shared out evenly, stripes narrower than the radius).
+    /// A window's shadow lies right against its lower edge: no lip of bare wallpaper between them
+    /// (the hole was dropped with the shadow), and nothing is drawn under the window itself.
+    #[test]
+    fn a_shadow_meets_the_box_it_is_under() {
+        use super::{rgba, Canvas, Rect};
+        let mut c = Canvas::new(200, 200);
+        c.fill(Rect::new(0, 0, 200, 200), rgba(255, 255, 255, 255));
+        c.shadow(Rect::new(50, 50, 100, 80), 12.0, 22.0, 8, 0.55);
+        let at = |x: usize, y: usize| c.px[y * 200 + x] & 0xff;
+        assert_eq!(at(100, 90), 255, "under the box");
+        for y in 130..140 {
+            assert!(at(100, y) < 200, "{y}: {}", at(100, y));
+        }
+        assert!(at(100, 159) > at(100, 140), "fading away");
+    }
+
     #[test]
     fn the_blur_on_many_cores_is_the_blur_on_one() {
         for (w, h) in [(300, 200), (257, 131), (130, 129), (999, 140)] {

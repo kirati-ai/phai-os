@@ -80,7 +80,6 @@ anchor = ""
 kind = "picture"
 id = "face"
 image = "user"
-class = "success"
 bounds = [628, 341, 24, 24]
 anchor = ""
 

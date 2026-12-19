@@ -18,7 +18,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "os_en", text: "Phai Operating System", bounds: [340, 300, 600, 44], anchor: 16, class: "center", image: "", font_size: 28, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "os_ver", text: "Desktop v. 0.1.0", bounds: [340, 346, 600, 32], anchor: 16, class: "center", image: "", font_size: 17, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "card", text: "", bounds: [430, 315, 420, 250], anchor: 16, class: "card glass", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Picture, id: "face", text: "", bounds: [628, 341, 24, 24], anchor: 16, class: "success", image: "user", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "face", text: "", bounds: [628, 341, 24, 24], anchor: 16, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "who", text: "รุ่ง", bounds: [340, 372, 600, 30], anchor: 16, class: "center", image: "", font_size: 15, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "asks", text: "ใส่รหัสผ่านเพื่อเข้าใช้", bounds: [340, 405, 600, 24], anchor: 16, class: "center dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "password", text: "", bounds: [470, 447, 340, 36], anchor: 16, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
