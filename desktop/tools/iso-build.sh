@@ -85,6 +85,19 @@ test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
 overlay="$desktop/iso/overlay"
 . "$root/server/tools/family.sh"
+# รีโมทไผ่ · Phai Desk (PHAI_DESK: its folder), the technician's side: sees and controls another computer by its ID and
+# password, connects out only when Connect is pressed, listens on nothing. The Desktop's alone (docs/decisions.md
+# 2026-12-19). Built here, as Phai DB Studio is, so it has today's look; the names are its linux/pack/build.sh's
+desk=${PHAI_DESK:-$root/../phai-desk}
+checked phai-desk "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/linux/Cargo.toml"
+musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" --bin phai-desk || die "phai-desk was not built"
+cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk" "$overlay/usr/local/bin/phai-desk"
+cp "$desk/linux/pack/phai-desk.desktop" "$overlay/usr/share/applications/phai-desk.desktop"
+cp "$desk/linux/pack/phai-desk.png" "$icons/phai-desk.png"
+rm -rf "$overlay/usr/share/licenses/phai-desk"
+mkdir -p "$overlay/usr/share/licenses/phai-desk"
+cp "$desk/LICENSE" "$desk/NOTICE" "$overlay/usr/share/licenses/phai-desk/"
+stamp phai-desk
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
@@ -133,7 +146,9 @@ $SSH "EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 | tee "$deskt
 took=$(( $(date +%s) - start ))
 
 name="phai-desktop-$version-x86_64"
-scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name.iso"
+# a TEST disc has a name of its own, as the Server's has: it never takes the place of the one for people
+test_name=${test_build:+-test}
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name$test_name.iso"
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"
 	if [ "$BUILD_VM" = qemu ]; then
@@ -142,4 +157,4 @@ if [ -n "$started" ]; then
 		$SSH poweroff || true
 	fi
 fi
-echo ">>> Done: $desktop/out/$name.iso ($(du -h "$desktop/out/$name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"
+echo ">>> Done: $desktop/out/$name$test_name.iso ($(du -h "$desktop/out/$name$test_name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"

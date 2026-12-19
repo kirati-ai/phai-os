@@ -72,6 +72,8 @@ for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts etc/firefox usr/s
 	mkdir -p "$(dirname "$server/iso/overlay/$p")"
 	cp -R "$root/desktop/iso/overlay/$p" "$server/iso/overlay/$p"
 done
+# รีโมทไผ่ is the Desktop's alone (roles/desktop.list): no entry in the menu for a program this disc has not
+rm -f "$server/iso/overlay/usr/share/applications/phai-desk.desktop"
 fonts="$server/iso/overlay/usr/share/fonts"
 rm -rf "$fonts"
 mkdir -p "$fonts"

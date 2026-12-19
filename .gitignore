@@ -78,5 +78,7 @@ CLAUDE.md
 /desktop/iso/overlay/usr/share/applications/phai-studio.desktop
 /desktop/iso/overlay/usr/local/bin/phai-studio
 /desktop/iso/overlay/usr/local/bin/phai-dbstudio
+/desktop/iso/overlay/usr/share/applications/phai-desk.desktop
+/desktop/iso/overlay/usr/share/licenses/phai-desk/
 /desktop/iso/overlay/usr/local/bin/phai-sql-server
 /desktop/iso/overlay/usr/local/bin/phs

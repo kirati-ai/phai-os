@@ -20,7 +20,7 @@ use phai_surface::{Control, Form, List, Live, Painter, Rect, Row};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
-pub const PROGRAMS: [(&str, &str, &str); 41] = [
+pub const PROGRAMS: [(&str, &str, &str); 42] = [
     ("phai-display", "หน้าจอและหน้าต่าง", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
     ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
@@ -35,6 +35,7 @@ pub const PROGRAMS: [(&str, &str, &str); 41] = [
     ("phai-keys", "กุญแจ SSH ไผ่ · Phai SSH Keys", "กุญแจสำหรับเข้าเครื่องอื่น"),
     ("phai-studio", "สตูดิโอไผ่ · Phai Studio", "ออกแบบและสร้างโปรแกรม"),
     ("phai-dbstudio", "สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio", "ออกแบบและดูฐานข้อมูล"),
+    ("phai-desk", "รีโมทไผ่ · Phai Desk", "ดูและควบคุมเครื่องอื่นด้วย ID"),
     ("phai-win", "โปรแกรม Windows", "ติดตั้งและถอนโปรแกรมของ Windows"),
     ("phai-roles", "บริการของเซิร์ฟเวอร์", "หน้าต่างจัดการของแต่ละบริการ"),
     ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
