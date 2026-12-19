@@ -54,14 +54,14 @@ bounds = [260, 64, 720, 114]
 kind = "panel"
 id = "g_look"
 class = "group"
-bounds = [260, 244, 720, 216]
+bounds = [260, 262, 720, 240]
 
 # the machine's fonts (phai-font-manager, 2026-12-11): a row of ปรับแต่ง that opens ฟอนต์
 [[control]]
 kind = "panel"
 id = "g_fonts"
 class = "group"
-bounds = [260, 470, 720, 54]
+bounds = [260, 514, 720, 60]
 
 # ปรับแต่ง › พื้นหลัง: what the wallpaper is, the person's pictures, how one is laid, a plain colour,
 # the login page's wind
@@ -69,7 +69,7 @@ bounds = [260, 470, 720, 54]
 kind = "panel"
 id = "g_lkb"
 class = "group"
-bounds = [260, 232, 720, 270]
+bounds = [260, 252, 720, 270]
 
 # ปรับแต่ง › สี: light or dark, the accent, the accent from the picture, the windows' colour
 [[control]]
@@ -458,7 +458,7 @@ on_click = "page_power"
 kind = "label"
 id = "lbl_win"
 text = "หน้าต่างเปิดและปิด"
-bounds = [314, 419, 240, 28]
+bounds = [314, 455, 240, 28]
 
 [[control]]
 kind = "list"
@@ -927,27 +927,27 @@ kind = "picture"
 id = "t_look"
 image = "window"
 class = "tile tile-violet"
-bounds = [274, 422, 22, 22]
+bounds = [274, 458, 22, 22]
 
 [[control]]
 kind = "picture"
 id = "t_fonts"
 image = "font"
 class = "tile tile-teal"
-bounds = [274, 486, 22, 22]
+bounds = [274, 530, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_fonts"
 text = "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"
-bounds = [314, 483, 340, 28]
+bounds = [314, 527, 340, 28]
 
 [[control]]
 kind = "button"
 id = "open_fonts"
 text = "เปิดฟอนต์"
 image = "font"
-bounds = [818, 478, 148, 38]
+bounds = [818, 524, 148, 38]
 on_click = "open_fonts"
 
 [[control]]
@@ -956,69 +956,76 @@ id = "win_anim"
 items = ["ค่อยๆ จาง", "ไหลเข้า dock"]
 on_change = "windows_anim"
 class = "segmented"
-bounds = [666, 416, 300, 34]
+bounds = [666, 452, 300, 34]
 
 # ปรับแต่ง: the preview of the look, the themes (each a button with its picture, personalize.rs gives it)
 [[control]]
 kind = "picture"
 id = "lk_preview"
-bounds = [262, 64, 250, 156]
+bounds = [262, 86, 250, 156]
+
+[[control]]
+kind = "label"
+id = "lk_shown"
+text = "ที่เห็นบนจอ"
+class = "section"
+bounds = [262, 60, 250, 22]
 
 [[control]]
 kind = "label"
 id = "lk_themes"
 text = "เลือกธีม"
 class = "section"
-bounds = [530, 60, 300, 22]
+bounds = [530, 60, 436, 22]
 
 [[control]]
 kind = "button"
 id = "lk_t0"
 on_click = "look_pick"
-bounds = [530, 86, 138, 70]
+bounds = [530, 86, 142, 74]
 
 [[control]]
 kind = "button"
 id = "lk_t1"
 on_click = "look_pick"
-bounds = [678, 86, 138, 70]
+bounds = [677, 86, 142, 74]
 
 [[control]]
 kind = "button"
 id = "lk_t2"
 on_click = "look_pick"
-bounds = [826, 86, 138, 70]
+bounds = [824, 86, 142, 74]
 
 [[control]]
 kind = "button"
 id = "lk_t3"
 on_click = "look_pick"
-bounds = [530, 164, 138, 70]
+bounds = [530, 168, 142, 74]
 
 [[control]]
 kind = "button"
 id = "lk_t4"
 on_click = "look_pick"
-bounds = [678, 164, 138, 70]
+bounds = [677, 168, 142, 74]
 
 [[control]]
 kind = "button"
 id = "lk_t5"
 on_click = "look_pick"
-bounds = [826, 164, 138, 70]
+bounds = [824, 168, 142, 74]
 
 [[control]]
 kind = "picture"
 id = "t_lk_bg"
 image = "view"
 class = "tile tile-blue"
-bounds = [274, 260, 22, 22]
+bounds = [274, 278, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_bg"
 text = "พื้นหลัง"
-bounds = [314, 257, 300, 28]
+bounds = [314, 275, 300, 28]
 
 [[control]]
 kind = "button"
@@ -1026,26 +1033,26 @@ id = "lk_go_bg"
 text = "ป่าไผ่  ›"
 class = "flat"
 on_click = "look_pick"
-bounds = [666, 254, 300, 34]
+bounds = [666, 272, 300, 34]
 
 [[control]]
 kind = "panel"
 id = "l_lk0"
 class = "line"
-bounds = [314, 297, 652, 1]
+bounds = [314, 321, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lk_col"
 image = "brightness"
 class = "tile tile-pink"
-bounds = [274, 314, 22, 22]
+bounds = [274, 338, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_col"
 text = "สี"
-bounds = [314, 311, 300, 28]
+bounds = [314, 335, 300, 28]
 
 [[control]]
 kind = "button"
@@ -1053,39 +1060,39 @@ id = "lk_go_col"
 text = "มืด · ป่าไผ่  ›"
 class = "flat"
 on_click = "look_pick"
-bounds = [666, 308, 300, 34]
+bounds = [666, 332, 300, 34]
 
 [[control]]
 kind = "panel"
 id = "l_lk1"
 class = "line"
-bounds = [314, 351, 652, 1]
+bounds = [314, 381, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lk_glass"
 image = "window"
 class = "tile tile-teal"
-bounds = [274, 368, 22, 22]
+bounds = [274, 398, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_glass"
 text = "ความโปร่งใสของกระจก"
-bounds = [314, 365, 300, 28]
+bounds = [314, 395, 300, 28]
 
 [[control]]
 kind = "slider"
 id = "lk_glass"
 image = "window"
 on_change = "look_pick"
-bounds = [666, 364, 300, 30]
+bounds = [666, 394, 300, 30]
 
 [[control]]
 kind = "panel"
 id = "l_lk2"
 class = "line"
-bounds = [314, 405, 652, 1]
+bounds = [314, 441, 652, 1]
 
 # a part of ปรับแต่ง: back to it
 [[control]]
@@ -1103,13 +1110,13 @@ kind = "picture"
 id = "t_lkb0"
 image = "view"
 class = "tile tile-blue"
-bounds = [274, 248, 22, 22]
+bounds = [274, 268, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_kind"
 text = "พื้นหลังเป็น"
-bounds = [314, 245, 300, 28]
+bounds = [314, 265, 300, 28]
 
 [[control]]
 kind = "combo"
@@ -1117,76 +1124,76 @@ id = "lk_kind"
 items = ["ป่าไผ่", "ภาพ", "สีเรียบ"]
 class = "segmented"
 on_change = "look_pick"
-bounds = [666, 242, 300, 34]
+bounds = [666, 262, 300, 34]
 
 [[control]]
 kind = "panel"
 id = "l_lkb0"
 class = "line"
-bounds = [314, 285, 652, 1]
+bounds = [314, 305, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lkb1"
 image = "folder"
 class = "tile tile-orange"
-bounds = [274, 302, 22, 22]
+bounds = [274, 322, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_pics"
 text = "ภาพในโฟลเดอร์ รูปภาพ"
-bounds = [314, 299, 300, 28]
+bounds = [314, 319, 300, 28]
 
 [[control]]
 kind = "button"
 id = "lk_p0"
 on_click = "look_pick"
-bounds = [586, 292, 84, 42]
+bounds = [586, 312, 84, 42]
 
 [[control]]
 kind = "button"
 id = "lk_p1"
 on_click = "look_pick"
-bounds = [682, 292, 84, 42]
+bounds = [682, 312, 84, 42]
 
 [[control]]
 kind = "button"
 id = "lk_p2"
 on_click = "look_pick"
-bounds = [778, 292, 84, 42]
+bounds = [778, 312, 84, 42]
 
 [[control]]
 kind = "button"
 id = "lk_p3"
 on_click = "look_pick"
-bounds = [874, 292, 84, 42]
+bounds = [874, 312, 84, 42]
 
 [[control]]
 kind = "label"
 id = "lk_nopics"
 text = "ไม่มีภาพ PNG หรือ JPEG ในโฟลเดอร์ รูปภาพ"
 class = "dim right"
-bounds = [530, 299, 436, 28]
+bounds = [530, 319, 436, 28]
 
 [[control]]
 kind = "panel"
 id = "l_lkb1"
 class = "line"
-bounds = [314, 339, 652, 1]
+bounds = [314, 359, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lkb2"
 image = "fullscreen"
 class = "tile tile-slate"
-bounds = [274, 356, 22, 22]
+bounds = [274, 376, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_fit"
 text = "วางภาพแบบ"
-bounds = [314, 353, 300, 28]
+bounds = [314, 373, 300, 28]
 
 [[control]]
 kind = "combo"
@@ -1194,88 +1201,88 @@ id = "lk_fit"
 items = ["เต็มจอ", "พอดีจอ", "ยืด", "กลางจอ"]
 class = "segmented"
 on_change = "look_pick"
-bounds = [606, 350, 360, 34]
+bounds = [606, 370, 360, 34]
 
 [[control]]
 kind = "panel"
 id = "l_lkb2"
 class = "line"
-bounds = [314, 393, 652, 1]
+bounds = [314, 413, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lkb3"
 image = "grid"
 class = "tile tile-pink"
-bounds = [274, 410, 22, 22]
+bounds = [274, 430, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_plain"
 text = "สีพื้น"
-bounds = [314, 407, 300, 28]
+bounds = [314, 427, 300, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s0"
 on_click = "look_pick"
-bounds = [746, 407, 28, 28]
+bounds = [746, 427, 28, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s1"
 on_click = "look_pick"
-bounds = [782, 407, 28, 28]
+bounds = [782, 427, 28, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s2"
 on_click = "look_pick"
-bounds = [818, 407, 28, 28]
+bounds = [818, 427, 28, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s3"
 on_click = "look_pick"
-bounds = [854, 407, 28, 28]
+bounds = [854, 427, 28, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s4"
 on_click = "look_pick"
-bounds = [890, 407, 28, 28]
+bounds = [890, 427, 28, 28]
 
 [[control]]
 kind = "button"
 id = "lk_s5"
 on_click = "look_pick"
-bounds = [926, 407, 28, 28]
+bounds = [926, 427, 28, 28]
 
 [[control]]
 kind = "panel"
 id = "l_lkb3"
 class = "line"
-bounds = [314, 447, 652, 1]
+bounds = [314, 467, 652, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lkb4"
 image = "repeat"
 class = "tile tile-green"
-bounds = [274, 464, 22, 22]
+bounds = [274, 484, 22, 22]
 
 [[control]]
 kind = "label"
 id = "lbl_lk_wind"
 text = "ป่าไผ่ไหวตามลม ที่หน้าเข้าสู่ระบบ"
-bounds = [314, 461, 300, 28]
+bounds = [314, 481, 300, 28]
 
 [[control]]
 kind = "checkbox"
 id = "lk_wind"
 class = "switch"
 on_click = "look_pick"
-bounds = [920, 462, 46, 26]
+bounds = [920, 482, 46, 26]
 
 # ปรับแต่ง › สี
 [[control]]

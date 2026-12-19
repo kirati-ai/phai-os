@@ -82,6 +82,18 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// One test at a time may try a look on: `STATE` and phai-surface's own look are the machine's, one
+/// for the whole program, so two tests that set them race (the themes' tiles came out as another
+/// test's look). Every test that calls `try_on`, `show_part` or `fill`/`fill_home` takes this first.
+#[cfg(test)]
+pub(crate) static TRYING: Mutex<()> = Mutex::new(());
+
+/// The lock above, taken; a test that panicked while holding it does not stop the next.
+#[cfg(test)]
+pub(crate) fn trying() -> std::sync::MutexGuard<'static, ()> {
+    TRYING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let s = g.get_or_insert_with(|| State {
@@ -108,7 +120,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 /// The theme tiles' size, the thumbnails', the preview's.
-pub const TILE: (usize, usize) = (138, 70);
+pub const TILE: (usize, usize) = (142, 74);
 pub const THUMB: (usize, usize) = (84, 50);
 pub const PREVIEW: (usize, usize) = (250, 156);
 /// หน้าแรก's theme tiles (ปรับแต่งเครื่อง) and its picture of the machine's wallpaper.
@@ -415,7 +427,7 @@ pub fn newest_pictures(dir: &Path, n: usize) -> Vec<PathBuf> {
 /// ปรับแต่ง itself: the preview, the six themes, the rows that open พื้นหลัง and สี, the glass,
 /// the windows' opening and the fonts.
 pub const MAIN: &[&str] = &[
-    "lk_preview", "lk_themes", "lk_t0", "lk_t1", "lk_t2", "lk_t3", "lk_t4", "lk_t5", "g_look", "t_lk_bg", "lbl_lk_bg", "lk_go_bg", "l_lk0", "t_lk_col", "lbl_lk_col", "lk_go_col", "l_lk1", "t_lk_glass", "lbl_lk_glass", "lk_glass", "l_lk2", "t_look", "lbl_win", "win_anim", "g_fonts", "t_fonts", "lbl_fonts",
+    "lk_preview", "lk_shown", "lk_themes", "lk_t0", "lk_t1", "lk_t2", "lk_t3", "lk_t4", "lk_t5", "g_look", "t_lk_bg", "lbl_lk_bg", "lk_go_bg", "l_lk0", "t_lk_col", "lbl_lk_col", "lk_go_col", "l_lk1", "t_lk_glass", "lbl_lk_glass", "lk_glass", "l_lk2", "t_look", "lbl_win", "win_anim", "g_fonts", "t_fonts", "lbl_fonts",
     "open_fonts",
 ];
 /// พื้นหลัง.
@@ -766,6 +778,7 @@ mod tests {
     /// colour has no light look; made again when the mode changes.
     #[test]
     fn the_themes_tiles_are_light_on_a_light_desktop() {
+        let _one = trying();
         let mean = |px: &[u8]| px.chunks_exact(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>() / (px.len() as u64 / 4 * 3);
         let shades = |mode| {
             try_on(Look { mode, ..Look::default().choose("ocean") });

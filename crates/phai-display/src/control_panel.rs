@@ -1979,6 +1979,7 @@ mod tests {
     fn the_personalize_page() {
         use crate::personalize::{self as p, Sub};
         use phai_surface::look::{Look, Wallpaper};
+        let _one = p::trying();
         let r = Rect::new(0, 0, 1000, 640);
         p::try_on(Look::default());
         p::open();
