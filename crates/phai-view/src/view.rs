@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::view_ui::{clicked, ViewEvents, FORM};
 use phai_ui::drawn::{Key, Program};
 use phai_image::Image;
-use phai_surface::{Control, Form, Live, Painter, Rect, DIM};
+use phai_surface::{Control, Form, Live, Painter, Rect};
 
 pub struct View {
     live: Live,
@@ -131,6 +131,8 @@ impl Program for View {
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         let Some(box_) = FORM.rect(area, "picture") else { return };
         let inner = Rect::new(box_.x + 16, box_.y + 16, box_.w - 32, box_.h - 24);
+        // the person's look: light or dark
+        let dim = phai_surface::look::theme(self.live.theme).dim;
         match &self.picture {
             Some(Ok(img)) => {
                 let (w, h) = fit(img.width, img.height, inner.w, inner.h);
@@ -143,10 +145,10 @@ impl Program for View {
                 }
             }
             Some(Err(e)) => {
-                p.text(&format!("เปิดรูปนี้ไม่ได้: {e}"), 15.0, inner.x + 8, inner.y + inner.h / 2, DIM, false);
+                p.text(&format!("เปิดรูปนี้ไม่ได้: {e}"), 15.0, inner.x + 8, inner.y + inner.h / 2, dim, false);
             }
             None => {
-                p.text("ไม่มีรูปในโฟลเดอร์นี้", 15.0, inner.x + 8, inner.y + inner.h / 2, DIM, false);
+                p.text("ไม่มีรูปในโฟลเดอร์นี้", 15.0, inner.x + 8, inner.y + inner.h / 2, dim, false);
             }
         }
     }

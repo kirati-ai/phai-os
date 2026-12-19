@@ -7,7 +7,7 @@
 use crate::help_ui::{clicked, HelpEvents, FORM};
 use crate::pages::PAGES;
 use phai_ui::drawn::{Key, Program};
-use phai_surface::{Control, Form, Live, Painter, Rect, TEXT};
+use phai_surface::{Control, Form, Live, Painter, Rect};
 
 pub struct Help {
     live: Live,
@@ -91,15 +91,17 @@ impl Program for Help {
             }
             lines.push((0, String::new()));
         }
+        // the person's look: light or dark
+        let t = phai_surface::look::theme(self.live.theme);
         let rows = (r.h / LINE).max(1) as usize;
         self.scroll = self.scroll.min(lines.len().saturating_sub(rows));
         for (i, (indent, l)) in lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = r.y + i as i32 * LINE + 18;
             let (mark, words) = l.split_once('\u{0}').unwrap_or(("", l));
             if !mark.is_empty() {
-                p.text(mark, SIZE, r.x + 4, y, phai_surface::EMERALD, true);
+                p.text(mark, SIZE, r.x + 4, y, t.accent, true);
             }
-            p.text(words, SIZE, r.x + indent, y, TEXT, false);
+            p.text(words, SIZE, r.x + indent, y, t.text, false);
         }
     }
 }

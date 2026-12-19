@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::center_ui::{clicked, CenterEvents, FORM};
 use phai_ui::drawn::Program;
-use phai_surface::{Control, Form, List, Live, Painter, Rect, Row, DIM, EMERALD, TEXT};
+use phai_surface::{Control, Form, List, Live, Painter, Rect, Rgb, Row, Theme};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
@@ -362,14 +362,17 @@ impl Program for Center {
 
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         let Some(r) = FORM.rect(area, "page") else { return };
+        // the person's look: on a light window pale words cannot be read (the owner's Dell, 2026-12-19)
+        let t = phai_surface::look::theme(self.live.theme);
+        let warn = amber(&t);
         if self.page == 2 {
             self.paint_windows(p, r);
             return;
         }
         let mut y = r.y + 18;
         let row = |p: &mut dyn Painter, y: i32, a: &str, b: &str, ok: bool| {
-            p.text(a, 14.0, r.x, y, TEXT, false);
-            p.text(b, 13.0, r.x + 200, y, if ok { DIM } else { (251, 205, 120) }, false);
+            p.text(a, 14.0, r.x, y, t.text, false);
+            p.text(b, 13.0, r.x + 200, y, if ok { t.dim } else { warn }, false);
         };
         if self.page == 0 {
             return; // the list `ours` has it all
@@ -377,11 +380,11 @@ impl Program for Center {
         row(p, y, "รุ่นที่ใช้อยู่", &self.system.0, true);
         y += 40;
         if !self.looked {
-            p.text("เสียบแฟลชไดรฟ์ที่มีไฟล์อัปเดต (.phu) หรือวางไว้ในดาวน์โหลด แล้วกด หาอัปเดต", 14.0, r.x, y, DIM, false);
+            p.text("เสียบแฟลชไดรฟ์ที่มีไฟล์อัปเดต (.phu) หรือวางไว้ในดาวน์โหลด แล้วกด หาอัปเดต", 14.0, r.x, y, t.dim, false);
             return;
         }
         if self.found.is_empty() {
-            p.text("ไม่พบไฟล์อัปเดต (.phu) ในแฟลชไดรฟ์หรือดาวน์โหลด", 14.0, r.x, y, DIM, false);
+            p.text("ไม่พบไฟล์อัปเดต (.phu) ในแฟลชไดรฟ์หรือดาวน์โหลด", 14.0, r.x, y, t.dim, false);
         }
         for f in &self.found {
             let name = f.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -391,31 +394,38 @@ impl Program for Center {
                 Ok((_, v2)) => (format!("รุ่น {v2} · ลายเซ็นถูกต้อง พร้อมติดตั้ง"), true),
                 Err(e) => (format!("ใช้ไม่ได้: {e}"), false),
             };
-            p.text(&name, 14.0, r.x, y, if ok { EMERALD } else { TEXT }, ok);
-            p.text(&says, 13.0, r.x, y + 20, if ok { DIM } else { (251, 205, 120) }, false);
+            p.text(&name, 14.0, r.x, y, if ok { t.accent } else { t.text }, ok);
+            p.text(&says, 13.0, r.x, y + 20, if ok { t.dim } else { warn }, false);
             y += 48;
         }
         if !self.said.is_empty() {
             let lines = phai_surface::edit::wrap(p, &self.said, 13.0, r.w as f32);
             for (s, e) in lines {
-                p.text(&self.said[s..e], 13.0, r.x, y + 8, (251, 205, 120), false);
+                p.text(&self.said[s..e], 13.0, r.x, y + 8, warn, false);
                 y += 22;
             }
         }
     }
 }
 
+/// A word of warning: amber on a dark window, a brown deep enough to read on a light one.
+fn amber(t: &Theme) -> Rgb {
+    let sum = |c: Rgb| c.0 as u32 + c.1 as u32 + c.2 as u32;
+    if sum(t.window) > sum(t.text) { (138, 78, 0) } else { (251, 205, 120) }
+}
+
 impl Center {
     /// The page around the list: what to do when there is nothing, and what was just done.
     fn paint_windows(&mut self, p: &mut dyn Painter, r: Rect) {
+        let t = phai_surface::look::theme(self.live.theme);
         if self.windows.is_empty() {
-            p.text("ยังไม่มีโปรแกรมของ Windows ในเครื่อง", 14.0, r.x, r.y + 18, TEXT, false);
-            p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, DIM, false);
+            p.text("ยังไม่มีโปรแกรมของ Windows ในเครื่อง", 14.0, r.x, r.y + 18, t.text, false);
+            p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, t.dim, false);
         }
         if !self.said.is_empty() {
-            p.text(&self.said, 13.0, r.x, r.y + r.h - 12, EMERALD, false);
+            p.text(&self.said, 13.0, r.x, r.y + r.h - 12, t.accent, false);
         } else if self.chosen.is_none() && !self.windows.is_empty() {
-            p.text("เลือกโปรแกรมที่จะถอนออก", 13.0, r.x, r.y + r.h - 12, DIM, false);
+            p.text("เลือกโปรแกรมที่จะถอนออก", 13.0, r.x, r.y + r.h - 12, t.dim, false);
         }
     }
 }

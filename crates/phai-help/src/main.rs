@@ -2,7 +2,7 @@
 //! 8.2). Its window is a Phai Studio form (help.phf), run by phai-app. PAGE: start, windows,
 //! thai, files, exe or trouble.
 //!
-//! `phai-help --picture OUT.png [PAGE]` draws the window to a PNG (on Windows too).
+//! `phai-help --picture OUT.png [PAGE] [--light]` draws the window to a PNG (on Windows too).
 
 mod help;
 mod help_ui;
@@ -14,7 +14,11 @@ fn main() {
     let page = args.iter().find_map(|a| pages::PAGES.iter().position(|(id, _)| id == a)).unwrap_or(0);
     let mut h = help::Help::new(page);
     if let Some(out) = out {
-        let c = phai_ui::drawn::picture(&mut h, None);
+        if args.iter().any(|a| a == "--light") {
+            let light = phai_surface::look::Look { mode: phai_surface::look::Mode::Light, ..Default::default() };
+            phai_surface::look::set(Some(&light), 12, None);
+        }
+        let c = phai_ui::drawn::picture_scaled(&mut h, None);
         if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-help: {out}: {e}");
             std::process::exit(1);
