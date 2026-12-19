@@ -153,6 +153,10 @@ pub fn told(screen: (i32, i32), full: bool, max: bool, snapped: Option<(i32, i32
 /// other program is left as it is.
 pub fn terminal_font(argv: &mut Vec<String>, k: f32) {
     if argv.first().is_some_and(|p| p == "foot") {
+        // the terminal alone is called by its name, not "foot" (a program in it names its own window)
+        if let (1, Some(i)) = (argv.len(), app_index("foot")) {
+            argv.extend(["-T".to_string(), apps()[i].full()]);
+        }
         let n = (8.0 * k).round();
         argv.splice(1..1, ["-o".to_string(), format!("main.font=Noto Sans Mono:size={n}, Noto Sans Thai:size={n}")]);
     }
@@ -191,6 +195,9 @@ mod told_tests {
         let mut a: Vec<String> = ["foot", "htop"].map(String::from).to_vec();
         terminal_font(&mut a, 1.25);
         assert_eq!(a, ["foot", "-o", "main.font=Noto Sans Mono:size=10, Noto Sans Thai:size=10", "htop"]);
+        let mut alone = vec!["foot".to_string()];
+        terminal_font(&mut alone, 1.0);
+        assert_eq!(alone[3..], ["-T", "เทอร์มินัล · Terminal"]);
         let mut b = vec!["phai-files".to_string()];
         terminal_font(&mut b, 1.25);
         assert_eq!(b, ["phai-files"]);
