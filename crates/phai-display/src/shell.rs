@@ -228,22 +228,23 @@ pub fn apps_for(server: bool) -> &'static [App] {
     if server {
         &SERVER_APPS
     } else {
-        with_windows_apps()
+        with_installed_apps()
     }
 }
 
 /// The Desktop's programs and, after them, the Windows programs the person installed with
 /// `phai-win` (crates/phai-win: one `ID.app` file each, `name=`/`box=`/`exe=`/`icon=` lines, in
-/// ~/.local/share/phai-win/apps). Read again when that folder changes, looked at once a second.
-fn with_windows_apps() -> &'static [App] {
+/// ~/.local/share/phai-win/apps), then the Linux programs installed (their desktop entries,
+/// crate::installed). Read again when one of those folders changes, looked at once a second.
+fn with_installed_apps() -> &'static [App] {
     use std::sync::Mutex;
     use std::time::{Instant, SystemTime};
     struct Seen {
         looked: Option<Instant>,
-        changed: (Option<SystemTime>, Option<SystemTime>),
+        changed: Option<(Option<SystemTime>, Option<SystemTime>, Vec<Option<SystemTime>>)>,
         list: &'static [App],
     }
-    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: (None, None), list: &[] });
+    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: None, list: &[] });
     let Ok(mut seen) = SEEN.lock() else { return desktop_apps() };
     if seen.list.is_empty() {
         seen.list = desktop_apps();
@@ -252,14 +253,18 @@ fn with_windows_apps() -> &'static [App] {
         return seen.list;
     }
     seen.looked = Some(Instant::now());
-    let Some(dir) = windows_apps_dir() else { return seen.list };
-    let names_file = names_file();
-    let changed = (std::fs::metadata(&dir).and_then(|m| m.modified()).ok(), names_file.as_ref().and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()));
+    let home = person_home();
+    let dir = home.as_ref().map(|h| h.join(".local/share/phai-win/apps"));
+    let names_file = home.as_ref().map(|h| h.join(".config/phai/names"));
+    let data = crate::installed::data_dirs(home.as_deref());
+    let time = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let changed = Some((dir.as_deref().and_then(time), names_file.as_deref().and_then(time), data.iter().map(|d| time(&d.join("applications"))).collect()));
     if changed == seen.changed {
         return seen.list;
     }
     seen.changed = changed;
-    let mut found: Vec<(String, String, Option<String>)> = std::fs::read_dir(&dir)
+    let mut found: Vec<(String, String, Option<String>)> = dir
+        .and_then(|d| std::fs::read_dir(d).ok())
         .map(|d| {
             d.flatten()
                 .filter_map(|e| {
@@ -285,6 +290,14 @@ fn with_windows_apps() -> &'static [App] {
         };
         list.push(App { th: name, en: "Windows", cmd, icon });
     }
+    // the Linux programs, less those Phai's own list has (foot, mpv...)
+    let own = |id: &str| APPS.iter().any(|a| a.cmd.split_whitespace().next() == Some(id));
+    let programs = crate::installed::scan(&data, own);
+    for p in &programs {
+        let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+        list.push(App { th: leak(&p.th), en: leak(&p.en), cmd: leak(&p.cmd()), icon: leak(&p.icon) });
+    }
+    crate::installed::set(programs);
     // the names the person gave programs (แผงควบคุม > โปรแกรม > เปลี่ยนชื่อ)
     let given = names_file.and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_names(&t)).unwrap_or_default();
     for a in list.iter_mut() {
@@ -315,20 +328,16 @@ pub fn parse_names(text: &str) -> Vec<(String, String)> {
 
 /// ~/.config/phai/names of the person named in /etc/phai/desktop-user: the programs' names they chose.
 pub fn names_file() -> Option<std::path::PathBuf> {
-    let name = std::fs::read_to_string(crate::account::DESKTOP_USER).ok()?;
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-    let a = crate::account::find(&passwd, &group, name.trim())?;
-    Some(std::path::Path::new(&a.home).join(".config/phai/names"))
+    Some(person_home()?.join(".config/phai/names"))
 }
 
-/// ~/.local/share/phai-win/apps of the person named in /etc/phai/desktop-user.
-fn windows_apps_dir() -> Option<std::path::PathBuf> {
+/// The home of the person named in /etc/phai/desktop-user.
+fn person_home() -> Option<std::path::PathBuf> {
     let name = std::fs::read_to_string(crate::account::DESKTOP_USER).ok()?;
     let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
     let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
     let a = crate::account::find(&passwd, &group, name.trim())?;
-    Some(std::path::Path::new(&a.home).join(".local/share/phai-win/apps"))
+    Some(std::path::PathBuf::from(&a.home))
 }
 
 /// How many tiles the dock's pinned programs take.
@@ -643,6 +652,10 @@ const OWNERS: [(&str, &str); 29] = [
 ];
 
 pub fn owner(app_id: &str, title: &str) -> Owner {
+    // a program installed names its windows exactly, so it is asked before the words below
+    if let Some(i) = crate::installed::of_window(app_id).and_then(|cmd| app_index(&cmd)) {
+        return Owner::App(i);
+    }
     let id = app_id.to_lowercase();
     for (word, cmd) in OWNERS {
         if id.contains(word) {
@@ -809,6 +822,9 @@ pub const CATEGORIES: [&str; 6] = ["อินเทอร์เน็ต", "ง�
 
 /// A program's category (by its command).
 pub fn category(cmd: &str) -> usize {
+    if let Some(p) = crate::installed::find(cmd) {
+        return p.group;
+    }
     let c = cmd.split_whitespace().next().unwrap_or("");
     match c {
         // อินเทอร์เน็ต (0) waits for Phai's own web and mail

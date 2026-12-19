@@ -27,6 +27,7 @@ pub mod secure;
 pub mod secure_ui;
 pub mod phai_menu;
 pub mod personalize;
+pub mod installed;
 pub mod power;
 pub mod programs;
 pub mod programs_ui;
@@ -274,6 +275,9 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     if name.starts_with('/') {
         return file_icon(name, px);
     }
+    if name.starts_with(installed::ICON) {
+        return installed::icon(name, px);
+    }
     let i = if name == "mark" && px >= 40 {
         phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?
     } else {
@@ -282,16 +286,18 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
         phai_icon::read(svg, phai_icon::Kind::Mark).or_else(|_| phai_icon::read(svg, phai_icon::Kind::Logo)).ok()?
     };
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
-    let out = img
-        .rgba
-        .chunks_exact(4)
+    Some((premultiplied(&img.rgba), px, px))
+}
+
+/// RGBA as premultiplied ARGB.
+fn premultiplied(rgba: &[u8]) -> Vec<u32> {
+    rgba.chunks_exact(4)
         .map(|p| {
             let a = p[3] as u32;
             let m = |c: u8| (c as u32 * a + 127) / 255;
             a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
         })
-        .collect();
-    Some((out, px, px))
+        .collect()
 }
 
 /// A Windows program's own icon (a PNG that `phai-win` saved from its .exe, by path), at `px`,

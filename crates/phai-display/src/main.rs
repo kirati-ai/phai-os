@@ -2197,7 +2197,9 @@ mod desk {
                 cmd
             };
             // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
-            if self.policy.denies(cmd) && !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "about") {
+            let installed = phai_display::installed::find(cmd);
+            let file = installed.as_ref().map_or(cmd, |p| p.file());
+            if (self.policy.denies(cmd) || self.policy.denies(file)) && !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "about") {
                 eprintln!("phai-display: {cmd}: denied by the office's policy");
                 self.toast("ออฟฟิศไม่ได้เปิดให้ใช้โปรแกรมนี้ ติดต่อผู้ดูแลออฟฟิศ".into());
                 return;
@@ -2281,9 +2283,10 @@ mod desk {
                 self.open_about();
                 return;
             }
-            let mut parts = cmd.split_whitespace();
-            let Some(prog) = parts.next() else { return };
-            match self.command(prog).args(parts).spawn() {
+            // a program installed starts as its desktop entry says
+            let argv: Vec<String> = installed.map(|p| p.argv).unwrap_or_else(|| cmd.split_whitespace().map(String::from).collect());
+            let Some((prog, args)) = argv.split_first() else { return };
+            match self.command(prog).args(args).spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} ({})", c.id());
                     self.children.push(c);
@@ -2707,13 +2710,16 @@ mod desk {
                         let day = std::fs::metadata(format!("{home}/.local/share/phai-win/apps/{id}.app")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
                         format!("{} · ถอนได้", shell::program_line("โปรแกรม Windows", "", "", day, None))
                     } else {
-                        let first = a.cmd.split_whitespace().next().unwrap_or("");
-                        let path = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"].iter().map(|d| format!("{d}/{first}")).find(|p| std::path::Path::new(p).exists());
+                        let installed = phai_display::installed::find(a.cmd);
+                        let first = installed.as_ref().map_or(a.cmd.split_whitespace().next().unwrap_or(""), |p| p.argv[0].as_str());
+                        let path = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"].iter().map(|d| if first.starts_with('/') { first.to_string() } else { format!("{d}/{first}") }).find(|p| std::path::Path::new(p).exists());
+                        let installed_by_person = installed.is_some();
                         let meta = path.as_ref().and_then(|p| std::fs::metadata(p).ok());
                         let installed = meta.as_ref().and_then(|m| m.created().or_else(|_| m.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
                         match path.as_deref().and_then(|p| phai_sys::packages::owner(&packages, p)) {
                             Some(k) => shell::program_line("", k.upstream_version(), &k.maker(), installed.or(Some(k.built)), Some(k.size)),
                             // Phai's own: in /usr/local/bin from the CD, or a window of phai-display itself
+                            None if installed_by_person => shell::program_line("", "", "", installed, None),
                             None if path.as_deref().is_none_or(|p| p.starts_with("/usr/local/bin/")) => shell::program_line("", env!("CARGO_PKG_VERSION"), "ไผ่", installed, meta.map(|m| m.len())),
                             None => shell::program_line("", "", "", installed, meta.map(|m| m.len())),
                         }
@@ -2885,6 +2891,7 @@ mod desk {
                     Ok(s) if s.success() => self.toast(format!("ถอน {name} แล้ว")),
                     _ => self.toast(format!("ถอน {name} ไม่ได้")),
                 },
+                None if cmd.starts_with(phai_display::installed::CMD) => self.toast(format!("{name} ถอนด้วยตัวติดตั้งของโปรแกรม")),
                 None => self.toast("โปรแกรมของไผ่มากับเครื่อง อัปเดตได้ในศูนย์โปรแกรม".into()),
             }
         }
@@ -2904,6 +2911,14 @@ mod desk {
             let app_rows = |i: usize| -> Vec<(String, &'static str, bool, CtxAct)> {
                 let a = &shell::apps()[i];
                 let windows = a.cmd.starts_with("phai-win run ");
+                // an installed Linux program is taken off by what installed it
+                let uninstall = if windows {
+                    "ถอนโปรแกรม"
+                } else if a.cmd.starts_with(phai_display::installed::CMD) {
+                    "ถอนโปรแกรม (ด้วยตัวติดตั้งของมัน)"
+                } else {
+                    "ถอนโปรแกรม (มากับเครื่อง)"
+                };
                 let mut v = vec![("เปิด".to_string(), "forward", true, CtxAct::Open(a.cmd.into()))];
                 if let Some(k) = (0..self.wins.len()).find(|&j| self.owner_of(j) == shell::Owner::App(i)).map(|j| (self.wins[j].client, self.wins[j].toplevel)) {
                     v.push(("ปิดหน้าต่าง".into(), "close", true, CtxAct::Close(k)));
@@ -2914,7 +2929,7 @@ mod desk {
                 }
                 if !matches!(a.cmd, "programs" | "settings" | "lock" | "logout") {
                     v.push(("เปลี่ยนชื่อ…".into(), "edit", true, CtxAct::Rename(a.cmd.into())));
-                    v.push((if windows { "ถอนโปรแกรม" } else { "ถอนโปรแกรม (มากับเครื่อง)" }.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.name().into())));
+                    v.push((uninstall.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.name().into())));
                 }
                 v.push(("ติดตั้งโปรแกรม…".into(), "install", true, CtxAct::Install));
                 v

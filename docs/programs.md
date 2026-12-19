@@ -74,6 +74,14 @@ its name older than this list; not renamed เกี่ยวกับไผ่)
 (ล็อกหน้าจอ, ออกจากระบบ, เทอร์มินัลผู้ดูแล); สะพานไผ่'s entry still opens Wine's `winefile` until phai-win has a window
 of its own; วิดีโอไผ่'s own window title is phai-player's (another session works there).
 
+**Programs installed (Linux):** phai-display reads their desktop entries (`ID.desktop` in `applications/` of
+`~/.local/share`, `/usr/local/share` and `/usr/share`, the first one of an ID winning) and lists them after Phai's own, as
+it lists phai-win's: `Name[th]` and `Name[en]`, the icon (a path, or a name in the hicolor theme or pixmaps; PNG, or an
+SVG phai-icon can read), the category, `Exec` (`crates/phai-display/src/installed.rs`). Installed or removed, the list
+follows within a second. A window is the program's whose `StartupWMClass` is its app id, else whose ID is, else whose
+program file has that name; programs made with Phai Studio give their program file's name. Left out: `NoDisplay`, `Hidden`,
+`OnlyShowIn` without `Phai`, a `TryExec` not here, and what the CD brings for its own use (`MACHINE`).
+
 Also to be done: the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
 program's `.phj` (everything comes out of Studio); the weston examples (ดอกไม้, ควันเขียว, ภาพทดสอบ, จุดคลิก)
 taken off the list people see.
