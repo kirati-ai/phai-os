@@ -961,6 +961,19 @@ mod tests {
         }
     }
 
+    /// Each font folder the build puts on the CD goes to the disk too.
+    #[test]
+    fn the_cds_fonts_are_installed() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let build = std::fs::read_to_string(root.join("desktop/tools/iso-build.sh")).unwrap();
+        let on_cd: Vec<&str> = build.lines().filter(|l| l.starts_with("cp -R ")).filter_map(|l| l.split("iso/overlay").nth(1)?.strip_suffix('"')).filter(|p| p.contains("/fonts/")).collect();
+        assert!(on_cd.len() >= 3, "{on_cd:?}");
+        let copies = Edition::Desktop.copies();
+        for p in on_cd {
+            assert!(copies.iter().any(|c| *c == p), "{p} is on the CD and not installed");
+        }
+    }
+
     /// Wi-Fi on both editions (the Server since the owner's word of 2026-12-19): the same service and
     /// settings, the packages on the CD, in its RAM and on the disk, the services turned on.
     #[test]

@@ -28,6 +28,10 @@ apk dbus-openrc
 /root/.config
 /etc/skel
 /usr/share/fonts/google-thai
+# as wide as Microsoft's, for Word and Excel files, and TH Sarabun PSK: on the CD since 2026-12-09 and
+# never on the disk until 2026-12-19, as they were not named here
+/usr/share/fonts/office
+/usr/share/fonts/th-sarabun-psk
 apk font-noto
 apk font-noto-thai
 
