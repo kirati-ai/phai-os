@@ -45,6 +45,14 @@ pub struct Config {
     /// server's own certificate as DER, from `Error::Certificate`'s list). Only these exact bytes,
     /// only for that host; the server must still sign the handshake with its key. Never revoked ones.
     pub accept: Vec<(String, Vec<u8>)>,
+    /// A host known by its certificate's thumbprint: (host, SHA-256 or SHA-1 of the server's own
+    /// certificate as DER, told apart by their length, 32 or 20 bytes). For a host with a pin, the pin
+    /// is the whole check: a certificate any root signed is refused when it is not the pinned one, its
+    /// name and dates are not asked, and the server must still sign the handshake with its key; it is
+    /// checked with `verify` off too. A new publisher gives SHA-256; SHA-1 is only for Phai Desk's hosts
+    /// already in use (no signature rests on it: passing needs a second preimage, not a collision). For a
+    /// machine that makes its own certificate and publishes the thumbprint (Phai Desk's hosts).
+    pub pins: Vec<(String, Vec<u8>)>,
     /// A ticket from an earlier connection to the same host (`Stream::tickets`), to resume
     /// (RFC 8446 2.2, TLS 1.3 only; with a fresh key exchange). Used only when its host is this one
     /// and it is still fresh.
@@ -65,7 +73,7 @@ pub enum Versions {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default(), versions: Versions::Both, accept: Vec::new(), ticket: None }
+        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default(), versions: Versions::Both, accept: Vec::new(), pins: Vec::new(), ticket: None }
     }
 }
 
@@ -187,6 +195,20 @@ impl<S: Read + Write> Write for Stream<S> {
     }
 }
 
+/// Whether `host` has a pin (`Config::pins`).
+pub(crate) fn is_pinned(pins: &[(String, Vec<u8>)], host: &str) -> bool {
+    pins.iter().any(|(h, _)| h.eq_ignore_ascii_case(host))
+}
+
+/// Whether `der` is a certificate pinned for `host`. A pin of any other length matches nothing.
+pub(crate) fn pin_matches(pins: &[(String, Vec<u8>)], host: &str, der: &[u8]) -> bool {
+    pins.iter().filter(|(h, _)| h.eq_ignore_ascii_case(host)).any(|(_, pin)| match pin.len() {
+        32 => phai_crypto::Sha256::digest(der)[..] == pin[..],
+        20 => phai_crypto::md::sha1(der)[..] == pin[..],
+        _ => false,
+    })
+}
+
 /// Connects over `sock` (already connected to `host`) and proves the server: the encrypted
 /// stream, or why not, Thai first.
 pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result<Stream<S>> {
@@ -199,16 +221,26 @@ pub fn connect_tls<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> Result
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let names: Vec<String> = cfg.alpn.iter().map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     let alpn: Vec<&str> = names.iter().map(String::as_str).collect();
+    let pinned = is_pinned(&cfg.pins, host);
     let verify = match (&cfg.roots, cfg.verify) {
+        // a pin is always checked, with `verify` off too: never passed over in silence
+        _ if pinned => Verify::Roots(Vec::new()),
         (_, false) => Verify::None,
         (Some(r), true) => Verify::Roots(r.clone()),
         (None, true) => Verify::System,
     };
     // a ticket stands for the server proven when it was given: with checking on, only one from a
     // proven connection (its root kept) or from a certificate this person accepted for this host
-    let proven = |t: &crate::Ticket| !cfg.verify || t.root.is_some() || t.certificates.first().is_some_and(|c| cfg.accept.iter().any(|(h, d)| h.eq_ignore_ascii_case(host) && d == c));
+    // (and for a pinned host, only from the pinned certificate)
+    let proven = |t: &crate::Ticket| {
+        let shown = |f: &dyn Fn(&Vec<u8>) -> bool| t.certificates.first().is_some_and(f);
+        if pinned {
+            return shown(&|c| pin_matches(&cfg.pins, host, c));
+        }
+        !cfg.verify || t.root.is_some() || shown(&|c| cfg.accept.iter().any(|(h, d)| h.eq_ignore_ascii_case(host) && d == c))
+    };
     let resume = cfg.ticket.as_ref().filter(|t| t.host.eq_ignore_ascii_case(host) && t.fresh() && cfg.versions != Versions::Only12 && proven(t));
-    let ask = Ask { verify, alpn: &alpn, now: cfg.now, revocation: Some(cfg.revocation), versions: cfg.versions, resume, identity: None, accept: &cfg.accept };
+    let ask = Ask { verify, alpn: &alpn, now: cfg.now, revocation: Some(cfg.revocation), versions: cfg.versions, resume, identity: None, accept: &cfg.accept, pins: &cfg.pins };
     let (mut private, rnd, sid) = ([0u8; 32], random(), random());
     fill_random(&mut private);
     let tls = Tls::handshake_ask(sock, host, ask, private, rnd, sid)?;

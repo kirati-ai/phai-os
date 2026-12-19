@@ -120,6 +120,8 @@ pub struct Decoder {
     nal_length_size: Option<usize>,
     out: VecDeque<Frame>,
     threads: usize,
+    /// Each picture is given with the call that brought it ([`Decoder::set_low_delay`]).
+    low_delay: bool,
     /// A grey picture standing in for missing references, by size.
     grey: Option<Arc<SharedPic>>,
     slice_count: u32,
@@ -211,6 +213,7 @@ impl Decoder {
             nal_length_size: None,
             out: VecDeque::new(),
             threads: 0,
+            low_delay: false,
             grey: None,
             slice_count: 0,
             groups: None,
@@ -224,6 +227,14 @@ impl Decoder {
     /// thread). The frames are the same either way.
     pub fn set_threads(&mut self, n: usize) {
         self.threads = n;
+    }
+
+    /// For a stream whose pictures are shown in the order they come (a live one: a remote screen, a
+    /// camera): each is given by the call that brought it, not kept until the buffer is full as C.4.5.3
+    /// has it. A stream that says so itself (pic_order_cnt_type 2, or max_num_reorder_frames 0) needs no
+    /// asking. With pictures out of order (B pictures before their time) they would come out of order.
+    pub fn set_low_delay(&mut self, on: bool) {
+        self.low_delay = on;
     }
 
     /// The threads for work on a picture of `mbs` macroblocks: as many as asked, or when left
@@ -849,6 +860,11 @@ impl Decoder {
             self.prev_ref_frame_num = if mmco5 { 0 } else { h.frame_num };
         }
         self.prev = PrevPic { valid: true, structure: cur.structure, frame_num: h.frame_num, is_ref: cur.is_ref, store_id: cur.store_id, paired: cur.pair.is_some(), mmco5 };
+        // shown in the order they come: nothing to wait for (a first field waits for its second)
+        let in_order = self.low_delay || sps.poc_type == 2 || sps.vui.max_num_reorder_frames == Some(0);
+        if in_order && !(field && cur.pair.is_none()) {
+            while self.dpb.bump(&mut stores_out) {}
+        }
         for s in stores_out {
             self.output(&s);
         }

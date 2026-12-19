@@ -111,6 +111,49 @@ fn an_accepted_certificate_opens_only_its_host_and_only_its_bytes() {
 }
 
 #[test]
+fn a_pin_is_the_whole_check_for_its_host() {
+    let p = pki("another.name");
+    let leaf = p.cfg.chain[0].clone();
+    let right = [phai_crypto::Sha256::digest(&leaf).to_vec(), phai_crypto::md::sha1(&leaf).to_vec()];
+    let with = |roots: Vec<Cert>, pins: Vec<(String, Vec<u8>)>| {
+        let mut c = cfg(roots);
+        c.pins = pins;
+        c
+    };
+    // the right thumbprint, either length: opens, whatever name the certificate carries
+    for pin in &right {
+        let addr = serve(p.cfg.clone());
+        let mut s = connect_tls(sock(&addr), "localhost", &with(vec![], vec![("LOCALHOST".into(), pin.clone())])).expect("pinned");
+        assert!(s.tls().root.is_none());
+        s.write_all(b"x").unwrap();
+    }
+    // with checking switched off a pin is still checked
+    for (pin, opens) in [(right[0].clone(), true), (vec![7u8; 32], false)] {
+        let mut c = with(vec![], vec![("localhost".into(), pin)]);
+        c.verify = false;
+        let addr = serve(p.cfg.clone());
+        assert_eq!(connect_tls(sock(&addr), "localhost", &c).is_ok(), opens);
+    }
+    // another thumbprint, one cut short, none at all: refused, though a root signed the certificate and
+    // a person accepted it
+    for pin in [vec![7u8; 32], vec![7u8; 20], right[0][..20].to_vec(), right[1][..19].to_vec(), vec![]] {
+        let q = pki("localhost");
+        let mut c = with(vec![Cert::parse(&q.ca).unwrap()], vec![("localhost".into(), pin)]);
+        c.accept = vec![("localhost".into(), q.cfg.chain[0].clone())];
+        let addr = serve(q.cfg.clone());
+        assert!(matches!(connect_tls(sock(&addr), "localhost", &c), Err(Error::Certificate(Problem::Untrusted, _))));
+    }
+    // another host's pin does not open this one
+    let addr = serve(p.cfg.clone());
+    assert!(matches!(connect_tls(sock(&addr), "localhost", &with(vec![], vec![("example.com".into(), right[0].clone())])), Err(Error::Certificate(Problem::Untrusted, _))));
+    // the certificate copied off the wire, without its key
+    let mut thief = p.cfg.clone();
+    thief.key = [0x33; 32];
+    let addr = serve(thief);
+    assert!(matches!(connect_tls(sock(&addr), "localhost", &with(vec![], vec![("localhost".into(), right[0].clone())])), Err(Error::BadCertificateVerify)));
+}
+
+#[test]
 fn nothing_to_read_now_is_said_as_would_block_and_the_stream_goes_on() {
     let p = pki("localhost");
     let l = TcpListener::bind("127.0.0.1:0").unwrap();

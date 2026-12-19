@@ -70,6 +70,8 @@ pub(crate) struct Ask<'a> {
     pub versions: Versions,
     /// Certificates a person accepted for a host after a refusal (host, the server's own DER).
     pub accept: &'a [(String, Vec<u8>)],
+    /// Thumbprints that are the whole check for a host (`client::Config::pins`).
+    pub pins: &'a [(String, Vec<u8>)],
     pub resume: Option<&'a Ticket>,
     pub identity: Option<&'a Identity>,
 }
@@ -734,14 +736,14 @@ impl<S: Read + Write> Tls<S> {
 
     #[allow(clippy::too_many_arguments)]
     fn handshake_as(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>, identity: Option<&Identity>) -> Result<Tls<S>, Error> {
-        let ask = Ask { verify, alpn, now: None, revocation: None, versions: Versions::Only13, resume, identity, accept: &[] };
+        let ask = Ask { verify, alpn, now: None, revocation: None, versions: Versions::Only13, resume, identity, accept: &[], pins: &[] };
         Tls::handshake_ask(io, host, ask, private, rnd, sid)
     }
 
     /// The one asking side's handshake: TLS 1.3 (RFC 8446 4), or 1.2 (`tls12`) when the server
     /// answers so and `ask.versions` allows it.
     pub(crate) fn handshake_ask(io: S, host: &str, ask: Ask, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
-        let Ask { verify, alpn, now, revocation, versions, resume, identity, accept } = ask;
+        let Ask { verify, alpn, now, revocation, versions, resume, identity, accept, pins } = ask;
         // every hello asks for a stapled answer, as browsers' do; it is read only when revocation is
         let staple = true;
         let now = now.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
@@ -803,7 +805,7 @@ impl<S: Read + Write> Tls<S> {
             if resume.is_some() {
                 return proto("a TLS 1.2 answer to a ticket: connect without it");
             }
-            let ask = Ask { verify, alpn, now: Some(now), revocation, versions, resume: None, identity: None, accept };
+            let ask = Ask { verify, alpn, now: Some(now), revocation, versions, resume: None, identity: None, accept, pins };
             return t.tls12(ch, sh, info, &rnd, host, ask);
         }
         // the messages before the second ServerHello, when there is a retry: the first ClientHello
@@ -916,7 +918,7 @@ impl<S: Read + Write> Tls<S> {
                     };
                     let (certs, staple) = certificates_and_staple(body)?;
                     t.certificates = certs;
-                    leaf = prove(&t.certificates, host, &verify, now, revocation, staple.as_deref(), &mut t.root, accept)?;
+                    leaf = prove(&t.certificates, host, &verify, now, revocation, staple.as_deref(), &mut t.root, accept, pins)?;
                 }
                 15 => {
                     if let Some(l) = &leaf {
@@ -1065,7 +1067,7 @@ impl<S: Read + Write> Tls<S> {
                             if certs.is_empty() {
                                 return proto("ServerKeyExchange before the server's certificate (RFC 5246 7.4.3)");
                             }
-                            leaf = prove(&certs, host, &ask.verify, now, None, None, &mut self.root, ask.accept)?;
+                            leaf = prove(&certs, host, &ask.verify, now, None, None, &mut self.root, ask.accept, ask.pins)?;
                         }
                         let key = &leaf.as_ref().expect("proven").key;
                         let mut content = client_random.to_vec();
@@ -1092,7 +1094,7 @@ impl<S: Read + Write> Tls<S> {
         }
         if ask.verify.roots().is_some() && ask.revocation.is_some_and(|m| m != client::revoke::Revocation::Off) {
             // revocation, now that a stapled answer may have come
-            prove(&certs, host, &ask.verify, now, ask.revocation, staple.as_deref(), &mut self.root, ask.accept)?;
+            prove(&certs, host, &ask.verify, now, ask.revocation, staple.as_deref(), &mut self.root, ask.accept, ask.pins)?;
         }
         self.certificates = certs;
         let (group, peer) = share.ok_or(Error::Protocol("no ECDHE key exchange (RSA key transport is refused)".into()))?;
@@ -1532,10 +1534,17 @@ const HRR_RANDOM: [u8; 32] = [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0x
 /// there are none) and, when asked, not revoked (`staple` first): the server's certificate, the
 /// root kept in `root`. A server certificate a person accepted for this host (`accept`: the exact
 /// bytes, bound to the host) stands in for a proven path: its key must still sign the handshake.
+/// So must a pinned one's (`pins`), and for a pinned host nothing else is asked or taken.
 #[allow(clippy::too_many_arguments)]
-fn prove(certs: &[Vec<u8>], host: &str, verify: &Verify, now: i64, revocation: Option<client::revoke::Revocation>, staple: Option<&[u8]>, root: &mut Option<Vec<u8>>, accept: &[(String, Vec<u8>)]) -> Result<Option<cert::Cert>, Error> {
+fn prove(certs: &[Vec<u8>], host: &str, verify: &Verify, now: i64, revocation: Option<client::revoke::Revocation>, staple: Option<&[u8]>, root: &mut Option<Vec<u8>>, accept: &[(String, Vec<u8>)], pins: &[(String, Vec<u8>)]) -> Result<Option<cert::Cert>, Error> {
     let Some(roots) = verify.roots() else { return Ok(None) };
     let refused = |p| Error::Certificate(p, certs.to_vec());
+    if client::is_pinned(pins, host) {
+        // the pin is the whole check, not a hint a root or an acceptance may overrule
+        *root = None;
+        let leaf = certs.first().filter(|c| client::pin_matches(pins, host, c)).and_then(|c| cert::Cert::parse(c));
+        return leaf.map(Some).ok_or_else(|| refused(cert::Problem::Untrusted));
+    }
     let accepted = || certs.first().filter(|c| accept.iter().any(|(h, d)| h.eq_ignore_ascii_case(host) && d == *c)).and_then(|c| cert::Cert::parse(c));
     if roots.is_empty() {
         if let Some(c) = accepted() {

@@ -368,6 +368,26 @@ fn kept_streams_decode_exactly() {
     }
 }
 
+/// A live picture (a remote screen) is wanted now, not some frames later: each call gives the picture it
+/// brought, and the pictures are the same ones.
+#[test]
+fn low_delay_gives_each_picture_with_its_own_call() {
+    let name = "SVA_BA2_D";
+    let data = kept(name);
+    let mut d = Decoder::new();
+    d.set_low_delay(true);
+    let mut got = Vec::new();
+    for n in split_annexb(&data) {
+        let mut au = vec![0, 0, 0, 1];
+        au.extend_from_slice(n);
+        let out = d.decode(&au).unwrap();
+        assert_eq!(out.len(), matches!(n[0] & 31, 1 | 5) as usize, "picture {}", got.len());
+        got.extend(out.iter().map(md5_of));
+    }
+    assert!(d.flush().is_empty(), "nothing kept back");
+    assert_eq!(got, want_md5(name));
+}
+
 #[test]
 fn kept_streams_decode_by_access_unit_and_by_length_prefix() {
     // the same frames through decode(): Annex B access units, then length-prefixed NAL units

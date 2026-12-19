@@ -512,6 +512,23 @@ fn rfc5246_7_4_3_a_key_exchange_signature_that_does_not_hold_is_refused() {
     assert!(refused(Twist { bad_signature: true, ..Default::default() }).contains("signature"));
 }
 
+/// A pinned certificate on TLS 1.2: the right thumbprint opens, another does not, and the key must still
+/// sign the key exchange.
+#[test]
+fn a_pin_is_the_whole_check_on_1_2_too() {
+    let leaf = pki().leaf;
+    let with = |pin: Vec<u8>| Config { pins: vec![("localhost".into(), pin)], ..Config::default() };
+    let right = [phai_crypto::Sha256::digest(&leaf).to_vec(), phai_crypto::md::sha1(&leaf).to_vec()];
+    for pin in right {
+        let (r, _) = run(Twist::default(), with(pin.clone()));
+        assert!(r.is_ok(), "{r:?}");
+        let (r, _) = run(Twist { bad_signature: true, ..Default::default() }, with(pin));
+        assert!(r.unwrap_err().contains("signature"));
+    }
+    // a root signed it, and still it is not the pinned one
+    assert!(run(Twist::default(), with(vec![7; 32])).0.is_err());
+}
+
 #[test]
 fn rfc5246_7_4_3_the_key_exchange_before_the_certificate_is_refused() {
     assert!(!refused(Twist { key_exchange_first: true, ..Default::default() }).is_empty());
