@@ -147,7 +147,7 @@ anchor = "left top right"
 [[control]]
 kind = "panel"
 id = "status"
-class = "card"
+class = "card flat"
 bounds = [236, 66, 600, 86]
 anchor = "left top right"
 
@@ -275,7 +275,7 @@ bounds = [236, 66, 600, 24]
 [[control]]
 kind = "panel"
 id = "pin_card"
-class = "card"
+class = "card flat"
 bounds = [236, 94, 600, 104]
 
 [[control]]
@@ -334,7 +334,7 @@ bounds = [236, 294, 600, 206]
 [[control]]
 kind = "panel"
 id = "cpu_card"
-class = "card"
+class = "card flat"
 bounds = [236, 64, 293, 213]
 
 [[control]]
@@ -371,7 +371,7 @@ bounds = [252, 126, 261, 139]
 [[control]]
 kind = "panel"
 id = "mem_card"
-class = "card"
+class = "card flat"
 bounds = [543, 64, 293, 213]
 
 [[control]]
@@ -408,7 +408,7 @@ bounds = [559, 126, 261, 139]
 [[control]]
 kind = "panel"
 id = "net_card"
-class = "card"
+class = "card flat"
 bounds = [236, 291, 293, 213]
 
 [[control]]
@@ -445,7 +445,7 @@ bounds = [252, 353, 261, 139]
 [[control]]
 kind = "panel"
 id = "disk_card"
-class = "card"
+class = "card flat"
 bounds = [543, 291, 293, 213]
 
 [[control]]

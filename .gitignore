@@ -54,3 +54,5 @@ CLAUDE.md
 # the update keys each CD trusts, put in by iso-build.sh (docs/security.md rule 10)
 /server/iso/overlay/etc/phai/update-keys/
 /desktop/iso/overlay/etc/phai/update-keys/
+/server/iso/overlay/usr/share/phai/
+/server/iso/overlay/usr/local/bin/phai-wifi

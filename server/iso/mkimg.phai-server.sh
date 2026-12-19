@@ -42,18 +42,23 @@ profile_phai_server() {
 
 	# Reached from other machines, the right time, a closed firewall
 	apks="$apks dhcpcd ifupdown-ng openssh chrony nftables nftables-openrc tzdata lsblk"
+	# Wi-Fi, as the Desktop's: iwd joins, asked over the system bus by phai-wifi
+	apks="$apks iwd iwd-openrc dbus dbus-openrc"
 	# What installing to a hard disk offline will need (stage 2)
 	apks="$apks linux-lts linux-firmware-none mkinitfs
 		grub grub-efi efibootmgr dosfstools e2fsprogs e2fsprogs-extra"
 	# Hardware support for real mini PCs and servers: their LAN (Realtek; Broadcom NetXtreme and
 	# NetXtreme II, Chelsio, QLogic, Intel's old e100) and graphics (Intel, AMD); the owner,
 	# 2026-12-09: "เพิ่มใน firmware เลย". Keep crates/phai-install's SERVER_FIRMWARE the same
-	# (its test reads this list).
+	# (its test reads this list). Wi-Fi's too since 2026-12-19 (the owner: "เพิ่ม Wi-Fi เลย").
 	phai_firmware="linux-firmware-rtl_nic
 		linux-firmware-bnx2 linux-firmware-bnx2x linux-firmware-tigon
 		linux-firmware-cxgb4 linux-firmware-qed linux-firmware-e100
 		linux-firmware-i915 linux-firmware-xe
-		linux-firmware-amdgpu linux-firmware-radeon"
+		linux-firmware-amdgpu linux-firmware-radeon
+		linux-firmware-intel linux-firmware-rtw88 linux-firmware-rtw89 linux-firmware-rtlwifi
+		linux-firmware-mediatek linux-firmware-ath10k linux-firmware-ath11k linux-firmware-ath12k
+		linux-firmware-brcm linux-firmware-cypress"
 	apks="$apks $phai_firmware"
 	# PHP for the web role's PHP sites (stage ว3, docs/web.md; Phai ERP's set, as Phai Suite's):
 	# not run on the CD, installed on the disk (crates/phai-install's SERVER_PHP, which a test

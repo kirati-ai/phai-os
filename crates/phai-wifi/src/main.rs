@@ -10,8 +10,8 @@
 //!   phai-wifi forget NAME   forget a network's password
 //!   phai-wifi on | off      the device on or off
 //!   phai-wifi watch         the phai-wifi service: phai-dhcp on every Wi-Fi interface and every
-//!                           cabled card /etc/network/interfaces does not name, one plugged in
-//!                           later too; iwd started again when it lost one (lib's Watch, cabled)
+//!                           cabled card /etc/network/interfaces does not name (the Desktop's;
+//!                           on the Server radios only), one plugged in later too; iwd started again when it lost one (lib's Watch, cabled)
 
 use std::process::ExitCode;
 
@@ -37,6 +37,7 @@ fn watch() -> Result<(), String> {
     use phai_wifi::{cabled, wireless_ifaces, Act, Watch, Wifi};
     let started = std::time::Instant::now();
     let mut w = Watch::default();
+    let server = phai_sys::edition(std::fs::read_to_string("/etc/phai-release").ok().as_deref()) == "server";
     let mut bus: Option<Wifi> = None;
     let running = |i: &str| {
         std::fs::read_to_string(format!("/run/phai-dhcp.{i}.pid")).ok().and_then(|p| p.trim().parse::<u32>().ok()).is_some_and(|p| std::path::Path::new(&format!("/proc/{p}")).exists())
@@ -44,7 +45,9 @@ fn watch() -> Result<(), String> {
     loop {
         let sys = wireless_ifaces();
         let file = phai_sys::ifaces::read(&std::fs::read_to_string("/etc/network/interfaces").unwrap_or_default());
-        let wired = cabled(&phai_sys::ifaces::cards(), &file, |n| std::path::Path::new(&format!("/sys/class/net/{n}/master")).exists());
+        // on the Server a card /etc/network/interfaces does not name is the person in charge's to set
+        // (จัดการเซิร์ฟเวอร์ไผ่ > เครือข่าย), as before Wi-Fi came to it: only the radios are watched there
+        let wired = if server { Vec::new() } else { cabled(&phai_sys::ifaces::cards(), &file, |n| std::path::Path::new(&format!("/sys/class/net/{n}/master")).exists()) };
         if bus.is_none() {
             bus = Wifi::open().ok();
         }

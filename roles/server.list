@@ -63,6 +63,16 @@ choice adwaita-icon-theme
 choice font-noto
 choice font-noto-thai
 
+# Wi-Fi, for a Server on a laptop or where no cable reaches (the owner, 2026-12-19: "เพิ่ม Wi-Fi เลย"); a
+# cable is used first when both are there (phai-dhcp's route metric). Bluetooth stays the Desktop's
+/usr/local/bin/phai-wifi
+/etc/init.d/phai-wifi
+/etc/iwd/main.conf
+apk iwd
+apk iwd-openrc
+apk dbus
+apk dbus-openrc
+
 # mini PCs' and servers' LAN, and graphics
 firmware linux-firmware-rtl_nic
 firmware linux-firmware-bnx2
@@ -75,3 +85,14 @@ firmware linux-firmware-i915
 firmware linux-firmware-xe
 firmware linux-firmware-amdgpu
 firmware linux-firmware-radeon
+# Wi-Fi of every common maker, as roles/desktop.list
+firmware linux-firmware-intel
+firmware linux-firmware-rtw88
+firmware linux-firmware-rtw89
+firmware linux-firmware-rtlwifi
+firmware linux-firmware-mediatek
+firmware linux-firmware-ath10k
+firmware linux-firmware-ath11k
+firmware linux-firmware-ath12k
+firmware linux-firmware-brcm
+firmware linux-firmware-cypress

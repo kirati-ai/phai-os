@@ -1,6 +1,6 @@
 [package]
 name = "phai-wifi"
-description = "Wi-Fi for Phai Desktop: the networks in range and joining one, through iwd over D-Bus (phai-dbus); the temporary path until Phai's own"
+description = "Wi-Fi for both editions: the networks in range and joining one, through iwd over D-Bus (phai-dbus); the temporary path until Phai's own"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# phai-wifi: addresses for Wi-Fi and cables (phai-wifi, 2026-12-06; cables 2026-12-09). `phai-wifi
+# watch` keeps Phai's DHCP client (phai-dhcp) on every Wi-Fi interface and every cabled card that
+# /etc/network/interfaces does not name (not a bridge's member), one plugged in after boot too
+# (stopping the service leaves the cables' addresses: the watcher finds them again), and starts iwd again
+# when iwd has lost an interface the kernel has (iwd 3.12 can, for a radio that comes while it
+# runs). iwd itself joins; แผงควบคุม > เครือข่าย (or `phai-wifi join NAME`) picks the network.
+
+name="phai-wifi"
+description="Addresses for Wi-Fi and cables (phai-dhcp on each Wi-Fi interface and cabled card, iwd watched)"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-wifi
+command_args="watch"
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-wifi.log
+error_log=/var/log/phai-wifi.log
+
+depend() {
+	need localmount
+	use iwd dbus
+	after iwd networking
+}
+
+stop_post() {
+	for d in /sys/class/net/*/wireless; do
+		[ -d "$d" ] || continue
+		d=${d%/wireless}
+		/usr/local/bin/phai-dhcp stop "${d##*/}"
+	done
+	return 0
+}

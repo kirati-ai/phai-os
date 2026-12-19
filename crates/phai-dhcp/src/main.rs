@@ -159,8 +159,16 @@ mod linux {
                     });
                 }
                 c.spawn().map_err(|e| e.to_string())?;
-                // As dhcpcd does by default: wait a while for an address, then leave it working on.
-                for _ in 0..150 {
+                // As dhcpcd does by default: wait a while for an address, then leave it working on. With no
+                // cable in (or no network joined) none can come: 4 s for the link to come up, no more, or the
+                // boot's bar stood at the network for all 15 (a Server on a laptop with no cable, 2026-12-19)
+                let mut linked = false;
+                for n in 0..150 {
+                    linked |= net::carrier(iface);
+                    if n >= 40 && !linked {
+                        println!("phai-dhcp: {iface}: no cable or network yet; waiting for it in the background");
+                        return Ok(());
+                    }
                     if std::path::Path::new(&lease_run(iface)).exists() {
                         return Ok(());
                     }
@@ -198,7 +206,7 @@ mod linux {
         let _ = std::fs::remove_file(pid_file(iface));
         let index = net::index(iface).map_err(|e| format!("{iface}: {e}"))?;
         let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
-        net::configure(&mut nl, index, &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
+        net::configure(&mut nl, index, net::wireless(iface), &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
         let _ = std::fs::remove_file(lease_run(iface));
         let _ = std::fs::remove_file(lease_kept(iface));
         log(iface, &format!("{}/{} kept for good", lease.addr, lease.prefix));
@@ -302,7 +310,7 @@ mod linux {
                 }
                 Action::Configure(l) => {
                     let valid = if l.time == u32::MAX { u32::MAX } else { (l.expires() - now).max(1.0) as u32 };
-                    match net::configure(nl, index, &l, valid) {
+                    match net::configure(nl, index, net::wireless(iface), &l, valid) {
                         Ok(()) => {
                             log(iface, &format!("{}/{} from {}, {} s", l.addr, l.prefix, l.server, l.time));
                             if let Err(e) = net::write_resolv(iface, &l) {
@@ -318,7 +326,7 @@ mod linux {
                     }
                 }
                 Action::Deconfigure(l) => {
-                    net::deconfigure(nl, index, &l);
+                    net::deconfigure(nl, index, net::wireless(iface), &l);
                     let _ = std::fs::remove_file(lease_run(iface));
                     log(iface, &format!("{} taken off", l.addr));
                 }

@@ -375,7 +375,7 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("networking", "boot"),
         ("seedrng", "boot"),
         ("acpid", "default"),
-        // the Desktop's Wi-Fi (a Server has none of the three: left out)
+        // Wi-Fi, on both editions (the Server since 2026-12-19); Bluetooth is the Desktop's
         ("dbus", "default"),
         ("iwd", "default"),
         ("phai-wifi", "default"),
@@ -930,6 +930,32 @@ mod tests {
         // the kernel's hardening (audit item 15) goes onto the disk, and is on the CD to be copied
         assert!(Edition::Server.copies().iter().any(|c| c == "/etc/sysctl.d/phai.conf"));
         assert!(root.join("server/iso/overlay/etc/sysctl.d/phai.conf").is_file());
+    }
+
+    /// Wi-Fi on both editions (the Server since the owner's word of 2026-12-19): the same service and
+    /// settings, the packages on the CD, in its RAM and on the disk, the services turned on.
+    #[test]
+    fn both_editions_have_wifi() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+        for f in ["etc/init.d/phai-wifi", "etc/iwd/main.conf"] {
+            assert_eq!(read(&format!("server/iso/overlay/{f}")), read(&format!("desktop/iso/overlay/{f}")), "{f}");
+        }
+        for e in [Edition::Server, Edition::Desktop] {
+            let (files, list, id) = (e.copies(), role(e), e.id());
+            for f in ["/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf"] {
+                assert!(files.iter().any(|c| c == f), "{id}: {f}");
+            }
+            let live = read(&format!("{id}/iso/genapkovl-phai-{id}.sh"));
+            for p in ["iwd", "iwd-openrc", "dbus", "dbus-openrc"] {
+                assert!(list.apk.contains(&p) && live.lines().any(|l| l == p), "{id}: {p}");
+            }
+            for s in ["dbus", "iwd", "phai-wifi"] {
+                assert!(live.contains(&format!("rc_add {s} default")) && runlevels().contains(&(s, "default")), "{id}: {s}");
+            }
+            assert!(list.firmware.contains(&"linux-firmware-intel") && list.firmware.contains(&"linux-firmware-ath10k"), "{id}");
+            assert!(read(&format!("{id}/tools/iso-build.sh")).contains(" phai-wifi "), "{id}: the program built onto the CD");
+        }
     }
 
     /// ว3: the Server's PHP is what its CD carries (mkimg's `phai_php`), and every installed Server

@@ -50,6 +50,10 @@ panel.card {
 /* a small card (Snap's menu under a window's green light, snap.phf): the same, its corners smaller */
 panel.card.sm { border-radius: 12px; }
 
+/* a card inside a window (จัดการเซิร์ฟเวอร์): it lies on the window's glass, so no shadow round it (the
+   owner, 2026-12-19: "มีเงาเกิน"); the shadow is for cards that float over the desktop */
+panel.card.flat { box-shadow: none; }
+
 /* where a window dragged to an edge will go (snap_target.phf): frosted glass lit emerald, its rim */
 panel.card.success {
     border-radius: 12px;

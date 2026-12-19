@@ -161,29 +161,36 @@ pub fn carrier(iface: &str) -> bool {
     sys(iface, "carrier").map(|s| s == "1").unwrap_or(false)
 }
 
-/// A route's metric for this interface: 200 + its index, as ifupdown's numbers were.
-pub fn metric(index: u32) -> u32 {
-    200 + index
+/// A route's metric for this interface: 200 + its index, as ifupdown's numbers were; Wi-Fi's from
+/// 100,000 up, so a cable is always used first when both are there, plugged in later or not (an index only
+/// grows as cards come and go, so the gap is wide).
+pub fn metric(index: u32, wireless: bool) -> u32 {
+    (if wireless { 100_000u32 } else { 200 }).saturating_add(index)
+}
+
+/// The interface is a radio: the kernel gives it a `wireless` folder.
+pub fn wireless(iface: &str) -> bool {
+    std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists()
 }
 
 /// Puts a lease on the interface: the address (with its lifetime), then the routes.
-pub fn configure(nl: &mut Netlink, index: u32, l: &Lease, valid: u32) -> io::Result<()> {
+pub fn configure(nl: &mut Netlink, index: u32, wireless: bool, l: &Lease, valid: u32) -> io::Result<()> {
     nl.ask(|s| netlink::add_addr(s, index, l.addr, l.prefix, l.broadcast(), valid))?;
     let net = |a: Ipv4Addr| u32::from(a) >> (32 - l.prefix.clamp(1, 32) as u32);
     for r in &l.routes {
         // A router outside the subnet (a /32 lease, RFC 3442 shows these) needs a route to itself first.
         if !r.2.is_unspecified() && net(r.2) != net(l.addr) {
-            nl.ask(|s| netlink::route(s, true, index, (r.2, 32, Ipv4Addr::UNSPECIFIED), l.addr, metric(index)))?;
+            nl.ask(|s| netlink::route(s, true, index, (r.2, 32, Ipv4Addr::UNSPECIFIED), l.addr, metric(index, wireless)))?;
         }
-        nl.ask(|s| netlink::route(s, true, index, *r, l.addr, metric(index)))?;
+        nl.ask(|s| netlink::route(s, true, index, *r, l.addr, metric(index, wireless)))?;
     }
     Ok(())
 }
 
 /// Takes a lease off; what is already gone is not an error.
-pub fn deconfigure(nl: &mut Netlink, index: u32, l: &Lease) {
+pub fn deconfigure(nl: &mut Netlink, index: u32, wireless: bool, l: &Lease) {
     for r in &l.routes {
-        let _ = nl.ask(|s| netlink::route(s, false, index, *r, l.addr, metric(index)));
+        let _ = nl.ask(|s| netlink::route(s, false, index, *r, l.addr, metric(index, wireless)));
     }
     let _ = nl.ask(|s| netlink::del_addr(s, index, l.addr, l.prefix));
 }
