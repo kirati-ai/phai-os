@@ -433,12 +433,24 @@ pub fn kept_changed() -> bool {
     KEPT_NEW.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The programs the person installed, as indices into `apps()`: those past the edition's own.
+/// The programs the person installed, as indices into `apps()`: those past the edition's own. LibreOffice's
+/// come with the Desktop (2026-12-19), so they wait in the program panel and are not put on everyone's dock.
 pub fn installed_apps() -> Vec<usize> {
     if server() {
         return Vec::new();
     }
-    (desktop_apps().len()..apps().len()).collect()
+    let list = apps();
+    (desktop_apps().len()..list.len()).filter(|&i| !with_the_desktop(list[i].cmd)).collect()
+}
+
+/// Whether installed program `cmd` came with the Desktop's CD, not by the person's choice.
+fn with_the_desktop(cmd: &str) -> bool {
+    cmd.strip_prefix(crate::installed::CMD).is_some_and(|id| id.starts_with("libreoffice-"))
+}
+
+#[test]
+fn office_stays_off_the_dock() {
+    assert!(with_the_desktop("app libreoffice-writer") && !with_the_desktop("app org.mozilla.firefox-esr") && !with_the_desktop("libreoffice-writer"));
 }
 
 /// The programs open the last time [`keep_opened`] looked.
