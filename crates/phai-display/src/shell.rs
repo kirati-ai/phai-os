@@ -158,6 +158,13 @@ pub fn terminal_font(argv: &mut Vec<String>, k: f32) {
     }
 }
 
+/// The administrator's terminal under its own name: in its title bar, the top bar and the dock (it was
+/// "foot" with a letter f on Phai Server, 2026-12-19). What runs in it cannot name it otherwise.
+pub fn admin_terminal() -> Vec<String> {
+    let name = app_index("admin-terminal").map(|i| apps()[i].full()).unwrap_or_default();
+    ["foot", "-a", "admin-terminal", "-T", &name, "-o", "locked-title=yes"].map(String::from).to_vec()
+}
+
 #[cfg(test)]
 mod told_tests {
     use super::*;
@@ -170,6 +177,13 @@ mod told_tests {
         assert_eq!(told((1366, 768), true, true, None, false), (1366, 768, vec![2]));
         assert_eq!(told((1366, 768), false, false, Some((683, 600)), false), (683, 600, vec![]));
         assert_eq!(told((1366, 768), false, false, None, false), (0, 0, vec![]));
+    }
+
+    #[test]
+    fn the_admin_terminal_is_called_by_its_name() {
+        let argv = admin_terminal();
+        assert_eq!(argv[4], "เทอร์มินัลผู้ดูแล · Admin terminal");
+        assert_eq!(owner(&argv[2], ""), Owner::App(app_index("admin-terminal").unwrap()));
     }
 
     #[test]
@@ -716,7 +730,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 29] = [
+const OWNERS: [(&str, &str); 30] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -746,6 +760,7 @@ const OWNERS: [(&str, &str); 29] = [
     ("wine", "wine winefile"),
     ("phai-calc", "phai-calc"),
     ("phai-notes", "phai-notes"),
+    ("admin-terminal", "admin-terminal"),
     ("foot", "foot"),
 ];
 

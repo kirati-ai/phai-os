@@ -2269,7 +2269,9 @@ mod desk {
                 return;
             }
             if cmd == "admin-terminal" {
-                self.ask_owner("เทอร์มินัลผู้ดูแล", "foot");
+                let mut argv = shell::admin_terminal();
+                shell::terminal_font(&mut argv, shell::text_k());
+                self.ask_owner_argv("เทอร์มินัลผู้ดูแล", argv, None);
                 return;
             }
             // root's SSH keys: กุญแจ SSH ไผ่ as root, after the owner's password

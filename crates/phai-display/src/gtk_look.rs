@@ -104,6 +104,24 @@ mod tests {
         }
     }
 
+    /// What the desktop's sheet says in amber, emerald, red, blue or violet reads on the window of every
+    /// ready theme, light and dark.
+    #[test]
+    fn states_read_in_every_look() {
+        let sheet = phai_theme::Theme::parse(include_str!("desktop.css")).unwrap();
+        for preset in PRESETS.iter() {
+            for mode in [Mode::Light, Mode::Dark] {
+                let l = Look { mode, ..Look::default().choose(preset.id) };
+                let t = sheet.with_system(&l.vars(12, None));
+                let window = t.var_color("--window").unwrap();
+                for v in ["--success-text", "--warning-text", "--danger-text", "--info-text", "--secondary-text"] {
+                    let c = t.var_color(v).unwrap_or_else(|| panic!("{v}"));
+                    assert!(contrast(c, window) >= 4.4, "{} {mode:?}: {v} {:.1}", preset.id, contrast(c, window));
+                }
+            }
+        }
+    }
+
     /// gtk.css uses no colour this file or the dark one beside it does not name, and imports both; the
     /// copies under etc/xdg are the same.
     #[test]

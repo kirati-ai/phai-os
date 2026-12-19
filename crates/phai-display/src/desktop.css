@@ -23,6 +23,12 @@
     --wallpaper: #08120c;
     /* what ends work (power_ask.phf's ปิดเครื่อง and บังคับปิด) */
     --danger: #dc2626;
+    /* what a state or a value says: its words take the -text shade, which the theme's reader works out
+       to be read on the look's window, light or dark (2026-12-19: amber on white could not be read) */
+    --success: #34d399;
+    --warning: #fbbf24;
+    --info: #2db4e6;
+    --secondary: #be78f0;
 }
 
 /* the right-click menu (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล"): square, the top bar's
@@ -110,7 +116,7 @@ panel.group { background: var(--group); border-radius: 13px; }
 picture { color: var(--text); }
 picture:checked { color: var(--text); }
 picture:disabled { color: var(--muted); }
-picture.success { color: #34d399; }
+picture.success { color: var(--success-text); }
 /* words: quieter where there is nothing to set (a note, a switch the machine lacks), the line
    under a switch that is on brighter */
 label.muted, label:disabled { color: var(--muted); }
@@ -123,23 +129,23 @@ panel.card.warning {
     border-color: rgba(251, 191, 36, 0.43);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
-label.warning { color: #fbbf24; }
+label.warning { color: var(--warning-text); }
 /* a state said in emerald (จัดการเซิร์ฟเวอร์'s ปกติ) */
-label.success { color: #34d399; }
+label.success { color: var(--success-text); }
 
 /* จัดการเซิร์ฟเวอร์ > ประสิทธิภาพ: each card in its own colour, its value now and its graph as a task
    manager shows them (CPU emerald, memory sky, network amber, disk violet) */
-#cpu_now { color: #34d399; }
-#cpu_graph { accent-color: #34d399; }
+#cpu_now { color: var(--success-text); }
+#cpu_graph { accent-color: var(--success-text); }
 #cpu_card { border-color: rgba(52, 211, 153, 0.35); }
-#mem_now { color: #2db4e6; }
-#mem_graph { accent-color: #2db4e6; }
+#mem_now { color: var(--info-text); }
+#mem_graph { accent-color: var(--info-text); }
 #mem_card { border-color: rgba(45, 180, 230, 0.35); }
-#net_now { color: #f0a52a; }
-#net_graph { accent-color: #f0a52a; }
+#net_now { color: var(--warning-text); }
+#net_graph { accent-color: var(--warning-text); }
 #net_card { border-color: rgba(240, 165, 42, 0.35); }
-#disk_now { color: #be78f0; }
-#disk_graph { accent-color: #be78f0; }
+#disk_now { color: var(--secondary-text); }
+#disk_graph { accent-color: var(--secondary-text); }
 #disk_card { border-color: rgba(190, 120, 240, 0.35); }
 
 /* the login page and the lock screen (login.phf): a clear frosted card over the bamboo, its rim a
@@ -151,18 +157,18 @@ panel.card.glass {
     border-color: var(--rim);
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
 }
-label.danger { color: #faaaa0; }
+label.danger { color: var(--danger-text); }
 /* the owner's password (sudo.phf): the person's icon and the warning in amber */
-picture.warning { color: #fbbf24; }
+picture.warning { color: var(--warning-text); }
 /* the installer (setup_*.phf): a disk chosen lit as the button that goes on (a water button
    pressed in: checked), the warning to tick in amber, a failure's icon in red */
 button:checked { background: var(--accent-glass); }
 button:checked:hover { background: var(--accent-glass-edge); }
-checkbox.warning { color: #fbcd78; accent-color: #fbbf24; }
+checkbox.warning { color: var(--warning-text); accent-color: var(--warning-text); }
 /* the installer's row labels (secondary to their fields): the one typed in bright and bold (setup.rs
    checks the label of the field focused); a plain dim label checked stays quick settings' brighter line */
 label.dim.secondary:checked { color: var(--text); font-weight: 700; }
-picture.danger { color: #f87171; }
+picture.danger { color: var(--danger-text); }
 /* ไผ่มีอะไรให้'s two cards (showcase.phf): a faint emerald wash, a light rim */
 panel.group.soft { background: var(--faint); border-color: var(--accent-glass-edge); border-radius: 12px; }
 /* every window's frame (phai_surface::window): Look 2's corners and rim, its title dim behind and bright
@@ -174,7 +180,7 @@ window:focus { color: var(--text); accent-color: var(--accent-glass); }
    (power_ask.phf); บังคับปิด at the card's left drawn in outline, the act itself solid */
 button.danger { background: var(--danger); color: #ffffff; }
 button.danger:hover { background: #ef4444; }
-button.danger.outline { background: rgba(0, 0, 0, 0); color: #fca5a5; border-color: #f87171; border-width: 1px; }
+button.danger.outline { background: rgba(0, 0, 0, 0); color: var(--danger-text); border-color: var(--danger-text); border-width: 1px; }
 button.danger.outline:hover { background: rgba(239, 68, 68, 0.18); }
 
 /* the security page's veil (secure.phf, Ctrl+Alt+Delete): the grove dimmed, square, nothing round it */
