@@ -15,5 +15,7 @@ step.Text = Installing the system from the disc
 steps.Text = Part {part} of {parts} · {name}
 # แพ็กเกจ {n} จาก {total} · {name}
 doing.Text = Package {n} of {total} · {name}
+# โปรแกรมของไผ่ {n} จาก {total} · {name}
+doing_own.Text = Phai program {n} of {total} · {name}
 # จัดระบบหลังลงแพ็กเกจ · {name}
 doing_after.Text = Setting up after the packages · {name}

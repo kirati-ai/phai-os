@@ -197,8 +197,17 @@ pub fn live(s: &Setup) -> Live {
             } else {
                 live.hidden.insert("steps".into());
             }
-            // what apk is doing: one of the two lines, or neither
+            // what is being installed: a package, a package's work, one of Phai's programs, or nothing
+            let own = s.doing_own && matches!(&s.doing, Some((_, of, _)) if *of > 0);
+            if !own {
+                live.hidden.insert("doing_own".into());
+            }
             match &s.doing {
+                Some((n, of, name)) if own => {
+                    fill(f, &mut live, "doing_own", &[("{n}", &n.to_string()), ("{total}", &of.to_string()), ("{name}", name)]);
+                    live.hidden.insert("doing".into());
+                    live.hidden.insert("doing_after".into());
+                }
                 Some((n, of, name)) if *of > 0 => {
                     fill(f, &mut live, "doing", &[("{n}", &n.to_string()), ("{total}", &of.to_string()), ("{name}", name)]);
                     live.hidden.insert("doing_after".into());
@@ -739,7 +748,16 @@ mod tests {
         s.lang = 1;
         let l = live(&s);
         assert_eq!((l.text["steps"].as_str(), l.text["doing"].as_str()), ("Part 2 of 4 · Installing the system", "Package 312 of 540 · firefox"));
+        // one of Phai's own programs: its own line, in both languages
+        (s.doing, s.doing_own) = (Some((5, 31, "phai-dns".into())), true);
+        let l = live(&s);
+        assert_eq!(l.text["doing_own"].as_str(), "Phai program 5 of 31 · phai-dns");
         s.lang = 0;
+        let l = live(&s);
+        assert_eq!(l.text["doing_own"].as_str(), "โปรแกรมของไผ่ 5 จาก 31 · phai-dns");
+        assert!(l.hidden.contains("doing") && l.hidden.contains("doing_after") && !l.hidden.contains("doing_own"));
+        s.doing_own = false;
+        assert!(live(&s).hidden.contains("doing_own"));
         s.doing = Some((0, 0, "mkinitfs".into()));
         let l = live(&s);
         assert_eq!(l.text["doing_after"].as_str(), "จัดระบบหลังลงแพ็กเกจ · mkinitfs");

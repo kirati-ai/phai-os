@@ -621,6 +621,25 @@ pub fn apk_doing(line: &str) -> Option<ApkDoing> {
     Some(ApkDoing::Package(n, of, name.to_string()))
 }
 
+/// The name of one of Phai's own programs, from a path in the role's list ("/usr/local/bin/phaid" ->
+/// "phaid"): the installer says each as it copies it. None for its settings and services.
+pub fn own_program(path: &str) -> Option<&str> {
+    path.strip_prefix("/usr/local/bin/").filter(|n| !n.is_empty() && !n.contains('/'))
+}
+
+#[test]
+fn phai_programs_are_named() {
+    assert_eq!(own_program("/usr/local/bin/phai-dns"), Some("phai-dns"));
+    for other in ["", "/usr/local/bin/", "/usr/local/bin/a/b", "/etc/init.d/phaid", "/usr/local/sbin/rc-service"] {
+        assert_eq!(own_program(other), None, "{other:?}");
+    }
+    for e in [Edition::Server, Edition::Desktop] {
+        let files = e.copies();
+        let own: Vec<&str> = files.iter().filter_map(|p| own_program(p)).collect();
+        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai")), "{own:?}");
+    }
+}
+
 /// A package's name from NAME-VERSION-rN ("busybox-1.37.0-r12" -> "busybox"); the whole when it has
 /// no version.
 fn package_name(file: &str) -> &str {

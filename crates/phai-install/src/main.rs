@@ -318,9 +318,17 @@ fn install_disk(file: &str) -> ExitCode {
             Step::Dir(p) => std::fs::create_dir_all(at(p)).map_err(|e| format!("{}: {e}", at(p))),
             Step::Copy(paths) => {
                 let mut r = Ok(());
+                // Phai's own programs by name, as apk's packages are: `[own] n/N NAME` (an older
+                // phai-display skips it); only those this CD has are counted
+                let own: Vec<&str> = paths.iter().filter(|p| std::path::Path::new(p).exists()).filter_map(|p| install::own_program(p)).collect();
+                let mut n = 0;
                 for p in paths {
                     if !std::path::Path::new(p).exists() {
                         continue;
+                    }
+                    if let Some(name) = install::own_program(p) {
+                        n += 1;
+                        println!("[own] {n}/{} {name}", own.len());
                     }
                     let parent = std::path::Path::new(p).parent().map(|d| at(&d.to_string_lossy())).unwrap_or_else(|| TARGET.into());
                     let _ = std::fs::create_dir_all(&parent);

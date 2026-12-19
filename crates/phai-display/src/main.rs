@@ -5341,8 +5341,8 @@ mod desk {
                             }
                         }
                     }
-                } else if let Some(rest) = line.strip_prefix("[pkg] ") {
-                    // "n/N NAME" a package, "- NAME" its work after them all
+                } else if let Some((own, rest)) = line.strip_prefix("[pkg] ").map(|r| (false, r)).or_else(|| line.strip_prefix("[own] ").map(|r| (true, r))) {
+                    // "n/N NAME" a package ([own]: one of Phai's programs), "- NAME" its work after them all
                     if let Some((nums, name)) = rest.split_once(' ') {
                         let name: String = name.trim().chars().take(64).collect();
                         if nums == "-" {
@@ -5350,6 +5350,7 @@ mod desk {
                         } else if let Some((n, of)) = nums.split_once('/').and_then(|(n, of)| Some((n.parse::<u32>().ok()?, of.parse::<u32>().ok()?))) {
                             if n >= 1 && n <= of {
                                 self.setup.doing = Some((n, of, name));
+                                self.setup.doing_own = own;
                             }
                         }
                     }

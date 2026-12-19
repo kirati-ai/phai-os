@@ -82,6 +82,16 @@ font_size = 10
 bounds = [28, 212, 504, 20]
 anchor = "left top"
 
+# one of Phai's own programs being copied (phai-install's [own] lines), in the same place
+[[control]]
+kind = "label"
+id = "doing_own"
+text = "โปรแกรมของไผ่ {n} จาก {total} · {name}"
+class = "dim"
+font_size = 10
+bounds = [28, 212, 504, 20]
+anchor = "left top"
+
 [[control]]
 kind = "label"
 id = "doing_after"

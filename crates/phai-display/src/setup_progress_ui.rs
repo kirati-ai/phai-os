@@ -20,6 +20,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Progress, id: "bar", text: "", bounds: [28, 150, 504, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "steps", text: "ช่วงที่ {part} จาก {parts} · {name}", bounds: [28, 188, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "doing", text: "แพ็กเกจ {n} จาก {total} · {name}", bounds: [28, 212, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "doing_own", text: "โปรแกรมของไผ่ {n} จาก {total} · {name}", bounds: [28, 212, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "doing_after", text: "จัดระบบหลังลงแพ็กเกจ · {name}", bounds: [28, 212, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
     ],
 };
@@ -32,6 +33,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("doing.Text", "Package {n} of {total} · {name}"),
     ("doing_after.Text", "Setting up after the packages · {name}"),
+    ("doing_own.Text", "Phai program {n} of {total} · {name}"),
     ("form.Title", "Install Phai"),
     ("line.Text", "Do not turn the computer off meanwhile"),
     ("pct.Text", "{pct}%"),
