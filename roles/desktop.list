@@ -48,6 +48,16 @@ apk xkbcomp
 apk xkeyboard-config
 apk xwayland
 
+# Firefox ESR and LibreOffice for now (the owner, 2026-12-19, docs/decisions.md): until Phai Browser and
+# Phai Office are finished; Phai's own are opened first wherever they are installed. Alpine's newer ones
+# come every week (/etc/periodic/weekly/phai-apps): a browser is never left without its security fixes
+apk firefox-esr
+apk libreoffice-writer
+apk libreoffice-calc
+apk libreoffice-impress
+apk libreoffice-lang-th
+apk libreoffice-gtk
+
 # graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound
 firmware linux-firmware-i915
 firmware linux-firmware-xe

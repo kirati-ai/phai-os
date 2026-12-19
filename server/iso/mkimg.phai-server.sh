@@ -72,6 +72,12 @@ profile_phai_server() {
 		# CARD_PACKAGES, which a test keeps the same); no card, or none of these: the processor draws
 		phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
 		apks="$apks $phai_card"
+		# Firefox ESR and LibreOffice for now (the owner, 2026-12-19; docs/decisions.md): on the CD, not
+		# installed; the person in charge presses them in เพิ่มบริการ (crates/phaid's apps.rs). The same as
+		# roles/server.list's `choice` lines (a test of crates/phai-install)
+		phai_apps="firefox-esr libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk
+			adwaita-icon-theme font-noto font-noto-thai"
+		apks="$apks $phai_apps"
 		boot_addons="amd-ucode intel-ucode"
 		initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"
 		;;

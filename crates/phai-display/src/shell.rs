@@ -225,18 +225,14 @@ pub fn apps() -> &'static [App] {
 
 /// The programs of the Server (true) or the Desktop.
 pub fn apps_for(server: bool) -> &'static [App] {
-    if server {
-        &SERVER_APPS
-    } else {
-        with_installed_apps()
-    }
+    with_installed_apps(server)
 }
 
-/// The Desktop's programs and, after them, the Windows programs the person installed with
+/// The edition's own programs (the Server's when `server`) and, after them, the Windows programs the person installed with
 /// `phai-win` (crates/phai-win: one `ID.app` file each, `name=`/`box=`/`exe=`/`icon=` lines, in
 /// ~/.local/share/phai-win/apps), then the Linux programs installed (their desktop entries,
 /// crate::installed). Read again when one of those folders changes, looked at once a second.
-fn with_installed_apps() -> &'static [App] {
+fn with_installed_apps(server: bool) -> &'static [App] {
     use std::sync::Mutex;
     use std::time::{Instant, SystemTime};
     struct Seen {
@@ -244,10 +240,12 @@ fn with_installed_apps() -> &'static [App] {
         changed: Option<(Option<SystemTime>, Option<SystemTime>, Vec<Option<SystemTime>>)>,
         list: &'static [App],
     }
-    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: None, list: &[] });
-    let Ok(mut seen) = SEEN.lock() else { return desktop_apps() };
+    // one for each edition: a machine is one of them, the tests ask for both
+    static SEEN: [Mutex<Seen>; 2] = [const { Mutex::new(Seen { looked: None, changed: None, list: &[] }) }; 2];
+    let base: &'static [App] = if server { &SERVER_APPS } else { desktop_apps() };
+    let Ok(mut seen) = SEEN[server as usize].lock() else { return base };
     if seen.list.is_empty() {
-        seen.list = desktop_apps();
+        seen.list = base;
     }
     if seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
         return seen.list;
@@ -279,7 +277,7 @@ fn with_installed_apps() -> &'static [App] {
         })
         .unwrap_or_default();
     found.sort();
-    let mut list: Vec<App> = desktop_apps().iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
+    let mut list: Vec<App> = base.iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
     for (name, id, icon) in found {
         // leaked: a few bytes for each program installed while the desktop runs
         let name: &'static str = Box::leak(name.into_boxed_str());
@@ -291,7 +289,7 @@ fn with_installed_apps() -> &'static [App] {
         list.push(App { th: name, en: "Windows", cmd, icon });
     }
     // the Linux programs, less those Phai's own list has (foot, mpv...)
-    let own = |id: &str| APPS.iter().any(|a| a.cmd.split_whitespace().next() == Some(id));
+    let own = |id: &str| APPS.iter().chain(&SERVER_APPS).any(|a| a.cmd.split_whitespace().next() == Some(id));
     let programs = crate::installed::scan(&data, own);
     for p in &programs {
         let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
@@ -2423,16 +2421,23 @@ pub const SERVER_PAGES: [(&str, &str); 11] = [
 
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
 /// with defaults once it is on).
-pub const SERVER_ROLES: [(&str, &str); 5] = [
+pub const SERVER_ROLES: [(&str, &str); 6] = [
     ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และเดสก์ท็อปไผ่ได้"),
     ("เครื่องพิมพ์กลาง", "ทุกเครื่องในออฟฟิศสั่งพิมพ์ผ่านเครื่องนี้"),
     ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
     ("อีเมลของออฟฟิศ", "ทุกคนมีกล่องเมล ชื่อผู้ใช้@โดเมน รับและส่งกันในออฟฟิศ"),
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
+    // Firefox ESR and LibreOffice until Phai's own (the owner, 2026-12-19): phaid's apps.rs
+    ("เบราว์เซอร์และสำนักงาน", "Firefox และ LibreOffice ใช้ชั่วคราวจนกว่าโปรแกรมของไผ่จะเสร็จ"),
 ];
 
 /// Each role's name to phaid (`service-on`, `service-off`), in SERVER_ROLES' order.
-pub const SERVER_ROLE_NAMES: [&str; 5] = ["files", "print", "web", "mail", "backup-others"];
+pub const SERVER_ROLE_NAMES: [&str; 6] = ["files", "print", "web", "mail", "backup-others", "apps"];
+
+/// Is the role programs put on the machine and taken off (its button says so), not a service?
+pub fn role_is_programs(name: &str) -> bool {
+    name == "apps"
+}
 
 /// What is said when เพิ่มบริการ has turned a role on (`name`, phaid's; `role`, its Thai words).
 pub fn role_on_words(name: &str, role: &str) -> String {
@@ -2441,6 +2446,8 @@ pub fn role_on_words(name: &str, role: &str) -> String {
         "mail" => format!("เปิด {role} แล้ว ทุกคนในออฟฟิศมีกล่องเมล ตั้งค่าเพิ่มที่ จดหมายไผ่"),
         "web" => format!("เปิด {role} แล้ว เพิ่มเว็บไซต์ได้ที่ เว็บเซิร์ฟเวอร์ไผ่"),
         "print" => format!("เปิด {role} แล้ว เครื่องพิมพ์ที่พบในเครือข่ายพิมพ์ผ่านเครื่องนี้ได้ที่ ipp://ชื่อเครื่อง/printers/…"),
+        // it goes on behind (minutes): the row in เพิ่มบริการ says when it is there
+        "apps" => "กำลังติดตั้ง Firefox และ LibreOffice ใช้เวลาหลายนาที ปิดหน้านี้ได้".into(),
         _ => format!("เปิด {role} แล้ว"),
     }
 }
@@ -2451,6 +2458,7 @@ pub fn role_off_ask(name: &str, role: &str) -> String {
         "mail" => format!("กด ยืนยันปิด เพื่อปิด {role} จะรับและส่งเมลไม่ได้ เมลที่มีอยู่ยังเก็บไว้"),
         "web" => format!("กด ยืนยันปิด เพื่อปิด {role} เว็บไซต์ของออฟฟิศจะเปิดไม่ได้"),
         "print" => format!("กด ยืนยันปิด เพื่อปิด {role} งานที่รอพิมพ์ยังเก็บไว้ พิมพ์ต่อเมื่อเปิดอีกครั้ง"),
+        "apps" => "กด ยืนยันถอน เพื่อถอน Firefox และ LibreOffice ไฟล์งานยังอยู่ครบ".into(),
         _ => format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด"),
     }
 }
@@ -3180,7 +3188,7 @@ mod tests {
     #[test]
     fn search_finds_thai_and_english() {
         let at = |c: &str| app_index(c).unwrap();
-        assert!(find("firefox").is_empty() && find("thunder").is_empty() && find("office").is_empty(), "none of them on Phai (2026-12-06)");
+        assert!(find("firefox").is_empty() && find("thunder").is_empty() && find("office").is_empty(), "no entries of Phai's own: installed, they come by their desktop entries (2026-12-19)");
         assert_eq!(find("คลิก"), vec![at("weston-clickdot")]);
         assert_eq!(find("ล็อก"), vec![at("lock")]);
         assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal"), at("admin-keys")]);
@@ -3212,7 +3220,7 @@ mod tests {
         // lists are checked as they are)
         assert_eq!((apps_for(true)[0].cmd, apps_for(true)[1].cmd, SERVER_DESK_ICONS.len()), ("programs", "settings", 4), "ไผ่ first, then แผงควบคุม");
         assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
-        assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
+        assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "none of its own: they come when installed, from เพิ่มบริการ");
         assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "phai-files"));
     }
 
@@ -3541,6 +3549,8 @@ timezone = {tz}
         assert!(role_off_ask("mail", SERVER_ROLES[mail].0).contains("เมลที่มีอยู่ยังเก็บไว้"));
         assert!(!role_on_words("web", "เว็บเซิร์ฟเวอร์").contains("โฟลเดอร์"), "the shared folders' words are theirs");
         assert!(role_on_words("files", "แชร์ไฟล์").contains("โฟลเดอร์"));
+        assert!(role_is_programs("apps") && !role_is_programs("web"));
+        assert!(role_on_words("apps", "").contains("กำลังติดตั้ง") && role_off_ask("apps", "").contains("ยืนยันถอน"));
     }
 
     #[test]

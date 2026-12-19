@@ -9,3 +9,7 @@ application/x-ms-installer=phai-exe.desktop
 text/plain=phai-notes.desktop
 image/png=phai-view.desktop
 image/jpeg=phai-view.desktop
+text/html=org.mozilla.firefox-esr.desktop
+application/pdf=org.mozilla.firefox-esr.desktop
+x-scheme-handler/http=org.mozilla.firefox-esr.desktop
+x-scheme-handler/https=org.mozilla.firefox-esr.desktop

@@ -217,6 +217,7 @@ fn main() {
                 machines: ["acc-01", "acc-02", "boss", "desk-1", "front", "sales-1", "sales-2"].iter().enumerate().map(|(i, n)| (n.to_string(), 1_796_000_000 + i as u64 * 86_400)).collect(),
             }),
             // แชร์ไฟล์ on (phaid can turn it on and off); the others not yet
+            role_words: vec![],
             roles: vec![Some(true), Some(false), Some(false), None],
             shares: [("docs", "เอกสารกลาง", "/srv/docs", "ทุกคน อ่าน · ฝ่ายบัญชี อ่านเขียน"), ("sales", "ฝ่ายขาย", "/srv/sales", "ฝ่ายขาย อ่านเขียน · หัวหน้า จัดการ"), ("boss", "ผู้บริหาร", "/srv/boss", "มานะ อ่านเขียน · สิทธิ์ของโฟลเดอร์ย่อย 2 ข้อ")]
                 .iter()

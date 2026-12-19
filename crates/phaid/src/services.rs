@@ -34,17 +34,22 @@ const RUNLEVEL: &str = "/etc/runlevels/default";
 /// `services` (each role and whether it is on), `service-on` / `service-off` with `name`.
 pub fn command(req: &Request) -> Result<Value, Fault> {
     if req.cmd == "services" {
-        let list = ROLES.iter().map(|(role, svc)| {
+        let mut list: Vec<Value> = ROLES.iter().map(|(role, svc)| {
             let on = std::fs::symlink_metadata(Path::new(RUNLEVEL).join(svc)).is_ok();
             let here = Path::new(SERVICES).join(svc).is_file();
             Value::object([("name", Value::from(*role)), ("service", Value::from(*svc)), ("on", Value::from(on)), ("here", Value::from(here))])
-        });
-        return Ok(Value::object([("services", Value::Array(list.collect()))]));
+        }).collect();
+        // Firefox ESR and LibreOffice for now: packages put on and taken off, no service of their own
+        list.push(crate::apps::row());
+        return Ok(Value::object([("services", Value::Array(list))]));
     }
     let on = req.cmd == "service-on";
     let name = crate::text_arg(req, "name").unwrap_or_default();
+    if name == crate::apps::NAME {
+        return crate::apps::switch(on).map_err(|e| Fault::new(Code::Failed, e));
+    }
     let Some((role, svc)) = ROLES.iter().find(|(r, _)| *r == name) else {
-        let known: Vec<&str> = ROLES.iter().map(|r| r.0).collect();
+        let known: Vec<&str> = ROLES.iter().map(|r| r.0).chain([crate::apps::NAME]).collect();
         return Err(Fault::new(Code::BadArgs, format!("no service {name:?} (services: {})", known.join(", "))));
     };
     let mut fixed_note = String::new();

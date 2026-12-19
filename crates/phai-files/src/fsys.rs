@@ -143,7 +143,7 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
         Opener::Writer => &[("phai-docs", &[]), ("phai-bai", &[]), ("libreoffice", &["--writer"])],
         Opener::Calc => &[("phai-sheet", &[]), ("phai-plong", &[]), ("libreoffice", &["--calc"])],
         Opener::Impress => &[("phai-show", &[]), ("phai-khlui", &[]), ("libreoffice", &["--impress"])],
-        Opener::Web => &[("phai-browser", &[]), ("firefox", &[])],
+        Opener::Web => &[("phai-browser", &[]), ("firefox-esr", &[]), ("firefox", &[])],
         Opener::Music => &[("phai-music", &[])],
         Opener::Media => &[("phai-player", &[]), ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
         // `phai-win open FILE`: the Thai window (phai-win without `open` only prints its usage)
@@ -1481,6 +1481,8 @@ mod tests {
         assert_eq!(pick_opener(Opener::Writer, &have(&["phai-bai", "phai-docs"])).map(|o| o.0), Some("phai-docs"));
         assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice"])), Some(("libreoffice", &["--writer"][..])));
         assert_eq!(pick_opener(Opener::Web, &have(&[])), None);
+        assert_eq!(pick_opener(Opener::Web, &have(&["firefox-esr"])).map(|o| o.0), Some("firefox-esr"), "Alpine's name of it");
+        assert_eq!(pick_opener(Opener::Web, &have(&["firefox-esr", "phai-browser"])).map(|o| o.0), Some("phai-browser"));
         assert_eq!(opener_name(Opener::Web), "เบราว์เซอร์ไผ่ · Phai Browser");
         assert_eq!(pick_opener(kind_of("ใบเสนอราคา.pdf", false).opener, &have(&["phai-browser"])).map(|o| o.0), Some("phai-browser"));
         assert!(pick_opener(Opener::None, &|_| true).is_none() && pick_opener(Opener::Folder, &|_| true).is_none());

@@ -5,7 +5,7 @@
 //! changes as it is used (the page shown, its name, the buttons of other pages hidden) is [`live`].
 
 use crate::server_manager_ui::{clicked, ServerManagerEvents, FORM};
-use crate::shell::{ServerView, SrvCtl, SERVER_PAGES, SERVER_ROLES, SERVER_ROLE_NAMES};
+use crate::shell::{role_is_programs, ServerView, SrvCtl, SERVER_PAGES, SERVER_ROLES, SERVER_ROLE_NAMES};
 use phai_surface::list::{List, Row};
 use phai_surface::{Control, Live, Rect};
 
@@ -394,7 +394,13 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
                 .enumerate()
                 .map(|(i, (name, about))| {
                     let on = d.roles.get(i).copied().flatten();
-                    Row::new(SERVER_ROLE_NAMES[i], *name).more(*about).icon(if on == Some(true) { "ok" } else { "add" }).cells(match on {
+                    let programs = role_is_programs(SERVER_ROLE_NAMES[i]);
+                    // what it is doing, or why it did not work, in the place of what it is for
+                    let (doing, error) = d.role_words.get(i).map_or(("", ""), |w| (w.0.as_str(), w.1.as_str()));
+                    let more = if error.is_empty() { about } else { error };
+                    Row::new(SERVER_ROLE_NAMES[i], *name).more(more).icon(if on == Some(true) { "ok" } else { "add" }).cells(match on {
+                        _ if !doing.is_empty() => vec![doing],
+                        Some(true) if programs => vec!["ติดตั้งแล้ว"],
                         Some(true) => vec!["เปิดอยู่"],
                         Some(false) => vec![],
                         None => vec!["ไม่ทราบ"],
@@ -408,8 +414,20 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
             }
             let on = d.roles.get(i).copied().flatten();
             let asked = on == Some(true) && s.confirm.as_deref() == Some(SERVER_ROLE_NAMES[i]);
-            l.set_text("role_toggle", if asked { format!("ยืนยันปิด{}", SERVER_ROLES[i].0) } else if on == Some(true) { format!("ปิด{}", SERVER_ROLES[i].0) } else { format!("เปิด{}", SERVER_ROLES[i].0) });
-            if on.is_none() {
+            let name = SERVER_ROLES[i].0;
+            l.set_text(
+                "role_toggle",
+                match (role_is_programs(SERVER_ROLE_NAMES[i]), asked, on) {
+                    (true, true, _) => "ยืนยันถอนโปรแกรม".into(),
+                    (true, _, Some(true)) => "ถอนโปรแกรม".into(),
+                    (true, ..) => "ติดตั้งโปรแกรม".into(),
+                    (_, true, _) => format!("ยืนยันปิด{name}"),
+                    (_, _, Some(true)) => format!("ปิด{name}"),
+                    _ => format!("เปิด{name}"),
+                },
+            );
+            let busy = d.role_words.get(i).is_some_and(|w| !w.0.is_empty());
+            if on.is_none() || busy {
                 l.off.insert("role_toggle".into());
             }
         }
@@ -923,5 +941,28 @@ mod tests {
         assert_eq!(role_chosen(&s), 3);
         assert_eq!(live(&s).text["role_toggle"], "เปิดอีเมลของออฟฟิศ");
         assert_eq!(press_list(r, &mut s, b.x + 5, b.y + 5), None, "not a list");
+    }
+
+    /// เบราว์เซอร์และสำนักงาน: installed and removed, not turned on; no press while it works, and why
+    /// it did not work in its row.
+    #[test]
+    fn the_programs_role_installs() {
+        let i = SERVER_ROLE_NAMES.iter().position(|n| *n == "apps").unwrap();
+        let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
+        s.data.roles = vec![Some(false); SERVER_ROLES.len()];
+        s.data.role_words = vec![Default::default(); SERVER_ROLES.len()];
+        s.lists.insert("roles".into(), (Some(i), 0));
+        assert_eq!(live(&s).text["role_toggle"], "ติดตั้งโปรแกรม");
+        s.data.role_words[i].0 = "กำลังติดตั้ง".into();
+        let l = live(&s);
+        assert!(l.off.contains("role_toggle") && l.lists["roles"].rows[i].cells == ["กำลังติดตั้ง"]);
+        s.data.role_words[i] = (String::new(), "ที่ว่างในดิสก์ไม่พอ".into());
+        let l = live(&s);
+        assert!(!l.off.contains("role_toggle") && l.lists["roles"].rows[i].more == "ที่ว่างในดิสก์ไม่พอ");
+        s.data.role_words[i].1.clear();
+        s.data.roles[i] = Some(true);
+        assert_eq!(live(&s).text["role_toggle"], "ถอนโปรแกรม");
+        s.confirm = Some("apps".into());
+        assert_eq!(live(&s).text["role_toggle"], "ยืนยันถอนโปรแกรม");
     }
 }

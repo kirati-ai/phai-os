@@ -22,8 +22,9 @@ const ICON_MAX: u64 = 4 * 1024 * 1024;
 const MOST: usize = 500;
 
 /// Entries of the packages Phai Desktop's CD brings for its own use (iso/mkimg.phai-desktop.sh):
-/// on every machine, installed by nobody (films open in วิดีโอไผ่).
-const MACHINE: [&str; 7] = ["foot-server", "footclient", "mpv", "thunar", "thunar-bulk-rename", "thunar-settings", "xfce4-about"];
+/// on every machine, installed by nobody (films open in วิดีโอไผ่). And LibreOffice's Start Center: Writer, Calc
+/// and Impress are listed each, and a document made from it is not given the keyboard (tdf#157375).
+const MACHINE: [&str; 8] = ["foot-server", "footclient", "mpv", "thunar", "thunar-bulk-rename", "thunar-settings", "xfce4-about", "libreoffice-startcenter"];
 
 /// An installed program.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

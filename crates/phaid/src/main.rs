@@ -62,6 +62,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
     }
 }
 
+mod apps;
 mod backup_keys;
 mod desk;
 mod dir;

@@ -2089,7 +2089,8 @@ mod desk {
                         None => self.server.note = format!("{role}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป"),
                         Some(false) => {
                             self.server.confirm = None;
-                            self.server_job(&format!("กำลังเปิด {role}…"), "service-on", vec![("name".into(), phai_json::Value::from(name))], move |_| shell::role_on_words(name, role));
+                            let doing = if shell::role_is_programs(name) { "กำลังเริ่มติดตั้ง…".to_string() } else { format!("กำลังเปิด {role}…") };
+                            self.server_job(&doing, "service-on", vec![("name".into(), phai_json::Value::from(name))], move |_| shell::role_on_words(name, role));
                         }
                         // on: pressed once asks again (people may have files open), twice turns it off
                         Some(true) if self.server.confirm.as_deref() != Some(name) => {
@@ -2098,7 +2099,7 @@ mod desk {
                         }
                         Some(true) => {
                             self.server.confirm = None;
-                            self.server_job(&format!("กำลังปิด {role}…"), "service-off", vec![("name".into(), phai_json::Value::from(name))], move |_| format!("ปิด {role} แล้ว"));
+                            self.server_job(&format!("กำลังปิด {role}…"), "service-off", vec![("name".into(), phai_json::Value::from(name))], move |_| if shell::role_is_programs(name) { "กำลังถอนโปรแกรม รอสักครู่".into() } else { format!("ปิด {role} แล้ว") });
                         }
                     }
                 }

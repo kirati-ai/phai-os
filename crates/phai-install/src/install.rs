@@ -57,9 +57,11 @@ pub struct RoleList {
     pub files: Vec<&'static str>,
     pub apk: Vec<&'static str>,
     pub firmware: Vec<&'static str>,
+    /// On the CD, not installed: turned on later by a person (phaid's apps.rs).
+    pub choice: Vec<&'static str>,
 }
 
-/// Reads a list (roles/*.list): `/PATH`, `apk NAME` or `firmware NAME` a line, `#` comments, blank
+/// Reads a list (roles/*.list): `/PATH`, `apk NAME`, `firmware NAME` or `choice NAME` a line, `#` comments, blank
 /// lines; anything else is an error with its line, so a mistyped line never goes unseen.
 pub fn parse_list(text: &'static str) -> Result<RoleList, String> {
     let mut l = RoleList::default();
@@ -74,7 +76,8 @@ pub fn parse_list(text: &'static str) -> Result<RoleList, String> {
             (path, None, None) if path.starts_with('/') && !path.contains("..") => l.files.push(path),
             ("apk", Some(name), None) => l.apk.push(name),
             ("firmware", Some(name), None) => l.firmware.push(name),
-            _ => return Err(format!("line {}: {line:?} is not /PATH, apk NAME or firmware NAME", i + 1)),
+            ("choice", Some(name), None) => l.choice.push(name),
+            _ => return Err(format!("line {}: {line:?} is not /PATH, apk NAME, firmware NAME or choice NAME", i + 1)),
         }
     }
     Ok(l)
@@ -88,7 +91,7 @@ pub fn role(e: Edition) -> RoleList {
     };
     // the lists are this program's own (include_str!), checked by `the_role_lists_read`
     let (mut all, more) = (parse_list(COMMON_LIST).unwrap_or_default(), parse_list(own).unwrap_or_default());
-    for (to, from) in [(&mut all.files, more.files), (&mut all.apk, more.apk), (&mut all.firmware, more.firmware)] {
+    for (to, from) in [(&mut all.files, more.files), (&mut all.apk, more.apk), (&mut all.firmware, more.firmware), (&mut all.choice, more.choice)] {
         for x in from {
             if !to.contains(&x) {
                 to.push(x);
@@ -121,10 +124,10 @@ fn the_role_lists_read() {
         let a = crate::answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
         assert!(steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().any(|(_, x)| *x == Step::Write("/etc/phai-release".into(), r.clone())), "the installer writes it");
     }
-    for bad in ["apk", "apk a b", "etc/x", "/a/../b", "copy /x", "firmware"] {
+    for bad in ["apk", "apk a b", "etc/x", "/a/../b", "copy /x", "firmware", "choice"] {
         assert!(parse_list(bad).is_err(), "{bad}");
     }
-    assert_eq!(parse_list("# c\n\n/x # y\napk a\nfirmware f\n").unwrap(), RoleList { files: vec!["/x"], apk: vec!["a"], firmware: vec!["f"] });
+    assert_eq!(parse_list("# c\n\n/x # y\napk a\nfirmware f\nchoice c\n").unwrap(), RoleList { files: vec!["/x"], apk: vec!["a"], firmware: vec!["f"], choice: vec!["c"] });
 }
 
 /// The machine's kind (milestone ก9): x86_64 boots by BIOS or UEFI; 64-bit ARM by UEFI only, with
@@ -952,6 +955,31 @@ mod tests {
         let server = apk_of(Edition::Server);
         assert!(role(Edition::Server).apk.iter().filter(|p| p.starts_with("php85")).all(|p| server.split(' ').any(|w| w == *p)), "{server}");
         assert!(!apk_of(Edition::Desktop).contains("php85"));
+    }
+
+    /// Firefox ESR and LibreOffice (the owner, 2026-12-19): installed with the Desktop; on the
+    /// Server's CD and not installed. Both CDs carry what the lists name.
+    #[test]
+    fn the_web_and_office_for_now() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let cd = |file: &str| {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let at = text.find("phai_apps=\"").unwrap() + "phai_apps=\"".len();
+            assert!(text.contains("apks=\"$apks $phai_apps\""), "{file}");
+            let mut v: Vec<String> = text[at..at + text[at..].find('"').unwrap()].split_whitespace().map(String::from).collect();
+            v.sort_unstable();
+            v
+        };
+        let (desktop, server) = (role(Edition::Desktop), role(Edition::Server));
+        assert!(cd("desktop/iso/mkimg.phai-desktop.sh").iter().all(|p| desktop.apk.contains(&p.as_str())) && desktop.apk.contains(&"firefox-esr") && desktop.apk.contains(&"libreoffice-writer"));
+        let mut choice = server.choice.clone();
+        choice.sort_unstable();
+        assert_eq!(cd("server/iso/mkimg.phai-server.sh"), choice);
+        assert!(choice.iter().all(|p| !server.apk.contains(p)) && desktop.choice.is_empty());
+        let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
+        let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
+        assert!(apk_of(Edition::Desktop).contains(" firefox-esr libreoffice-writer "));
+        assert!(!apk_of(Edition::Server).contains("firefox") && !apk_of(Edition::Server).contains("libreoffice"));
     }
 
     #[test]

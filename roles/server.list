@@ -51,6 +51,18 @@ apk php85-zip
 apk php85-curl
 apk php85-fileinfo
 
+# เบราว์เซอร์และสำนักงาน for now (the owner, 2026-12-19, docs/decisions.md): on the CD, installed only when
+# the person in charge presses it in เพิ่มบริการ (crates/phaid's apps.rs reads these lines)
+choice firefox-esr
+choice libreoffice-writer
+choice libreoffice-calc
+choice libreoffice-impress
+choice libreoffice-lang-th
+choice libreoffice-gtk
+choice adwaita-icon-theme
+choice font-noto
+choice font-noto-thai
+
 # mini PCs' and servers' LAN, and graphics
 firmware linux-firmware-rtl_nic
 firmware linux-firmware-bnx2

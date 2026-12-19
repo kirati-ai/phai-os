@@ -24,6 +24,9 @@ pub struct ServerData {
     /// เพิ่มบริการ: each of shell::SERVER_ROLES on or off as phaid's `services` says; None for a
     /// role phaid cannot turn on yet (or when it did not answer).
     pub roles: Vec<Option<bool>>,
+    /// What each role is doing now (`กำลังติดตั้ง`) and why its last press did not work, in Thai; "" for
+    /// nothing. Only เบราว์เซอร์และสำนักงาน has them: the others are on or off at once.
+    pub role_words: Vec<(String, String)>,
     /// แชร์ไฟล์: the directory's shares as the page lists them (phaid's `dir-show`).
     pub shares: Vec<ShareRow>,
 }
@@ -107,6 +110,13 @@ pub fn roles(services: &phai_json::Value, names: &[&str]) -> Vec<Option<bool>> {
             s.get("on").and_then(|x| x.as_bool())
         })
         .collect()
+}
+
+/// Each role's `doing` and `error` from the same answer, in the same order.
+pub fn role_words(services: &phai_json::Value, names: &[&str]) -> Vec<(String, String)> {
+    let list = services.get("services").and_then(|v| v.as_array()).unwrap_or(&[]);
+    let word = |n: &str, k: &str| list.iter().find(|s| s.get("name").and_then(|x| x.as_str()) == Some(n)).and_then(|s| s.get(k)?.as_str()).unwrap_or("").to_string();
+    names.iter().map(|n| (word(n, "doing"), word(n, "error"))).collect()
 }
 
 /// What ออฟฟิศ shows: the office's name, the PIN open now (its digits, seconds left, wrong
@@ -265,7 +275,10 @@ pub fn gather() -> ServerData {
         d.shares = share_rows(&dir);
     }
     d.roles = match phai_ipc::call("services") {
-        Ok(v) => roles(&v, &crate::shell::SERVER_ROLE_NAMES),
+        Ok(v) => {
+            d.role_words = role_words(&v, &crate::shell::SERVER_ROLE_NAMES);
+            roles(&v, &crate::shell::SERVER_ROLE_NAMES)
+        }
         Err(_) => vec![None; crate::shell::SERVER_ROLE_NAMES.len()],
     };
     d
@@ -311,6 +324,8 @@ mod tests {
         assert_eq!(roles(&off, &["files"]), vec![Some(false)]);
         // an older phaid, or a strange answer: nothing offered
         assert_eq!(roles(&phai_json::parse("{}").unwrap(), &["files"]), vec![None]);
+        let v = phai_json::parse(r#"{"services": [{"name": "files", "on": true, "here": true}, {"name": "apps", "on": false, "here": true, "doing": "กำลังติดตั้ง", "error": ""}]}"#).unwrap();
+        assert_eq!(role_words(&v, &["files", "apps"]), [(String::new(), String::new()), ("กำลังติดตั้ง".into(), String::new())]);
     }
     use super::*;
 

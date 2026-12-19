@@ -5,6 +5,7 @@
 # A line a thing:  /PATH         a file or folder of Phai's, copied from the CD to the disk
 #                  apk NAME      Alpine's package, installed from the CD's packages
 #                  firmware NAME the machine's firmware (Alpine's package too)
+#                  choice NAME   Alpine's package on the CD, not installed: a person turns it on later
 # The owner, 2026-12-12: "เราควรจะมี list program ในการติดตั้งของแต่ละส่วน"; small Phai programs go to
 # every role ("ใน server ไม่มีเครื่องคิดเลข ... บางที ก็น่าจะมีให้ใช้นะ มันก้ไม่หนักหนาอะไร").
 
@@ -40,6 +41,8 @@ apk tzdata
 /etc/acpi/PWRF/00000080
 /etc/network/interfaces
 /etc/conf.d/chronyd
+# Firefox ESR's and LibreOffice's newer versions, once a week, only where they are installed
+/etc/periodic/weekly/phai-apps
 
 # Phai's screen
 /usr/local/bin/phai-display
