@@ -776,7 +776,7 @@ class = "owner"
 text = "เริ่มเครื่องใหม่"
 image = "restart"
 on_click = "restart"
-bounds = [260, 426, 190, 38]
+bounds = [260, 426, 170, 38]
 
 [[control]]
 kind = "button"
@@ -784,7 +784,7 @@ id = "shutdown"
 text = "ปิดเครื่อง"
 image = "power"
 on_click = "shutdown"
-bounds = [460, 426, 160, 38]
+bounds = [440, 426, 140, 38]
 
 [[control]]
 kind = "button"
@@ -792,7 +792,16 @@ id = "logout"
 text = "ออกจากระบบ"
 image = "user"
 on_click = "logout"
-bounds = [630, 426, 190, 38]
+bounds = [590, 426, 160, 38]
+
+[[control]]
+kind = "button"
+id = "bios"
+class = "owner"
+text = "เริ่มใหม่เข้า BIOS"
+image = "settings"
+bounds = [760, 426, 190, 38]
+on_click = "bios"
 
 [[control]]
 kind = "picture"

@@ -2396,6 +2396,8 @@ pub enum SudoCtl {
 /// จัดการเซิร์ฟเวอร์: which page, what was read, what the last action said.
 #[derive(Debug, Clone, Default)]
 pub struct ServerView {
+    /// This machine's firmware can be asked for its setup at the next start.
+    pub bios: bool,
     pub page: usize,
     pub data: crate::server::ServerData,
     /// The data has come at least once.
@@ -2482,6 +2484,8 @@ pub enum SrvCtl {
     BackupNow,
     Restart,
     Shutdown,
+    /// A restart that stops at the machine's own setup (phai_install::efi::setup_next).
+    Bios,
     /// ออฟฟิศ: a new PIN, the PIN closed, the machine in row i removed (pressed twice).
     PinNew,
     PinCancel,

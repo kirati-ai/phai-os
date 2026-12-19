@@ -197,6 +197,7 @@ fn main() {
     // Phai Server's desktop: `preview OUT.png W H server[N]` draws จัดการเซิร์ฟเวอร์ at page N
     let server_page: Option<usize> = a.iter().find_map(|v| v.strip_prefix("server").map(|n| n.parse().unwrap_or(0)));
     let mut sv = phai_display::shell::ServerView {
+        bios: true,
         page: server_page.unwrap_or(0),
         read: true,
         note: String::new(),
@@ -315,7 +316,7 @@ fn main() {
     if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none" || v.starts_with("control-disk")) {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
-        let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, ..Default::default() };
+        let mut v = phai_display::control_panel::View { bios: true, page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, ..Default::default() };
         // `page=N`: another page of แผงควบคุม (3 หน้าตา)
         if let Some(p) = a.iter().find_map(|v| v.strip_prefix("page=").and_then(|n| n.parse().ok())) {
             v.page = p;

@@ -87,6 +87,10 @@ disk_graph.Text = Measuring…
 backup_now.Text = Back up now
 # เริ่มเครื่องใหม่
 restart.Text = Restart
+# เริ่มใหม่เข้า BIOS
+bios.Text = Restart into BIOS
+# เครื่องจะรอที่หน้า BIOS จนมีคนกดออกที่เครื่อง ระหว่างนั้นทุกบริการหยุด
+bios_note.Text = The machine waits there until someone leaves its setup; every service stops meanwhile
 # ปิดเครื่อง
 shutdown.Text = Shut down
 # เปิดรับเครื่องใหม่

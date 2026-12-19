@@ -516,6 +516,22 @@ on_click = "shutdown"
 
 [[control]]
 kind = "button"
+id = "bios"
+class = "owner"
+text = "เริ่มใหม่เข้า BIOS"
+image = "settings"
+bounds = [236, 198, 200, 42]
+on_click = "bios"
+
+[[control]]
+kind = "label"
+id = "bios_note"
+text = "เครื่องจะรอที่หน้า BIOS จนมีคนกดออกที่เครื่อง ระหว่างนั้นทุกบริการหยุด"
+class = "dim"
+bounds = [236, 246, 600, 22]
+
+[[control]]
+kind = "button"
 id = "pin_new"
 text = "เปิดรับเครื่องใหม่"
 class = "primary"

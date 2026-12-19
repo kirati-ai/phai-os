@@ -115,9 +115,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "lbl_chime", text: "เสียงของระบบ", bounds: [314, 192, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "chimes", text: "", bounds: [920, 193, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_chimes" },
         Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 400, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 426, 190, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
-        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [460, 426, 160, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
-        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [630, 426, 190, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 426, 170, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [440, 426, 140, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [590, 426, 160, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [760, 426, 190, 38], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
         Control { kind: Kind::Picture, id: "t_n0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-teal", image: "network", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n2", text: "", bounds: [274, 148, 22, 22], anchor: 3, class: "tile tile-indigo", image: "web", font_size: 0, bold: false, on_click: "" },
@@ -476,6 +477,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("back.Text", "‹ System"),
     ("batt_pct.Text", "Mains power"),
     ("batt_state.Text", "This machine has no battery"),
+    ("bios.Text", "Restart into BIOS"),
     ("bt_devices.Text", "No devices found yet"),
     ("bt_scan.Text", "Look for devices"),
     ("bt_title.Text", "Bluetooth"),
@@ -810,6 +812,9 @@ pub trait ControlPanelEvents {
     fn logout(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn bios(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn layout_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -978,6 +983,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
+        "bios" => events.bios(c),
         "layout_changed" => events.layout_changed(c),
         "open_fonts" => events.open_fonts(c),
         "windows_anim" => events.windows_anim(c),

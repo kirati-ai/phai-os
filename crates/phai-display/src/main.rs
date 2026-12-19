@@ -45,6 +45,8 @@ mod desk {
     }
 
     /// Alpine's X server for Wayland (temporary, decision 38).
+    /// Not a program: what `run_root` takes as a restart that stops at the machine's own setup.
+    const REBOOT_TO_BIOS: &str = "reboot-to-bios";
     const XWAYLAND: &str = "/usr/bin/Xwayland";
 
     type Key = (u64, u32);
@@ -2003,6 +2005,7 @@ mod desk {
                 if let Ok(d) = rx.try_recv() {
                     self.server.data = d;
                     self.server.read = true;
+                    self.server.bios = phai_install::efi::setup_offered();
                     self.server_rx = None;
                     self.full = true;
                 }
@@ -2119,6 +2122,7 @@ mod desk {
                 }
                 SrvCtl::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 SrvCtl::Shutdown => self.ask_owner("การปิดเครื่อง", "poweroff"),
+                SrvCtl::Bios => self.ask_owner("การเริ่มใหม่เข้า BIOS", REBOOT_TO_BIOS),
                 SrvCtl::Open(cmd) => self.launch(cmd),
                 SrvCtl::Rename => match phai_display::server_manager::rename_asked(&self.server) {
                     Err(why) => self.server.note = why,
@@ -2502,6 +2506,17 @@ mod desk {
         fn run_root(&mut self, argv: &[String]) {
             let asker = self.sudo_asker.take();
             let Some(prog) = argv.first() else { return };
+            if prog == REBOOT_TO_BIOS {
+                // asked of the firmware first: when it says no, nothing restarts and the person is told
+                match phai_install::efi::setup_next() {
+                    Ok(()) => self.run_root(&["reboot".into()]),
+                    Err(e) => {
+                        eprintln!("phai-display: into the BIOS: {e}");
+                        self.toast("เครื่องนี้สั่งเข้า BIOS ไม่ได้ ให้กดปุ่มตอนเปิดเครื่องแทน".into());
+                    }
+                }
+                return;
+            }
             let cmd = argv.join(" ");
             match self.command_as(prog, true).args(&argv[1..]).spawn() {
                 Ok(c) => {
@@ -2749,6 +2764,7 @@ mod desk {
                 wine_wayland: self.settings.wine_wayland,
                 volume: self.volume,
                 chimes: self.chimes_on(),
+                bios: phai_install::efi::setup_offered(),
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
                 modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
@@ -3456,6 +3472,7 @@ mod desk {
                 Cp::Install => self.launch("phai-center"),
                 Cp::Fonts => self.launch("phai-font-manager"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
+                Cp::Bios => self.ask_owner("การเริ่มใหม่เข้า BIOS", REBOOT_TO_BIOS),
                 Cp::Shutdown => self.ask_power(phai_display::power_ask::Act::Shutdown),
                 Cp::Logout => {
                     self.logout();

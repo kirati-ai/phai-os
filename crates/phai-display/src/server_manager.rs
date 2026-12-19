@@ -87,6 +87,9 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Restart);
     }
 
+    fn bios(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Bios);
+    }
     fn shutdown(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Shutdown);
     }
@@ -594,6 +597,10 @@ pub fn live(s: &ServerView) -> Live {
         l.hidden.insert("restart".into());
         l.hidden.insert("shutdown".into());
     }
+    // a machine started by an old BIOS, or a firmware that cannot be asked: no such button
+    if page != 8 || !s.bios || !s.read {
+        l.hidden.extend(["bios", "bios_note"].map(String::from));
+    }
     // ออฟฟิศ: a new PIN while one is open ("PIN ใหม่"), closing only an open one
     let pin_open = s.data.office.as_ref().is_some_and(|o| o.pin.is_some());
     if page != 9 || s.data.office.is_none() {
@@ -660,6 +667,14 @@ mod tests {
         assert_eq!(click(r, &s, restart.x + 5, restart.y + 5), None);
         s.page = 8;
         assert_eq!(click(r, &s, restart.x + 5, restart.y + 5), Some(SrvCtl::Restart));
+        // into the BIOS: only where the firmware can be asked, and only on this page
+        let bios = FORM.rect(r, "bios").unwrap();
+        assert_eq!(click(r, &s, bios.x + 5, bios.y + 5), None);
+        s.bios = true;
+        assert_eq!(click(r, &s, bios.x + 5, bios.y + 5), Some(SrvCtl::Bios));
+        s.page = 1;
+        assert_ne!(click(r, &s, bios.x + 5, bios.y + 5), Some(SrvCtl::Bios));
+        s.page = 8;
         assert!(live(&s).checked.contains("power"));
         assert_eq!(live(&s).text.get("title").map(String::as_str), Some("พลังงาน"));
     }

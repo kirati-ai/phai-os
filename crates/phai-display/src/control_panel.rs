@@ -48,6 +48,8 @@ pub enum Cp {
     WineWayland,
     Restart,
     Shutdown,
+    /// A restart that stops at the machine's own setup (phai_install::efi::setup_next).
+    Bios,
     Logout,
     Defaults,
     /// พลังงานและแบตเตอรี่: a choice or a switch changed (read the page with [`power_from`]); the
@@ -192,7 +194,7 @@ const ON_PAGE: [&[&str]; 20] = [
     &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "l_chime", "t_chime", "lbl_chime", "chimes"],
     &["g_about", "ab_k0", "ab_v0", "ab_k1", "ab_v1", "ab_l1", "ab_k2", "ab_v2", "ab_l2", "ab_k3", "ab_v3", "ab_l3", "ab_k4", "ab_v4", "ab_l4", "ab_k5", "ab_v5", "ab_l5", "ab_k6", "ab_v6", "ab_l6"],
     // the groups: their rows (rows()), and ระบบ's way out
-    &["lbl_power", "restart", "shutdown", "logout"],
+    &["lbl_power", "restart", "shutdown", "logout", "bios"],
     &[],
     &[],
     &[],
@@ -422,6 +424,8 @@ const ALWAYS: [&str; 6] = ["person_pic", "person", "person_sub", "divider", "sea
 /// What the panel shows, gathered by phai-display.
 #[derive(Debug, Clone, Default)]
 pub struct View {
+    /// This machine's firmware can be asked for its setup at the next start.
+    pub bios: bool,
     pub page: usize,
     /// Phai Server: no บลูทูธและอุปกรณ์ (its printers in ระบบ).
     pub server: bool,
@@ -1173,6 +1177,10 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     if page == DISK {
         disk_refresh(l, &v.disk);
     }
+    // a machine started by an old BIOS, or a firmware that cannot be asked: no such button
+    if !v.bios {
+        l.hidden.insert("bios".into());
+    }
     // โปรแกรม Windows only where Wine is installed (off the CDs since 2026-12-14, the owner: "เอาออกด้วย")
     if !crate::shell::wine_here() {
         l.hidden.insert("r_windows".into());
@@ -1649,6 +1657,9 @@ impl ControlPanelEvents for Asked {
     fn restart(&mut self, _: &Control) {
         self.0 = Some(Cp::Restart);
     }
+    fn bios(&mut self, _: &Control) {
+        self.0 = Some(Cp::Bios);
+    }
     fn shutdown(&mut self, _: &Control) {
         self.0 = Some(Cp::Shutdown);
     }
@@ -1803,6 +1814,14 @@ mod tests {
         refresh(&mut l, &View { page: SYSTEM, ..View::default() });
         assert_eq!(l.text["title"], "ระบบ");
         assert!(l.hidden.contains("back"), "a group's own page: no way back");
+        // เริ่มใหม่เข้า BIOS only where the firmware can be asked, and on no other page
+        assert!(l.hidden.contains("bios"));
+        let mut b = Live::default();
+        refresh(&mut b, &View { page: SYSTEM, bios: true, ..View::default() });
+        assert!(!b.hidden.contains("bios"));
+        let mut b = Live::default();
+        refresh(&mut b, &View { page: 0, bios: true, ..View::default() });
+        assert!(b.hidden.contains("bios"));
         for id in ["r_display", "r_sound", "r_power", "r_about", "c_display", "restart", "shutdown", "logout"] {
             assert!(!l.hidden.contains(id), "{id} on ระบบ");
         }

@@ -75,6 +75,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 464, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [236, 140, 200, 42], anchor: 3, class: "primary owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [456, 140, 200, 42], anchor: 3, class: "owner", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [236, 198, 200, 42], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
+        Control { kind: Kind::Label, id: "bios_note", text: "เครื่องจะรอที่หน้า BIOS จนมีคนกดออกที่เครื่อง ระหว่างนั้นทุกบริการหยุด", bounds: [236, 246, 600, 22], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "pin_new", text: "เปิดรับเครื่องใหม่", bounds: [236, 212, 200, 38], anchor: 3, class: "primary", image: "add", font_size: 0, bold: false, on_click: "pin_new" },
         Control { kind: Kind::Button, id: "pin_cancel", text: "ปิดรับ", bounds: [446, 212, 130, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "pin_cancel" },
         Control { kind: Kind::Button, id: "share_toggle", text: "เปิดแชร์ไฟล์", bounds: [236, 116, 190, 36], anchor: 3, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "share_toggle" },
@@ -109,6 +111,8 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("backup.Text", "Backup"),
     ("backup_now.Text", "Back up now"),
+    ("bios.Text", "Restart into BIOS"),
+    ("bios_note.Text", "The machine waits there until someone leaves its setup; every service stops meanwhile"),
     ("cpu_graph.Text", "Measuring…"),
     ("cpu_title.Text", "CPU"),
     ("disk_graph.Text", "Measuring…"),
@@ -249,6 +253,9 @@ pub trait ServerManagerEvents {
     fn shutdown(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn bios(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn pin_new(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -326,6 +333,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "backup_now" => events.backup_now(c),
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
+        "bios" => events.bios(c),
         "pin_new" => events.pin_new(c),
         "pin_cancel" => events.pin_cancel(c),
         "share_toggle" => events.share_toggle(c),

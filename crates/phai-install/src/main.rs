@@ -17,6 +17,7 @@ Usage:
   phai-install boot-arg KEY=VALUE | -KEY
                                  set KEY on every Phai boot entry's command line (UEFI's and syslinux's),
                                  or take it out (luks=UUID=... for an encrypted root, docs/disk-encryption.md)
+  phai-install bios-next         the next boot, once, stops at the machine's own setup (BIOS/UEFI); restarts nothing
   phai-install --version
 ";
 
@@ -27,6 +28,16 @@ fn main() -> ExitCode {
         ["gpt", target] => write_gpt(target),
         ["disk", file] => install_disk(file),
         ["boot-arg", arg] => boot_arg(arg),
+        ["bios-next"] => match phai_install::efi::setup_next() {
+            Ok(()) => {
+                println!("The next boot stops at the firmware's setup");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("phai-install: bios-next: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["--version"] | ["-V"] => {
             println!("phai-install {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

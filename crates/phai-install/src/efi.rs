@@ -183,9 +183,62 @@ pub fn boot_order_with(old: &[u8], n: u16) -> Vec<u8> {
     order.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
+/// OsIndicationsSupported's and OsIndications' bit for "stop at the firmware's own setup at the next
+/// boot" (EFI_OS_INDICATIONS_BOOT_TO_FW_UI; UEFI 2.10, 8.5.4): what people call the BIOS.
+pub const BOOT_TO_FW_UI: u64 = 0x1;
+
+/// A variable of 8 bytes, little-endian; None when it is not that (a firmware's oddity).
+fn indications(v: &[u8]) -> Option<u64> {
+    Some(u64::from_le_bytes(v.try_into().ok()?))
+}
+
+/// Whether the firmware says it can stop at its setup, from OsIndicationsSupported's data.
+pub fn setup_supported(supported: Option<&[u8]>) -> bool {
+    supported.and_then(indications).is_some_and(|s| s & BOOT_TO_FW_UI != 0)
+}
+
+/// OsIndications' new data: what was asked already kept, the setup asked for too.
+pub fn setup_asked(now: Option<&[u8]>) -> [u8; 8] {
+    (now.and_then(indications).unwrap_or(0) | BOOT_TO_FW_UI).to_le_bytes()
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+
+    /// efivarfs there to read and write: neither Alpine nor phai-init promises it is mounted, and
+    /// its module may not be loaded.
+    fn mount_vars() {
+        if std::fs::read_dir(EFIVARS).map(|mut d| d.next().is_none()).unwrap_or(true) {
+            let _ = std::process::Command::new("modprobe").arg("efivarfs").status();
+            let _ = std::process::Command::new("mount").args(["-t", "efivarfs", "efivarfs", EFIVARS]).status();
+        }
+    }
+
+    /// Whether a restart into the firmware's setup can be offered on this machine: started by UEFI,
+    /// whose firmware says it can. Looked at once (the answer does not change while it runs).
+    pub fn setup_offered() -> bool {
+        static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *CAN.get_or_init(|| {
+            booted_by_uefi() && {
+                mount_vars();
+                setup_supported(read_var("OsIndicationsSupported").as_deref())
+            }
+        })
+    }
+
+    /// The next boot, once, stops at the firmware's setup (the firmware takes the bit away itself).
+    /// Read back after it is written: a restart that would not stop there is not begun.
+    pub fn setup_next() -> io::Result<()> {
+        if !setup_offered() {
+            return Err(io::Error::other("this machine's firmware cannot be asked for its setup"));
+        }
+        write_var("OsIndications", &setup_asked(read_var("OsIndications").as_deref()))?;
+        match read_var("OsIndications").as_deref().and_then(indications) {
+            Some(v) if v & BOOT_TO_FW_UI != 0 => Ok(()),
+            _ => Err(io::Error::other("the firmware did not keep OsIndications")),
+        }
+    }
 
     /// efivarfs marks variables immutable so a stray `rm` cannot brick a machine; this lifts
     /// the mark from one variable before it is written (chattr(1), BusyBox's; this crate has
@@ -216,11 +269,7 @@ mod linux {
     /// Writes the boot entry, first in BootOrder or (`first` false) last. An entry with the same
     /// description (an earlier install) is used again; otherwise the first free Boot#### number.
     pub fn add_entry(description: &str, option: &[u8], first: bool) -> io::Result<u16> {
-        // Alpine does not mount efivarfs by itself; the module may not be loaded either.
-        if std::fs::read_dir(EFIVARS).map(|mut d| d.next().is_none()).unwrap_or(true) {
-            let _ = std::process::Command::new("modprobe").arg("efivarfs").status();
-            let _ = std::process::Command::new("mount").args(["-t", "efivarfs", "efivarfs", EFIVARS]).status();
-        }
+        mount_vars();
         let mut used = Vec::new();
         let mut same = None;
         for e in std::fs::read_dir(EFIVARS)?.flatten() {
@@ -245,9 +294,7 @@ mod linux {
     /// `key` set to `value` (or taken out) on the command line of every boot entry of Phai's
     /// (its kernel \\vmlinuz-lts with a root= on its line); what each became, by number.
     pub fn set_boot_arg(key: &str, value: Option<&str>) -> io::Result<Vec<(u16, String)>> {
-        if std::fs::read_dir(EFIVARS).map(|mut d| d.next().is_none()).unwrap_or(true) {
-            let _ = std::process::Command::new("mount").args(["-t", "efivarfs", "efivarfs", EFIVARS]).status();
-        }
+        mount_vars();
         let mut done = Vec::new();
         let mut names: Vec<String> = std::fs::read_dir(EFIVARS)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         names.sort();
@@ -306,10 +353,20 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{add_entry, booted_by_uefi, partition_of, set_boot_arg};
+pub use linux::{add_entry, booted_by_uefi, partition_of, set_boot_arg, setup_next, setup_offered};
 
 #[cfg(not(target_os = "linux"))]
 pub fn add_entry(_: &str, _: &[u8], _: bool) -> io::Result<u16> {
+    Err(io::Error::other("UEFI variables are written on Linux"))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn setup_offered() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn setup_next() -> io::Result<()> {
     Err(io::Error::other("UEFI variables are written on Linux"))
 }
 
@@ -319,6 +376,20 @@ mod tests {
 
     fn part() -> Partition {
         Partition { number: 1, start: 2048, size: 524288, guid: [0xAB; 16] }
+    }
+
+    #[test]
+    fn the_firmware_s_setup_is_asked_for_and_the_rest_kept() {
+        assert!(setup_supported(Some(&[1, 0, 0, 0, 0, 0, 0, 0])) && setup_supported(Some(&[0x4D, 0, 0, 0, 0, 0, 0, 0])));
+        // not said, said without the bit, of another size: not offered
+        for v in [None, Some(&[0x4Cu8, 0, 0, 0, 0, 0, 0, 0][..]), Some(&[][..]), Some(&[1][..]), Some(&[1, 0, 0, 0, 0, 0, 0, 0, 0][..])] {
+            assert!(!setup_supported(v), "{v:?}");
+        }
+        assert_eq!(setup_asked(None), [1, 0, 0, 0, 0, 0, 0, 0]);
+        // a capsule's bit (0x4) stays; asked twice is asked once; a broken one starts again
+        assert_eq!(setup_asked(Some(&[4, 0, 0, 0, 0, 0, 0, 0x80])), [5, 0, 0, 0, 0, 0, 0, 0x80]);
+        assert_eq!(setup_asked(Some(&setup_asked(None))), setup_asked(None));
+        assert_eq!(setup_asked(Some(&[9, 9])), setup_asked(None));
     }
 
     #[test]
