@@ -79,8 +79,8 @@ const READERS: [&str; 16] = [
 ];
 
 /// Readers allowed hand SIMD in one module (blueprint 2.8 rule 6's exception, the owner 2026-12-12:
-/// "Allow it"): the crate denies unsafe in lib.rs, and only this file (under src/) may allow it.
-const SIMD_MODULES: [(&str, &str); 1] = [("phai-video", "simd.rs")];
+/// "Allow it"; phai-crypto's AES-NI by docs/security.md rule 4): the crate denies unsafe in lib.rs, and only this file (under src/) may allow it.
+const SIMD_MODULES: [(&str, &str); 2] = [("phai-video", "simd.rs"), ("phai-crypto", "aes_ni.rs")];
 
 /// Whether a reader keeps rule 6: `#![forbid(unsafe_code)]` in lib.rs, or, for a crate in
 /// SIMD_MODULES, `#![deny(unsafe_code)]` with `allow(unsafe_code)` in its one SIMD file and no other.
@@ -102,6 +102,8 @@ fn a_reader_forbids_unsafe_or_keeps_it_in_its_simd_module() {
     assert!(reader_keeps_rule6("phai-video", lib, &[f("lib.rs", lib), f("simd.rs", "#![allow(unsafe_code)]")]));
     assert!(!reader_keeps_rule6("phai-video", lib, &[f("simd.rs", "#![allow(unsafe_code)]"), f("av1/lf.rs", "#[allow(unsafe_code)]")]));
     assert!(!reader_keeps_rule6("phai-video", "", &[]));
+    assert!(reader_keeps_rule6("phai-crypto", lib, &[f("aes_ni.rs", "#[allow(unsafe_code)]")]));
+    assert!(!reader_keeps_rule6("phai-crypto", lib, &[f("aes.rs", "#[allow(unsafe_code)]")]));
 }
 
 /// Files of phai-os's own crates that are compiled only for Windows: not on a Phai machine,
@@ -113,8 +115,9 @@ const WINDOWS_ONLY: [&str; 0] = [];
 /// Libraries a program may link: the system's own (libc on Linux; Windows's DLLs, in code that
 /// is compiled only for Windows: phai-app's window and printing (winspool, Windows's print
 /// spooler), its input methods (imm32) and taskbar (ole32: COM), phai-tls's random numbers,
-/// phai-box's AppContainer (userenv, shell32); never on a CD).
-const SYSTEM_LIBS: [&str; 12] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32", "userenv", "shell32", "imm32", "ole32"];
+/// phai-box's AppContainer (userenv, shell32), the certificate store and sealed secrets of phai-tls and
+/// phai-secret (crypt32), phai-dns's list of adapters (iphlpapi), phai-sys's listener (ws2_32); never on a CD).
+const SYSTEM_LIBS: [&str; 15] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32", "userenv", "shell32", "imm32", "ole32", "crypt32", "iphlpapi", "ws2_32"];
 
 /// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
 const BUDGET: u64 = 1024 * 1024 * 1024;

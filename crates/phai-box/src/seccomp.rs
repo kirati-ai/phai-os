@@ -378,8 +378,10 @@ mod tests {
             assert!(!found.is_empty());
             let udp = std::net::UdpSocket::bind("127.0.0.1:0").expect("AF_INET is allowed");
             drop(udp);
+            // SAFETY: plain calls with constant arguments; the descriptor is closed at once
             let fd = unsafe { socket(1, 1, 0) };
             assert!(fd >= 0, "AF_UNIX is allowed");
+            // SAFETY: fd came from socket above and is closed once
             unsafe { close(fd) };
         })
         .join()
