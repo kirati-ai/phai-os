@@ -142,6 +142,9 @@ apk firefox-esr
 /usr/local/bin/phai-sql-server
 /usr/local/bin/phs
 /usr/local/share/phs
+# the outside crates both take, and the cargo that gives them when there is no network (server/tools/cargo-offline.sh)
+/usr/local/share/phai-crates
+/usr/local/bin/cargo
 /usr/share/phai
 apk rust
 apk cargo

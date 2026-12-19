@@ -101,7 +101,19 @@ repo_ver=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' 
 studio_package="$studio/dist/phai-studio-$repo_ver-linux-$arch.tar.gz"
 [ -n "$repo_ver" ] && [ -f "$studio_package" ] || die "no released Phai Studio at $studio_package"
 repo_commit=released
-echo ">>> phai-studio $repo_ver (released package); the last CD's: $(cat "$versions/phai-studio.version" 2>/dev/null || echo "none")"
+# PHAI_STUDIO_SOURCE=1, for a TEST CD only: Studio's newest commit built and packed as its release is (its own
+# make_linux_package), apart from its dist/; a CD for people carries what Studio released
+if [ "${PHAI_STUDIO_SOURCE:-}" = 1 ]; then
+	[ -n "$test_build" ] || die "PHAI_STUDIO_SOURCE=1 is for a TEST CD: one for people takes Phai Studio's release"
+	checked phai-studio "$studio" "${PHAI_STUDIO_DIRTY:-}"
+	musl_build "$studio/Cargo.toml" "$root/target/phai-studio" -p phai-studio || die "phai-studio was not built"
+	mkdir -p "$root/target/phai-studio/package"
+	(cd "$studio/apps/setup" && PHAI_STUDIO_BIN="$(cygpath -m "$root/target/phai-studio/$arch-unknown-linux-musl/release/phai-studio")" \
+		PHAI_PACK_OUT="$(cygpath -m "$root/target/phai-studio/package")" CARGO_TARGET_DIR="$(cygpath -m "$root/target/phai-studio-pack")" \
+		cargo run --offline -q --example make_linux_package -- "$arch") || die "phai-studio was not packed"
+	studio_package="$root/target/phai-studio/package/phai-studio-$repo_ver-linux-$arch.tar.gz"
+fi
+echo ">>> phai-studio $repo_ver ($repo_commit package); the last CD's: $(cat "$versions/phai-studio.version" 2>/dev/null || echo "none")"
 mkdir -p "$overlay/opt"
 unpacked "$studio_package" "$overlay/opt/phai-studio"
 mv "$overlay/opt/phai-studio/phai-studio.png" "$icons/phai-studio.png"
@@ -109,3 +121,9 @@ sed -e 's|^Exec=.*|Exec=/usr/local/bin/phai-studio %F|' "$overlay/opt/phai-studi
 rm -f "$overlay/opt/phai-studio/phai-studio.desktop"
 printf '%s\n' '#!/bin/sh' '# Phai Studio launcher, written by install.sh' "exec '/opt/phai-studio/phai-studio' \"\$@\"" > "$overlay/usr/local/bin/phai-studio"
 stamp phai-studio
+
+# the outside crates Studio's and PHS's libraries take, so a new program or site builds with no network, and the
+# cargo that gives them (until 2026-12-19 the CDs had the libraries alone: neither built anything without the net)
+${PYTHON:-python} "$(cygpath -m "$root/server/tools/crates-offline.py")" "$(cygpath -m "$overlay")" "$(cygpath -m "$root/target/phai-crates")" \
+	"$(cygpath -m "$studio/Cargo.lock")" "$(cygpath -m "$phs_dir/crates/phs-db/Cargo.lock")" || die "the crates to build with offline were not put together"
+cp "$root/server/tools/cargo-offline.sh" "$overlay/usr/local/bin/cargo"
