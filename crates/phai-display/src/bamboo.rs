@@ -937,9 +937,11 @@ mod tests {
     /// No wind (or one that is nothing, or not a number) is the still grove, the wallpaper.
     #[test]
     fn still_is_the_wallpaper() {
-        let mut g = Grove::new(120, 80, 1);
+        // one colour named: another test may set the process's look meanwhile
+        let tint = phai_surface::look::Tint::new(150.0, 1.0, false);
+        let mut g = Grove::new_tinted(120, 80, 1, tint);
         let still = g.still();
-        assert_eq!(still, grove(120, 80, 1));
+        assert_eq!(still, grove_in(120, 80, 1, tint));
         assert_eq!(g.frame(Wind { t: 5.0, strength: 0.0, seed: 1 }), still);
         assert_eq!(g.frame(Wind { t: f32::NAN, strength: 1.0, seed: 1 }), still);
         assert_eq!(g.frame(Wind { t: 5.0, strength: f32::INFINITY, seed: 1 }), still);
