@@ -578,6 +578,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lk_kind.Text", "Bamboo grove\nPicture\nPlain colour"),
     ("lk_mode.Text", "Light\nDark\nBy the time"),
     ("lk_nopics.Text", "No PNG or JPEG pictures in the Pictures folder"),
+    ("lk_shown.Text", "On screen"),
     ("lk_themes.Text", "Choose a theme"),
     ("lk_w_auto.Text", "Theme's"),
     ("lock.Text", "5 min"),
