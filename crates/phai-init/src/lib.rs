@@ -441,6 +441,19 @@ pub fn splash_line(progress: f32, words: &str, step: &str) -> String {
     format!("{}\t{}\t{}\n", (progress.clamp(0.0, 1.0) * 1000.0).round() as u32, clean(words), clean(step))
 }
 
+/// A step of no known time (the first boot, a new service): the bar takes this long over most of it.
+pub const STEP_GUESS: f64 = 2.0;
+
+/// [`splash_line`] for a boot step about to run, with where the bar will be when it is done and how
+/// many seconds it took last time: the bar moves while the step runs (the owner, 2026-12-19: "0% แล้วใช้
+/// งานได้เลย น่าจะมี progress bar วิ่งๆ": the drivers are most of a boot, and the bar stood at 0 % through them).
+pub fn splash_step_line(steps: &[String], done: usize, last: &[(String, f64)]) -> String {
+    let step = steps.get(done).map(String::as_str).unwrap_or("");
+    let secs = last.iter().find(|(n, _)| n == step).map_or(STEP_GUESS, |(_, t)| t.clamp(0.02, 600.0));
+    let line = splash_line(boot_progress(steps, done, last), splash_words(step), step);
+    format!("{}\t{}\t{}\n", line.trim_end_matches('\n'), (boot_progress(steps, done + 1, last) * 1000.0).round() as u32, (secs * 1000.0).round() as u64)
+}
+
 /// What a folder everyone writes in (/tmp, /var/tmp) needs so that nothing put there runs set-uid
 /// or opens a device through a node made there (nosuid, nodev; the security audit of 2026-12-10,
 /// item 15): read from /proc/self/mountinfo (proc(5)).

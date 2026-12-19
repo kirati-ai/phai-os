@@ -6,6 +6,9 @@
 pub enum Msg {
     /// How far the boot is (0 to 1), what it is doing in Thai, and the step's own name.
     Progress(f32, String, String),
+    /// The same for a step about to run, with where the bar is when it ends and the seconds it is
+    /// expected to take (`phai_init::splash_step_line`).
+    Step(f32, String, String, f32, f32),
     /// All steps are done: the bar fills; the splash waits for phai-display.
     Done,
     /// phai-display is taking the screen.
@@ -61,25 +64,58 @@ pub fn parse(line: &str) -> Option<Msg> {
     }
     let (n, rest) = line.split_once('\t')?;
     let n: u32 = n.trim().parse().ok()?;
-    let (words, step) = rest.split_once('\t').unwrap_or((rest, ""));
-    Some(Msg::Progress((n.min(1000) as f32) / 1000.0, words.trim().to_string(), step.trim().to_string()))
+    let mut f = rest.split('\t');
+    let (words, step) = (f.next().unwrap_or("").trim().to_string(), f.next().unwrap_or("").trim().to_string());
+    let k = (n.min(1000) as f32) / 1000.0;
+    if let (Some(to), Some(ms)) = (f.next().and_then(|v| v.trim().parse::<u32>().ok()), f.next().and_then(|v| v.trim().parse::<u32>().ok())) {
+        return Some(Msg::Step(k, words, step, (to.min(1000) as f32) / 1000.0, (ms.clamp(20, 600_000) as f32) / 1000.0));
+    }
+    Some(Msg::Progress(k, words, step))
 }
 
 /// The bar as shown: it eases toward what phai-init said, a quarter of the way each 1/15 s, and
-/// never goes back.
+/// never goes back. While a step runs it goes on by itself toward the step's end: four fifths of the
+/// way in the time the step took last boot, then slower and slower, never past it, so it is never
+/// still and never says a step is done before it is.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Bar {
     pub shown: f32,
     pub target: f32,
+    /// The step running: from, to, its expected seconds, the seconds since it began.
+    run: Option<(f32, f32, f32, f32)>,
 }
+
+/// phai-display is ready for the screen: the bar fills in this many seconds first, so the person
+/// sees it reach the end.
+pub const FILL_SECS: f32 = 0.35;
 
 impl Bar {
     pub fn aim(&mut self, k: f32) {
         self.target = self.target.max(k.clamp(0.0, 1.0));
+        self.run = None;
+    }
+
+    /// A step begins at `from` and ends at `to`, expected to take `secs`.
+    pub fn run(&mut self, from: f32, to: f32, secs: f32) {
+        self.aim(from);
+        let from = self.target;
+        self.run = (to > from).then_some((from, to.min(1.0), secs.max(0.02), 0.0));
+    }
+
+    /// The last of the way, `dt` seconds later, the whole bar in [`FILL_SECS`]; true when full.
+    pub fn fill(&mut self, dt: f32) -> bool {
+        self.aim(1.0);
+        self.shown = (self.shown + dt.max(0.0) / FILL_SECS).min(1.0);
+        self.shown >= 1.0
     }
 
     /// `dt` seconds later.
     pub fn step(&mut self, dt: f32) {
+        if let Some((from, to, secs, gone)) = self.run.as_mut() {
+            *gone += dt.max(0.0);
+            // 1 - e^-1.61 = 0.8 at the expected time
+            self.target = self.target.max(*from + (*to - *from) * (1.0 - (-1.61 * *gone / *secs).exp()));
+        }
         let f = (dt * 4.0).clamp(0.0, 1.0);
         let next = self.shown + (self.target - self.shown) * f;
         // close enough: there
@@ -138,5 +174,39 @@ mod tests {
         b.aim(0.2);
         b.step(0.1);
         assert_eq!((b.target, b.shown), (0.5, 0.5), "a lower aim is ignored");
+    }
+
+    /// The drivers, 5 s of a 6 s boot: the bar is past half way before they are done, never still,
+    /// never at their end while they run on, and full before the desktop takes the screen.
+    #[test]
+    fn the_bar_moves_while_a_step_runs() {
+        let steps: Vec<String> = ["devfs", "hwdrivers", "networking"].iter().map(|s| s.to_string()).collect();
+        let last = vec![("devfs".to_string(), 0.1), ("hwdrivers".to_string(), 5.0), ("networking".to_string(), 0.9)];
+        let Some(Msg::Step(from, words, step, to, secs)) = parse(&phai_init::splash_step_line(&steps, 1, &last)) else { panic!("not a step") };
+        assert_eq!((words.as_str(), step.as_str(), secs), ("กำลังโหลดไดรเวอร์", "hwdrivers", 5.0));
+        let mut b = Bar::default();
+        b.run(from, to, secs);
+        let mut seen = vec![0.0];
+        for _ in 0..150 {
+            b.step(1.0 / 30.0);
+            seen.push(b.shown);
+        }
+        assert!(seen.windows(2).all(|w| w[1] > w[0]), "moves at each picture");
+        assert!(b.shown > 0.5 && b.shown < to, "{} of {to}", b.shown);
+        // ten times as long as last time: still short of the end
+        for _ in 0..1500 {
+            b.step(1.0 / 30.0);
+        }
+        assert!(b.shown <= to);
+        let mut n = 0;
+        while !b.fill(1.0 / 30.0) {
+            n += 1;
+            assert!(n < 12, "full in {FILL_SECS} s");
+        }
+        // a step that ends where it begins, and a broken line, harm nothing
+        b.run(0.5, 0.5, 0.0);
+        b.step(1.0);
+        assert_eq!(b.shown, 1.0);
+        assert_eq!(parse("25\tก\tx\tbad\t3\n"), Some(Msg::Progress(0.025, "ก".into(), "x".into())));
     }
 }

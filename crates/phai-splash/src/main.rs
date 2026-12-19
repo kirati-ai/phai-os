@@ -188,6 +188,13 @@ fn run() -> Result<(), String> {
                     }
                     step = s;
                 }
+                Some(Msg::Step(k, t, s, to, secs)) => {
+                    bar.run(k, to, secs);
+                    if !t.is_empty() {
+                        words = t;
+                    }
+                    step = s;
+                }
                 Some(Msg::Done) => {
                     bar.aim(1.0);
                     done_at.get_or_insert_with(Instant::now);
@@ -224,6 +231,18 @@ fn run() -> Result<(), String> {
         }
         show(&mut screen, &canvas);
         if quit {
+            // the desktop is ready: the bar runs to its end first (FILL_SECS), seen to get there
+            let mut full = trouble.is_some();
+            while !full {
+                let dt = last.elapsed().as_secs_f32().min(0.2);
+                last = Instant::now();
+                full = bar.fill(dt);
+                canvas.clip = canvas.logical();
+                canvas.copy_from(&ground);
+                phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, &failed);
+                show(&mut screen, &canvas);
+                std::thread::sleep(Duration::from_millis(33).saturating_sub(last.elapsed()));
+            }
             break;
         }
         // the trouble page's keys: Enter, R, Ctrl+Alt+F2

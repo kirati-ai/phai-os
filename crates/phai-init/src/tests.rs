@@ -140,6 +140,9 @@ fn the_boot_screens_progress() {
     assert_eq!(splash_words("phai-display"), "กำลังเปิดหน้าเข้าสู่ระบบ");
     assert_eq!(splash_fail_line("networking"), "fail\tเริ่ม networking ไม่สำเร็จ ข้ามไปก่อน\tnetworking\n");
     assert_eq!(splash_words("something-new"), "กำลังเริ่มระบบ");
+    // a step about to run says where the bar goes to and how long it took last time
+    assert_eq!(splash_step_line(&steps, 1, &last), "25\tกำลังโหลดไดรเวอร์\thwdrivers\t775\t3000\n");
+    assert_eq!(splash_step_line(&steps, 3, &[]), "750\tกำลังเปิดหน้าเข้าสู่ระบบ\tphai-display\t1000\t2000\n");
 }
 
 #[test]

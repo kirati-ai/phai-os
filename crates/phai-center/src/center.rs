@@ -15,19 +15,59 @@ use crate::center_ui::{clicked, CenterEvents, FORM};
 use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Painter, Rect, Row, DIM, EMERALD, TEXT};
 
-/// Phai's own programs: (file, Thai name, what it is).
-pub const PROGRAMS: [(&str, &str, &str); 10] = [
-    ("phai-display", "หน้าจอและหน้าต่าง", "display server และเดสก์ท็อปของไผ่"),
-    ("phai", "คำสั่งไผ่", "status backup restore update"),
-    ("phai-install", "ตัวติดตั้ง", "ลงระบบจากแผ่นลงดิสก์"),
-    ("phai-calc", "เครื่องคิดเลขไผ่ · Phai Calculator", "ออกแบบด้วยสตูดิโอไผ่"),
-    ("phai-notes", "สมุดจดไผ่ · Phai Notes", "ออกแบบด้วยสตูดิโอไผ่"),
+/// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
+/// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
+pub const PROGRAMS: [(&str, &str, &str); 38] = [
+    ("phai-display", "หน้าจอและหน้าต่าง", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
+    ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
+    ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
     ("phai-view", "ดูรูปไผ่ · Phai Photos", "PNG และ JPEG อ่านเองจากสเปก"),
+    ("phai-music", "เพลงไผ่ · Phai Music", "ฟังเพลงและเพลย์ลิสต์"),
+    ("phai-player", "วิดีโอไผ่ · Phai Video", "ดูวิดีโอ"),
+    ("phai-calc", "เครื่องคิดเลขไผ่ · Phai Calculator", "คิดเลข"),
     ("phai-font-manager", "ฟอนต์ไผ่ · Phai Fonts", "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"),
     ("phai-help", "คู่มือไผ่ · Phai Guide", "ภาษาไทย อ่านได้ไม่ต้องมีเน็ต"),
     ("phai-center", "ศูนย์โปรแกรมไผ่ · Phai Software", "โปรแกรมในเครื่องและอัปเดต"),
-    ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องเป็น root"),
+    ("phai-users", "ผู้ใช้ไผ่ · Phai Users", "คนที่ใช้เครื่องนี้"),
+    ("phai-keys", "กุญแจ SSH ไผ่ · Phai SSH Keys", "กุญแจสำหรับเข้าเครื่องอื่น"),
+    ("phai-win", "โปรแกรม Windows", "ติดตั้งและถอนโปรแกรมของ Windows"),
+    ("phai-roles", "บริการของเซิร์ฟเวอร์", "หน้าต่างจัดการของแต่ละบริการ"),
+    ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
+    ("phai-smb", "แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ"),
+    ("phai-print", "งานพิมพ์ไผ่ · Phai Print", "เครื่องพิมพ์"),
+    ("phai-web", "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "เว็บไซต์ของออฟฟิศ"),
+    ("phs", "ภาษาไผ่ · PHS", "รันเว็บที่เขียนด้วยภาษาไผ่"),
+    ("phai-sql-server", "ฐานข้อมูลไผ่ · Phai SQL", "เก็บข้อมูลของโปรแกรม"),
+    ("phai-mail-server", "จดหมายไผ่ · Phai Mail", "กล่องเมลของออฟฟิศ"),
+    ("phai-dns", "ชื่อเครื่องไผ่ · Phai DNS", "หาเครื่องด้วยชื่อ"),
+    ("phai-dhcp", "แจกที่อยู่ไผ่ · Phai DHCP", "ที่อยู่ในเครือข่าย"),
+    ("phai-vpn", "ทางเข้าออฟฟิศ · Phai VPN", "เข้าออฟฟิศจากข้างนอก"),
+    ("phai-fw", "ไฟร์วอลล์ไผ่ · Phai Firewall", "กันคนนอกเข้าเครื่อง"),
+    ("phai-ssh", "รีโมทคำสั่งไผ่ · Phai SSH", "เข้าใช้จากเครื่องอื่น"),
+    ("phai-wifi", "Wi-Fi", "ต่อเครือข่ายไร้สาย"),
+    ("phai-bluetooth", "บลูทูธ", "คีย์บอร์ด เมาส์ และหูฟัง"),
+    ("phai-sound", "เสียงของระบบ", "เสียงตอนเข้าสู่ระบบและแจ้งเตือน"),
+    ("phai-ntp", "นาฬิกาไผ่ · Phai Clock", "ตั้งเวลาให้ตรง"),
+    ("phai-cron", "ตั้งเวลาไผ่ · Phai Schedule", "ทำงานตามเวลาที่ตั้ง"),
+    ("phai-init", "ตัวเริ่มระบบ", "เปิดเครื่องและดูแลบริการ"),
+    ("phai-rc", "คำสั่งคุมบริการ", "เปิด ปิด และดูบริการ"),
+    ("phai-initramfs", "ชุดเริ่มเครื่อง", "สร้างส่วนที่ใช้ตอนเปิดเครื่อง"),
+    ("phai-splash", "หน้าจอตอนเปิดเครื่อง", "บอกขั้นที่กำลังทำ"),
+    ("phai-luks", "เข้ารหัสดิสก์", "กันคนอ่านดิสก์เมื่อเครื่องหาย"),
+    ("phai-install", "ตัวติดตั้ง", "ลงระบบจากแผ่นลงดิสก์"),
+    ("phai", "คำสั่งไผ่", "สถานะ สำรอง กู้คืน อัปเดต"),
 ];
+
+/// Phai's programs in `dir`: PROGRAMS' that are there, in their order, then any other `phai*` file of
+/// it by its own name (a newer update's). (file, name, what it is, size)
+pub fn ours(dir: &Path) -> Vec<(String, String, String, u64)> {
+    let size = |f: &str| std::fs::metadata(dir.join(f)).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let mut v: Vec<_> = PROGRAMS.iter().filter_map(|(f, th, what)| Some((f.to_string(), th.to_string(), what.to_string(), size(f)?))).collect();
+    let mut more: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().take(4096).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("phai") && !PROGRAMS.iter().any(|p| p.0 == n)).collect();
+    more.sort();
+    v.extend(more.into_iter().filter_map(|n| size(&n).map(|s| (n.clone(), n, "โปรแกรมของไผ่".into(), s))));
+    v
+}
 
 /// One Windows program the person installed (an `ID.app` file of phai-win).
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +197,15 @@ impl Center {
         if page == 2 {
             self.load_windows();
         }
+        if page == 0 {
+            let alpine = std::fs::read_to_string("/lib/apk/db/installed").map(|t| t.lines().filter(|l| l.starts_with("P:")).count()).unwrap_or(0);
+            let mut here = ours(Path::new("/usr/local/bin"));
+            if here.is_empty() && !cfg!(unix) {
+                // the picture drawn on Windows: all of them
+                here = PROGRAMS.iter().map(|(f, th, what)| (f.to_string(), th.to_string(), what.to_string(), 0)).collect();
+            }
+            self.set_ours(here, alpine);
+        }
         self.live.check_nav(&FORM, id);
         self.live.set_text("title", FORM.get(id).map(|c| c.text).unwrap_or(""));
         self.buttons();
@@ -165,6 +214,20 @@ impl Center {
     /// An update that may be installed: good, this machine's product, newer.
     pub fn ready(&self) -> Option<&Found> {
         self.found.iter().find(|f| matches!(&f.read, Ok((p, v)) if *p == self.system.2 && phai_update::compare_versions(v, &self.system.1).is_gt()))
+    }
+
+    /// โปรแกรมในเครื่อง: the system, each of Phai's programs by its name and its file's, then how many
+    /// of Alpine's packages are under them.
+    pub fn set_ours(&mut self, here: Vec<(String, String, String, u64)>, alpine: usize) {
+        let mut rows = vec![Row::new("system", self.system.0.as_str()).more(format!("โปรแกรมของไผ่ {} ตัว", here.len())).icon("ok")];
+        rows.extend(here.iter().map(|(file, th, what, size)| {
+            let size = if *size == 0 { String::new() } else { format!(" · {:.1} MB", *size as f64 / 1_048_576.0) };
+            Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}")).icon("app")
+        }));
+        if alpine > 0 {
+            rows.push(Row::new("alpine", "ซอฟต์แวร์ของ Alpine").more(format!("{alpine} แพ็กเกจ ซอฟต์แวร์ฟรีที่อยู่ใต้โปรแกรมของไผ่")).icon("install"));
+        }
+        self.live.lists.insert("ours".into(), List::new(rows));
     }
 
     /// The Windows programs read again (after one is removed, or when the page opens).
@@ -198,7 +261,7 @@ impl Center {
     fn buttons(&mut self) {
         let on_updates = self.page == 1;
         let on_windows = self.page == 2;
-        for (id, show) in [("find", on_updates), ("install", on_updates && self.ready().is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty())] {
+        for (id, show) in [("find", on_updates), ("install", on_updates && self.ready().is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0)] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -309,22 +372,7 @@ impl Program for Center {
             p.text(b, 13.0, r.x + 200, y, if ok { DIM } else { (251, 205, 120) }, false);
         };
         if self.page == 0 {
-            row(p, y, "ระบบ", &self.system.0, true);
-            y += 36;
-            for (file, th, what) in PROGRAMS {
-                let here = Path::new("/usr/local/bin").join(file).exists() || Path::new("/usr/local/sbin").join(file).exists();
-                if cfg!(unix) && !here {
-                    continue;
-                }
-                row(p, y, th, &format!("{file} · {what}"), true);
-                y += 30;
-            }
-            let apk = std::fs::read_to_string("/lib/apk/db/installed").map(|t| t.lines().filter(|l| l.starts_with("P:")).count()).unwrap_or(0);
-            if apk > 0 {
-                y += 8;
-                row(p, y, "ซอฟต์แวร์ของ Alpine", &format!("{apk} แพ็กเกจ (ซอฟต์แวร์ฟรี ใต้โปรแกรมของไผ่)"), true);
-            }
-            return;
+            return; // the list `ours` has it all
         }
         row(p, y, "รุ่นที่ใช้อยู่", &self.system.0, true);
         y += 40;
@@ -384,6 +432,33 @@ mod tests {
         let mut c = c;
         Program::clicked(&mut c, FORM.get("updates").unwrap());
         assert!(!c.live().hidden.contains("find") && c.live().hidden.contains("install"), "find, and nothing to install yet");
+    }
+
+    /// Every program of Phai's that the two editions install has its name here, and the page lists the
+    /// ones on the machine, a file it does not know by its own name, nothing that is not Phai's.
+    #[test]
+    fn all_of_phais_programs_are_listed() {
+        for l in [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")].iter().flat_map(|t| t.lines()) {
+            if let Some(p) = l.strip_prefix("/usr/local/bin/") {
+                assert!(PROGRAMS.iter().any(|k| k.0 == p), "{p} has no name in the software centre");
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("phai-center-ours-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("phai-folder")).unwrap();
+        for f in ["phai-wifi", "phai-files", "phai-newer", "wine"] {
+            std::fs::write(dir.join(f), [0u8; 10]).unwrap();
+        }
+        let v = ours(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(v.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["phai-files", "phai-wifi", "phai-newer"]);
+        let mut c = Center::new("PRETTY_NAME=\"Phai Server 1.0.0\"\n");
+        c.set_ours(v, 420);
+        let rows = &c.live().lists["ours"].rows;
+        assert_eq!(rows.len(), 5);
+        assert!(rows[0].more.contains("3 ตัว") && rows[1].more.starts_with("phai-files · ") && rows[4].more.starts_with("420 "));
+        assert!(!c.live().hidden.contains("ours"));
+        c.show(1);
+        assert!(c.live().hidden.contains("ours"));
     }
 
     /// The Windows programs' page: the list from phai-win's files with each box's size (Z: not

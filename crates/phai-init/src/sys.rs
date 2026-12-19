@@ -8,7 +8,7 @@
 //! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
 //!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
 
-use crate::{boot_progress, boot_times_text, splash_fail_line, FAILED, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, down_words, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_DOWN, SPLASH_FIFO, SPLASH_READY, STATE};
+use crate::{splash_step_line, boot_times_text, splash_fail_line, FAILED, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, down_words, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_DOWN, SPLASH_FIFO, SPLASH_READY, STATE};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -1327,7 +1327,7 @@ fn boot(&mut self) {
             let t0 = uptime();
             let mut ok = true;
             splash.start_when_ready();
-            splash.say(&splash_line(boot_progress(&all, times.len(), &last), splash_words(&name), &name));
+            splash.say(&splash_step_line(&all, times.len(), &last));
             match step(&name, service_file(&name).as_deref()) {
                 Ok(Step::Builtin(b)) => {
                     builtin(&b);

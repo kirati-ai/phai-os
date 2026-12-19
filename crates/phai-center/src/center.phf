@@ -88,3 +88,10 @@ id = "winlist"
 text = "ยังไม่มีโปรแกรมของ Windows"
 bounds = [248, 66, 496, 350]
 anchor = "all"
+
+[[control]]
+kind = "list"
+id = "ours"
+text = "ไม่พบโปรแกรมของไผ่"
+bounds = [248, 66, 496, 440]
+anchor = "all"
