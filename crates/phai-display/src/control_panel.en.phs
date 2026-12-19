@@ -59,6 +59,8 @@ lbl_switch.Text = Switch language: press ~ (left of 1) or click ไทย/EN on 
 lbl_wine.Text = Drawn on Phai's screen (Wayland)
 # ติดตั้งโปรแกรม Windows
 open_center.Text = Install Windows programs
+# หารุ่นใหม่ให้เอง แล้วแจ้งเตือน
+lbl_upd.Text = Look for new versions and tell me
 # ดูอัปเดตในศูนย์โปรแกรม
 open_update.Text = See updates in the Program Center
 # คืนค่าเริ่มต้น

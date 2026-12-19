@@ -39,6 +39,11 @@ fn main() {
         return;
     }
     #[cfg(unix)]
+    {
+        c.looks = true;
+        c.look_on_opening();
+    }
+    #[cfg(unix)]
     if let Err(e) = phai_ui::drawn::run("ศูนย์โปรแกรมไผ่ · Phai Software", "phai-center", &mut c) {
         eprintln!("phai-center: {e}");
         std::process::exit(1);

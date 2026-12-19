@@ -58,6 +58,8 @@ fn main() {
     let lines = vec!["เกี่ยวกับเครื่องนี้".to_string(), "เดสก์ท็อปไผ่ · Phai Desktop 0.1 · วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
     // `notice`: the card of steps that did not start
     let failed_demo = vec!["networking".to_string(), "phai-ntp".to_string()];
+    // `update`: a new version's card
+    let update_demo = a.iter().any(|v| v == "update").then(|| phai_display::update_card::News { version: "1.0.1".into(), later: false, titles: ["สตูดิโอไผ่มากับเครื่อง", "ธีมสว่างขึ้นทุกสี", "Firefox ในกรอบไผ่", "อัปเดตผ่านเว็บ"].map(String::from).to_vec() });
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     // the program panel (programs.phf), as it opens
     let programs = with_menu.then(|| phai_display::programs::live("ไผ่ทดสอบ"));
@@ -99,7 +101,7 @@ fn main() {
         ],
         app: "เกี่ยวกับเครื่องนี้",
         // the live CD (no dock, no menu) unless the menu is asked for
-        live: !with_menu,
+        live: !with_menu && update_demo.is_none(),
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
         springs: None,
         programs: programs.as_ref(),
@@ -115,6 +117,7 @@ fn main() {
         drives: 1,
         login: None,
         notice: if a.iter().any(|v| v == "notice") { Some(&failed_demo[..]) } else { None },
+        update: update_demo.as_ref(),
         power_ask: power_demo.as_ref(),
         secure: secure_demo.as_ref(),
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },

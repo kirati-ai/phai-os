@@ -405,6 +405,8 @@ mod desk {
         Menu(phai_surface::launcher::Item, Rect),
         /// The notice of steps that did not start: 0 its details, 1 close, 2 the card itself.
         Notice(u8),
+        /// มีรุ่นใหม่'s card: 0 ดูและติดตั้ง, 1 ไว้ทีหลัง, 2 the card.
+        Update(u8),
         /// ปิดเครื่องตอนนี้ไหม (power_ask.phf): 0 the act, 1 cancel, 2 the card itself, 3 off the card, 4 บังคับปิด.
         PowerAsk(u8),
         /// The security page (Ctrl+Alt+Delete): it alone takes a press while open.
@@ -450,6 +452,8 @@ mod desk {
     const KEY_R: u16 = 19;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
+    /// The software centre at its update page.
+    const UPDATES: &str = "phai-center updates";
 
     /// The installer's steps (phai-install's console English) in Thai.
     fn thai_step(s: &str) -> String {
@@ -514,6 +518,12 @@ mod desk {
         toast: Option<(String, Instant)>,
         /// The steps that did not start at this boot (phai-init's list), until the card is closed.
         notice: Option<Vec<String>>,
+        /// มีรุ่นใหม่ (update_card.rs): what the last look found, whether its card shows, the look
+        /// running, and when the next one is.
+        update: Option<phai_display::update_card::News>,
+        update_shown: bool,
+        update_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+        update_clock: phai_display::update_card::Clock,
         /// ปิดเครื่องตอนนี้ไหม, asked (power_ask.rs), and the count last drawn.
         power_ask: Option<phai_display::power_ask::Ask>,
         /// The security page, Ctrl+Alt+Delete (secure.phf), and the window that had the keyboard.
@@ -1182,6 +1192,10 @@ mod desk {
             breeze_rx: None,
             breeze_off: false,
             notice: None,
+            update: None,
+            update_shown: false,
+            update_rx: None,
+            update_clock: Default::default(),
             power_ask: None,
             secure: None,
             focus_before_secure: None,
@@ -1465,6 +1479,7 @@ mod desk {
             d.owner_asks();
             d.sync_windows();
             d.sound_answer();
+            d.update_look();
             d.wifi_tick();
             d.office_tick();
             d.disk_tick();
@@ -1625,6 +1640,8 @@ mod desk {
             if !people.iter().any(|p| p.0 == a.name) {
                 people.insert(0, (a.name.clone(), a.full_name.clone()));
             }
+            // what was found for this person goes with them
+            (self.update, self.update_shown, self.update_rx) = (None, false, None);
             self.login = Some(login_page(people, &a.name));
             // the login page in the machine's look again
             phai_display::personalize::for_machine();
@@ -2627,6 +2644,10 @@ mod desk {
         /// What แผงควบคุม shows, read again: the machine, the network, the time, the programs.
         fn cp_fill(&mut self) {
             use phai_display::control_panel::View;
+            // installed meanwhile: no longer new
+            if self.update.as_ref().is_some_and(|n| n.version == shell::version()) {
+                (self.update, self.update_shown) = (None, false);
+            }
             let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
             let page = self.cp_view.page;
             let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
@@ -2705,8 +2726,11 @@ mod desk {
                     }
                 },
                 8 => {
-                    lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION"))));
-                    lines.push("หารุ่นใหม่จากเว็บไผ่หรือแฟลชไดรฟ์ และดูว่ามีอะไรใหม่ ในศูนย์โปรแกรม".into());
+                    lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version())));
+                    lines.push(match &self.update {
+                        Some(n) => format!("มีรุ่นใหม่ {} ดูว่ามีอะไรใหม่แล้วติดตั้งได้ในศูนย์โปรแกรม", n.version),
+                        None => "มีรุ่นใหม่เมื่อไรจะแจ้ง ติดตั้งหรือไม่ เลือกเองได้".into(),
+                    });
                 }
                 _ => {}
             }
@@ -2754,13 +2778,17 @@ mod desk {
                 machine: read("/etc/hostname"),
                 model: [vendor, product].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
                 net,
-                update: phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION"))),
+                update: match &self.update {
+                    Some(n) => format!("{} {}", if phai_surface::words::language() == "en" { "New version" } else { "มีรุ่นใหม่" }, n.version),
+                    None => phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version())),
+                },
                 lines,
                 size: (self.w() as u16, self.h() as u16),
                 auto: self.settings.screen.is_none(),
                 pour: self.settings.genie,
                 layout: self.settings.thai_layout,
                 wine_wayland: self.settings.wine_wayland,
+                update_look: self.settings.update_look,
                 volume: self.volume,
                 chimes: self.chimes_on(),
                 bios: phai_install::efi::setup_offered(),
@@ -3428,6 +3456,8 @@ mod desk {
                 }
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
+                Cp::UpdateLook => self.settings_click(Set::UpdateLook),
+                Cp::Update => self.launch(UPDATES),
                 Cp::Defaults => self.settings_click(Set::Defaults),
                 // พลังงานและแบตเตอรี่: the page read, kept in /etc/phai/power.conf (the machine's,
                 // as Windows' power options are), taken at once
@@ -5082,6 +5112,7 @@ mod desk {
                     self.toast(format!("ภาษาไทยแบบ{}", if l == 1 { "ปัตตะโชติ" } else { "เกษมณี" }));
                 }
                 Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
+                Set::UpdateLook => self.settings.update_look = !self.settings.update_look,
                 Set::Windows(g) => self.settings.genie = g,
                 Set::Screen(w, h) => match self.set_screen(w, h) {
                     Ok(()) => {
@@ -5393,7 +5424,7 @@ mod desk {
             let ms = if self.frames > 0 { self.draw_ms / self.frames as f64 } else { 0.0 };
             self.about = vec![
                 "เกี่ยวกับเครื่องนี้".into(),
-                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, env!("CARGO_PKG_VERSION")),
+                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, shell::version()),
                 format!("Linux {} · จอ {}x{} · ใช้หน่วยความจำ {used} MiB", kernel.trim(), self.w(), self.h()),
                 format!("วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ · เฉลี่ย {ms:.1} ms ต่อภาพ"),
                 "ฟอนต์ Noto Sans Thai และ IBM Plex Sans Thai (OFL)".into(),
@@ -5920,6 +5951,7 @@ mod desk {
                     Hit::DeskIcon(_) => phai_display::desktop::icon_hover_keys(&phai_display::desktop::icons(self.live, self.settings.icon_px), self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32),
                     // the notice's buttons (notice.phf) light as the form lights them
                     Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
+                    Hit::Update(_) => self.update_card().map(|n| phai_display::update_card::hover_keys(self.w(), self.notice.is_some(), n, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
                     Hit::PowerAsk(_) => self.power_ask.as_ref().map(|a| phai_display::power_ask::hover_keys(self.w(), self.h(), a, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
                     Hit::Secure => self.secure.as_ref().map(|p| phai_display::secure::hover_keys(self.w(), self.h(), p, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -5982,6 +6014,9 @@ mod desk {
                 }
                 if self.notice.is_some() {
                     d = d.union(&phai_display::notice::area(w).grow(24));
+                }
+                if self.update_card().is_some() {
+                    d = d.union(&phai_display::update_card::area(w, self.notice.is_some()).grow(24));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -6585,6 +6620,15 @@ mod desk {
                     None => {}
                 }
             }
+            if let Some(n) = self.update_card() {
+                use phai_display::update_card::Press;
+                match phai_display::update_card::hit(self.w(), self.notice.is_some(), n, x, y) {
+                    Some(Press::See) => return Hit::Update(0),
+                    Some(Press::Later) => return Hit::Update(1),
+                    Some(Press::Card) => return Hit::Update(2),
+                    None => {}
+                }
+            }
             // a full-screen window in front: no menu bar or dock to press, the window takes it all
             let full = self.full_front();
             if let Some(h) = self.bar_hit(x, y).filter(|_| !full) {
@@ -6941,6 +6985,54 @@ mod desk {
         /// (`~/.config/phai/sounds` holding "off" while they are off).
         fn chimes_on(&self) -> bool {
             self.person.as_ref().is_none_or(|a| std::fs::read_to_string(format!("{}/.config/phai/sounds", a.home)).map(|t| t.trim() != "off").unwrap_or(true))
+        }
+
+        /// The machine looks for a new version of Phai OS now and then (the owner, 2026-12-19), by
+        /// `phai-update` run as the person, on a thread: this program, root's, asks the network nothing
+        /// itself. Only for an owner of the machine, who can install it, and while the switch is on.
+        fn update_look(&mut self) {
+            if let Some(rx) = &self.update_rx {
+                match rx.try_recv() {
+                    Ok(Some(said)) => {
+                        self.update_rx = None;
+                        let found = phai_display::update_card::parse(&said);
+                        // a card once for each version while the person is here; ไว้ทีหลัง: none
+                        if let Some(n) = found.as_ref().filter(|n| !n.later && self.update.as_ref().map(|o| &o.version) != Some(&n.version)) {
+                            eprintln!("phai-display: a new version, {}", n.version);
+                            self.update_shown = true;
+                        }
+                        self.update_shown &= found.is_some();
+                        self.update = found;
+                        self.cp_fill();
+                        self.full = true;
+                    }
+                    Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.update_rx = None;
+                        self.update_clock.failed(Instant::now());
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                return;
+            }
+            let may = !self.live && self.login.is_none() && self.settings.update_look && self.person.is_some();
+            if !self.update_clock.due(Instant::now(), may, now_unix() as u64 ^ std::process::id() as u64) || !self.office_may() {
+                return;
+            }
+            let mut c = self.command("phai-update");
+            let lang = phai_surface::words::language();
+            c.args(["look", "--brief", if lang.is_empty() { "th" } else { &lang }]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.update_rx = Some(rx);
+            // phai-update's own waits end by themselves (10 s an address, 30 s a read)
+            std::thread::spawn(move || {
+                let said = c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+                let _ = tx.send(said);
+            });
+        }
+
+        /// The new version's card, while it shows: not over the login page, nor a full-screen window.
+        fn update_card(&self) -> Option<&phai_display::update_card::News> {
+            self.update.as_ref().filter(|_| self.update_shown && self.login.is_none() && !self.full_front())
         }
 
         /// The sound thread's answer, when it has come.
@@ -7410,7 +7502,7 @@ mod desk {
                         M::Power => self.ask_power(phai_display::power_ask::Act::Shutdown),
                     }
                 }
-                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) | Hit::PowerAsk(2) => {}
+                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) | Hit::Update(2..) | Hit::PowerAsk(2) => {}
                 // taken before this (the press handler), as the login page
                 Hit::Secure => {}
                 Hit::PowerAsk(k) => self.power_answer(match k {
@@ -7418,6 +7510,19 @@ mod desk {
                     4 => Answer::Force,
                     _ => Answer::Cancel,
                 }),
+                Hit::Update(k) => {
+                    self.update_shown = false;
+                    self.full = true;
+                    if k == 0 {
+                        self.launch(UPDATES);
+                    } else if let Some(v) = self.update.as_ref().map(|n| n.version.clone()) {
+                        // kept in the person's home by a program of theirs: no card for it for a week
+                        match self.command("phai-update").args(["later", &v]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+                            Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
+                            Err(e) => eprintln!("phai-display: phai-update later: {e}"),
+                        }
+                    }
+                }
                 Hit::Notice(k) => {
                     // the details: phai-init's log in the notes; either way the card goes
                     if k == 0 {
@@ -8684,6 +8789,7 @@ mod desk {
             let snap_menu_win = self.snap_menu_win();
             let full_screen = self.full_front();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
+            let update_card = self.update_card().cloned();
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
@@ -8734,6 +8840,7 @@ mod desk {
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
                 notice: if self.login.is_none() { self.notice.as_deref() } else { None },
+                update: update_card.as_ref(),
                 power_ask: self.power_ask.as_ref(),
                 secure: self.secure.as_ref(),
                 // fading windows are drawn after, over the screen kept without them

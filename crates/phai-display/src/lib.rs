@@ -21,6 +21,8 @@ pub mod login;
 pub mod login_ui;
 pub mod notice;
 pub mod notice_ui;
+pub mod update_card;
+pub mod update_card_ui;
 pub mod power_ask;
 pub mod power_ask_ui;
 pub mod secure;

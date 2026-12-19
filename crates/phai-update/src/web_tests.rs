@@ -102,6 +102,15 @@ fn the_list_says_the_newest_and_what_is_new() {
     assert_eq!(l.newest("server", "1.0.0").unwrap().version, "2.0.0");
     assert_eq!(n.news.of("th"), [("ลาก่อนจอดำ", "บูตแล้วเห็นภาพเลย"), ("เร็วขึ้น", "")]);
     assert_eq!((n.news.of("en").len(), n.news.of("ja")[0].0), (1, "No black screen"));
+    // said to the desktop: the titles of both, and ไว้ทีหลัง for a week, for that version alone
+    use crate::releases::{brief, later};
+    let day = 86_400;
+    let kept = later("1.0.10", 100 * day).unwrap();
+    assert!(later("1.0 && x", 1).is_none());
+    assert_eq!(brief(&l, "desktop", "1.0.1", "en", "", 0), "1.0.10\nnew\nNo black screen\nNo black screen\n");
+    let state = |kept: &str, d: u64| brief(&l, "desktop", "1.0.1", "th", kept, d * day).lines().nth(1).unwrap().to_string();
+    assert_eq!([state(&kept, 101), state(&kept, 107), state(&kept, 50), state("1.0.9 8640000", 101), state("what", 101)], ["later", "new", "new", "new", "new"]);
+    assert_eq!(brief(&l, "desktop", "1.2.0", "th", "", 0), "");
     // every byte is under the signature, and only a trusted key's
     for i in (0..signed.len()).step_by(7) {
         let mut bad = signed.clone();

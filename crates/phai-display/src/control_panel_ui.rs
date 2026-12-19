@@ -17,7 +17,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "g_time", text: "", bounds: [260, 64, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_kb", text: "", bounds: [260, 180, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_win", text: "", bounds: [260, 64, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "g_upd", text: "", bounds: [260, 64, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_upd", text: "", bounds: [260, 64, 720, 114], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_look", text: "", bounds: [260, 244, 720, 216], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_fonts", text: "", bounds: [260, 470, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_lkb", text: "", bounds: [260, 232, 720, 270], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -83,7 +83,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "lbl_wine", text: "วาดบนจอของไผ่ (Wayland)", bounds: [314, 77, 400, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "wine_wayland", text: "", bounds: [920, 78, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "wine_wayland" },
         Control { kind: Kind::Button, id: "open_center", text: "ติดตั้งโปรแกรม Windows", bounds: [260, 172, 260, 38], anchor: 3, class: "", image: "install", font_size: 0, bold: false, on_click: "install_new" },
-        Control { kind: Kind::Button, id: "open_update", text: "ดูอัปเดตในศูนย์โปรแกรม", bounds: [260, 152, 260, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "install_new" },
+        Control { kind: Kind::Button, id: "open_update", text: "ดูอัปเดตในศูนย์โปรแกรม", bounds: [260, 190, 260, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "open_update" },
         Control { kind: Kind::Button, id: "defaults", text: "คืนค่าเริ่มต้น", bounds: [260, 576, 180, 38], anchor: 9, class: "", image: "restore", font_size: 0, bold: false, on_click: "defaults" },
         Control { kind: Kind::Label, id: "sec_display", text: "จอภาพ", bounds: [262, 62, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_display", text: "", bounds: [260, 86, 720, 112], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -133,6 +133,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_w", text: "", bounds: [274, 80, 22, 22], anchor: 3, class: "tile tile-teal", image: "window", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_up0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-green", image: "update", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_up1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-gray", image: "ok", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_up2", text: "", bounds: [274, 148, 22, 22], anchor: 3, class: "tile tile-indigo", image: "search", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_upd", text: "หารุ่นใหม่ให้เอง แล้วแจ้งเตือน", bounds: [314, 145, 560, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "update_look", text: "", bounds: [920, 146, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "update_look" },
         Control { kind: Kind::Picture, id: "t_look", text: "", bounds: [274, 422, 22, 22], anchor: 3, class: "tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_fonts", text: "", bounds: [274, 486, 22, 22], anchor: 3, class: "tile tile-teal", image: "font", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_fonts", text: "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก", bounds: [314, 483, 340, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -779,6 +782,9 @@ pub trait ControlPanelEvents {
     fn wine_wayland(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_update(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn defaults(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -816,6 +822,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn layout_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn update_look(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn open_fonts(&mut self, sender: &Control) {
@@ -972,6 +981,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "open_users" => events.open_users(c),
         "open_keys" => events.open_keys(c),
         "wine_wayland" => events.wine_wayland(c),
+        "open_update" => events.open_update(c),
         "defaults" => events.defaults(c),
         "screen_changed" => events.screen_changed(c),
         "refresh_changed" => events.refresh_changed(c),
@@ -985,6 +995,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "logout" => events.logout(c),
         "bios" => events.bios(c),
         "layout_changed" => events.layout_changed(c),
+        "update_look" => events.update_look(c),
         "open_fonts" => events.open_fonts(c),
         "windows_anim" => events.windows_anim(c),
         "look_pick" => events.look_pick(c),

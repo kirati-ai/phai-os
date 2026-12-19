@@ -19,6 +19,9 @@ Usage:
   phai-update list --key KEY --out releases.phl FILE...
                                     sign the website's list of these updates (docs/update-format.md 7)
   phai-update look                  what the website has for this machine, and what is new in it
+  phai-update look --brief LANG     the same for a program: the version, `new` or `later`, then the titles;
+                                    nothing when there is nothing new (the desktop asks it now and then)
+  phai-update later VERSION         say no more of VERSION for a week (the person's own ~/.cache/phai-update)
   phai-update fetch DIR             bring the newest one to DIR, going on from what is there
   phai-update send FILE             hand FILE to this machine's updater (its administrators may)
   phai-update serve                 the updater: installs what it is handed (a service, root)
@@ -98,6 +101,15 @@ fn news_in(text: &str) -> Result<phai_update::News, usize> {
     lines.map(|(i, l)| phai_update::News::line(l).ok_or(i + 1)).collect::<Result<_, _>>().map(phai_update::News)
 }
 
+/// Where the person's ไว้ทีหลัง is kept.
+fn later_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(".cache/phai-update/later"))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// The site's newest update for this machine.
 fn newest() -> Result<(phai_update::web::Site, phai_update::releases::Releases, phai_update::releases::Release, String), String> {
     let site = phai_update::web::Site::of_machine().ok_or_else(|| format!("{}: not an address", phai_update::web::CONF))?;
@@ -173,6 +185,24 @@ fn run(args: &[String]) -> Result<(), String> {
             std::fs::write(out, l.sign(&key).map_err(|e| e.to_string())?).map_err(|e| format!("{out}: {e}"))?;
             println!("{out}: {} updates", l.list.len());
             Ok(())
+        }
+        Some("look") if args.get(1).is_some_and(|a| a == "--brief") => {
+            use phai_update::web::{Site, Trouble, CONF};
+            let site = Site::of_machine().ok_or_else(|| format!("{CONF}: not an address"))?;
+            let list = match site.releases(&phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR))) {
+                Ok(l) => l,
+                Err(Trouble::Nothing(_)) => return Ok(()),
+                Err(e) => return Err(e.to_string()),
+            };
+            let (product, now) = phai_update::machine();
+            let later = later_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+            print!("{}", phai_update::releases::brief(&list, &product, &now, args.get(2).map_or("th", |l| l), &later, unix_now()));
+            Ok(())
+        }
+        Some("later") if args.len() == 2 => {
+            let f = later_file().ok_or("HOME is not set")?;
+            let said = phai_update::releases::later(&args[1], unix_now()).ok_or_else(|| format!("{}: not a version", args[1]))?;
+            f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&f, said)).map_err(|e| format!("{}: {e}", f.display()))
         }
         Some("look") => {
             let (site, list, r, now) = newest()?;

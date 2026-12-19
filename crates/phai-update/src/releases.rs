@@ -153,3 +153,25 @@ impl Releases {
         Releases::from_json(std::str::from_utf8(body).map_err(|_| Error::Manifest("the list of releases: not UTF-8".into()))?)
     }
 }
+
+/// How long ไว้ทีหลัง holds.
+const LATER: u64 = 7 * 86_400;
+
+/// What ไว้ทีหลัง to `version` at `now` (Unix time) keeps: `VERSION TIME`.
+pub fn later(version: &str, now: u64) -> Option<String> {
+    good_version(version).then(|| format!("{version} {now}\n"))
+}
+
+/// The newest release for a machine of `product` at `current`, for a program that says it: its version, `later` when
+/// the kept `later` says so of this very version within a week (a clock set back does not hold it longer), else
+/// `new`, then the titles of what is new in each version since, newest first. Empty when nothing is newer.
+pub fn brief(list: &Releases, product: &str, current: &str, lang: &str, kept: &str, now: u64) -> String {
+    let Some(r) = list.newest(product, current) else { return String::new() };
+    let held = kept.trim().split_once(' ').is_some_and(|(v, t)| v == r.version && t.parse::<u64>().is_ok_and(|t| now.checked_sub(t).is_some_and(|d| d < LATER)));
+    let mut out = format!("{}\n{}\n", r.version, if held { "later" } else { "new" });
+    for (title, _) in list.since(r, current).iter().flat_map(|x| x.news.of(lang)).take(20) {
+        out += title;
+        out.push('\n');
+    }
+    out
+}

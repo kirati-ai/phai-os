@@ -45,7 +45,7 @@ bounds = [260, 64, 720, 54]
 kind = "panel"
 id = "g_upd"
 class = "group"
-bounds = [260, 64, 720, 76]
+bounds = [260, 64, 720, 114]
 
 # ปรับแต่ง (Personalization, 2026-12-12; the owner: "ใน windows มีเลือก theme ของเราก็น่าจะมีให้เลือก
 # theme ด้วยนะ", the sketch accepted: "ทำตามร่างเลย"): the preview and six themes on top, then the rows
@@ -560,8 +560,8 @@ id = "open_update"
 text = "ดูอัปเดตในศูนย์โปรแกรม"
 class = "primary"
 image = "update"
-bounds = [260, 152, 260, 38]
-on_click = "install_new"
+bounds = [260, 190, 260, 38]
+on_click = "open_update"
 
 [[control]]
 kind = "button"
@@ -901,6 +901,26 @@ id = "t_up1"
 image = "ok"
 class = "tile tile-gray"
 bounds = [274, 110, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_up2"
+image = "search"
+class = "tile tile-indigo"
+bounds = [274, 148, 22, 22]
+
+[[control]]
+kind = "label"
+id = "lbl_upd"
+text = "หารุ่นใหม่ให้เอง แล้วแจ้งเตือน"
+bounds = [314, 145, 560, 28]
+
+[[control]]
+kind = "checkbox"
+id = "update_look"
+bounds = [920, 146, 46, 26]
+on_click = "update_look"
+class = "switch"
 
 [[control]]
 kind = "picture"

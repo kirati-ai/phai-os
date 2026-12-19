@@ -120,6 +120,13 @@ pub const DOCK_APPS: usize = 3;
 /// Phai Server's own desktop (blueprint 7.1 decision 42): set once at start from /etc/phai-release.
 static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The machine's version of Phai OS, as /etc/phai-release says it now (an update changes it under a running
+/// desktop); on another computer, this build's.
+pub fn version() -> String {
+    let release = std::fs::read_to_string("/etc/phai-release").ok();
+    release.map(|r| phai_sys::parse_release(Some(&r), "").version).filter(|v| !v.is_empty()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+}
+
 /// Where a maximized window's content goes on a `w` x `h` screen: the whole width, from under the
 /// menu bar and its own title bar down to the top of the dock (the owner, 2026-12-06: a maximized
 /// window "ไม่เต็มหน้าจอ", then "ด้านล่างมันต้องถึงแค่ ด้านบน ของ กลุ่ม icon").
@@ -1556,6 +1563,8 @@ pub struct Scene<'a> {
     pub toast: Option<&'a str>,
     /// The steps that did not start at this boot (phai-init's list), shown in a card until closed.
     pub notice: Option<&'a [String]>,
+    /// A new version of Phai OS, said until answered (update_card.phf).
+    pub update: Option<&'a crate::update_card::News>,
     /// ปิดเครื่องตอนนี้ไหม (power_ask.phf), over everything until answered.
     pub power_ask: Option<&'a crate::power_ask::Ask>,
     /// The security page, Ctrl+Alt+Delete (secure.phf): over everything but the grove.
@@ -2237,6 +2246,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         crate::notice::draw(&mut Surface { c, look }, w, f, Some(&springs));
     }
+    if let Some(n) = s.update {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::update_card::draw(&mut Surface { c, look }, w, s.notice.is_some_and(|f| !f.is_empty()), n, Some(&springs));
+    }
     // the dock: the form dock.phf, drawn by phai-surface; not while installing (the owner,
     // 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
     if !s.live && !s.full_screen {
@@ -2863,6 +2876,8 @@ pub struct Settings {
     pub language: u8,
     /// Windows programs draw on Phai's screen (Wine's Wayland driver); default on.
     pub wine_wayland: bool,
+    /// The machine looks for a new version by itself and says so (update_card.rs); off: only when asked.
+    pub update_look: bool,
     /// The desktop icons' size (Ctrl + the wheel); default 40.
     pub icon_px: i32,
     /// The text size (`text_size = 16`), 11 to 24 pixels at 100 %; default 13 (TEXT_DEFAULT).
@@ -2897,7 +2912,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, update_look: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2913,6 +2928,7 @@ impl Settings {
                 ("language", v) => s.language = (v == "en") as u8,
                 ("wine_wayland", "no") => s.wine_wayland = false,
                 ("wine_wayland", _) => s.wine_wayland = true,
+                ("update_look", v) => s.update_look = v != "no",
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
@@ -2942,10 +2958,11 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut t = format!(
-            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nlanguage = {}\nwine_wayland = {}\ndesktop_icons = {}\nwindows = {}\n",
+            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nlanguage = {}\nwine_wayland = {}\nupdate_look = {}\ndesktop_icons = {}\nwindows = {}\n",
             if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
             if self.language == 1 { "en" } else { "th" },
             if self.wine_wayland { "yes" } else { "no" },
+            if self.update_look { "yes" } else { "no" },
             self.icon_px,
             if self.genie { "pour" } else { "fade" }
         );
@@ -2982,6 +2999,8 @@ impl Settings {
 pub enum Set {
     Layout(u8),
     WineWayland,
+    /// หารุ่นใหม่ให้เอง.
+    UpdateLook,
     Defaults,
     /// ผู้ใช้ของเครื่อง: phai-users, after the owner's password.
     Users,
@@ -3782,8 +3801,9 @@ timezone = {tz}
         let d = Settings::default();
         assert_eq!((d.thai_layout, d.wine_wayland), (0, true), "Kedmanee, Wine on Phai's screen");
         assert_eq!(Settings::parse(&d.to_text()), d);
-        let p = Settings::parse("thai_layout = pattachote\nwine_wayland = no\nunknown = 1\n");
-        assert_eq!((p.thai_layout, p.wine_wayland), (1, false));
+        let p = Settings::parse("thai_layout = pattachote\nwine_wayland = no\nupdate_look = no\nunknown = 1\n");
+        assert_eq!((p.thai_layout, p.wine_wayland, p.update_look), (1, false, false));
+        assert!(d.update_look && !Settings::parse(&p.to_text()).update_look, "on by itself; off is kept");
         assert_eq!(Settings::parse(""), d, "nothing written: the defaults");
         // windows fade in and out by default; the genie only when chosen
         assert!(!d.genie && d.to_text().contains("windows = fade"));

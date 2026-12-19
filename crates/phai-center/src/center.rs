@@ -138,6 +138,8 @@ pub struct Center {
     /// The update offered, what is being done, the thread that does it, and the version just installed.
     pub offer: Option<Offer>,
     pub work: Work,
+    /// Opening the update page looks at once (a machine's window; not a picture or a test).
+    pub looks: bool,
     job: Option<Job>,
     pub installed: Option<String>,
     pub said: String,
@@ -172,8 +174,8 @@ pub fn places() -> Vec<PathBuf> {
 
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None };
-        c.state("กด หาอัปเดต เพื่อดูว่ามีรุ่นใหม่ไหม", &format!("ดูที่ {} และแฟลชไดรฟ์ที่เสียบอยู่ เครื่องไม่ต่อเว็บเองถ้าไม่กด", phai_update::web::Site::of_machine().map(|s| s.host).unwrap_or_default()));
+        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, looks: false, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None };
+        c.state("กด หาอัปเดต เพื่อดูว่ามีรุ่นใหม่ไหม", &format!("ดูที่ {} และแฟลชไดรฟ์ที่เสียบอยู่", phai_update::web::Site::of_machine().map(|s| s.host).unwrap_or_default()));
         c.show(0);
         c
     }
@@ -340,6 +342,22 @@ impl Center {
         self.heard(Said::Looked(Vec::new(), site.map(|s| (s, phai_update::releases::Releases { made: String::new(), list: vec![release] })).ok_or(Trouble::Stopped)));
     }
 
+    /// The update page opened by a person: it looks by itself, until something is found or installed.
+    pub fn look_on_opening(&mut self) {
+        if self.page == 1 && self.offer.is_none() && self.installed.is_none() {
+            self.look();
+        }
+    }
+
+    fn look(&mut self) {
+        if self.work != Work::Idle {
+            return;
+        }
+        self.offer = None;
+        self.state("กำลังหาอัปเดต", "");
+        self.begin(Work::Looking, updates::look_for(places(), phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR))));
+    }
+
     fn begin(&mut self, w: Work, j: Job) {
         self.installed = None;
         self.heard(Said::Now(w));
@@ -355,6 +373,9 @@ impl CenterEvents for Center {
             "windows" => 2,
             _ => 0,
         });
+        if self.looks {
+            self.look_on_opening();
+        }
     }
 
     /// ถอนออก: asks first (the whole box goes: the program, its settings, what it kept inside).
@@ -365,12 +386,7 @@ impl CenterEvents for Center {
     }
 
     fn find(&mut self, _sender: &Control) {
-        if self.work != Work::Idle {
-            return;
-        }
-        self.offer = None;
-        self.state("กำลังหาอัปเดต", "");
-        self.begin(Work::Looking, updates::look_for(places(), phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR))));
+        self.look();
     }
 
     fn install(&mut self, _sender: &Control) {

@@ -71,6 +71,7 @@ fn main() {
                 drives: 0,
                 login: Some(&login),
                 notice: None,
+                update: None,
                 power_ask: None,
                 secure: None,
                 toast: None,

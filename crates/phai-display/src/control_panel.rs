@@ -46,6 +46,9 @@ pub enum Cp {
     Uninstall,
     Rename,
     WineWayland,
+    UpdateLook,
+    /// The software centre at its update page.
+    Update,
     Restart,
     Shutdown,
     /// A restart that stops at the machine's own setup (phai_install::efi::setup_next).
@@ -186,7 +189,7 @@ const ON_PAGE: [&[&str]; 20] = [
     &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users", "open_keys"],
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
     &["g_win", "t_w", "lbl_wine", "wine_wayland", "line3", "open_center"],
-    &["g_upd", "t_up0", "t_up1", "line0", "line1", "open_update"],
+    &["g_upd", "t_up0", "t_up1", "t_up2", "line0", "line1", "lbl_upd", "update_look", "open_update"],
     &["g_off", "t_o0", "t_o1", "line0", "line1", "sec_find", "office_find", "servers", "office_addr", "office_pin", "office_join", "office_leave", "office_note"],
     POWER,
     PRINT,
@@ -448,6 +451,7 @@ pub struct View {
     pub pour: bool,
     pub layout: u8,
     pub wine_wayland: bool,
+    pub update_look: bool,
     pub volume: Option<(u8, bool)>,
     /// The person's system sounds (sign-in, lock, unlock) are on: phai-sound's switch.
     pub chimes: bool,
@@ -1271,6 +1275,7 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
         }
     };
     check("wine_wayland", v.wine_wayland);
+    check("update_look", v.update_look);
     if page == 3 {
         crate::personalize::fill(l, l.english());
     }
@@ -1690,6 +1695,14 @@ impl ControlPanelEvents for Asked {
     fn layout_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::LayoutChanged);
     }
+    fn update_look(&mut self, _: &Control) {
+        self.0 = Some(Cp::UpdateLook);
+    }
+
+    fn open_update(&mut self, _: &Control) {
+        self.0 = Some(Cp::Update);
+    }
+
     fn wine_wayland(&mut self, _: &Control) {
         self.0 = Some(Cp::WineWayland);
     }

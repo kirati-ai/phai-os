@@ -103,8 +103,14 @@ signature, never for where it came from, so plain HTTP is allowed there.
   `{"format":1,"made":"...","releases":[{"product","version","from","made","file","size","sha256","news":[{"lang","text"}]}]}`;
   at most 1 MiB and 500 releases; `file` is a plain name beside the list, ending in `.phu`.
   `phai-update list --key KEY --out releases.phl FILE...` makes it from the updates, reading each.
-- A machine asks **only when a person presses หาอัปเดต**. It sends nothing of itself: the list is the same for all,
-  and the machine picks the newest for its product that its version can take, and shows what is new in every version since.
+- **The machine looks by itself and says so; a person decides.** The desktop of both editions runs `phai-update look --brief`
+  as the person, when an owner of the machine is signed in: about 90 s after signing in (up to a minute more, so an
+  office's machines do not all ask at once), then every 6 hours, an hour after a look that failed. A new version shows a
+  card (`update_card.phf`): ดูและติดตั้ง opens the software centre's update page, ไว้ทีหลัง says no more of that version
+  for 7 days (`phai-update later VERSION`, the person's `~/.cache/phai-update/later`). Only the list is fetched:
+  nothing is downloaded or installed until a person presses. `update_look = no` in `/etc/phai/desktop.conf`, the switch
+  หารุ่นใหม่ให้เอง in ตั้งค่าไผ่, turns it off. The software centre's update page looks when it is opened.
+- A machine sends nothing of itself: the list is the same for all, and the machine picks the newest for its product that its version can take, and shows what is new in every version since.
 - The file comes in parts of 2 MiB (`Range`) to the person's `~/.cache/phai-update`, going on from what is there, then
   its size and SHA-256 are checked against the list. Then section 8, which checks all of it again.
 - No list, a page instead of one (a site that is closed), no network, a wrong signature: each said in words, nothing changed.
