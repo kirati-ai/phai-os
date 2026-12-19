@@ -56,3 +56,12 @@ CLAUDE.md
 /desktop/iso/overlay/etc/phai/update-keys/
 /server/iso/overlay/usr/share/phai/
 /server/iso/overlay/usr/local/bin/phai-wifi
+# every program built onto the Server's CD, and the Desktop's own files iso-build.sh copies there
+/server/iso/overlay/usr/local/bin/phai*
+/server/iso/overlay/etc/profile.d/phai-look.sh
+/server/iso/overlay/etc/skel/
+/server/iso/overlay/etc/xdg/
+/server/iso/overlay/etc/fonts/
+/server/iso/overlay/etc/init.d/phai-bluetooth
+/server/iso/overlay/usr/share/applications/
+/server/iso/overlay/usr/share/fonts/

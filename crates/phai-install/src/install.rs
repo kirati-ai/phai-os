@@ -375,7 +375,7 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("networking", "boot"),
         ("seedrng", "boot"),
         ("acpid", "default"),
-        // Wi-Fi, on both editions (the Server since 2026-12-19); Bluetooth is the Desktop's
+        // Wi-Fi, on both editions and Bluetooth, on both editions (the Server since 2026-12-19)
         ("dbus", "default"),
         ("iwd", "default"),
         ("phai-wifi", "default"),
@@ -926,7 +926,7 @@ mod tests {
         }
         let server = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &[], 1);
         let apk = server.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
-        assert!(role(Edition::Server).firmware.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
+        assert!(role(Edition::Server).firmware.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && apk.contains("sof-firmware"), "{apk}");
         // the kernel's hardening (audit item 15) goes onto the disk, and is on the CD to be copied
         assert!(Edition::Server.copies().iter().any(|c| c == "/etc/sysctl.d/phai.conf"));
         assert!(root.join("server/iso/overlay/etc/sysctl.d/phai.conf").is_file());
@@ -992,7 +992,7 @@ mod tests {
             for p in ["iwd", "iwd-openrc", "dbus", "dbus-openrc"] {
                 assert!(list.apk.contains(&p) && live.lines().any(|l| l == p), "{id}: {p}");
             }
-            for s in ["dbus", "iwd", "phai-wifi"] {
+            for s in ["dbus", "iwd", "phai-wifi", "phai-bluetooth"] {
                 assert!(live.contains(&format!("rc_add {s} default")) && runlevels().contains(&(s, "default")), "{id}: {s}");
             }
             assert!(list.firmware.contains(&"linux-firmware-intel") && list.firmware.contains(&"linux-firmware-ath10k"), "{id}");
@@ -1065,7 +1065,8 @@ mod tests {
         assert!(choice.iter().all(|p| !server.apk.contains(p)) && desktop.choice.is_empty());
         let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
         let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
-        assert!(apk_of(Edition::Desktop).contains(" firefox-esr libreoffice-writer "));
+        let person = apk_of(Edition::Desktop);
+        assert!(person.contains(" firefox-esr") && person.contains(" libreoffice-writer "), "{person}");
         let server = apk_of(Edition::Server);
         assert!(server.contains(" firefox-esr ") && server.contains(" font-noto-thai") && !server.contains("libreoffice"), "{server}");
     }

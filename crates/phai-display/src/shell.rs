@@ -151,7 +151,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 24] = [
+pub const SERVER_APPS: [App; 32] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
@@ -188,7 +188,34 @@ pub const SERVER_APPS: [App; 24] = [
     App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
     // the server's own (root's) SSH keys, after the owner's password; a person's own from their desk
     App { th: "กุญแจ SSH ผู้ดูแล", en: "Admin SSH keys", cmd: "admin-keys", icon: "keys" },
+    // what ตั้งค่าไผ่ and ไฟล์ไผ่ open on both editions (roles/common.list), in the menu too (2026-12-19)
+    App { th: "ศูนย์โปรแกรมไผ่", en: "Phai Software", cmd: "phai-center", icon: "center" },
+    App { th: "ผู้ใช้ไผ่", en: "Phai Users", cmd: "users", icon: "users" },
+    App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-font-manager", icon: "fonts" },
+    App { th: "ดูรูปไผ่", en: "Phai Photos", cmd: "phai-view", icon: "photos" },
+    App { th: "เครื่องคิดเลขไผ่", en: "Phai Calculator", cmd: "phai-calc", icon: "calc" },
+    App { th: "คู่มือไผ่", en: "Phai Guide", cmd: "phai-help", icon: "guide" },
+    App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
+    App { th: "วิดีโอไผ่", en: "Phai Video", cmd: "phai-player", icon: "media" },
 ];
+
+/// The program a menu line starts; None for what phai-display does itself.
+pub fn program_of(cmd: &str) -> Option<&str> {
+    match cmd {
+        "programs" | "settings" | "server-manager" | "about" | "lock" | "setup" | "logout" | "screenshot" => None,
+        "admin-terminal" => Some("foot"),
+        "admin-keys" => Some("phai-keys"),
+        "users" => Some("phai-users"),
+        _ => cmd.split_whitespace().next(),
+    }
+}
+
+/// Whether what a menu line starts is on this machine: a line that cannot open is not shown (the
+/// owner, 2026-12-19: "มีบางเมนู ที่มันเปิดไม่ได้"). The live CD shows all: its big programs come with
+/// the installation, and pressing one says so. Off Linux (tests, pictures) all are shown.
+fn can_open(cmd: &str) -> bool {
+    !cfg!(target_os = "linux") || live() || program_of(cmd).is_none_or(|p| ["/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin"].iter().any(|d| std::path::Path::new(d).join(p).exists()))
+}
 
 /// Whether a program of the list is on this machine. Wine left the Desktop's CD on 2026-12-14 (the
 /// owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย"), and nothing was deleted: its entry
@@ -203,19 +230,25 @@ pub fn wine_here() -> bool {
     *HERE.get_or_init(|| ["/usr/bin/wine", "/usr/local/bin/wine"].iter().any(|p| std::path::Path::new(p).exists()))
 }
 
+/// The Server's own programs that are on this machine.
+fn server_apps() -> &'static [App] {
+    static LIST: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| SERVER_APPS.iter().filter(|a| can_open(a.cmd)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect())
+}
+
 /// The Desktop's own programs that are on this machine.
 fn desktop_apps() -> &'static [App] {
     static LIST: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| {
         let wine = wine_here();
-        APPS.iter().filter(|a| present(a.cmd, wine)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect()
+        APPS.iter().filter(|a| present(a.cmd, wine) && can_open(a.cmd)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect()
     })
 }
 
 /// The dock's first tiles of the Desktop: its first DOCK_APPS programs, less those not here.
 fn desktop_dock() -> usize {
     let wine = wine_here();
-    APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, wine)).count()
+    APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, wine) && can_open(a.cmd)).count()
 }
 
 /// The programs of this edition, the dock's first ones first.
@@ -242,7 +275,7 @@ fn with_installed_apps(server: bool) -> &'static [App] {
     }
     // one for each edition: a machine is one of them, the tests ask for both
     static SEEN: [Mutex<Seen>; 2] = [const { Mutex::new(Seen { looked: None, changed: None, list: &[] }) }; 2];
-    let base: &'static [App] = if server { &SERVER_APPS } else { desktop_apps() };
+    let base: &'static [App] = if server { server_apps() } else { desktop_apps() };
     let Ok(mut seen) = SEEN[server as usize].lock() else { return base };
     if seen.list.is_empty() {
         seen.list = base;
@@ -3229,6 +3262,20 @@ mod tests {
         assert_eq!(part(c, button(c, 2).x + 6, b.y + 6), Some(Part::Minimize));
         assert_eq!(part(c, 498, 398), Some(Part::Grip));
         assert_eq!(part(c, 50, 50), None);
+    }
+
+    /// Every menu line of both editions has its program in that edition's list: none that cannot open.
+    #[test]
+    fn every_menu_line_has_its_program() {
+        let common = include_str!("../../../roles/common.list");
+        for (list, apps) in [(include_str!("../../../roles/server.list"), &SERVER_APPS[..]), (include_str!("../../../roles/desktop.list"), &APPS[..])] {
+            let has = |p: &str| common.lines().chain(list.lines()).any(|l| l == format!("/usr/local/bin/{p}") || l == format!("apk {p}") || (p.starts_with("weston-") && l == "apk weston-clients"));
+            for a in apps {
+                // Wine's line shows only where it is installed (`present`)
+                assert!(program_of(a.cmd).is_none_or(|p| p == "wine" || has(p)), "{}: nothing to open", a.th);
+            }
+        }
+        assert_eq!((program_of("settings"), program_of("phai-roles dns"), program_of("users")), (None, Some("phai-roles"), Some("phai-users")));
     }
 
     /// The edition's programs (จัดการเซิร์ฟเวอร์'s pages are its form's: server_manager.rs' tests).

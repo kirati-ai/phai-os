@@ -149,10 +149,9 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     }
     // the curtain: only the time, the date and the system's name over the grove, no caret,
     // nothing to type in; the card up: the system's name gives it its room
-    // เริ่มใหม่ and ปิดเครื่อง: not on a Server's page (its owner logs in to shut it down)
-    if shell::server() {
-        live.hidden.insert("power".into());
-    }
+    // the power key at the corner, on both editions (the Server's was hidden until 2026-12-19: "หน้า login
+    // screen server มันไม่มีปุ่มปิดเครื่อง"): whoever stands there has the machine's own button, and this one asks
+    // first, saying that every service stops
     if l.curtain {
         for c in FORM.controls.iter().filter(|c| !CURTAIN.contains(&c.id.as_ref())) {
             live.hidden.insert(c.id.to_string());

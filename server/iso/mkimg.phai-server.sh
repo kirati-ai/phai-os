@@ -45,7 +45,10 @@ profile_phai_server() {
 	# Wi-Fi, as the Desktop's: iwd joins, asked over the system bus by phai-wifi
 	apks="$apks iwd iwd-openrc dbus dbus-openrc"
 	# The sound of every program, and the admin's terminal (roles/common.list): on the CD for the disk
-	apks="$apks alsa-ucm-conf pipewire pipewire-pulse wireplumber foot"
+	apks="$apks alsa-ucm-conf pipewire pipewire-pulse wireplumber foot
+		hicolor-icon-theme xwayland xkbcomp xkeyboard-config"
+	# Firefox ESR for now, installed with the Server (the owner, 2026-12-19: "ใส่ firefox มาด้วย")
+	apks="$apks firefox-esr adwaita-icon-theme font-noto font-noto-thai"
 	# What installing to a hard disk offline will need (stage 2)
 	apks="$apks linux-lts linux-firmware-none mkinitfs
 		grub grub-efi efibootmgr dosfstools e2fsprogs e2fsprogs-extra"
@@ -60,7 +63,8 @@ profile_phai_server() {
 		linux-firmware-amdgpu linux-firmware-radeon
 		linux-firmware-intel linux-firmware-rtw88 linux-firmware-rtw89 linux-firmware-rtlwifi
 		linux-firmware-mediatek linux-firmware-ath10k linux-firmware-ath11k linux-firmware-ath12k
-		linux-firmware-brcm linux-firmware-cypress"
+		linux-firmware-brcm linux-firmware-cypress
+		linux-firmware-rtl_bt linux-firmware-qca linux-firmware-cirrus sof-firmware"
 	apks="$apks $phai_firmware"
 	# PHP for the web role's PHP sites (stage ว3, docs/web.md; Phai ERP's set, as Phai Suite's):
 	# not run on the CD, installed on the disk (crates/phai-install's SERVER_PHP, which a test
@@ -79,8 +83,6 @@ profile_phai_server() {
 		# CARD_PACKAGES, which a test keeps the same); no card, or none of these: the processor draws
 		phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
 		apks="$apks $phai_card"
-		# Firefox ESR for now, installed with the Server (the owner, 2026-12-19: "ใส่ firefox มาด้วย")
-		apks="$apks firefox-esr adwaita-icon-theme font-noto font-noto-thai"
 		# LibreOffice for now (the owner, 2026-12-19; docs/decisions.md): on the CD, not
 		# installed; the person in charge presses them in เพิ่มบริการ (crates/phaid's apps.rs). The same as
 		# roles/server.list's `choice` lines (a test of crates/phai-install)

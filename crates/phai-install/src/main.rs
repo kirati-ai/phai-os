@@ -324,6 +324,8 @@ fn install_disk(file: &str) -> ExitCode {
                 let mut n = 0;
                 for p in paths {
                     if !std::path::Path::new(p).exists() {
+                        // said in the installer's log, never passed over without a word
+                        eprintln!("phai-install: {p} is in the role's list and not on this CD");
                         continue;
                     }
                     if let Some(name) = install::own_program(p) {

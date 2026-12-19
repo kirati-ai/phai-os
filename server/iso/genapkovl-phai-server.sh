@@ -51,7 +51,10 @@ chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local
 # Every program in /usr/local/bin runs, named above or not: phai-sql-server (the database role,
 # built from ../phai-sql) was not named and came on the CD as 0644, so a fresh install's role
 # could not start ("Permission denied", found 2026-12-10). A program added later cannot miss it.
-chmod 0755 "$tmp"/usr/local/bin/*
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-bluetooth
+# Phai's look for programs, in root's home too: the admin's terminal runs as root
+mkdir -p "$tmp"/root
+cp -R "$tmp"/etc/skel/.config "$tmp"/root/
 chown -R root:root "$tmp"
 
 # Phai's name, in os-release format. Not /etc/os-release: on Alpine that file
@@ -138,6 +141,7 @@ rc_add acpid default
 rc_add dbus default
 rc_add iwd default
 rc_add phai-wifi default
+rc_add phai-bluetooth default  # keyboards, mice, headphones; nothing to do with no adapter
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-cron default  # Phai's cron, in crond's place since 2026-12-09; BusyBox crond stays as the way back
 rc_add phai-ssh default  # Phai's SSH (ร6), on since 2026-12-09; openssh stays on the CD one release as the way back

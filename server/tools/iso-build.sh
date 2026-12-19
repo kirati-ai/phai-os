@@ -61,9 +61,24 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ "$arch" = x86_64 ] && [ -f "$root/../phai-sap
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$server/iso/overlay/usr/local/bin/saphan"
 	chmod 0755 "$server/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phaid phai-install phai-display phai-files phai-calc phai-view phai-help phai-font-manager phai-center phai-users phai-notes phai-win phai-ntp phai-cron phai-dhcp phai-wifi phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail-server phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-luks phai-sound; do
+for p in phai phaid phai-install phai-display phai-files phai-calc phai-view phai-help phai-font-manager phai-center phai-users phai-notes phai-win phai-ntp phai-cron phai-dhcp phai-wifi phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail-server phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-luks phai-sound phai-music phai-player phai-bluetooth; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
+# What the Desktop has, the Server has too, as far as it fits a server (the owner, 2026-12-19: "ใน desktop
+# มีอะไร server ก็ต้องมีด้วย เท่าที่ควรจะเป็น"): others' programs in Phai's look, what opens each file, Bluetooth's
+# service and the fonts. The Desktop's own files, copied at each build, so the two never drift apart
+for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts usr/share/applications etc/init.d/phai-bluetooth; do
+	rm -rf "$server/iso/overlay/$p"
+	mkdir -p "$(dirname "$server/iso/overlay/$p")"
+	cp -R "$root/desktop/iso/overlay/$p" "$server/iso/overlay/$p"
+done
+fonts="$server/iso/overlay/usr/share/fonts"
+rm -rf "$fonts"
+mkdir -p "$fonts"
+cp -R "$root/assets/fonts/google-thai" "$fonts/google-thai"
+cp -R "$root/assets/fonts/office" "$fonts/office"
+cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$fonts/th-sarabun-psk"
+rm -f "$fonts"/*/SHA256SUMS "$fonts"/google-thai/*/METADATA.pb
 # เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
 # made here from their recipe, by phai-sound built for this computer, never kept in git
 rm -rf "$server/iso/overlay/usr/share/sounds/phai"

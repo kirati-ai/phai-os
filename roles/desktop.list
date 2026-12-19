@@ -1,55 +1,15 @@
 # A person's computer (เดสก์ท็อปไผ่ · Phai Desktop): on top of roles/common.list. The programs a person
 # uses every day (decision 51), the laptop's Wi-Fi, Bluetooth and sound.
 
-# programs
-/usr/local/bin/phai-music
-/usr/local/bin/phai-player
-/usr/share/applications/phai-exe.desktop
-/usr/share/applications/phai-notes.desktop
-/usr/share/applications/phai-view.desktop
-/etc/xdg/mimeapps.list
-
-# Wi-Fi and Bluetooth
-/usr/local/bin/phai-wifi
-/etc/init.d/phai-wifi
-/etc/iwd/main.conf
-/usr/local/bin/phai-bluetooth
-/etc/init.d/phai-bluetooth
-apk iwd
-apk iwd-openrc
-apk dbus
-apk dbus-openrc
-
-# the look of others' programs, fonts
-/etc/xdg/gtk-3.0
-/etc/xdg/gtk-4.0
-/etc/fonts/conf.d/60-phai.conf
-/etc/profile.d/phai-look.sh
-/root/.config
-/etc/skel
-/usr/share/fonts/google-thai
-# as wide as Microsoft's, for Word and Excel files, and TH Sarabun PSK: on the CD since 2026-12-09 and
-# never on the disk until 2026-12-19, as they were not named here
-/usr/share/fonts/office
-/usr/share/fonts/th-sarabun-psk
-apk font-noto
-apk font-noto-thai
-
 # others' programs until Phai's own come through Studio (decision 38)
-apk adwaita-icon-theme
-apk hicolor-icon-theme
 apk mpv
 apk thunar
 apk weston-clients
 # apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
-apk xkbcomp
-apk xkeyboard-config
-apk xwayland
 
-# Firefox ESR and LibreOffice for now (the owner, 2026-12-19, docs/decisions.md): until Phai Browser and
-# Phai Office are finished; Phai's own are opened first wherever they are installed. Alpine's newer ones
-# come every week (/etc/periodic/weekly/phai-apps): a browser is never left without its security fixes
-apk firefox-esr
+# LibreOffice for now (the owner, 2026-12-19, docs/decisions.md; Firefox ESR is in common.list): until
+# Phai Office is finished; Phai's own are opened first wherever they are installed. Alpine's newer ones
+# come every week (/etc/periodic/weekly/phai-apps)
 apk libreoffice-writer
 apk libreoffice-calc
 apk libreoffice-impress

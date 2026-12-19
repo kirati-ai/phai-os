@@ -78,3 +78,49 @@ apk foot
 # ดูเว็บต่างๆ"; decision 50 for the Server). Not on any CD yet: Phai Browser (Servo, the phai-browser
 # repository) has no build for Alpine. When it has, this line comes in:
 #/usr/local/bin/phai-browser
+
+# What the Desktop has, the Server has too, as far as it fits a server (the owner, 2026-12-19: "ใน desktop
+# มีอะไร server ก็ต้องมีด้วย เท่าที่ควรจะเป็น"); a program for both is named here, once
+
+# songs, films, and what opens each kind of file
+/usr/local/bin/phai-music
+/usr/local/bin/phai-player
+/usr/share/applications/phai-exe.desktop
+/usr/share/applications/phai-notes.desktop
+/usr/share/applications/phai-view.desktop
+/etc/xdg/mimeapps.list
+
+# Wi-Fi (the Server too, the owner, 2026-12-19: "เพิ่ม Wi-Fi เลย"; a cable is used first when both are there,
+# phai-dhcp's route metric) and Bluetooth
+/usr/local/bin/phai-wifi
+/etc/init.d/phai-wifi
+/etc/iwd/main.conf
+/usr/local/bin/phai-bluetooth
+/etc/init.d/phai-bluetooth
+apk iwd
+apk iwd-openrc
+apk dbus
+apk dbus-openrc
+
+# the look of others' programs, fonts (office: as wide as Microsoft's, for Word and Excel files; it and
+# TH Sarabun PSK were on the Desktop's CD since 2026-12-09 and never on the disk until 2026-12-19)
+/etc/xdg/gtk-3.0
+/etc/xdg/gtk-4.0
+/etc/fonts/conf.d/60-phai.conf
+/etc/profile.d/phai-look.sh
+/root/.config
+/etc/skel
+/usr/share/fonts/google-thai
+/usr/share/fonts/office
+/usr/share/fonts/th-sarabun-psk
+apk font-noto
+apk font-noto-thai
+
+# others' programs: their icons, X programs, and Firefox ESR until Phai Browser (docs/decisions.md); its
+# newer ones come every week (/etc/periodic/weekly/phai-apps)
+apk adwaita-icon-theme
+apk hicolor-icon-theme
+apk xkbcomp
+apk xkeyboard-config
+apk xwayland
+apk firefox-esr

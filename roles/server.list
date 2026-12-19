@@ -53,13 +53,6 @@ apk php85-zip
 apk php85-curl
 apk php85-fileinfo
 
-# Firefox ESR for now, installed with the Server (the owner, 2026-12-19: "ใส่ firefox มาด้วย"), and the
-# fonts and icons it needs; its newer ones come every week (/etc/periodic/weekly/phai-apps)
-apk firefox-esr
-apk adwaita-icon-theme
-apk font-noto
-apk font-noto-thai
-
 # โปรแกรมสำนักงาน for now (the owner, 2026-12-19, docs/decisions.md): on the CD, installed only when
 # the person in charge presses it in เพิ่มบริการ (crates/phaid's apps.rs reads these lines)
 choice libreoffice-writer
@@ -67,16 +60,6 @@ choice libreoffice-calc
 choice libreoffice-impress
 choice libreoffice-lang-th
 choice libreoffice-gtk
-
-# Wi-Fi, for a Server on a laptop or where no cable reaches (the owner, 2026-12-19: "เพิ่ม Wi-Fi เลย"); a
-# cable is used first when both are there (phai-dhcp's route metric). Bluetooth stays the Desktop's
-/usr/local/bin/phai-wifi
-/etc/init.d/phai-wifi
-/etc/iwd/main.conf
-apk iwd
-apk iwd-openrc
-apk dbus
-apk dbus-openrc
 
 # mini PCs' and servers' LAN, and graphics
 firmware linux-firmware-rtl_nic
@@ -101,3 +84,8 @@ firmware linux-firmware-ath11k
 firmware linux-firmware-ath12k
 firmware linux-firmware-brcm
 firmware linux-firmware-cypress
+# Bluetooth, and a laptop's sound
+firmware linux-firmware-rtl_bt
+firmware linux-firmware-qca
+firmware linux-firmware-cirrus
+firmware sof-firmware

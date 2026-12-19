@@ -7145,12 +7145,12 @@ mod desk {
                         l.choose(i);
                         self.full = true;
                     }
-                    // the power key at the page's corner (not on a Server's: log in first): its menu,
-                    // พักเครื่อง, เริ่มใหม่, ปิดเครื่อง (the last two asked first)
+                    // the power key at the page's corner: its menu, พักเครื่อง, เริ่มใหม่, ปิดเครื่อง (the last
+                    // two asked first; a Server's has no พักเครื่อง: all its services would stop unasked)
                     Some(phai_display::login::Press::Power) if pressed && !l.busy => {
                         l.power_menu = match l.power_menu {
                             Some(_) => None,
-                            None => phai_display::login::power_menu(sw, sh, l, self.power.caps.sleep.is_some()),
+                            None => phai_display::login::power_menu(sw, sh, l, self.power.caps.sleep.is_some() && !shell::server()),
                         };
                         self.full = true;
                     }
