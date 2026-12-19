@@ -14,3 +14,6 @@ phai-tar = { path = "../phai-tar" }
 phai-backup = { path = "../phai-backup" }
 phai-sys = { path = "../phai-sys" }
 phai-qr = { path = "../phai-qr" }
+phai-json = { path = "../phai-json" }
+phai-http = { path = "../phai-http" }
+phai-tls = { path = "../phai-tls" }

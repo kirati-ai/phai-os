@@ -2706,7 +2706,7 @@ mod desk {
                 },
                 8 => {
                     lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION"))));
-                    lines.push("อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into());
+                    lines.push("หารุ่นใหม่จากเว็บไผ่หรือแฟลชไดรฟ์ และดูว่ามีอะไรใหม่ ในศูนย์โปรแกรม".into());
                 }
                 _ => {}
             }

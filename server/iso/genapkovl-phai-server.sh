@@ -47,7 +47,7 @@ mkdir -p "$tmp"/usr/local/sbin
 for n in rc-service rc-update rc-status; do
 	ln -s ../bin/phai-rc "$tmp"/usr/local/sbin/$n
 done
-chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local/bin/phaid "$tmp"/usr/local/bin/phai-install "$tmp"/usr/local/bin/phai-display "$tmp"/usr/local/bin/phai-files "$tmp"/usr/local/bin/phai-win "$tmp"/usr/local/bin/phai-notes "$tmp"/etc/init.d/phaid "$tmp"/etc/periodic/daily/phai-backup "$tmp"/etc/periodic/daily/phai-sql "$tmp"/etc/periodic/weekly/phai-apps "$tmp"/etc/init.d/phai-display "$tmp"/usr/local/bin/phai-ntp "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/local/bin/phai-cron "$tmp"/etc/init.d/phai-cron "$tmp"/usr/local/bin/phai-dhcp "$tmp"/usr/local/bin/phai-dns "$tmp"/usr/local/bin/phai-roles "$tmp"/usr/local/bin/phai-web "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/usr/local/bin/phai-fw "$tmp"/etc/init.d/phai-fw "$tmp"/usr/local/bin/phai-ssh "$tmp"/usr/local/bin/phai-smb "$tmp"/usr/local/bin/phai-mail-server "$tmp"/etc/init.d/phai-ssh "$tmp"/etc/init.d/phai-wifi "$tmp"/usr/local/bin/phai-print "$tmp"/usr/local/bin/phai-init "$tmp"/usr/local/bin/phai-rc "$tmp"/usr/local/bin/phai-initramfs "$tmp"/usr/local/bin/phai-splash "$tmp"/etc/acpi/PWRF/00000080
+chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local/bin/phaid "$tmp"/usr/local/bin/phai-install "$tmp"/usr/local/bin/phai-display "$tmp"/usr/local/bin/phai-files "$tmp"/usr/local/bin/phai-win "$tmp"/usr/local/bin/phai-notes "$tmp"/etc/init.d/phaid "$tmp"/etc/periodic/daily/phai-backup "$tmp"/etc/periodic/daily/phai-sql "$tmp"/etc/periodic/weekly/phai-apps "$tmp"/etc/init.d/phai-display "$tmp"/usr/local/bin/phai-ntp "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/local/bin/phai-update "$tmp"/etc/init.d/phai-update "$tmp"/usr/local/bin/phai-cron "$tmp"/etc/init.d/phai-cron "$tmp"/usr/local/bin/phai-dhcp "$tmp"/usr/local/bin/phai-dns "$tmp"/usr/local/bin/phai-roles "$tmp"/usr/local/bin/phai-web "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/usr/local/bin/phai-fw "$tmp"/etc/init.d/phai-fw "$tmp"/usr/local/bin/phai-ssh "$tmp"/usr/local/bin/phai-smb "$tmp"/usr/local/bin/phai-mail-server "$tmp"/etc/init.d/phai-ssh "$tmp"/etc/init.d/phai-wifi "$tmp"/usr/local/bin/phai-print "$tmp"/usr/local/bin/phai-init "$tmp"/usr/local/bin/phai-rc "$tmp"/usr/local/bin/phai-initramfs "$tmp"/usr/local/bin/phai-splash "$tmp"/etc/acpi/PWRF/00000080
 # Every program in /usr/local/bin runs, named above or not: phai-sql-server (the database role,
 # built from ../phai-sql) was not named and came on the CD as 0644, so a fresh install's role
 # could not start ("Permission denied", found 2026-12-10). A program added later cannot miss it.
@@ -143,6 +143,7 @@ rc_add iwd default
 rc_add phai-wifi default
 rc_add phai-bluetooth default  # keyboards, mice, headphones; nothing to do with no adapter
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
+rc_add phai-update default  # installs signed updates (docs/update-format.md 8)
 rc_add phai-cron default  # Phai's cron, in crond's place since 2026-12-09; BusyBox crond stays as the way back
 rc_add phai-ssh default  # Phai's SSH (ร6), on since 2026-12-09; openssh stays on the CD one release as the way back
 rc_add phaid default
@@ -153,6 +154,8 @@ rc_add mount-ro shutdown
 rc_add killprocs shutdown
 rc_add savecache shutdown
 
-dirs="etc usr"
+# Phai Studio and its own programs
+chmod 0755 "$tmp"/opt/phai-studio/phai-studio "$tmp"/opt/phai-studio/install.sh
+dirs="etc usr opt"
 [ -d "$tmp"/root ] && dirs="$dirs root"
 tar -c -C "$tmp" $dirs | gzip -9n > $HOSTNAME.apkovl.tar.gz

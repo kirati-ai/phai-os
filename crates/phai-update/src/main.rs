@@ -13,8 +13,15 @@ Usage:
   phai-update paper KEY OUT.html    the key on a page to print and keep (a QR code and its 64 digits),
                                     for the day the USB stick is lost (docs/update-format.md 3)
   phai-update pubkey KEY            print the public key of the secret in KEY
-  phai-update make --key KEY --product server --version V [--from V] --out FILE ROOT
-                                    sign every file under ROOT (laid out as on the machine)
+  phai-update make --key KEY --product server --version V [--from V] [--news FILE] --out FILE ROOT
+                                    sign every file under ROOT (laid out as on the machine); FILE says
+                                    what is new, a line each: `th TITLE | DETAIL`, `en ...`
+  phai-update list --key KEY --out releases.phl FILE...
+                                    sign the website's list of these updates (docs/update-format.md 7)
+  phai-update look                  what the website has for this machine, and what is new in it
+  phai-update fetch DIR             bring the newest one to DIR, going on from what is there
+  phai-update send FILE             hand FILE to this machine's updater (its administrators may)
+  phai-update serve                 the updater: installs what it is handed (a service, root)
   phai-update check FILE [--keys DIR]
                                     check FILE against the keys in DIR (/etc/phai/update-keys)
   phai-update apply FILE [--root DIR] [--state DIR] [--stop-after N]
@@ -85,6 +92,21 @@ fn files_under(root: &Path) -> Result<Vec<(String, u32, Vec<u8>)>, String> {
     Ok(out)
 }
 
+/// A news file: `LANG WORDS` a line; `#` and blank lines are passed over. The line that is neither, when one is.
+fn news_in(text: &str) -> Result<phai_update::News, usize> {
+    let lines = text.trim_start_matches('\u{feff}').lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#'));
+    lines.map(|(i, l)| phai_update::News::line(l).ok_or(i + 1)).collect::<Result<_, _>>().map(phai_update::News)
+}
+
+/// The site's newest update for this machine.
+fn newest() -> Result<(phai_update::web::Site, phai_update::releases::Releases, phai_update::releases::Release, String), String> {
+    let site = phai_update::web::Site::of_machine().ok_or_else(|| format!("{}: not an address", phai_update::web::CONF))?;
+    let list = site.releases(&phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR))).map_err(|e| e.to_string())?;
+    let (product, now) = phai_update::machine();
+    let r = list.newest(&product, &now).cloned().ok_or_else(|| format!("{product} {now} is the newest"))?;
+    Ok((site, list, r, now))
+}
+
 fn now_iso() -> String {
     let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     phai_backup::iso_time(s)
@@ -124,11 +146,58 @@ fn run(args: &[String]) -> Result<(), String> {
             let out = value(args, "--out").ok_or("--out FILE")?;
             let root = args.last().filter(|_| args.len() % 2 == 0).ok_or("the ROOT folder comes last")?;
             let files = files_under(Path::new(root))?;
-            let file = phai_update::make(&key, product, version, value(args, "--from"), &now_iso(), &files).map_err(|e| e.to_string())?;
+            let news = match value(args, "--news") {
+                Some(f) => news_in(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?).map_err(|n| format!("{f} line {n}: LANG WORDS"))?,
+                None => phai_update::News::default(),
+            };
+            let file = phai_update::make_with(&key, product, version, value(args, "--from"), &now_iso(), news, &files).map_err(|e| e.to_string())?;
             std::fs::write(out, &file).map_err(|e| format!("{out}: {e}"))?;
             println!("{out}: {product} {version}, {} files, {} bytes, key {}", files.len(), file.len(), &phai_crypto::hex(&phai_crypto::ed25519::public_key(&key))[..16]);
             Ok(())
         }
+        Some("list") => {
+            let key = read_seed(value(args, "--key").ok_or("--key KEY")?)?;
+            let out = value(args, "--out").ok_or("--out FILE")?;
+            let trusted = [phai_crypto::ed25519::public_key(&key)];
+            let mut list = Vec::new();
+            for f in args[1..].iter().filter(|a| a.ends_with(".phu")) {
+                let data = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
+                let u = phai_update::read(&data, &trusted).map_err(|e| format!("{f}: {e}"))?;
+                let name = Path::new(f).file_name().unwrap_or_default().to_string_lossy();
+                if u.manifest.news.0.is_empty() {
+                    return Err(format!("{f}: says nothing of what is new (make it with --news)"));
+                }
+                list.push(phai_update::releases::Release::of(&name, &data, &u.manifest));
+            }
+            let l = phai_update::releases::Releases { made: now_iso(), list };
+            std::fs::write(out, l.sign(&key).map_err(|e| e.to_string())?).map_err(|e| format!("{out}: {e}"))?;
+            println!("{out}: {} updates", l.list.len());
+            Ok(())
+        }
+        Some("look") => {
+            let (site, list, r, now) = newest()?;
+            println!("{} {} (this machine: {now}), {} bytes, from {}", r.product, r.version, r.size, site.host);
+            for x in list.since(&r, &now) {
+                println!("{}:", x.version);
+                x.news.of("en").iter().for_each(|(t, d)| println!("  - {t}{}{d}", if d.is_empty() { "" } else { ": " }));
+            }
+            Ok(())
+        }
+        Some("fetch") if args.len() == 2 => {
+            let (site, _, r, _) = newest()?;
+            let p = site.fetch(&r, Path::new(&args[1]), &|a, b| println!("{a} of {b} bytes"), &std::sync::atomic::AtomicBool::new(false)).map_err(|e| e.to_string())?;
+            println!("{}", p.display());
+            Ok(())
+        }
+        #[cfg(unix)]
+        Some("send") if args.len() == 2 => {
+            let data = std::fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+            let v = phai_update::service::ask(&data, &|d| println!("{d:?}"))?;
+            println!("updated to {v}; start the machine again to use all of it");
+            Ok(())
+        }
+        #[cfg(unix)]
+        Some("serve") => phai_update::service::serve().map_err(|e| format!("{}: {e}", phai_update::service::SOCKET)),
         Some("check") if args.len() >= 2 => {
             let keys = phai_update::trusted_keys(&path_or("--keys", phai_update::KEYS_DIR));
             let data = std::fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;

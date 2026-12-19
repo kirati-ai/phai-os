@@ -49,6 +49,9 @@ profile_phai_server() {
 		hicolor-icon-theme xwayland xkbcomp xkeyboard-config"
 	# Firefox ESR for now, installed with the Server (the owner, 2026-12-19: "ใส่ firefox มาด้วย")
 	apks="$apks firefox-esr adwaita-icon-theme font-noto font-noto-thai"
+	# Rust (with gcc and musl-dev, which it takes): what Phai Studio and phs build programs with, offline
+	# (the owner, 2026-12-19: "เอาเลย")
+	apks="$apks rust cargo"
 	# What installing to a hard disk offline will need (stage 2)
 	apks="$apks linux-lts linux-firmware-none mkinitfs
 		grub grub-efi efibootmgr dosfstools e2fsprogs e2fsprogs-extra"

@@ -13,9 +13,6 @@
 /usr/local/bin/phai-roles
 /usr/local/bin/phai-dns
 /usr/local/bin/phai-web
-# ภาษาไผ่ · PHS, which runs the .phs sites: on the CD, and not on the installed disk until 2026-12-19
-/usr/local/bin/phs
-/usr/local/bin/phai-sql-server
 /etc/periodic/daily/phai-sql
 /usr/local/bin/phai-smb
 /usr/local/bin/phai-mail-server

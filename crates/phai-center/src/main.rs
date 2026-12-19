@@ -6,6 +6,7 @@
 
 mod center;
 mod center_ui;
+mod updates;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +20,13 @@ fn main() {
         c.show(2);
     }
     if let Some(out) = out {
+        // `sample`: the update page with an update offered, as a machine shows one; `sample busy`: while it comes
+        if args.iter().any(|a| a == "sample") {
+            c.sample();
+            if args.iter().any(|a| a == "busy") {
+                c.heard(updates::Said::Now(updates::Work::Fetching(21 << 20, 48 << 20)));
+            }
+        }
         if args.iter().any(|a| a == "--light") {
             let light = phai_surface::look::Look { mode: phai_surface::look::Mode::Light, ..Default::default() };
             phai_surface::look::set(Some(&light), 12, None);

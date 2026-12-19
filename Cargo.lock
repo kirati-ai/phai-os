@@ -1134,7 +1134,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-av1"
-version = "0.2.27"
+version = "0.2.29"
 
 [[package]]
 name = "phai-backup"
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "phai-chart"
-version = "0.2.27"
+version = "0.2.29"
 
 [[package]]
 name = "phai-clean"
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "phai-counter"
-version = "0.2.27"
+version = "0.2.29"
 
 [[package]]
 name = "phai-cron"
@@ -1256,6 +1256,7 @@ dependencies = [
  "phai-qr",
  "phai-surface",
  "phai-sys",
+ "phai-theme",
  "phai-wayland",
  "phai-wifi",
  "phai-x11",
@@ -1355,7 +1356,7 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-gpu"
-version = "0.2.27"
+version = "0.2.29"
 dependencies = [
  "bytemuck",
  "wgpu",
@@ -1363,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "phai-gzip"
-version = "0.2.27"
+version = "0.1.0"
 
 [[package]]
 name = "phai-help"
@@ -1374,22 +1375,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-hevc"
+version = "0.2.29"
+
+[[package]]
 name = "phai-http"
 version = "1.0.0"
+dependencies = [
+ "phai-gzip",
+ "phai-tls",
+]
 
 [[package]]
 name = "phai-icon"
-version = "0.2.27"
+version = "0.2.29"
 dependencies = [
  "phai-image",
 ]
 
 [[package]]
 name = "phai-image"
-version = "0.2.27"
+version = "0.2.29"
 dependencies = [
  "phai-av1",
  "phai-gzip",
+ "phai-hevc",
 ]
 
 [[package]]
@@ -1470,6 +1480,7 @@ dependencies = [
  "phai-crypto",
  "phai-dhcp",
  "phai-discover",
+ "phai-dns",
  "phai-ssh",
  "phai-sys",
  "phai-tls",
@@ -1627,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.27"
+version = "0.2.29"
 dependencies = [
  "phai-chart",
  "phai-gpu",
@@ -1645,13 +1656,14 @@ version = "1.0.0"
 
 [[package]]
 name = "phai-theme"
-version = "0.2.27"
+version = "0.2.29"
 
 [[package]]
 name = "phai-tls"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+ "phai-gzip",
 ]
 
 [[package]]
@@ -1664,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ui"
-version = "0.2.27"
+version = "0.2.29"
 dependencies = [
  "phai-chart",
  "phai-counter",
@@ -1688,9 +1700,12 @@ dependencies = [
  "phai-backup",
  "phai-crypto",
  "phai-gzip",
+ "phai-http",
+ "phai-json",
  "phai-qr",
  "phai-sys",
  "phai-tar",
+ "phai-tls",
 ]
 
 [[package]]
@@ -1757,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "phai-webview"
-version = "0.2.27"
+version = "0.2.29"
 
 [[package]]
 name = "phai-wifi"

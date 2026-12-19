@@ -70,7 +70,7 @@ fn another_key_is_refused() {
 fn contents_must_match_the_manifest() {
     // a file in the archive the manifest does not list, made and signed as a real update would be
     let mut fs = files();
-    let manifest = Manifest { product: "server".into(), version: "0.1.1".into(), from: None, made: String::new(), files: fs.iter().map(|(p, m, d)| Entry { mode: *m, size: d.len() as u64, sha256: Sha256::digest(d), path: p.clone() }).collect() };
+    let manifest = Manifest { product: "server".into(), version: "0.1.1".into(), from: None, made: String::new(), news: News::default(), files: fs.iter().map(|(p, m, d)| Entry { mode: *m, size: d.len() as u64, sha256: Sha256::digest(d), path: p.clone() }).collect() };
     fs.push(("etc/extra".into(), 0o644, b"x".to_vec()));
     let mut tar = phai_tar::Writer::new(Vec::new());
     let add = |w: &mut phai_tar::Writer<Vec<u8>>, p: &str, d: &[u8]| {

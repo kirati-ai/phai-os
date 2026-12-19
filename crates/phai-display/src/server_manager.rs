@@ -444,7 +444,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
         }
         7 => {
             let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
-            put(l, s, "rows", pairs(&[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือหน้าเว็บ /phai/".into())]));
+            put(l, s, "rows", pairs(&[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "ศูนย์โปรแกรมไผ่ หน้าอัปเดต: จากเว็บไผ่หรือแฟลชไดรฟ์ (ลงลายเซ็นทุกชิ้น)".into())]));
         }
         8 => l.set_text("intro", "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง"),
         9 => office(l, s),

@@ -239,17 +239,11 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
     let failed = |m: String| Fault::new(Code::Failed, m);
     let file = text_arg(req, "file").unwrap_or_default().to_string();
     let data = std::fs::read(&file).map_err(|e| failed(format!("{file}: {e}")))?;
-    let keys = phai_update::trusted_keys(std::path::Path::new(phai_update::KEYS_DIR));
-    let u = phai_update::read(&data, &keys).map_err(|e| failed(e.to_string()))?;
-    let release = std::fs::read_to_string("/etc/phai-release").ok();
-    let os = phai_sys::parse_release(release.as_deref(), &std::fs::read_to_string("/etc/os-release").unwrap_or_default());
-    // the edition this machine is: a Desktop takes desktop updates (the audit's 12)
-    phai_update::check_versions(&u, &phai_sys::edition(release.as_deref()), &os.version).map_err(|e| failed(e.to_string()))?;
-    let info = |extra: Vec<(&'static str, Value)>| {
+    let info = |u: &phai_update::Update, now: &str, extra: Vec<(&'static str, Value)>| {
         let mut v = vec![
             ("file", Value::from(file.as_str())),
             ("version", Value::from(u.manifest.version.as_str())),
-            ("from", Value::from(os.version.as_str())),
+            ("from", Value::from(now)),
             ("files", Value::from(u.files.len() as u64)),
             ("key", Value::from(&phai_crypto::hex(&u.key)[..16])),
         ];
@@ -258,19 +252,17 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
         Value::object(v)
     };
     if arg(req, "check").and_then(Value::as_bool) == Some(true) {
-        return Ok(info(vec![]));
+        let (u, now) = phai_update::for_this_machine(&data).map_err(|e| failed(e.to_string()))?;
+        return Ok(info(&u, &now, vec![]));
     }
-    // back up first, always (blueprint section 4, ก6)
-    let mut o = phai_backup::Options::machine(phai_backup::DEFAULT_DEST).map_err(|e| failed(format!("the backup before updating failed, nothing changed: {e}")))?;
-    o.label = "-pre-update".into();
-    let before = phai_backup::backup(&o).map_err(|e| failed(format!("the backup before updating failed, nothing changed: {e}")))?;
-    phai_update::apply(&u, std::path::Path::new("/"), std::path::Path::new(phai_update::STATE_DIR), None).map_err(|e| failed(e.to_string()))?;
+    // checked, backed up first always (blueprint section 4, ก6), applied; one at a time with phai-update's service
+    let (u, now, before) = phai_update::install(&data, &|_| {}).map_err(|e| failed(e.to_string()))?;
     eprintln!("phaid: updated to {} with key {}; starting again", u.manifest.version, &phai_crypto::hex(&u.key)[..16]);
     // the answer goes out first; then the init that runs the machine (phai-init, or OpenRC on the
     // way back) starts the new phaid
     let again = format!("sleep 1; {}", phai_sys::init::restart_command("phaid"));
     let _ = std::process::Command::new("/bin/sh").args(["-c", &again]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").spawn();
-    Ok(info(vec![("before", report_value(&before))]))
+    Ok(info(&u, &now, vec![("before", report_value(&before))]))
 }
 
 #[cfg(unix)]
@@ -398,7 +390,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(unix)]
     {
         // an update a power cut stopped is finished before anything else (docs/update-format.md 4)
-        match phai_update::resume(std::path::Path::new("/"), std::path::Path::new(phai_update::STATE_DIR)) {
+        match phai_update::service::resume_machine() {
             Ok(Some(v)) => eprintln!("phaid: finished the update to {v} that was stopped"),
             Ok(None) => {}
             Err(e) => eprintln!("phaid: finishing a stopped update: {e}"),

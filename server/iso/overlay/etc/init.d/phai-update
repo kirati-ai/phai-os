@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# phai-update: the one that installs Phai's signed updates (docs/update-format.md 8). The window (ศูนย์โปรแกรมไผ่) finds
+# and brings an update as the person; this checks its signature, backs the machine up and puts it in, and finishes
+# at start an update a power cut stopped. It asks nothing of the network and listens on this machine's socket alone.
+
+name="phai-update"
+description="Phai's updater: installs signed updates"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-update
+command_args="serve"
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-update.log
+error_log=/var/log/phai-update.log
+
+depend() {
+	need localmount
+	after bootmisc
+	before phaid phai-display
+}
+
+stop_post() {
+	rm -f /run/phai-update.sock
+}
+
+# Under phai-init (PID 1) this service is phai-init's, from /etc/phai/services/NAME (as phai-ntp's script says).
+start_pre() {
+	if [ -e /run/phai-init/ctl ]; then
+		eerror "$RC_SVCNAME is phai-init's here: phai-init restart $RC_SVCNAME"
+		return 1
+	fi
+}

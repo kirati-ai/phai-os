@@ -30,6 +30,8 @@ apk tzdata
 /usr/local/bin/phai-keys
 /usr/local/bin/phai-ntp
 /etc/init.d/phai-ntp
+/usr/local/bin/phai-update
+/etc/init.d/phai-update
 /usr/local/bin/phai-cron
 /etc/init.d/phai-cron
 /usr/local/bin/phai-dhcp
@@ -125,3 +127,21 @@ apk xkbcomp
 apk xkeyboard-config
 apk xwayland
 apk firefox-esr
+
+# To make programs and websites on the machine itself, with no network (the owner, 2026-12-19: "ใน desktop จะต้องมี
+# studio และ sql ติดไปด้วยเลย", "ใน server จะต้องมี studio, sql, phs ไปด้วยเลย", "phs ลงทั้งคู่เลย"; put on both CDs by
+# server/tools/family.sh): Phai Studio, Phai DB Studio, the database (a role on the Server; on the Desktop nothing
+# starts it), PHS with the source new sites are built on, and Rust, which they build with
+/opt/phai-studio
+/usr/local/bin/phai-studio
+/usr/share/applications/phai-studio.desktop
+/usr/share/icons/hicolor/256x256/apps/phai-studio.png
+/usr/local/bin/phai-dbstudio
+/usr/share/applications/phai-dbstudio.desktop
+/usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png
+/usr/local/bin/phai-sql-server
+/usr/local/bin/phs
+/usr/local/share/phs
+/usr/share/phai
+apk rust
+apk cargo

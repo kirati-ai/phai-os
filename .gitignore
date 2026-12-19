@@ -19,6 +19,7 @@ passwords.txt
 /desktop/iso/overlay/usr/local/bin/
 /server/iso/overlay/usr/local/bin/phai-display
 /server/iso/overlay/usr/local/bin/phai-ntp
+/server/iso/overlay/usr/local/bin/phai-update
 /server/iso/overlay/usr/local/bin/phai-dhcp
 /server/iso/overlay/usr/local/bin/phai-dns
 /server/iso/overlay/usr/local/bin/phai-roles
@@ -66,3 +67,16 @@ CLAUDE.md
 /server/iso/overlay/etc/init.d/phai-bluetooth
 /server/iso/overlay/usr/share/applications/
 /server/iso/overlay/usr/share/fonts/
+# Phai's own programs from their repositories (server/tools/family.sh), on both CDs
+/server/iso/overlay/opt/
+/desktop/iso/overlay/opt/
+/server/iso/overlay/usr/local/share/phs/
+/desktop/iso/overlay/usr/local/share/phs/
+/server/iso/overlay/usr/share/icons/
+/desktop/iso/overlay/usr/share/icons/
+/desktop/iso/overlay/usr/share/phai/
+/desktop/iso/overlay/usr/share/applications/phai-studio.desktop
+/desktop/iso/overlay/usr/local/bin/phai-studio
+/desktop/iso/overlay/usr/local/bin/phai-dbstudio
+/desktop/iso/overlay/usr/local/bin/phai-sql-server
+/desktop/iso/overlay/usr/local/bin/phs

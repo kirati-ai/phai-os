@@ -381,6 +381,8 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("phai-wifi", "default"),
         ("phai-bluetooth", "default"),
         ("phai-ntp", "default"),
+        // installs signed updates on both editions (docs/update-format.md 8)
+        ("phai-update", "default"),
         // Phai's cron in BusyBox crond's place since 2026-12-09 (crond stays as the way back)
         ("phai-cron", "default"),
         // Phai's SSH (ร6) in sshd's place since 2026-12-09: linked where its script is (the
@@ -941,10 +943,13 @@ mod tests {
         for e in [Edition::Server, Edition::Desktop] {
             let id = e.id();
             let build = std::fs::read_to_string(root.join(format!("{id}/tools/iso-build.sh"))).unwrap();
+            // both read the family's, built from their own repositories
+            assert!(build.contains("/tools/family.sh\""), "{id}");
+            let family = std::fs::read_to_string(root.join("server/tools/family.sh")).unwrap();
             let built: Vec<&str> = build.lines().find_map(|l| l.strip_prefix("for p in phai ")).unwrap().split(';').next().unwrap().split_whitespace().collect();
             for p in e.copies().iter().filter_map(|c| own_program(c)) {
                 // built apart from the rest, by its own lines (phai-sql's server)
-                let alone = build.contains(&format!("/usr/local/bin/{p}\""));
+                let alone = build.contains(&format!("/usr/local/bin/{p}\"")) || family.contains(&format!("$overlay/usr/local/bin/{p}\""));
                 assert!(p == "phai" || built.contains(&p) || alone, "{id}: {p} is listed and never put on the CD");
             }
             // what mkimage names (`apks=` and the lists in it) has each package of the role

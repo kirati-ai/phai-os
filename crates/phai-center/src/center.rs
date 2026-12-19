@@ -12,12 +12,15 @@
 use std::path::{Path, PathBuf};
 
 use crate::center_ui::{clicked, CenterEvents, FORM};
+use crate::updates::{self, day, offer, trouble, At, Found, Job, Offer, Said, Work};
+use phai_update::web::Trouble;
+use phai_update::Doing;
 use phai_ui::drawn::Program;
-use phai_surface::{Control, Form, List, Live, Painter, Rect, Rgb, Row, Theme};
+use phai_surface::{Control, Form, List, Live, Painter, Rect, Row};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
-pub const PROGRAMS: [(&str, &str, &str); 38] = [
+pub const PROGRAMS: [(&str, &str, &str); 41] = [
     ("phai-display", "หน้าจอและหน้าต่าง", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
     ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
@@ -30,6 +33,8 @@ pub const PROGRAMS: [(&str, &str, &str); 38] = [
     ("phai-center", "ศูนย์โปรแกรมไผ่ · Phai Software", "โปรแกรมในเครื่องและอัปเดต"),
     ("phai-users", "ผู้ใช้ไผ่ · Phai Users", "คนที่ใช้เครื่องนี้"),
     ("phai-keys", "กุญแจ SSH ไผ่ · Phai SSH Keys", "กุญแจสำหรับเข้าเครื่องอื่น"),
+    ("phai-studio", "สตูดิโอไผ่ · Phai Studio", "ออกแบบและสร้างโปรแกรม"),
+    ("phai-dbstudio", "สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio", "ออกแบบและดูฐานข้อมูล"),
     ("phai-win", "โปรแกรม Windows", "ติดตั้งและถอนโปรแกรมของ Windows"),
     ("phai-roles", "บริการของเซิร์ฟเวอร์", "หน้าต่างจัดการของแต่ละบริการ"),
     ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
@@ -48,6 +53,7 @@ pub const PROGRAMS: [(&str, &str, &str); 38] = [
     ("phai-bluetooth", "บลูทูธ", "คีย์บอร์ด เมาส์ และหูฟัง"),
     ("phai-sound", "เสียงของระบบ", "เสียงตอนเข้าสู่ระบบและแจ้งเตือน"),
     ("phai-ntp", "นาฬิกาไผ่ · Phai Clock", "ตั้งเวลาให้ตรง"),
+    ("phai-update", "ตัวติดตั้งอัปเดตไผ่ · Phai Update", "ตรวจลายเซ็น สำรองข้อมูล แล้วติดตั้งรุ่นใหม่"),
     ("phai-cron", "ตั้งเวลาไผ่ · Phai Schedule", "ทำงานตามเวลาที่ตั้ง"),
     ("phai-init", "ตัวเริ่มระบบ", "เปิดเครื่องและดูแลบริการ"),
     ("phai-rc", "คำสั่งคุมบริการ", "เปิด ปิด และดูบริการ"),
@@ -124,21 +130,16 @@ pub fn size_words(b: u64) -> String {
     }
 }
 
-/// One update file found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
-    pub file: PathBuf,
-    /// Its product and version when it reads and its signature is good; why not otherwise.
-    pub read: Result<(String, String), String>,
-}
-
 pub struct Center {
     live: Live,
     pub page: usize,
     /// The release file's words: (pretty name, version, product).
     pub system: (String, String, String),
-    pub found: Vec<Found>,
-    pub looked: bool,
+    /// The update offered, what is being done, the thread that does it, and the version just installed.
+    pub offer: Option<Offer>,
+    pub work: Work,
+    job: Option<Job>,
+    pub installed: Option<String>,
     pub said: String,
     /// The Windows programs' page: the programs, and the one chosen in its list (Studio's list
     /// `winlist`: it draws the rows and takes clicks, ↑ ↓ Home End and the wheel itself).
@@ -169,24 +170,10 @@ pub fn places() -> Vec<PathBuf> {
     v
 }
 
-/// The `.phu` files in `dirs`, each read with the trusted `keys`.
-pub fn look(dirs: &[PathBuf], keys: &[[u8; 32]]) -> Vec<Found> {
-    let mut out = Vec::new();
-    for d in dirs {
-        let Ok(entries) = std::fs::read_dir(d) else { continue };
-        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("phu"))).collect();
-        files.sort();
-        for f in files {
-            let read = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| phai_update::read(&b, keys).map(|u| (u.manifest.product, u.manifest.version)).map_err(|e| format!("{e:?}")));
-            out.push(Found { file: f, read });
-        }
-    }
-    out
-}
-
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), found: Vec::new(), looked: false, said: String::new(), windows: Vec::new(), chosen: None };
+        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None };
+        c.state("กด หาอัปเดต เพื่อดูว่ามีรุ่นใหม่ไหม", &format!("ดูที่ {} และแฟลชไดรฟ์ที่เสียบอยู่ เครื่องไม่ต่อเว็บเองถ้าไม่กด", phai_update::web::Site::of_machine().map(|s| s.host).unwrap_or_default()));
         c.show(0);
         c
     }
@@ -209,11 +196,6 @@ impl Center {
         self.live.check_nav(&FORM, id);
         self.live.set_text("title", FORM.get(id).map(|c| c.text).unwrap_or(""));
         self.buttons();
-    }
-
-    /// An update that may be installed: good, this machine's product, newer.
-    pub fn ready(&self) -> Option<&Found> {
-        self.found.iter().find(|f| matches!(&f.read, Ok((p, v)) if *p == self.system.2 && phai_update::compare_versions(v, &self.system.1).is_gt()))
     }
 
     /// โปรแกรมในเครื่อง: the system, each of Phai's programs by its name and its file's, then how many
@@ -260,8 +242,9 @@ impl Center {
 
     fn buttons(&mut self) {
         let on_updates = self.page == 1;
+        let working = self.work != Work::Idle;
         let on_windows = self.page == 2;
-        for (id, show) in [("find", on_updates), ("install", on_updates && self.ready().is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0)] {
+        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0)] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -270,11 +253,97 @@ impl Center {
         }
     }
 
-    pub fn find_now(&mut self, dirs: &[PathBuf], keys: &[[u8; 32]]) {
-        self.found = look(dirs, keys);
-        self.looked = true;
-        self.said.clear();
+    /// The update page's two lines.
+    fn state(&mut self, state: &str, detail: &str) {
+        let now = format!("รุ่นที่ใช้อยู่: {}", self.system.0);
+        self.live.set_text("now", &now);
+        self.live.set_text("state", state);
+        self.live.set_text("detail", detail);
+    }
+
+    /// What the thread said.
+    pub fn heard(&mut self, s: Said) {
+        match s {
+            Said::Now(w) => {
+                let (words, part) = match &w {
+                    Work::Fetching(a, b) => (format!("กำลังดาวน์โหลด {} จาก {}", size_words(*a), size_words(*b)), *a as f32 / (*b).max(1) as f32 * 0.7),
+                    Work::Installing(Some(Doing::BackingUp)) => ("กำลังสำรองข้อมูลก่อนอัปเดต".into(), 0.8),
+                    Work::Installing(Some(Doing::Applying)) => ("กำลังวางไฟล์รุ่นใหม่ อย่าปิดเครื่อง".into(), 0.95),
+                    Work::Installing(_) => ("กำลังตรวจลายเซ็นและไฟล์ทุกไฟล์".into(), 0.72),
+                    Work::Looking => ("กำลังดูแฟลชไดรฟ์และเว็บอัปเดต".into(), 0.3),
+                    Work::Idle => (String::new(), 0.0),
+                };
+                self.live.set_text("doing", &words);
+                self.live.value.insert("bar".into(), part);
+                self.work = w;
+            }
+            Said::Looked(found, web) => {
+                self.work = Work::Idle;
+                self.offer = offer(&found, web.as_ref().ok(), &self.system.2, &self.system.1);
+                self.show_offer(&found, web.as_ref().err());
+            }
+            Said::Ended(Ok(v)) => {
+                self.work = Work::Idle;
+                self.offer = None;
+                self.state(&format!("ติดตั้งรุ่น {v} แล้ว"), "เริ่มเครื่องใหม่เพื่อใช้รุ่นใหม่ทั้งหมด");
+                // looked for again before the restart: this one is not offered twice
+                self.system.1 = v.clone();
+                self.installed = Some(v);
+            }
+            Said::Ended(Err(why)) => {
+                self.work = Work::Idle;
+                let v = self.offer.as_ref().map(|o| o.version.clone()).unwrap_or_default();
+                self.state(&format!("ยังไม่ได้ติดตั้งรุ่น {v}"), &why);
+            }
+        }
         self.buttons();
+    }
+
+    fn show_offer(&mut self, found: &[Found], web: Option<&Trouble>) {
+        let Some(o) = self.offer.clone() else {
+            // the website's trouble, or a file that cannot be used, said; else this is the newest
+            let bad = found.iter().find_map(|f| f.read.as_ref().err().map(|_| f.file.file_name().unwrap_or_default().to_string_lossy().into_owned()));
+            match (web, bad) {
+                (_, Some(f)) => self.state("ยังไม่มีรุ่นใหม่ให้ติดตั้ง", &format!("ไฟล์ {f} ใช้ไม่ได้ ลายเซ็นไม่ใช่ของไผ่หรือไฟล์เสีย")),
+                (Some(t), None) => self.state("ยังไม่มีรุ่นใหม่ให้ติดตั้ง", &trouble(t)),
+                (None, None) => self.state("ใช้รุ่นใหม่ที่สุดอยู่แล้ว", "ไม่ต้องทำอะไร"),
+            }
+            return;
+        };
+        let place = match &o.at {
+            At::File(_) => "ไฟล์ในเครื่องนี้หรือแฟลชไดรฟ์".to_string(),
+            At::Web(s, _) => s.host.clone(),
+        };
+        let detail: Vec<String> = [day(&o.made), size_words(o.size), place].into_iter().filter(|w| !w.is_empty()).collect();
+        self.state(&format!("มีรุ่นใหม่ {}", o.version), &detail.join(" · "));
+        let lang = phai_surface::words::language();
+        let mut rows = Vec::new();
+        for (v, news) in &o.news {
+            rows.push(Row { heading: true, ..Row::new(v.as_str(), format!("มีอะไรใหม่ในรุ่น {v}")) });
+            let lines = news.of(if lang.is_empty() { "th" } else { &lang });
+            if lines.is_empty() {
+                rows.push(Row::new("none", "ไม่ได้บอกไว้"));
+            }
+            rows.extend(lines.into_iter().map(|(a, b)| Row::new(a, a).more(b).icon("ok")));
+        }
+        let mut list = List::new(rows);
+        // every row is as tall as the lines asked for: two only when a detail needs them
+        list.more_lines = if list.rows.iter().any(|r| r.more.chars().count() > 60) { 2 } else { 1 };
+        self.live.lists.insert("news".into(), list);
+    }
+
+    /// An update offered by the website, for the picture.
+    pub fn sample(&mut self) {
+        let news = |v: &[&str]| phai_update::News(v.iter().map(|w| ("th".into(), w.to_string())).collect());
+        let site = phai_update::web::Site::parse(phai_update::web::URL);
+        let release = phai_update::releases::Release { product: self.system.2.clone(), version: "1.0.1".into(), from: None, made: "2026-12-19T09:00:00Z".into(), file: "x.phu".into(), size: 48 << 20, sha256: [0; 32], news: news(&["สตูดิโอไผ่มากับเครื่อง | ออกแบบและสร้างโปรแกรมได้เลย ไม่ต้องต่อเน็ต", "ธีมสว่างขึ้นทุกสี | พื้นขาวนุ่มตา มีป่าไผ่สีอ่อน", "Firefox อยู่ในกรอบหน้าต่างของไผ่", "อัปเดตผ่านเว็บได้แล้ว | บอกว่ามีอะไรใหม่ก่อนติดตั้งทุกครั้ง"]) };
+        self.heard(Said::Looked(Vec::new(), site.map(|s| (s, phai_update::releases::Releases { made: String::new(), list: vec![release] })).ok_or(Trouble::Stopped)));
+    }
+
+    fn begin(&mut self, w: Work, j: Job) {
+        self.installed = None;
+        self.heard(Said::Now(w));
+        self.job = Some(j);
     }
 }
 
@@ -296,17 +365,27 @@ impl CenterEvents for Center {
     }
 
     fn find(&mut self, _sender: &Control) {
-        let keys = phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR));
-        self.find_now(&places(), &keys);
+        if self.work != Work::Idle {
+            return;
+        }
+        self.offer = None;
+        self.state("กำลังหาอัปเดต", "");
+        self.begin(Work::Looking, updates::look_for(places(), phai_update::trusted_keys(Path::new(phai_update::KEYS_DIR))));
     }
 
     fn install(&mut self, _sender: &Control) {
-        let Some(f) = self.ready().map(|f| f.file.clone()) else { return };
-        // phaid installs it (backup first, as the Server does); its socket is root's
-        self.said = match std::process::Command::new("phai").arg("update").arg(&f).output() {
-            Ok(o) if o.status.success() => "ติดตั้งแล้ว เริ่มเครื่องใหม่เพื่อใช้รุ่นใหม่".into(),
-            Ok(_) | Err(_) => format!("ต้องใช้สิทธิ์เจ้าของเครื่อง: เปิด เทอร์มินัลผู้ดูแล แล้วพิมพ์  phai update {}", f.display()),
+        let Some(o) = self.offer.clone().filter(|_| self.work == Work::Idle) else { return };
+        let first = match &o.at {
+            At::File(_) => Work::Installing(None),
+            At::Web(..) => Work::Fetching(0, o.size),
         };
+        self.begin(first, updates::install(o));
+    }
+
+    fn stop(&mut self, _sender: &Control) {
+        if let Some(j) = &self.job {
+            updates::stop(j);
+        }
     }
 }
 
@@ -321,6 +400,37 @@ impl Program for Center {
 
     fn live_mut(&mut self) -> &mut Live {
         &mut self.live
+    }
+
+    fn busy(&self) -> bool {
+        self.work != Work::Idle
+    }
+
+    fn tick(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let mut changed = false;
+        while let Some(r) = self.job.as_ref().map(|j| j.said.try_recv()) {
+            match r {
+                Ok(s) => self.heard(s),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.job = None;
+                    if self.work != Work::Idle {
+                        // the thread fell: said, and the buttons come back
+                        self.heard(Said::Ended(Err("งานหยุดกลางทาง กดใหม่อีกครั้ง".into())));
+                    }
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The window closes: a download stops (what came is kept); an install goes on without it.
+    fn closing(&mut self) {
+        if let Some(j) = &self.job {
+            updates::stop(j);
+        }
     }
 
     fn clicked(&mut self, c: &Control<'static>) {
@@ -362,56 +472,11 @@ impl Program for Center {
 
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         let Some(r) = FORM.rect(area, "page") else { return };
-        // the person's look: on a light window pale words cannot be read (the owner's Dell, 2026-12-19)
-        let t = phai_surface::look::theme(self.live.theme);
-        let warn = amber(&t);
+        // the list `ours` and the update page's controls have the rest
         if self.page == 2 {
             self.paint_windows(p, r);
-            return;
-        }
-        let mut y = r.y + 18;
-        let row = |p: &mut dyn Painter, y: i32, a: &str, b: &str, ok: bool| {
-            p.text(a, 14.0, r.x, y, t.text, false);
-            p.text(b, 13.0, r.x + 200, y, if ok { t.dim } else { warn }, false);
-        };
-        if self.page == 0 {
-            return; // the list `ours` has it all
-        }
-        row(p, y, "รุ่นที่ใช้อยู่", &self.system.0, true);
-        y += 40;
-        if !self.looked {
-            p.text("เสียบแฟลชไดรฟ์ที่มีไฟล์อัปเดต (.phu) หรือวางไว้ในดาวน์โหลด แล้วกด หาอัปเดต", 14.0, r.x, y, t.dim, false);
-            return;
-        }
-        if self.found.is_empty() {
-            p.text("ไม่พบไฟล์อัปเดต (.phu) ในแฟลชไดรฟ์หรือดาวน์โหลด", 14.0, r.x, y, t.dim, false);
-        }
-        for f in &self.found {
-            let name = f.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let (says, ok) = match &f.read {
-                Ok((prod, v)) if *prod != self.system.2 => (format!("ของ{} ไม่ใช่ของเครื่องนี้", match prod.as_str() { "Server" | "server" => "เซิร์ฟเวอร์ไผ่".to_string(), "Desktop" | "desktop" => "เดสก์ท็อปไผ่".to_string(), p => format!(" Phai {p}") }), false),
-                Ok((_, v2)) if !phai_update::compare_versions(v2, &self.system.1).is_gt() => (format!("รุ่น {v2} ไม่ใหม่กว่าที่ใช้อยู่"), false),
-                Ok((_, v2)) => (format!("รุ่น {v2} · ลายเซ็นถูกต้อง พร้อมติดตั้ง"), true),
-                Err(e) => (format!("ใช้ไม่ได้: {e}"), false),
-            };
-            p.text(&name, 14.0, r.x, y, if ok { t.accent } else { t.text }, ok);
-            p.text(&says, 13.0, r.x, y + 20, if ok { t.dim } else { warn }, false);
-            y += 48;
-        }
-        if !self.said.is_empty() {
-            let lines = phai_surface::edit::wrap(p, &self.said, 13.0, r.w as f32);
-            for (s, e) in lines {
-                p.text(&self.said[s..e], 13.0, r.x, y + 8, warn, false);
-                y += 22;
-            }
         }
     }
-}
-
-/// A word of warning: amber on a dark window, a brown deep enough to read on a light one.
-fn amber(t: &Theme) -> Rgb {
-    let sum = |c: Rgb| c.0 as u32 + c.1 as u32 + c.2 as u32;
-    if sum(t.window) > sum(t.text) { (138, 78, 0) } else { (251, 205, 120) }
 }
 
 impl Center {
@@ -514,32 +579,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// Update files are read and checked: a good newer one is offered; a changed one is refused.
+    /// Files on a flash drive and the website's list: the newest for this machine is offered, what is new in every
+    /// version since its own said; a changed file and another product's are not.
     #[test]
-    fn updates_are_checked_before_they_are_offered() {
+    fn the_newest_update_is_offered_with_what_is_new() {
+        use phai_update::{make_with, releases, releases::Release, web::Site, News};
         let dir = std::env::temp_dir().join(format!("phai-center-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let seed = [7u8; 32];
-        let key = phai_crypto::ed25519::public_key(&seed);
-        let good = phai_update::make(&seed, "desktop", "0.2.0", Some("0.1.0"), "2026-12-04", &[("usr/local/bin/phai-calc".into(), 0o755, b"new".to_vec())]).unwrap();
-        std::fs::write(dir.join("phai-update-desktop-0.2.0.phu"), &good).unwrap();
-        let mut bad = good.clone();
+        let keys = [phai_crypto::ed25519::public_key(&seed)];
+        let made = |product: &str, v: &str, news: &str| make_with(&seed, product, v, Some("0.1.0"), "2026-12-19T09:00:00Z", News(vec![("th".into(), news.into())]), &[("usr/local/bin/phai-calc".into(), 0o755, b"new".to_vec())]).unwrap();
+        let good = made("desktop", "0.2.0", "ธีมสว่างขึ้น | ทุกสีมีพื้นขาว");
+        std::fs::write(dir.join("a.phu"), &good).unwrap();
+        std::fs::write(dir.join("b.phu"), made("server", "0.9.0", "x")).unwrap();
+        let mut bad = made("desktop", "0.8.0", "x");
         let n = bad.len() / 2;
         bad[n] ^= 1;
         std::fs::write(dir.join("one-bit.phu"), &bad).unwrap();
         std::fs::write(dir.join("note.txt"), "not an update").unwrap();
+        let found = updates::look(&[dir.clone()], &keys);
+        assert_eq!((found.len(), found.iter().filter(|f| f.read.is_err()).count()), (3, 1), "only .phu files; the changed one refused");
+        let site = Site::parse(phai_update::web::URL).unwrap();
+        let list = |vs: &[&str]| releases::Releases { made: String::new(), list: vs.iter().map(|v| { let f = made("desktop", v, "จากเว็บ"); Release::of("x.phu", &f, &phai_update::read(&f, &keys).unwrap().manifest) }).collect() };
+
         let mut c = Center::new("VERSION_ID=0.1.0\nPRETTY_NAME=\"Phai Desktop 0.1.0\"\nVARIANT_ID=desktop\n");
         c.show(1);
-        c.find_now(&[dir.clone()], &[key]);
-        assert_eq!(c.found.len(), 2, "only .phu files");
-        assert!(c.found.iter().any(|f| f.read.is_err()), "the changed one is refused");
-        assert_eq!(c.ready().map(|f| f.file.file_name().unwrap().to_string_lossy().into_owned()), Some("phai-update-desktop-0.2.0.phu".into()));
-        assert!(!c.live().hidden.contains("install"), "offered");
-        // the same file for a machine already at 0.2.0: nothing to offer
-        let mut newer = Center::new("VERSION_ID=0.2.0\nVARIANT_ID=desktop\n");
-        newer.find_now(&[dir.clone()], &[key]);
-        assert!(newer.ready().is_none());
+        assert!(c.live().hidden.contains("install") && c.live().hidden.contains("bar") && !c.live().hidden.contains("find"));
+        c.heard(Said::Now(Work::Looking));
+        assert!(c.live().hidden.contains("find") && !c.live().hidden.contains("bar"), "it says what it is doing");
+        // the same version in hand and on the website: the file at hand
+        c.heard(Said::Looked(found.clone(), Ok((site.clone(), list(&["0.2.0"])))));
+        assert!(matches!(&c.offer.as_ref().unwrap().at, At::File(f) if f.ends_with("a.phu")));
+        assert!(c.live().text["state"].contains("0.2.0") && c.live().text["detail"].starts_with("19 ธ.ค. 2569"), "{:?}", c.live().text);
+        let rows = &c.live().lists["news"].rows;
+        assert!(rows.len() == 2 && rows[0].heading && rows[1].words == "ธีมสว่างขึ้น" && rows[1].more == "ทุกสีมีพื้นขาว");
+        assert!(!c.live().hidden.contains("install"));
+        // newer ones on the website: that one, and both versions' news
+        c.heard(Said::Looked(found.clone(), Ok((site.clone(), list(&["0.3.0", "0.4.0"])))));
+        assert!(matches!(&c.offer.as_ref().unwrap().at, At::Web(_, r) if r.version == "0.4.0"));
+        assert_eq!(c.live().lists["news"].rows.iter().filter(|r| r.heading).count(), 2);
+        // downloading: it may be stopped; installing: not
+        c.heard(Said::Now(Work::Fetching(1 << 20, 4 << 20)));
+        assert!(!c.live().hidden.contains("stop") && c.live().text["doing"].contains("1 MB จาก 4 MB"));
+        c.heard(Said::Now(Work::Installing(Some(Doing::Applying))));
+        assert!(c.live().hidden.contains("stop") && c.live().hidden.contains("install"));
+        c.heard(Said::Ended(Err("x".into())));
+        assert!(!c.live().hidden.contains("install"), "may be tried again");
+        c.heard(Said::Ended(Ok("0.4.0".into())));
+        assert!(c.live().hidden.contains("install") && c.live().text["detail"].contains("เริ่มเครื่องใหม่"));
+        c.heard(Said::Looked(Vec::new(), Ok((site.clone(), list(&["0.4.0"])))));
+        assert!(c.offer.is_none(), "not offered again before the restart");
+        // no network and nothing in hand: said, nothing offered; a machine at the newest: said
+        c.heard(Said::Looked(Vec::new(), Err(Trouble::Offline(String::new()))));
+        assert!(c.offer.is_none() && c.live().text["detail"].contains("Wi-Fi"));
+        c.heard(Said::Looked(Vec::new(), Ok((site, list(&["0.1.0"])))));
+        assert!(c.offer.is_none() && c.live().text["state"].contains("ใหม่ที่สุด"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_in_thailand() {
+        assert_eq!(day("2026-12-19T09:00:00Z"), "19 ธ.ค. 2569");
+        assert_eq!(day("2026-12-31T17:00:00Z"), "1 ม.ค. 2570");
+        assert_eq!((day("2028-02-28T20:00:00Z"), day("soon"), day("2026-13-01")), ("29 ก.พ. 2571".into(), String::new(), String::new()));
+        assert!(updates::refusal("only the machine's administrators may").contains("เจ้าของเครื่อง"));
     }
 }

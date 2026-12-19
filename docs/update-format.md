@@ -40,6 +40,7 @@ One `key = value` a line; `#` starts a comment.
 | `version` | `0.1.1` | the version after the update; it must be above the machine's (`VERSION_ID` of `/etc/phai-release`) |
 | `from` | `0.1.0` | optional: the lowest version this update can start from |
 | `made` | `2026-12-02T09:00:00Z` | when it was made (UTC) |
+| `news` | `th ธีมสว่างขึ้น \| ทุกสีมีพื้นขาว` | what is new, a line each, repeated: the language, the title, then ` \| ` and a detail when there is one; at most 60 lines of 300 letters |
 | `file` | `<mode> <size> <sha256> <path>` | one line per file: octal mode, bytes, hex SHA-256, the path below `/`; repeated |
 
 Versions compare as numbers, part by part (`0.1.10` is above `0.1.9`).
@@ -57,7 +58,7 @@ Versions compare as numbers, part by part (`0.1.10` is above `0.1.9`).
   trusted only by a TEST CD (`PHAI_TEST_KEY=1`): iso-build.sh puts the keys into the overlay at each build.
 - `phai-update keygen` takes the kernel's random and never writes over a key that is there.
 
-## 4. Applying (`phai update FILE`, run by `phaid`)
+## 4. Applying (`phai_update::install`: `phaid` for `phai update FILE`, `phai-update serve` for the windows)
 
 1. Read the whole file, check the signature over its bytes against the trusted keys, then unpack
    it (at most 512 MiB) and check every file's size and SHA-256, the product and the versions. Nothing is written before all of this passes.
@@ -71,20 +72,49 @@ Versions compare as numbers, part by part (`0.1.10` is above `0.1.9`).
 
 A power cut before step 4 leaves the old system untouched (staged files are thrown away at the
 next update). A power cut after step 4 leaves some files new and some old: every one of them is a
-whole file, so the machine boots, and `phaid` finishes step 5 and 6 when it starts (it reads the
-journal first). The boot itself (kernel, OpenRC, the boot loader) is not touched by a version-1
+whole file, so the machine boots, and `phai-update serve` (and `phaid`, one waiting for the other
+by the lock) finishes step 5 and 6 when it starts. The boot itself (kernel, OpenRC, the boot loader) is not touched by a version-1
 update.
 
 ## 5. Making an update (on the build computer)
 
-`phai-update make --key KEY --product server --version 0.1.1 [--from 0.1.0] --out FILE ROOT`
+`phai-update make --key KEY --product server --version 0.1.1 [--from 0.1.0] [--news FILE] --out FILE ROOT`
 signs every file found under `ROOT` (laid out as on the machine). `phai-update check FILE --keys
 DIR` checks one. `phai-update keygen KEY` makes a key pair from 32 random bytes and prints the
-public key.
+public key. `--news FILE` is a text with a line for each `news` (`#` and blank lines passed over); the website's list
+takes no update that does not say what is new.
 
 ## 6. Tests
 
 - `phai-update`: a made file checks; one bit changed anywhere is refused; a file signed by another
   key is refused; extra, missing or changed members are refused; versions compare; a stop between
-  step 5's renames is finished by resuming.
+  step 5's renames is finished by resuming. The list: the same, and names that leave its folder are refused. A
+  download cut in the middle goes on from there, with and without ranges; a file changed on the server is refused.
+  The updater: an asker who is no administrator, and sizes no update has, are refused before anything is read.
 - On Alpine: `server/tools/update-test.sh` (milestone ก6's done-when, docs/blueprint.md section 4).
+
+## 7. From the website
+
+`https://phai-os.monrak.net/updates/stable/` holds the `.phu` files and `releases.phl`, the list of them. An office may
+keep its own copy: `url = http://SERVER/updates/` in `/etc/phai/update.conf` (root's). What comes is believed for its
+signature, never for where it came from, so plain HTTP is allowed there.
+
+- `releases.phl` is JSON with section 1's 104-byte trailer over all of it (the same keys):
+  `{"format":1,"made":"...","releases":[{"product","version","from","made","file","size","sha256","news":[{"lang","text"}]}]}`;
+  at most 1 MiB and 500 releases; `file` is a plain name beside the list, ending in `.phu`.
+  `phai-update list --key KEY --out releases.phl FILE...` makes it from the updates, reading each.
+- A machine asks **only when a person presses หาอัปเดต**. It sends nothing of itself: the list is the same for all,
+  and the machine picks the newest for its product that its version can take, and shows what is new in every version since.
+- The file comes in parts of 2 MiB (`Range`) to the person's `~/.cache/phai-update`, going on from what is there, then
+  its size and SHA-256 are checked against the list. Then section 8, which checks all of it again.
+- No list, a page instead of one (a site that is closed), no network, a wrong signature: each said in words, nothing changed.
+- `phai-update look` and `phai-update fetch DIR` do the same from a terminal.
+
+## 8. The updater (`phai-update serve`)
+
+A service of root's on both editions, listening on `/run/phai-update.sock` alone. It takes an update only from the
+machine's administrators (root, or the group wheel, as the kernel says who asks), as the file's size (8 bytes,
+little-endian) and its bytes: never a path. It answers a line for each step (`checking`, `backup`, `applying`), then `done
+VERSION` or `error WORDS`. Section 4 is what it does; a lock lets one install run at a time. No password is asked:
+only a newer update for this product, signed with a trusted key, can go in. After it, the services start again; the
+screen and the windows use the new files from the machine's next start.

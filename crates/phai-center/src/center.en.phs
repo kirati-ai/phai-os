@@ -13,7 +13,11 @@ windows.Text = Windows programs
 find.Text = Check for updates
 # ติดตั้งอัปเดต
 install.Text = Install updates
+# หยุด
+stop.Text = Stop
 # ถอนออก
 remove.Text = Remove
 # ยังไม่มีโปรแกรมของ Windows
 winlist.Text = No Windows programs yet
+# ไม่พบโปรแกรมของไผ่
+ours.Text = No Phai programs found

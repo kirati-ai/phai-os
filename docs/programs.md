@@ -110,6 +110,7 @@ Shown by name in ตั้งค่าไผ่, จัดการเซิร�
 | เริ่มระบบไผ่ | phai-init, phai-rc | init, OpenRC |
 | ตั้งเวลาไผ่ | phai-cron | crond |
 | นาฬิกาไผ่ | phai-ntp | chrony, ntpd |
+| ตัวติดตั้งอัปเดตไผ่ | phai-update | Windows Update |
 | รับที่อยู่ไผ่ | phai-dhcp | udhcpc, dhcpcd |
 | ไฟร์วอลล์ไผ่ | phai-fw | nft |
 | รีโมทคำสั่งไผ่ | phai-ssh | OpenSSH |

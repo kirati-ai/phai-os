@@ -55,6 +55,55 @@ bounds = [248, 66, 496, 390]
 anchor = "all"
 
 [[control]]
+kind = "label"
+id = "now"
+class = "dim"
+bounds = [248, 62, 496, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "state"
+font_size = 13
+bold = true
+bounds = [248, 88, 496, 30]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "detail"
+class = "dim"
+bounds = [248, 120, 496, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "list"
+id = "news"
+bounds = [248, 152, 496, 250]
+anchor = "all"
+
+[[control]]
+kind = "label"
+id = "doing"
+bounds = [248, 408, 496, 22]
+anchor = "left bottom right"
+
+[[control]]
+kind = "progress"
+id = "bar"
+bounds = [248, 436, 496, 14]
+anchor = "left bottom right"
+
+[[control]]
+kind = "button"
+id = "stop"
+text = "หยุด"
+image = "close"
+bounds = [248, 468, 110, 38]
+anchor = "left bottom"
+on_click = "stop"
+
+[[control]]
 kind = "button"
 id = "find"
 text = "หาอัปเดต"

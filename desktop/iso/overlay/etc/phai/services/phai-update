@@ -1,0 +1,2 @@
+# Phai's updater (docs/update-format.md 8)
+run = /usr/local/bin/phai-update serve

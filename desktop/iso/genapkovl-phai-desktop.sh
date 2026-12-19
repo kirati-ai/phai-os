@@ -44,7 +44,7 @@ mkdir -p "$tmp"/usr/local/sbin
 for n in rc-service rc-update rc-status; do
 	ln -s ../bin/phai-rc "$tmp"/usr/local/sbin/$n
 done
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/etc/init.d/phai-bluetooth "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080 "$tmp"/etc/periodic/weekly/phai-apps
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-update "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/etc/init.d/phai-bluetooth "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080 "$tmp"/etc/periodic/weekly/phai-apps
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -176,6 +176,7 @@ rc_add iwd default
 rc_add phai-wifi default
 rc_add phai-bluetooth default  # Bluetooth's owner (แผงควบคุม > บลูทูธ; nothing to do with no adapter)
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
+rc_add phai-update default  # installs signed updates (docs/update-format.md 8)
 rc_add phai-cron default  # Phai's cron (2026-12-09): the live CD too, as the installed system has it
 rc_add phai-display default
 
@@ -183,6 +184,8 @@ rc_add mount-ro shutdown
 rc_add killprocs shutdown
 rc_add savecache shutdown
 
-dirs="etc usr"
+# Phai Studio and its own programs
+chmod 0755 "$tmp"/opt/phai-studio/phai-studio "$tmp"/opt/phai-studio/install.sh
+dirs="etc usr opt"
 [ -d "$tmp"/root ] && dirs="$dirs root"
 tar -c -C "$tmp" $dirs | gzip -9n > $HOSTNAME.apkovl.tar.gz

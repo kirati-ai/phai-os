@@ -6,6 +6,11 @@
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+pub mod releases;
+#[cfg(unix)]
+pub mod service;
+pub mod web;
+
 use phai_crypto::{ed25519, hex, Sha256};
 use std::cmp::Ordering;
 use std::io::{Read, Write};
@@ -13,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 /// Unpacked, an update may be at most this big (docs/update-format.md 4).
 pub const MAX_UNPACKED: usize = 512 << 20;
+/// The update file itself may be at most this big (it is read whole, to check its signature first).
+pub const MAX_FILE: u64 = 512 << 20;
 pub const KEYS_DIR: &str = "/etc/phai/update-keys";
 pub const STATE_DIR: &str = "/var/lib/phai/update";
 /// The end of every update file: this, the signing key (32 bytes), the signature (64 bytes).
@@ -34,6 +41,10 @@ pub enum Error {
     Version(String),
     /// Writing to the disk.
     Io(String),
+    /// The backup before it failed: nothing was changed.
+    Backup(String),
+    /// Another update is being installed.
+    Busy,
 }
 
 impl std::fmt::Display for Error {
@@ -45,6 +56,8 @@ impl std::fmt::Display for Error {
             Error::Contents(m) => write!(f, "contents refused: {m}"),
             Error::Version(m) => write!(f, "version refused: {m}"),
             Error::Io(m) => write!(f, "{m}"),
+            Error::Backup(m) => write!(f, "the backup before updating failed, nothing changed: {m}"),
+            Error::Busy => write!(f, "busy: another update is being installed"),
         }
     }
 }
@@ -63,12 +76,41 @@ pub struct Entry {
     pub path: String,
 }
 
+/// What is new in a version, for the people who use it: (language, a line), in the order they are read. A line is
+/// `title | detail`, the detail when there is one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct News(pub Vec<(String, String)>);
+
+impl News {
+    /// `th WORDS` as a manifest's `news` says it; also how a news file for `phai-update make` is written, a line each.
+    pub fn line(v: &str) -> Option<(String, String)> {
+        let (l, w) = v.trim().split_once(' ')?;
+        Some((l.to_string(), w.trim().to_string()))
+    }
+
+    /// At most 60 lines of 300 letters, a language of two or three letters, no control characters.
+    fn check(&self) -> Result<(), Error> {
+        let good = |(l, w): &(String, String)| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()) && !w.is_empty() && w.chars().count() <= 300 && !w.chars().any(char::is_control);
+        if self.0.len() > 60 || !self.0.iter().all(good) {
+            return Err(Error::Manifest("news is `LANG WORDS`, at most 60 lines of 300 letters".into()));
+        }
+        Ok(())
+    }
+
+    /// The lines in `lang`, as (title, detail); English, then whatever there is, when it has none.
+    pub fn of(&self, lang: &str) -> Vec<(&str, &str)> {
+        let l = [lang, "en"].into_iter().find(|l| self.0.iter().any(|n| n.0 == *l)).or_else(|| self.0.first().map(|n| n.0.as_str())).unwrap_or(lang);
+        self.0.iter().filter(|n| n.0 == l).map(|n| n.1.split_once('|').map_or((n.1.trim(), ""), |(a, b)| (a.trim(), b.trim()))).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub product: String,
     pub version: String,
     pub from: Option<String>,
     pub made: String,
+    pub news: News,
     pub files: Vec<Entry>,
 }
 
@@ -107,6 +149,9 @@ impl Manifest {
             s += &format!("from = {f}\n");
         }
         s += &format!("made = {}\n", self.made);
+        for (l, w) in &self.news.0 {
+            s += &format!("news = {l} {w}\n");
+        }
         for e in &self.files {
             s += &format!("file = {:o} {} {} {}\n", e.mode, e.size, hex(&e.sha256), e.path);
         }
@@ -117,6 +162,7 @@ impl Manifest {
         let bad = |n: usize, m: &str| Error::Manifest(format!("line {n}: {m}"));
         let (mut format, mut product, mut version, mut from, mut made) = (None, None, None, None, None);
         let mut files: Vec<Entry> = Vec::new();
+        let mut news = News::default();
         for (i, line) in text.lines().enumerate() {
             let n = i + 1;
             let line = line.trim();
@@ -137,6 +183,7 @@ impl Manifest {
                 "version" => once(&mut version)?,
                 "from" => once(&mut from)?,
                 "made" => once(&mut made)?,
+                "news" => news.0.push(News::line(v).ok_or_else(|| bad(n, "news = LANG WORDS"))?),
                 "file" => {
                     let mut p = v.splitn(4, ' ');
                     let (Some(mode), Some(size), Some(sha), Some(path)) = (p.next(), p.next(), p.next(), p.next()) else {
@@ -167,7 +214,8 @@ impl Manifest {
         if files.is_empty() {
             return Err(Error::Manifest("no files".into()));
         }
-        Ok(Manifest { product, version, from, made: made.unwrap_or_default(), files })
+        news.check()?;
+        Ok(Manifest { product, version, from, made: made.unwrap_or_default(), news, files })
     }
 }
 
@@ -179,13 +227,50 @@ pub struct Update {
     pub files: Vec<(Entry, Vec<u8>)>,
 }
 
+/// `body` with Phai's signature at its end: [`MAGIC`], the key, the signature over all before it.
+fn seal(seed: &[u8; 32], mut body: Vec<u8>) -> Vec<u8> {
+    let sig = ed25519::sign(seed, &body);
+    body.extend_from_slice(MAGIC);
+    body.extend_from_slice(&ed25519::public_key(seed));
+    body.extend_from_slice(&sig);
+    body
+}
+
+/// Whether `file` ends as a signed one does (nothing of it checked).
+fn sealed(file: &[u8]) -> bool {
+    file.len() >= TRAILER && &file[file.len() - TRAILER..file.len() - 96] == MAGIC
+}
+
+/// What [`seal`] signed and its key, when the key is trusted and the signature is over these very bytes.
+fn unseal<'a>(file: &'a [u8], trusted: &[[u8; 32]]) -> Result<(&'a [u8], [u8; 32]), Error> {
+    if !sealed(file) {
+        return Err(Error::Format("no PHAISIG1 signature at the end".into()));
+    }
+    let body = &file[..file.len() - TRAILER];
+    let key: [u8; 32] = file[file.len() - 96..file.len() - 64].try_into().unwrap_or([0; 32]);
+    let sig: [u8; 64] = file[file.len() - 64..].try_into().unwrap_or([0; 64]);
+    if !trusted.contains(&key) {
+        return Err(Error::Signature(format!("key {} is not trusted here", &hex(&key)[..16])));
+    }
+    if !ed25519::verify(&key, body, &sig) {
+        return Err(Error::Signature("it does not match the file".into()));
+    }
+    Ok((body, key))
+}
+
 /// Makes an update file signed by the secret `seed` (docs/update-format.md 5).
 pub fn make(seed: &[u8; 32], product: &str, version: &str, from: Option<&str>, made: &str, files: &[(String, u32, Vec<u8>)]) -> Result<Vec<u8>, Error> {
+    make_with(seed, product, version, from, made, News::default(), files)
+}
+
+/// [`make`] with what is new in it.
+pub fn make_with(seed: &[u8; 32], product: &str, version: &str, from: Option<&str>, made: &str, news: News, files: &[(String, u32, Vec<u8>)]) -> Result<Vec<u8>, Error> {
     let manifest = Manifest {
         product: product.into(),
         version: version.into(),
         from: from.map(str::to_string),
         made: made.into(),
+        news,
         files: files.iter().map(|(p, m, d)| Entry { mode: *m, size: d.len() as u64, sha256: Sha256::digest(d), path: p.clone() }).collect(),
     };
     let text = manifest.to_text();
@@ -204,29 +289,13 @@ pub fn make(seed: &[u8; 32], product: &str, version: &str, from: Option<&str>, m
         member(&mut tar, &format!("files/{p}"), *m, d)?;
     }
     let raw = tar.finish().map_err(|e| Error::Format(e.to_string()))?;
-    let mut out = phai_gzip::gzip(&raw);
-    let sig = ed25519::sign(seed, &out);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&ed25519::public_key(seed));
-    out.extend_from_slice(&sig);
-    Ok(out)
+    Ok(seal(seed, phai_gzip::gzip(&raw)))
 }
 
 /// Checks an update file completely: a trusted signature over all its bytes (before anything is
 /// unpacked), then gzip, ustar, the manifest and every file. Nothing is written.
 pub fn read(file: &[u8], trusted: &[[u8; 32]]) -> Result<Update, Error> {
-    if file.len() < TRAILER || &file[file.len() - TRAILER..file.len() - 96] != MAGIC {
-        return Err(Error::Format("no PHAISIG1 signature at the end".into()));
-    }
-    let body = &file[..file.len() - TRAILER];
-    let key: [u8; 32] = file[file.len() - 96..file.len() - 64].try_into().unwrap_or([0; 32]);
-    let sig: [u8; 64] = file[file.len() - 64..].try_into().unwrap_or([0; 64]);
-    if !trusted.contains(&key) {
-        return Err(Error::Signature(format!("key {} is not trusted here", &hex(&key)[..16])));
-    }
-    if !ed25519::verify(&key, body, &sig) {
-        return Err(Error::Signature("it does not match the file".into()));
-    }
+    let (body, key) = unseal(file, trusted)?;
     if body.len() < 10 || body[..10] != [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3] {
         return Err(Error::Format("not the gzip header of docs/update-format.md".into()));
     }
@@ -265,6 +334,48 @@ pub fn read(file: &[u8], trusted: &[[u8; 32]]) -> Result<Update, Error> {
         return Err(Error::Contents(format!("{n} is not in the manifest")));
     }
     Ok(Update { manifest, key, files })
+}
+
+/// What this machine is: its product (`server` or `desktop`) and version.
+pub fn machine() -> (String, String) {
+    let release = std::fs::read_to_string("/etc/phai-release").ok();
+    let os = phai_sys::parse_release(release.as_deref(), &std::fs::read_to_string("/etc/os-release").unwrap_or_default());
+    (phai_sys::edition(release.as_deref()).to_string(), os.version)
+}
+
+/// What [`install`] does next, said before it does it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doing {
+    Checking,
+    BackingUp,
+    Applying,
+}
+
+/// An update file checked completely against this machine's keys, product and version, and the version it has now.
+pub fn for_this_machine(data: &[u8]) -> Result<(Update, String), Error> {
+    let u = read(data, &trusted_keys(Path::new(KEYS_DIR)))?;
+    let (product, now) = machine();
+    check_versions(&u, &product, &now)?;
+    Ok((u, now))
+}
+
+/// docs/update-format.md 4, whole, on this machine as root: checked, backed up, applied. One at a time, whoever
+/// asks (phaid's `update`, or [`service`]). The backup's report comes back with it.
+pub fn install(data: &[u8], said: &dyn Fn(Doing)) -> Result<(Update, String, phai_backup::Report), Error> {
+    let state = Path::new(STATE_DIR);
+    std::fs::create_dir_all(state).map_err(io(state))?;
+    let lock = state.join("lock");
+    let held = std::fs::File::create(&lock).map_err(io(&lock))?;
+    held.try_lock().map_err(|_| Error::Busy)?;
+    said(Doing::Checking);
+    let (u, now) = for_this_machine(data)?;
+    said(Doing::BackingUp);
+    let mut o = phai_backup::Options::machine(phai_backup::DEFAULT_DEST).map_err(|e| Error::Backup(e.to_string()))?;
+    o.label = "-pre-update".into();
+    let before = phai_backup::backup(&o).map_err(|e| Error::Backup(e.to_string()))?;
+    said(Doing::Applying);
+    apply(&u, Path::new("/"), state, None)?;
+    Ok((u, now, before))
 }
 
 /// Whether `u` may go onto a machine of `product` at `current` (docs/update-format.md 2).

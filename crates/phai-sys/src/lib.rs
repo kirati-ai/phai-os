@@ -15,6 +15,7 @@ pub mod listen;
 pub mod medium;
 pub mod notify;
 pub mod packages;
+pub mod peer;
 pub mod perf;
 pub mod random;
 pub mod share;

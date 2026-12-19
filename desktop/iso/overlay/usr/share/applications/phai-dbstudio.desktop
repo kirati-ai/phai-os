@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio
+Name[th]=สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio
+Name[en]=Phai DB Studio
+Comment=ออกแบบและดูฐานข้อมูล
+Comment[en]=Design and look into databases
+Exec=/usr/local/bin/phai-dbstudio
+Icon=phai-dbstudio
+Terminal=false
+Categories=Development;Database;

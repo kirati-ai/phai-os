@@ -44,7 +44,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-win -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-win -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
@@ -68,7 +68,7 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ -f "$root/../phai-saphan/Cargo.toml" ]; then
 	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$desktop/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-win phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 # เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
@@ -79,6 +79,12 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-soun
 # against Alpine's musl to load Mesa's Vulkan
 display=$(sh "$desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
 cp "$display" "$desktop/iso/overlay/usr/local/bin/phai-display"
+# Phai's own programs from their own repositories, the same on both editions
+arch=x86_64
+test_build=
+[ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
+overlay="$desktop/iso/overlay"
+. "$root/server/tools/family.sh"
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
