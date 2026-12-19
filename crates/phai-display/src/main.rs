@@ -751,8 +751,9 @@ mod desk {
     /// How long a window takes to fade out or in where it stands (the owner, 2026-12-05: "คลิกแล้ว
     /// ให้ค่อยๆ หายไป ไม่ใช่หายไปปุบปับ"; before, a 3 s genie into the dock).
     const FADE_MS: u128 = 400;
-    /// The genie, when chosen in ตั้งค่า: 3 s (the owner, 2026-12-03: 1.5 s, then "เพิ่มทุกอย่าง อีก 2 เท่า").
-    const GENIE_MS: u128 = 3000;
+    /// The genie, when chosen in ตั้งค่า: 1 s (the owner, 2026-12-19, on the Dell: "ไหลเข้า dock ไหลช้าเกินไป", "เอา 1 วิ";
+    /// 3 s before, 2026-12-03).
+    const GENIE_MS: u128 = 1000;
 
     extern "C" {
         fn setgroups(n: usize, list: *const u32) -> i32;
@@ -2193,14 +2194,6 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
-            // the terminal at the text size (foot's own default is 8 points)
-            let sized;
-            let cmd = if (cmd == "foot" || cmd.starts_with("foot ")) && shell::text_px() != shell::TEXT_DEFAULT {
-                sized = format!("foot -o main.font=monospace:size={}{}", (8.0 * shell::text_k()).round(), &cmd[4..]);
-                sized.as_str()
-            } else {
-                cmd
-            };
             // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
             let installed = phai_display::installed::find(cmd);
             let file = installed.as_ref().map_or(cmd, |p| p.file());
@@ -2289,7 +2282,8 @@ mod desk {
                 return;
             }
             // a program installed starts as its desktop entry says
-            let argv: Vec<String> = installed.map(|p| p.argv).unwrap_or_else(|| cmd.split_whitespace().map(String::from).collect());
+            let mut argv: Vec<String> = installed.map(|p| p.argv).unwrap_or_else(|| cmd.split_whitespace().map(String::from).collect());
+            shell::terminal_font(&mut argv, shell::text_k());
             let Some((prog, args)) = argv.split_first() else { return };
             match self.command(prog).args(args).spawn() {
                 Ok(c) => {
@@ -2472,7 +2466,8 @@ mod desk {
         /// Something that runs as root: the owner's password first, in Phai's own window. With no
         /// person (an older disk) or on the live CD, where nobody has a password, it runs at once.
         fn ask_owner(&mut self, what: &str, cmd: &str) {
-            let argv: Vec<String> = cmd.split_whitespace().map(String::from).collect();
+            let mut argv: Vec<String> = cmd.split_whitespace().map(String::from).collect();
+            shell::terminal_font(&mut argv, shell::text_k());
             self.ask_owner_argv(what, argv, None);
         }
 
@@ -5753,6 +5748,13 @@ mod desk {
             }
         }
 
+        /// What window `i` is told when the keyboard comes to it or goes ([`shell::told`]).
+        fn told(&self, i: usize, active: bool) -> (i32, i32, Vec<u32>) {
+            let w = &self.wins[i];
+            let snapped = w.snap.as_ref().and_then(|_| self.content(w)).map(|(r, _)| (r.w, r.h));
+            shell::told((self.w(), self.h()), w.full, w.saved.is_some(), snapped, active)
+        }
+
         fn set_focus(&mut self, key: Option<Key>) {
             if self.focus == key {
                 if let Some(k) = key {
@@ -5761,28 +5763,26 @@ mod desk {
                 return;
             }
             if let Some(old) = self.focus {
+                let told = self.index(old).map(|i| self.told(i, false)).unwrap_or_default();
                 if let (Some(i), Some(c)) = (self.index(old), self.clients.get_mut(&old.0)) {
                     let s = self.wins[i].surface;
                     let _ = c.keyboard_leave(s);
-                    let _ = c.configure(old.1, 0, 0, &[]);
+                    let _ = c.configure(old.1, told.0, told.1, &told.2);
                 }
             }
             self.focus = key;
             if let Some(k) = key {
                 self.raise(k);
                 if let Some(i) = self.index(k) {
-                    let (s, max, full) = (self.wins[i].surface, self.wins[i].saved.is_some(), self.wins[i].full);
-                    let screen = (self.w(), self.h());
+                    let s = self.wins[i].surface;
+                    let (cw, ch, states) = self.told(i, true);
                     let (dep, locked) = self.kb.masks();
                     let group = self.kb.group;
-                    let size = self.content(&self.wins[i]).map(|(r, _)| (r.w, r.h));
                     let mimes = self.selection.as_ref().map(|x| x.2.clone());
                     if let Some(c) = self.clients.get_mut(&k.0) {
                         let _ = c.offer_selection(mimes.as_deref());
                         let _ = c.keyboard_enter(s);
                         let _ = c.modifiers(dep, 0, locked, group);
-                        let states: Vec<u32> = if full { vec![2, 4] } else if max { vec![1, 4] } else { vec![4] };
-                        let (cw, ch) = if full { screen } else if max { size.unwrap_or((0, 0)) } else { (0, 0) };
                         let _ = c.configure(k.1, cw, ch, &states);
                     }
                 }
@@ -6835,7 +6835,7 @@ mod desk {
             // the program under the pointer hears where it is
             let target = self.surface_at(x, y);
             match (self.pointer_in, target) {
-                (Some(p), Some((c, s, lx, ly))) if p == (c, s) => {
+                (Some(p), Some((c, s, lx, ly))) if p == (c, s) && self.clients.get(&c).is_some_and(|cl| cl.pointer_is_on(s)) => {
                     if let Some(cl) = self.clients.get_mut(&c) {
                         let _ = cl.pointer_motion(lx, ly);
                     }

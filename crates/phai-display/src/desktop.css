@@ -83,8 +83,10 @@ button.choice {
     box-shadow: none;
 }
 button.choice:hover { background: var(--faint-hover); }
-button.choice:checked { background: var(--accent-pressed); }
-button.choice:checked:hover { background: var(--accent); }
+/* the accent seen through, so the words (--text) read on it in a light look as in a dark one (the
+   owner's photograph, 2026-12-19: dark words on a dark tile) */
+button.choice:checked { background: var(--accent-glass); border-color: var(--accent); border-width: 1px; }
+button.choice:checked:hover { background: var(--accent-glass); border-color: var(--accent); border-width: 2px; }
 /* the arrow to more (Wi-Fi's networks): an icon alone, brighter when its switch is on */
 button.flat.sm {
     background: rgba(0, 0, 0, 0);

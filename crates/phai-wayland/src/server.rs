@@ -406,6 +406,11 @@ pub struct Client {
     versions: HashMap<u32, u32>,
     serial: u32,
     start: std::time::Instant,
+    /// The surfaces this program was told the pointer and the keyboard are on; None once it destroyed
+    /// them. A leave naming a surface the program no longer has ends it (libwayland: "unknown object,
+    /// message leave(uo)"; Firefox on the owner's Dell, 2026-12-19).
+    pointer_on: Option<u32>,
+    keys_on: Option<u32>,
     waiting_frames: Vec<u32>,
     configure_sent: Vec<u32>,
     screen: Screen,
@@ -493,6 +498,8 @@ impl Client {
             fds: VecDeque::new(),
             objects,
             versions: HashMap::new(),
+            pointer_on: None,
+            keys_on: None,
             serial: 0,
             start: std::time::Instant::now(),
             waiting_frames: vec![],
@@ -1032,6 +1039,12 @@ impl Client {
         }
         if destructor && m.object != 1 {
             self.objects.remove(&m.object);
+            if self.pointer_on == Some(m.object) {
+                self.pointer_on = None;
+            }
+            if self.keys_on == Some(m.object) {
+                self.keys_on = None;
+            }
             if m.object < 0xff00_0000 {
                 self.send(1, wl_display::event::DELETE_ID, vec![Arg::Uint(m.object)])?;
             }
@@ -1305,6 +1318,10 @@ impl Client {
 
     /// The pointer came over `surface` at (x, y) in its coordinates.
     pub fn pointer_enter(&mut self, surface: u32, x: f64, y: f64) -> io::Result<()> {
+        if !self.has_surface(surface) {
+            return Ok(());
+        }
+        self.pointer_on = Some(surface);
         let s = self.next_serial();
         for p in self.pointers() {
             self.send(p, wl_pointer::event::ENTER, vec![Arg::Uint(s), Arg::Object(surface), Arg::Fixed(Fixed::from_f64(x)), Arg::Fixed(Fixed::from_f64(y))])?;
@@ -1313,7 +1330,21 @@ impl Client {
         Ok(())
     }
 
+    /// Whether the program was told the pointer is on `surface`, and still has it. An id used again
+    /// for a new surface is not: it needs an enter of its own.
+    pub fn pointer_is_on(&self, surface: u32) -> bool {
+        self.pointer_on == Some(surface)
+    }
+
+    fn has_surface(&self, surface: u32) -> bool {
+        matches!(self.objects.get(&surface), Some(Obj::Surface { .. }))
+    }
+
     pub fn pointer_leave(&mut self, surface: u32) -> io::Result<()> {
+        if self.pointer_on != Some(surface) {
+            return Ok(());
+        }
+        self.pointer_on = None;
         let s = self.next_serial();
         for p in self.pointers() {
             self.send(p, wl_pointer::event::LEAVE, vec![Arg::Uint(s), Arg::Object(surface)])?;
@@ -1352,6 +1383,10 @@ impl Client {
     }
 
     pub fn keyboard_enter(&mut self, surface: u32) -> io::Result<()> {
+        if !self.has_surface(surface) {
+            return Ok(());
+        }
+        self.keys_on = Some(surface);
         let s = self.next_serial();
         for k in self.keyboards() {
             self.send(k, wl_keyboard::event::ENTER, vec![Arg::Uint(s), Arg::Object(surface), Arg::Array(vec![])])?;
@@ -1360,6 +1395,10 @@ impl Client {
     }
 
     pub fn keyboard_leave(&mut self, surface: u32) -> io::Result<()> {
+        if self.keys_on != Some(surface) {
+            return Ok(());
+        }
+        self.keys_on = None;
         let s = self.next_serial();
         for k in self.keyboards() {
             self.send(k, wl_keyboard::event::LEAVE, vec![Arg::Uint(s), Arg::Object(surface)])?;
@@ -1549,6 +1588,47 @@ mod tests {
     fn pair() -> (Peer, Client) {
         let (a, b) = UnixStream::pair().unwrap();
         (Peer::new(a), Client::new(b))
+    }
+
+    /// A menu closed under the pointer: its surface is gone, so no leave names it, and its id used
+    /// again is entered anew.
+    #[test]
+    fn no_leave_for_a_surface_that_is_gone() {
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        let num = |name: &str| GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+        c.req(2, "bind", vec![Arg::Uint(num("wl_compositor")), Arg::String(Some("wl_compositor".into())), Arg::Uint(4), Arg::NewId(4)], &[]);
+        c.req(2, "bind", vec![Arg::Uint(num("wl_seat")), Arg::String(Some("wl_seat".into())), Arg::Uint(5), Arg::NewId(5)], &[]);
+        c.req(5, "get_pointer", vec![Arg::NewId(6)], &[]);
+        c.req(5, "get_keyboard", vec![Arg::NewId(7)], &[]);
+        c.req(4, "create_surface", vec![Arg::NewId(8)], &[]);
+        assert!(pump(&mut s));
+        let said = |c: &mut Peer, name: &str| c.events().iter().filter(|e| e.1 == name).count();
+        c.events();
+        // still there: entered and left as always
+        s.pointer_enter(8, 1.0, 1.0).unwrap();
+        s.keyboard_enter(8).unwrap();
+        assert!(s.pointer_is_on(8));
+        s.pointer_leave(8).unwrap();
+        s.keyboard_leave(8).unwrap();
+        assert_eq!(said(&mut c, "leave"), 2);
+        // destroyed while the pointer and the keyboard are on it
+        s.pointer_enter(8, 1.0, 1.0).unwrap();
+        s.keyboard_enter(8).unwrap();
+        c.req(8, "destroy", vec![], &[]);
+        assert!(pump(&mut s));
+        assert!(!s.pointer_is_on(8));
+        c.events();
+        s.pointer_leave(8).unwrap();
+        s.keyboard_leave(8).unwrap();
+        s.pointer_enter(8, 1.0, 1.0).unwrap();
+        assert!(c.events().is_empty(), "nothing names a surface that is gone");
+        // the id used again
+        c.req(4, "create_surface", vec![Arg::NewId(8)], &[]);
+        assert!(pump(&mut s));
+        assert!(!s.pointer_is_on(8));
+        s.pointer_leave(8).unwrap();
+        assert_eq!(said(&mut c, "leave"), 0);
     }
 
     /// A whole program's first window, as a toolkit makes it (wayland.xml, xdg-shell.xml): the

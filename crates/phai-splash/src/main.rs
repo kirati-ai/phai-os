@@ -139,17 +139,27 @@ fn run() -> Result<(), String> {
         }
     }
     let mut screen = screen.ok_or("no screen (no /dev/dri/card*)")?;
-    let (w, h) = (screen.width, screen.height);
-    // the same scale phai-display will use: chosen, else from the screen's size
-    let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
-    let pct = phai_display::shell::start_scale(phai_display::shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
-    let sc = pct as f32 / 100.0;
-    let ground = phai_display::boot_ground(w, h);
-    let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
-    let mut canvas = Canvas::scaled(w, h, sc);
-    eprintln!("phai-splash: {w}x{h} at {pct} %, ready in {} ms", begun.elapsed().as_millis());
+    // the look for a screen: the same scale phai-display will use (chosen, else from the screen's size)
+    let dress = |screen: &phai_drm::card::Screen| {
+        let (w, h) = (screen.width, screen.height);
+        let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
+        let pct = phai_display::shell::start_scale(phai_display::shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
+        let sc = pct as f32 / 100.0;
+        let ground = phai_display::boot_ground(w, h);
+        let look = phai_display::look_with(sc, ground.clone(), ground.clone());
+        (pct, ground, look, Canvas::scaled(w, h, sc))
+    };
     // `PID W H PERCENT`: phai-display prepares its look for this screen while the splash shows
-    let _ = std::fs::write(PID_FILE, format!("{} {w} {h} {pct}\n", std::process::id()));
+    let tell = |screen: &phai_drm::card::Screen, pct| {
+        let _ = std::fs::write(PID_FILE, format!("{} {} {} {pct}\n", std::process::id(), screen.width, screen.height));
+    };
+    let (pct, mut ground, mut look, mut canvas) = dress(&screen);
+    let mut pct = pct;
+    eprintln!("phai-splash: {}x{} at {pct} %, ready in {} ms", screen.width, screen.height, begun.elapsed().as_millis());
+    tell(&screen, pct);
+    // the firmware's screen goes when the real driver comes (simpledrm, then i915 at 4.5 s of the owner's
+    // Dell, 2026-12-19): what was drawn after went nowhere, and the bar stood at 0 % to the boot's end
+    let mut gone = false;
 
     // read and written, so it never reads as closed; never waiting
     let mut fifo = std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(phai_init::SPLASH_FIFO).ok();
@@ -229,7 +239,24 @@ fn run() -> Result<(), String> {
             Some(title) => phai_display::shell::boot_trouble(&mut canvas, &mut look, title, &failed_steps, live),
             None => phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, &failed),
         }
-        show(&mut screen, &canvas);
+        gone |= !show(&mut screen, &canvas);
+        // the next card as soon as it is there (looked for at each picture, never waited for): the bar goes on
+        // where it was
+        if gone {
+            if let Some(new) = phai_drm::card::cards().iter().find_map(|c| phai_drm::card::Screen::open(c).ok()) {
+                let same = (new.width, new.height) == (screen.width, screen.height);
+                screen = new;
+                gone = false;
+                if !same {
+                    (pct, ground, look, canvas) = dress(&screen);
+                }
+                eprintln!("phai-splash: the screen changed cards: {}x{} at {pct} %, after {:.2} s", screen.width, screen.height, begun.elapsed().as_secs_f32());
+                tell(&screen, pct);
+                if !quit {
+                    continue;
+                }
+            }
+        }
         if quit {
             // the desktop is ready: the bar runs to its end first (FILL_SECS), seen to get there
             let mut full = trouble.is_some();
@@ -484,7 +511,8 @@ fn recovery_next() -> bool {
 
 /// The canvas to the screen, every row.
 #[cfg(target_os = "linux")]
-fn show(screen: &mut phai_drm::card::Screen, canvas: &phai_display::canvas::Canvas) {
+/// False when the card is gone (ENODEV: its driver left it), so another is to be opened.
+fn show(screen: &mut phai_drm::card::Screen, canvas: &phai_display::canvas::Canvas) -> bool {
     let (cw, pitch) = (canvas.w, screen.pitch);
     let fb = screen.pixels_mut();
     for y in 0..canvas.h {
@@ -494,5 +522,5 @@ fn show(screen: &mut phai_drm::card::Screen, canvas: &phai_display::canvas::Canv
             d.copy_from_slice(&s.to_le_bytes());
         }
     }
-    let _ = screen.flush_rect(0, 0, canvas.w as u16, canvas.h as u16);
+    screen.flush_rect(0, 0, canvas.w as u16, canvas.h as u16).err().and_then(|e| e.raw_os_error()) != Some(19)
 }

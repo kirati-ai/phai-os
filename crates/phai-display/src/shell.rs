@@ -128,6 +128,61 @@ pub fn maximized(w: i32, h: i32) -> Rect {
     Rect::new(0, top, w, h - DOCK_GAP - DOCK_H - top)
 }
 
+/// The size and the xdg_toplevel states (1 maximized, 2 full screen, 4 activated) a window is told when
+/// the keyboard comes to it or goes. A maximized one stays so without the keyboard: told 0 x 0 and no
+/// state (until 2026-12-19) it shrank to its own size and stayed shrunk (the owner's Dell: "maximize
+/// ไม่เต็มจอ"). 0 x 0: the program keeps its own size.
+pub fn told(screen: (i32, i32), full: bool, max: bool, snapped: Option<(i32, i32)>, active: bool) -> (i32, i32, Vec<u32>) {
+    let (w, h, mut states) = if full {
+        (screen.0, screen.1, vec![2])
+    } else if max {
+        let m = maximized(screen.0, screen.1);
+        (m.w, m.h, vec![1])
+    } else {
+        let (w, h) = snapped.unwrap_or((0, 0));
+        (w, h, vec![])
+    };
+    if active {
+        states.push(4);
+    }
+    (w, h, states)
+}
+
+/// The terminal at the desktop's text size (foot's own default is 8 points), its fonts by name: "monospace"
+/// is answered with a Thai font of uneven widths when LANG=th, and foot warns of it in its window. Any
+/// other program is left as it is.
+pub fn terminal_font(argv: &mut Vec<String>, k: f32) {
+    if argv.first().is_some_and(|p| p == "foot") {
+        let n = (8.0 * k).round();
+        argv.splice(1..1, ["-o".to_string(), format!("main.font=Noto Sans Mono:size={n}, Noto Sans Thai:size={n}")]);
+    }
+}
+
+#[cfg(test)]
+mod told_tests {
+    use super::*;
+
+    #[test]
+    fn a_maximized_window_stays_so_without_the_keyboard() {
+        let m = maximized(1366, 768);
+        assert_eq!(told((1366, 768), false, true, None, true), (m.w, m.h, vec![1, 4]));
+        assert_eq!(told((1366, 768), false, true, None, false), (m.w, m.h, vec![1]));
+        assert_eq!(told((1366, 768), true, true, None, false), (1366, 768, vec![2]));
+        assert_eq!(told((1366, 768), false, false, Some((683, 600)), false), (683, 600, vec![]));
+        assert_eq!(told((1366, 768), false, false, None, false), (0, 0, vec![]));
+    }
+
+    #[test]
+    fn the_terminals_font_is_named() {
+        let mut a: Vec<String> = ["foot", "htop"].map(String::from).to_vec();
+        terminal_font(&mut a, 1.25);
+        assert_eq!(a, ["foot", "-o", "main.font=Noto Sans Mono:size=10, Noto Sans Thai:size=10", "htop"]);
+        let mut b = vec!["phai-files".to_string()];
+        terminal_font(&mut b, 1.25);
+        assert_eq!(b, ["phai-files"]);
+    }
+}
+
 pub fn set_server(on: bool) {
     SERVER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -2790,7 +2845,7 @@ pub struct Settings {
     pub icon_px: i32,
     /// The text size (`text_size = 16`), 11 to 24 pixels at 100 %; default 13 (TEXT_DEFAULT).
     pub text_px: i32,
-    /// Windows pour into and out of their dock tile (the genie, 3 s) instead of fading where they
+    /// Windows pour into and out of their dock tile (the genie, 1 s) instead of fading where they
     /// stand (400 ms); default off (the owner, 2026-12-05: fading by default, the genie kept as a
     /// choice in ตั้งค่า: "เก็บไว้ ก็ได้ ... เสียดายทำไปแล้ว", "ตั้ง เป็น option ใน display").
     pub genie: bool,
