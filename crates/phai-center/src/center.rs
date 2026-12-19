@@ -222,7 +222,7 @@ impl Center {
         let mut rows = vec![Row::new("system", self.system.0.as_str()).more(format!("โปรแกรมของไผ่ {} ตัว", here.len())).icon("ok")];
         rows.extend(here.iter().map(|(file, th, what, size)| {
             let size = if *size == 0 { String::new() } else { format!(" · {:.1} MB", *size as f64 / 1_048_576.0) };
-            Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}")).icon("app")
+            Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}")).icon("window")
         }));
         if alpine > 0 {
             rows.push(Row::new("alpine", "ซอฟต์แวร์ของ Alpine").more(format!("{alpine} แพ็กเกจ ซอฟต์แวร์ฟรีที่อยู่ใต้โปรแกรมของไผ่")).icon("install"));
