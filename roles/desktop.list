@@ -2,8 +2,6 @@
 # uses every day (decision 51), the laptop's Wi-Fi, Bluetooth and sound.
 
 # programs
-/usr/local/bin/phai-center
-/usr/local/bin/phai-users
 /usr/local/bin/phai-music
 /usr/local/bin/phai-player
 /usr/share/applications/phai-exe.desktop
@@ -35,15 +33,11 @@ apk font-noto-thai
 
 # others' programs until Phai's own come through Studio (decision 38)
 apk adwaita-icon-theme
-apk foot
 apk hicolor-icon-theme
 apk mpv
-apk pipewire
-apk pipewire-pulse
 apk thunar
 apk weston-clients
 # apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
-apk wireplumber
 apk xkbcomp
 apk xkeyboard-config
 apk xwayland
@@ -79,4 +73,3 @@ firmware linux-firmware-brcm
 firmware linux-firmware-cypress
 firmware linux-firmware-cirrus
 firmware sof-firmware
-apk alsa-ucm-conf

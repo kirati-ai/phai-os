@@ -25,7 +25,7 @@ pub struct ServerData {
     /// role phaid cannot turn on yet (or when it did not answer).
     pub roles: Vec<Option<bool>>,
     /// What each role is doing now (`กำลังติดตั้ง`) and why its last press did not work, in Thai; "" for
-    /// nothing. Only เบราว์เซอร์และสำนักงาน has them: the others are on or off at once.
+    /// nothing. Only โปรแกรมสำนักงาน has them: the others are on or off at once.
     pub role_words: Vec<(String, String)>,
     /// แชร์ไฟล์: the directory's shares as the page lists them (phaid's `dir-show`).
     pub shares: Vec<ShareRow>,

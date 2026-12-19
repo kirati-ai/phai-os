@@ -61,6 +61,18 @@ apk tzdata
 /usr/local/bin/phai-view
 /usr/local/bin/phai-help
 /usr/local/bin/phai-font-manager
+# ตั้งค่าไผ่ opens these on both editions (the Server had the buttons and not the programs, 2026-12-19)
+/usr/local/bin/phai-center
+/usr/local/bin/phai-users
+
+# every program's sound mixed, its volume on the bar: without it only Phai's own sounds were heard on the
+# Server (they play on the card itself), and no other program's (2026-12-19)
+apk alsa-ucm-conf
+apk pipewire
+apk pipewire-pulse
+apk wireplumber
+# เทอร์มินัลผู้ดูแล, in both editions' menus
+apk foot
 
 # เบราว์เซอร์ไผ่ · Phai Browser, on every role to see the web (the owner, 2026-12-12: "browser ก็ต้องมีไหมล่ะ
 # ดูเว็บต่างๆ"; decision 50 for the Server). Not on any CD yet: Phai Browser (Servo, the phai-browser

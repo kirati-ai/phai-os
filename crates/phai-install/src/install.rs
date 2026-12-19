@@ -636,7 +636,7 @@ fn phai_programs_are_named() {
     for e in [Edition::Server, Edition::Desktop] {
         let files = e.copies();
         let own: Vec<&str> = files.iter().filter_map(|p| own_program(p)).collect();
-        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai")), "{own:?}");
+        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai") || *n == "phs"), "{own:?}");
     }
 }
 
@@ -932,6 +932,35 @@ mod tests {
         assert!(root.join("server/iso/overlay/etc/sysctl.d/phai.conf").is_file());
     }
 
+    /// Every program of Phai's a list names is built onto that edition's CD, and every package it names
+    /// is on it: the installer skips a file the CD has not, so a missing one was seen only when a person
+    /// pressed it (ฟอนต์ไผ่ and three more on the Server, 2026-12-19).
+    #[test]
+    fn the_cd_has_every_program_listed() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for e in [Edition::Server, Edition::Desktop] {
+            let id = e.id();
+            let build = std::fs::read_to_string(root.join(format!("{id}/tools/iso-build.sh"))).unwrap();
+            let built: Vec<&str> = build.lines().find_map(|l| l.strip_prefix("for p in phai ")).unwrap().split(';').next().unwrap().split_whitespace().collect();
+            for p in e.copies().iter().filter_map(|c| own_program(c)) {
+                // built apart from the rest, by its own lines (phai-sql's server)
+                let alone = build.contains(&format!("/usr/local/bin/{p}\""));
+                assert!(p == "phai" || built.contains(&p) || alone, "{id}: {p} is listed and never put on the CD");
+            }
+            // what mkimage names (`apks=` and the lists in it) has each package of the role
+            let cd = std::fs::read_to_string(root.join(format!("{id}/iso/mkimg.phai-{id}.sh"))).unwrap();
+            let live = std::fs::read_to_string(root.join(format!("{id}/iso/genapkovl-phai-{id}.sh"))).unwrap();
+            let named: Vec<&str> = cd.lines().chain(live.lines()).filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split(|c: char| c.is_whitespace() || c == '"')).collect();
+            for p in role(e).apk {
+                assert!(named.contains(&p), "{id}: the package {p} is listed and not on the CD");
+            }
+        }
+        // what ตั้งค่าไผ่ opens is in every edition
+        for p in ["phai-center", "phai-users", "phai-font-manager"] {
+            assert!(COMMON_LIST.contains(&format!("/usr/local/bin/{p}\n")), "{p}");
+        }
+    }
+
     /// Wi-Fi on both editions (the Server since the owner's word of 2026-12-19): the same service and
     /// settings, the packages on the CD, in its RAM and on the disk, the services turned on.
     #[test]
@@ -1002,8 +1031,8 @@ mod tests {
         assert!(!apk_of(Edition::Desktop).contains("php85"));
     }
 
-    /// Firefox ESR and LibreOffice (the owner, 2026-12-19): installed with the Desktop; on the
-    /// Server's CD and not installed. Both CDs carry what the lists name.
+    /// Firefox ESR and LibreOffice (the owner, 2026-12-19): installed with the Desktop; on the Server
+    /// Firefox is installed, LibreOffice is on its CD and not. Both CDs carry what the lists name.
     #[test]
     fn the_web_and_office_for_now() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1024,7 +1053,8 @@ mod tests {
         let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
         let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(apk_of(Edition::Desktop).contains(" firefox-esr libreoffice-writer "));
-        assert!(!apk_of(Edition::Server).contains("firefox") && !apk_of(Edition::Server).contains("libreoffice"));
+        let server = apk_of(Edition::Server);
+        assert!(server.contains(" firefox-esr ") && server.contains(" font-noto-thai") && !server.contains("libreoffice"), "{server}");
     }
 
     #[test]

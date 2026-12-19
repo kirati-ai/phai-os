@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(press_list(r, &mut s, b.x + 5, b.y + 5), None, "not a list");
     }
 
-    /// เบราว์เซอร์และสำนักงาน: installed and removed, not turned on; no press while it works, and why
+    /// โปรแกรมสำนักงาน: installed and removed, not turned on; no press while it works, and why
     /// it did not work in its row.
     #[test]
     fn the_programs_role_installs() {

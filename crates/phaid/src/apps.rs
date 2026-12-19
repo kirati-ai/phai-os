@@ -1,6 +1,6 @@
-//! เบราว์เซอร์และสำนักงาน, for now (the owner, 2026-12-19; docs/decisions.md): Firefox ESR and LibreOffice
-//! put on the server when the person in charge presses it in เพิ่มบริการ, and taken off again. Until
-//! Phai Browser and Phai Office are finished.
+//! โปรแกรมสำนักงาน, for now (the owner, 2026-12-19; docs/decisions.md): LibreOffice put on the server
+//! when the person in charge presses it in เพิ่มบริการ, and taken off again, until Phai Office is
+//! finished. Firefox ESR comes installed, and stays when these are taken off.
 //!
 //! The packages are the `choice` lines of roles/server.list, never a name a request gives. They come
 //! from Phai's CD or USB stick when one is in the machine (found mounted, or mounted here read-only),
@@ -13,9 +13,9 @@ use std::sync::Mutex;
 
 /// The role's name in เพิ่มบริการ.
 pub const NAME: &str = "apps";
-/// The programs that must be here for it to count as installed.
-const PROGRAMS: [&str; 2] = ["/usr/bin/firefox-esr", "/usr/bin/libreoffice"];
-/// Free space asked for before starting: about 1,071 MB installed, and room for the server to live.
+/// The program that must be here for it to count as installed.
+const PROGRAMS: [&str; 1] = ["/usr/bin/libreoffice"];
+/// Free space asked for before starting: under 1,071 MB installed (that was with Firefox), and room for the server to live.
 const NEED_KB: u64 = 2 * 1024 * 1024;
 #[cfg_attr(not(unix), allow(dead_code))]
 const MOUNT: &str = "/run/phai-apps-medium";
@@ -79,7 +79,7 @@ pub fn switch(on: bool) -> Result<Value, String> {
         .spawn(move || {
             let _done = done;
             if let Err(e) = work(on) {
-                eprintln!("phaid: the web and office programs: {e}");
+                eprintln!("phaid: the office programs: {e}");
                 state().error = e;
             }
         })
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn its_packages_are_the_lists() {
         let p = packages();
-        assert!(p.contains(&"firefox-esr") && p.contains(&"libreoffice-writer") && p.contains(&"font-noto-thai"), "{p:?}");
+        assert!(!p.contains(&"firefox-esr") && p.contains(&"libreoffice-writer") && p.contains(&"libreoffice-lang-th"), "{p:?}");
         assert!(p.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c)) && !n.starts_with('-')), "names only, never an option: {p:?}");
     }
 

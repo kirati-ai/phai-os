@@ -2443,8 +2443,8 @@ pub const SERVER_ROLES: [(&str, &str); 6] = [
     ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
     ("อีเมลของออฟฟิศ", "ทุกคนมีกล่องเมล ชื่อผู้ใช้@โดเมน รับและส่งกันในออฟฟิศ"),
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
-    // Firefox ESR and LibreOffice until Phai's own (the owner, 2026-12-19): phaid's apps.rs
-    ("เบราว์เซอร์และสำนักงาน", "Firefox และ LibreOffice ใช้ชั่วคราวจนกว่าโปรแกรมของไผ่จะเสร็จ"),
+    // LibreOffice until Phai's own (the owner, 2026-12-19): phaid's apps.rs
+    ("โปรแกรมสำนักงาน", "LibreOffice ใช้ชั่วคราวจนกว่าโปรแกรมของไผ่จะเสร็จ"),
 ];
 
 /// Each role's name to phaid (`service-on`, `service-off`), in SERVER_ROLES' order.
@@ -2463,7 +2463,7 @@ pub fn role_on_words(name: &str, role: &str) -> String {
         "web" => format!("เปิด {role} แล้ว เพิ่มเว็บไซต์ได้ที่ เว็บเซิร์ฟเวอร์ไผ่"),
         "print" => format!("เปิด {role} แล้ว เครื่องพิมพ์ที่พบในเครือข่ายพิมพ์ผ่านเครื่องนี้ได้ที่ ipp://ชื่อเครื่อง/printers/…"),
         // it goes on behind (minutes): the row in เพิ่มบริการ says when it is there
-        "apps" => "กำลังติดตั้ง Firefox และ LibreOffice ใช้เวลาหลายนาที ปิดหน้านี้ได้".into(),
+        "apps" => "กำลังติดตั้ง LibreOffice ใช้เวลาหลายนาที ปิดหน้านี้ได้".into(),
         _ => format!("เปิด {role} แล้ว"),
     }
 }
@@ -2474,7 +2474,7 @@ pub fn role_off_ask(name: &str, role: &str) -> String {
         "mail" => format!("กด ยืนยันปิด เพื่อปิด {role} จะรับและส่งเมลไม่ได้ เมลที่มีอยู่ยังเก็บไว้"),
         "web" => format!("กด ยืนยันปิด เพื่อปิด {role} เว็บไซต์ของออฟฟิศจะเปิดไม่ได้"),
         "print" => format!("กด ยืนยันปิด เพื่อปิด {role} งานที่รอพิมพ์ยังเก็บไว้ พิมพ์ต่อเมื่อเปิดอีกครั้ง"),
-        "apps" => "กด ยืนยันถอน เพื่อถอน Firefox และ LibreOffice ไฟล์งานยังอยู่ครบ".into(),
+        "apps" => "กด ยืนยันถอน เพื่อถอน LibreOffice ไฟล์งานยังอยู่ครบ".into(),
         _ => format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด"),
     }
 }

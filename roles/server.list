@@ -13,6 +13,8 @@
 /usr/local/bin/phai-roles
 /usr/local/bin/phai-dns
 /usr/local/bin/phai-web
+# ภาษาไผ่ · PHS, which runs the .phs sites: on the CD, and not on the installed disk until 2026-12-19
+/usr/local/bin/phs
 /usr/local/bin/phai-sql-server
 /etc/periodic/daily/phai-sql
 /usr/local/bin/phai-smb
@@ -51,17 +53,20 @@ apk php85-zip
 apk php85-curl
 apk php85-fileinfo
 
-# เบราว์เซอร์และสำนักงาน for now (the owner, 2026-12-19, docs/decisions.md): on the CD, installed only when
+# Firefox ESR for now, installed with the Server (the owner, 2026-12-19: "ใส่ firefox มาด้วย"), and the
+# fonts and icons it needs; its newer ones come every week (/etc/periodic/weekly/phai-apps)
+apk firefox-esr
+apk adwaita-icon-theme
+apk font-noto
+apk font-noto-thai
+
+# โปรแกรมสำนักงาน for now (the owner, 2026-12-19, docs/decisions.md): on the CD, installed only when
 # the person in charge presses it in เพิ่มบริการ (crates/phaid's apps.rs reads these lines)
-choice firefox-esr
 choice libreoffice-writer
 choice libreoffice-calc
 choice libreoffice-impress
 choice libreoffice-lang-th
 choice libreoffice-gtk
-choice adwaita-icon-theme
-choice font-noto
-choice font-noto-thai
 
 # Wi-Fi, for a Server on a laptop or where no cable reaches (the owner, 2026-12-19: "เพิ่ม Wi-Fi เลย"); a
 # cable is used first when both are there (phai-dhcp's route metric). Bluetooth stays the Desktop's
