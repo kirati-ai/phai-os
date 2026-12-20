@@ -20,7 +20,7 @@ required-features = ["readers"]
 # phai-os's readers (the program phai-fuzz); without it only the runner and the mutator, for a
 # program that fuzzes its own readers (Phai Browser)
 default = ["readers"]
-readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf"]
+readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf", "dep:phai-aml"]
 
 [dependencies]
 phai-json = { path = "../phai-json", optional = true }
@@ -59,3 +59,5 @@ phai-vpn = { path = "../phai-vpn", optional = true }
 # the kernel trial's readers (kernel/crates, a workspace of their own): the firmware's ACPI tables and a program's ELF file
 phai-acpi = { path = "../../kernel/crates/phai-acpi", optional = true }
 phai-elf = { path = "../../kernel/crates/phai-elf", optional = true }
+# the DSDT's sleep-state packages (\_S0_ to \_S5_): the firmware's AML is outside input to the kernel
+phai-aml = { path = "../../kernel/crates/phai-aml", optional = true }

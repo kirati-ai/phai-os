@@ -1133,6 +1133,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-aml"
+version = "0.1.0"
+
+[[package]]
 name = "phai-audio"
 version = "1.0.0"
 
@@ -1325,6 +1329,7 @@ name = "phai-fuzz"
 version = "1.0.0"
 dependencies = [
  "phai-acpi",
+ "phai-aml",
  "phai-audio",
  "phai-backup",
  "phai-bluetooth",
