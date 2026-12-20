@@ -1406,6 +1406,7 @@ dependencies = [
  "phai-landlock",
  "phai-link",
  "phai-netlink",
+ "phai-nt",
  "phai-ntp",
  "phai-pagecache",
  "phai-pci",
@@ -1432,6 +1433,7 @@ dependencies = [
  "phai-vpn",
  "phai-wayland",
  "phai-win",
+ "phai-winload",
  "phai-xml",
 ]
 
@@ -1610,6 +1612,13 @@ version = "1.0.0"
 dependencies = [
  "phai-surface",
  "phai-ui",
+]
+
+[[package]]
+name = "phai-nt"
+version = "0.1.0"
+dependencies = [
+ "phai-vfs",
 ]
 
 [[package]]
@@ -1975,6 +1984,13 @@ dependencies = [
  "phai-image",
  "phai-surface",
  "phai-ui",
+]
+
+[[package]]
+name = "phai-winload"
+version = "0.1.0"
+dependencies = [
+ "phai-pe",
 ]
 
 [[package]]
