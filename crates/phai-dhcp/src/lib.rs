@@ -13,7 +13,11 @@
 
 pub mod client;
 pub mod ip;
-pub mod netlink;
+pub mod netlink {
+    //! Re-exports the shared rtnetlink client from `phai_netlink`.
+    pub use phai_netlink::client::{ack, add_addr, del_addr, link_up, route};
+    pub use phai_netlink::{NLMSG_ERROR, NLM_F_ACK, NLM_F_CREATE, NLM_F_REPLACE, NLM_F_REQUEST, RTM_NEWADDR};
+}
 pub mod server;
 #[cfg(target_os = "linux")]
 pub mod net;

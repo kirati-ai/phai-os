@@ -10,3 +10,4 @@ license-file.workspace = true
 [dependencies]
 phai-discover = { path = "../phai-discover" }
 phai-sys = { path = "../phai-sys" }
+phai-netlink = { path = "../../kernel/crates/phai-netlink" }

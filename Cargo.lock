@@ -1242,6 +1242,7 @@ name = "phai-dhcp"
 version = "1.0.0"
 dependencies = [
  "phai-discover",
+ "phai-netlink",
  "phai-sys",
 ]
 
