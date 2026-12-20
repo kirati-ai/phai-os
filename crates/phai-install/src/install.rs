@@ -638,7 +638,9 @@ fn phai_programs_are_named() {
     for e in [Edition::Server, Edition::Desktop] {
         let files = e.copies();
         let own: Vec<&str> = files.iter().filter_map(|p| own_program(p)).collect();
-        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai") || *n == "phs"), "{own:?}");
+        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai") || *n == "phs" || *n == "cargo"), "{own:?}");
+        // "cargo" is Phai's wrapper (server/iso/overlay/usr/local/bin/cargo, family.sh) that builds from the
+        // disc's crates offline, so Studio and phs work with no network.
     }
 }
 
