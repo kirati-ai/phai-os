@@ -20,7 +20,7 @@ required-features = ["readers"]
 # phai-os's readers (the program phai-fuzz); without it only the runner and the mutator, for a
 # program that fuzzes its own readers (Phai Browser)
 default = ["readers"]
-readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf", "dep:phai-aml"]
+readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf", "dep:phai-aml", "dep:phai-cpio", "dep:phai-pe", "dep:phai-kmem", "dep:phai-vm", "dep:phai-sched", "dep:phai-ramfs"]
 
 [dependencies]
 phai-json = { path = "../phai-json", optional = true }
@@ -61,3 +61,11 @@ phai-acpi = { path = "../../kernel/crates/phai-acpi", optional = true }
 phai-elf = { path = "../../kernel/crates/phai-elf", optional = true }
 # the DSDT's sleep-state packages (\_S0_ to \_S5_): the firmware's AML is outside input to the kernel
 phai-aml = { path = "../../kernel/crates/phai-aml", optional = true }
+# the kernel trial's core crates (src/kernel_core.rs): the initramfs archive (with its writer, for the seeds), the
+# kernel's own PE image, the frame and slab allocators, a process's address space, the scheduler, the files in memory
+phai-cpio = { path = "../../kernel/crates/phai-cpio", optional = true, features = ["write"] }
+phai-pe = { path = "../../kernel/crates/phai-pe", optional = true }
+phai-kmem = { path = "../../kernel/crates/phai-kmem", optional = true }
+phai-vm = { path = "../../kernel/crates/phai-vm", optional = true }
+phai-sched = { path = "../../kernel/crates/phai-sched", optional = true }
+phai-ramfs = { path = "../../kernel/crates/phai-ramfs", optional = true }

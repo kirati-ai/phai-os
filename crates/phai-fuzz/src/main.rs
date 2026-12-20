@@ -3,6 +3,7 @@
 
 mod bt;
 mod kernel;
+mod kernel_core;
 mod media;
 mod net;
 mod system;

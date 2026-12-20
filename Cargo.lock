@@ -1207,6 +1207,14 @@ name = "phai-counter"
 version = "0.2.29"
 
 [[package]]
+name = "phai-cpio"
+version = "0.1.0"
+dependencies = [
+ "phai-cpio",
+ "phai-gzip",
+]
+
+[[package]]
 name = "phai-cron"
 version = "1.0.0"
 dependencies = [
@@ -1333,6 +1341,7 @@ dependencies = [
  "phai-audio",
  "phai-backup",
  "phai-bluetooth",
+ "phai-cpio",
  "phai-crypto",
  "phai-dhcp",
  "phai-discover",
@@ -1349,9 +1358,13 @@ dependencies = [
  "phai-install",
  "phai-ipc",
  "phai-json",
+ "phai-kmem",
  "phai-link",
  "phai-ntp",
+ "phai-pe",
  "phai-print",
+ "phai-ramfs",
+ "phai-sched",
  "phai-smb",
  "phai-ssh",
  "phai-sys",
@@ -1359,6 +1372,7 @@ dependencies = [
  "phai-tls",
  "phai-update",
  "phai-video",
+ "phai-vm",
  "phai-vpn",
  "phai-wayland",
  "phai-win",
@@ -1472,6 +1486,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-kmem"
+version = "0.1.0"
+
+[[package]]
 name = "phai-link"
 version = "1.0.0"
 dependencies = [
@@ -1532,6 +1550,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-pe"
+version = "0.1.0"
+
+[[package]]
 name = "phai-player"
 version = "1.0.0"
 dependencies = [
@@ -1559,6 +1581,14 @@ dependencies = [
 [[package]]
 name = "phai-qr"
 version = "1.0.0"
+
+[[package]]
+name = "phai-ramfs"
+version = "0.1.0"
+dependencies = [
+ "phai-cpio",
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-rc"
@@ -1596,6 +1626,10 @@ dependencies = [
  "phai-vpn",
  "phai-web",
 ]
+
+[[package]]
+name = "phai-sched"
+version = "0.1.0"
 
 [[package]]
 name = "phai-smb"
@@ -1750,6 +1784,10 @@ dependencies = [
  "phai-surface",
  "phai-ui",
 ]
+
+[[package]]
+name = "phai-vm"
+version = "0.1.0"
 
 [[package]]
 name = "phai-vpn"
