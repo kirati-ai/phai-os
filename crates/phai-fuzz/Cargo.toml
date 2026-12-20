@@ -20,7 +20,7 @@ required-features = ["readers"]
 # phai-os's readers (the program phai-fuzz); without it only the runner and the mutator, for a
 # program that fuzzes its own readers (Phai Browser)
 default = ["readers"]
-readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf", "dep:phai-aml", "dep:phai-cpio", "dep:phai-pe", "dep:phai-kmem", "dep:phai-vm", "dep:phai-sched", "dep:phai-ramfs"]
+readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn", "dep:phai-acpi", "dep:phai-elf", "dep:phai-aml", "dep:phai-cpio", "dep:phai-pe", "dep:phai-kmem", "dep:phai-vm", "dep:phai-sched", "dep:phai-ramfs", "dep:phai-fat", "dep:phai-ext4", "dep:phai-block", "dep:phai-virtio", "dep:phai-pci", "dep:phai-vfs", "dep:phai-proc", "dep:phai-procfs", "dep:phai-ip", "dep:phai-tcp", "dep:phai-sock", "dep:phai-netlink"]
 
 [dependencies]
 phai-json = { path = "../phai-json", optional = true }
@@ -69,3 +69,16 @@ phai-kmem = { path = "../../kernel/crates/phai-kmem", optional = true }
 phai-vm = { path = "../../kernel/crates/phai-vm", optional = true }
 phai-sched = { path = "../../kernel/crates/phai-sched", optional = true }
 phai-ramfs = { path = "../../kernel/crates/phai-ramfs", optional = true }
+# the kernel trial's storage, bus, process and network crates (src/kernel_ext.rs)
+phai-fat = { path = "../../kernel/crates/phai-fat", optional = true }
+phai-ext4 = { path = "../../kernel/crates/phai-ext4", optional = true }
+phai-block = { path = "../../kernel/crates/phai-block", optional = true }
+phai-virtio = { path = "../../kernel/crates/phai-virtio", optional = true }
+phai-pci = { path = "../../kernel/crates/phai-pci", optional = true }
+phai-vfs = { path = "../../kernel/crates/phai-vfs", optional = true }
+phai-proc = { path = "../../kernel/crates/phai-proc", optional = true }
+phai-procfs = { path = "../../kernel/crates/phai-procfs", optional = true }
+phai-ip = { path = "../../kernel/crates/phai-ip", optional = true }
+phai-tcp = { path = "../../kernel/crates/phai-tcp", optional = true }
+phai-sock = { path = "../../kernel/crates/phai-sock", optional = true }
+phai-netlink = { path = "../../kernel/crates/phai-netlink", optional = true }
