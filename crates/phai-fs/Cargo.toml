@@ -8,6 +8,7 @@ authors.workspace = true
 license-file.workspace = true
 
 [dependencies]
+phai-crypto = { path = "../phai-crypto", default-features = false }
 
 [[bin]]
 name = "phai-mkfs"

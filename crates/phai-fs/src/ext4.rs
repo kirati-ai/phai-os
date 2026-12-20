@@ -171,17 +171,9 @@ impl Layout {
     }
 }
 
-/// CRC-16 as the kernel's lib/crc16.c computes it (polynomial 0x8005, least significant bit
-/// first), for group descriptors under uninit_bg ("Block Group Descriptors": bg_checksum).
-pub fn crc16(mut crc: u16, data: &[u8]) -> u16 {
-    for &b in data {
-        crc ^= b as u16;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xA001 } else { crc >> 1 };
-        }
-    }
-    crc
-}
+/// CRC-16 (polynomial 0x8005, least significant bit first: 0xA001), for group descriptors under
+/// uninit_bg ("Block Group Descriptors": bg_checksum), from `phai_crypto::crc`.
+pub use phai_crypto::crc::crc16_update as crc16;
 
 fn dirent(b: &mut [u8], at: usize, ino: u32, rec_len: u16, name: &[u8], file_type: u8) {
     put32(b, at, ino);

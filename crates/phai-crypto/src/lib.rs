@@ -50,6 +50,7 @@ pub mod blake2b;
 pub mod blake2s;
 pub mod chacha;
 pub mod cmac;
+pub mod crc;
 pub mod ecdsa;
 pub mod ed25519;
 pub mod elligator;
