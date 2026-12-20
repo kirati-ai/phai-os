@@ -1492,6 +1492,7 @@ version = "1.0.0"
 name = "phai-install"
 version = "1.0.0"
 dependencies = [
+ "phai-block",
  "phai-fs",
  "phai-initramfs",
  "phai-sys",
@@ -1652,6 +1653,7 @@ version = "0.1.0"
 dependencies = [
  "phai-cpio",
  "phai-gzip",
+ "phai-vfs",
 ]
 
 [[package]]
