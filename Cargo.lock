@@ -1311,6 +1311,13 @@ name = "phai-elf"
 version = "0.1.0"
 
 [[package]]
+name = "phai-exec"
+version = "0.1.0"
+dependencies = [
+ "phai-elf",
+]
+
+[[package]]
 name = "phai-ext4"
 version = "0.1.0"
 dependencies = [
@@ -1380,6 +1387,7 @@ dependencies = [
  "phai-discover",
  "phai-display",
  "phai-elf",
+ "phai-exec",
  "phai-ext4",
  "phai-fat",
  "phai-font",
@@ -1395,9 +1403,11 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-kmem",
+ "phai-landlock",
  "phai-link",
  "phai-netlink",
  "phai-ntp",
+ "phai-pagecache",
  "phai-pci",
  "phai-pe",
  "phai-print",
@@ -1405,6 +1415,7 @@ dependencies = [
  "phai-procfs",
  "phai-ramfs",
  "phai-sched",
+ "phai-seccomp",
  "phai-smb",
  "phai-sock",
  "phai-ssh",
@@ -1412,6 +1423,7 @@ dependencies = [
  "phai-tar",
  "phai-tcp",
  "phai-tls",
+ "phai-tty",
  "phai-update",
  "phai-vfs",
  "phai-video",
@@ -1539,6 +1551,10 @@ name = "phai-kmem"
 version = "0.1.0"
 
 [[package]]
+name = "phai-landlock"
+version = "0.1.0"
+
+[[package]]
 name = "phai-link"
 version = "1.0.0"
 dependencies = [
@@ -1603,6 +1619,13 @@ dependencies = [
  "phai-crypto",
  "phai-discover",
  "phai-sys",
+]
+
+[[package]]
+name = "phai-pagecache"
+version = "0.1.0"
+dependencies = [
+ "phai-block",
 ]
 
 [[package]]
@@ -1705,6 +1728,10 @@ dependencies = [
 
 [[package]]
 name = "phai-sched"
+version = "0.1.0"
+
+[[package]]
+name = "phai-seccomp"
 version = "0.1.0"
 
 [[package]]
@@ -1811,6 +1838,10 @@ dependencies = [
  "phai-crypto",
  "phai-sys",
 ]
+
+[[package]]
+name = "phai-tty"
+version = "0.1.0"
 
 [[package]]
 name = "phai-ui"
