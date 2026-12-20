@@ -550,5 +550,7 @@ pub fn all() -> Vec<Target> {
     v.extend(crate::media::targets());
     v.extend(crate::system::targets());
     v.extend(crate::bt::targets());
+    // the kernel trial's readers (2026-12-20: ACPI tables, ELF programs), after the others for the same reason
+    v.extend(crate::kernel::targets());
     v
 }

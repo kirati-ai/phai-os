@@ -2,6 +2,7 @@
 //! and the mutator are the library, src/lib.rs; the readers of phai-os are src/targets.rs).
 
 mod bt;
+mod kernel;
 mod media;
 mod net;
 mod system;

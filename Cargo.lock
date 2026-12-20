@@ -1113,6 +1113,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-acpi"
+version = "0.1.0"
+
+[[package]]
 name = "phai-admin"
 version = "1.0.0"
 dependencies = [
@@ -1276,6 +1280,10 @@ name = "phai-drm"
 version = "1.0.0"
 
 [[package]]
+name = "phai-elf"
+version = "0.1.0"
+
+[[package]]
 name = "phai-files"
 version = "1.0.0"
 dependencies = [
@@ -1316,6 +1324,7 @@ version = "1.0.0"
 name = "phai-fuzz"
 version = "1.0.0"
 dependencies = [
+ "phai-acpi",
  "phai-audio",
  "phai-backup",
  "phai-bluetooth",
@@ -1323,6 +1332,7 @@ dependencies = [
  "phai-dhcp",
  "phai-discover",
  "phai-display",
+ "phai-elf",
  "phai-font",
  "phai-fw",
  "phai-gzip",
