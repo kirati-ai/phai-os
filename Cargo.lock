@@ -1158,6 +1158,13 @@ name = "phai-beneath"
 version = "1.0.0"
 
 [[package]]
+name = "phai-block"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+]
+
+[[package]]
 name = "phai-bluetooth"
 version = "1.0.0"
 
@@ -1296,6 +1303,17 @@ name = "phai-elf"
 version = "0.1.0"
 
 [[package]]
+name = "phai-ext4"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+]
+
+[[package]]
+name = "phai-fat"
+version = "0.1.0"
+
+[[package]]
 name = "phai-files"
 version = "1.0.0"
 dependencies = [
@@ -1329,6 +1347,8 @@ name = "phai-fs"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+ "phai-ext4",
+ "phai-fat",
 ]
 
 [[package]]
@@ -1343,6 +1363,7 @@ dependencies = [
  "phai-aml",
  "phai-audio",
  "phai-backup",
+ "phai-block",
  "phai-bluetooth",
  "phai-cpio",
  "phai-crypto",
@@ -1350,6 +1371,8 @@ dependencies = [
  "phai-discover",
  "phai-display",
  "phai-elf",
+ "phai-ext4",
+ "phai-fat",
  "phai-font",
  "phai-fw",
  "phai-gzip",
@@ -1359,22 +1382,31 @@ dependencies = [
  "phai-init",
  "phai-initramfs",
  "phai-install",
+ "phai-ip",
  "phai-ipc",
  "phai-json",
  "phai-kmem",
  "phai-link",
+ "phai-netlink",
  "phai-ntp",
+ "phai-pci",
  "phai-pe",
  "phai-print",
+ "phai-proc",
+ "phai-procfs",
  "phai-ramfs",
  "phai-sched",
  "phai-smb",
+ "phai-sock",
  "phai-ssh",
  "phai-sys",
  "phai-tar",
+ "phai-tcp",
  "phai-tls",
  "phai-update",
+ "phai-vfs",
  "phai-video",
+ "phai-virtio",
  "phai-vm",
  "phai-vpn",
  "phai-wayland",
@@ -1466,6 +1498,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-ip"
+version = "0.1.0"
+
+[[package]]
 name = "phai-ipc"
 version = "1.0.0"
 dependencies = [
@@ -1536,6 +1572,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-netlink"
+version = "0.1.0"
+dependencies = [
+ "phai-dhcp",
+]
+
+[[package]]
 name = "phai-notes"
 version = "1.0.0"
 dependencies = [
@@ -1550,6 +1593,13 @@ dependencies = [
  "phai-crypto",
  "phai-discover",
  "phai-sys",
+]
+
+[[package]]
+name = "phai-pci"
+version = "0.1.0"
+dependencies = [
+ "phai-acpi",
 ]
 
 [[package]]
@@ -1579,6 +1629,17 @@ dependencies = [
  "phai-ssh",
  "phai-sys",
  "phai-tls",
+]
+
+[[package]]
+name = "phai-proc"
+version = "0.1.0"
+
+[[package]]
+name = "phai-procfs"
+version = "0.1.0"
+dependencies = [
+ "phai-sys",
 ]
 
 [[package]]
@@ -1647,6 +1708,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-sock"
+version = "0.1.0"
+dependencies = [
+ "phai-ip",
+ "phai-proc",
+ "phai-tcp",
+]
+
+[[package]]
 name = "phai-sound"
 version = "1.0.0"
 
@@ -1705,6 +1775,10 @@ version = "1.0.0"
 [[package]]
 name = "phai-tar"
 version = "1.0.0"
+
+[[package]]
+name = "phai-tcp"
+version = "0.1.0"
 
 [[package]]
 name = "phai-theme"
@@ -1771,6 +1845,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-vfs"
+version = "0.1.0"
+dependencies = [
+ "phai-ramfs",
+]
+
+[[package]]
 name = "phai-video"
 version = "1.0.0"
 dependencies = [
@@ -1787,6 +1868,10 @@ dependencies = [
  "phai-surface",
  "phai-ui",
 ]
+
+[[package]]
+name = "phai-virtio"
+version = "0.1.0"
 
 [[package]]
 name = "phai-vm"
