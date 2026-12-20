@@ -9,6 +9,8 @@ license-file.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto", default-features = false }
+phai-ext4 = { path = "../../kernel/crates/phai-ext4" }
+phai-fat = { path = "../../kernel/crates/phai-fat" }
 
 [[bin]]
 name = "phai-mkfs"

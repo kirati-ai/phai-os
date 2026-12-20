@@ -31,25 +31,6 @@ pub(crate) fn write_at(d: &mut dyn Device, at: u64, bytes: &[u8]) -> io::Result<
     d.write_all(bytes)
 }
 
-/// Zeros from `at` for `len` bytes, a megabyte at a time.
-pub(crate) fn zero(d: &mut dyn Device, at: u64, len: u64) -> io::Result<()> {
-    let buf = vec![0u8; 1 << 20];
-    d.seek(SeekFrom::Start(at))?;
-    let mut left = len;
-    while left > 0 {
-        let n = left.min(buf.len() as u64) as usize;
-        d.write_all(&buf[..n])?;
-        left -= n as u64;
-    }
-    Ok(())
-}
-
-pub(crate) fn put16(b: &mut [u8], at: usize, v: u16) {
-    b[at..at + 2].copy_from_slice(&v.to_le_bytes());
-}
-pub(crate) fn put32(b: &mut [u8], at: usize, v: u32) {
-    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
-}
 #[allow(dead_code)]
 pub(crate) fn get16(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
