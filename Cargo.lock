@@ -1222,6 +1222,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-cred"
+version = "0.1.0"
+
+[[package]]
 name = "phai-cron"
 version = "1.0.0"
 dependencies = [
@@ -1569,6 +1573,9 @@ version = "0.1.0"
 [[package]]
 name = "phai-kms"
 version = "0.1.0"
+dependencies = [
+ "phai-cred",
+]
 
 [[package]]
 name = "phai-landlock"
