@@ -138,9 +138,35 @@ pub fn ack(b: &[u8], seq: u32) -> Option<Result<(), i32>> {
         }
         if kind == NLMSG_ERROR && s == seq && i + 20 <= b.len() {
             let e = i32::from_ne_bytes(b[i + 16..i + 20].try_into().ok()?);
-            return Some(if e == 0 { Ok(()) } else { Err(-e) });
+            // wrapping_neg: an answer of i32::MIN (no errno is) must not overflow.
+            return Some(if e == 0 { Ok(()) } else { Err(e.wrapping_neg()) });
         }
         i += (len + 3) & !3;
     }
     None
+}
+
+#[cfg(test)]
+mod ack_tests {
+    use super::*;
+
+    fn error_message(seq: u32, e: i32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&36u32.to_ne_bytes());
+        b.extend_from_slice(&NLMSG_ERROR.to_ne_bytes());
+        b.extend_from_slice(&0u16.to_ne_bytes());
+        b.extend_from_slice(&seq.to_ne_bytes());
+        b.extend_from_slice(&0u32.to_ne_bytes());
+        b.extend_from_slice(&e.to_ne_bytes());
+        b.resize(36, 0);
+        b
+    }
+
+    #[test]
+    fn ack_answers_and_an_odd_error_does_not_overflow() {
+        assert_eq!(ack(&error_message(7, 0), 7), Some(Ok(())));
+        assert_eq!(ack(&error_message(7, -17), 7), Some(Err(17)));
+        assert_eq!(ack(&error_message(7, i32::MIN), 7), Some(Err(i32::MIN)));
+        assert_eq!(ack(&error_message(8, -1), 7), None);
+    }
 }
