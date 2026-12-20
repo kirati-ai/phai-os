@@ -1311,6 +1311,10 @@ name = "phai-elf"
 version = "0.1.0"
 
 [[package]]
+name = "phai-evdev"
+version = "0.1.0"
+
+[[package]]
 name = "phai-exec"
 version = "0.1.0"
 dependencies = [
@@ -1371,6 +1375,10 @@ name = "phai-fuse"
 version = "1.0.0"
 
 [[package]]
+name = "phai-fuse-dev"
+version = "0.1.0"
+
+[[package]]
 name = "phai-fuzz"
 version = "1.0.0"
 dependencies = [
@@ -1387,10 +1395,12 @@ dependencies = [
  "phai-discover",
  "phai-display",
  "phai-elf",
+ "phai-evdev",
  "phai-exec",
  "phai-ext4",
  "phai-fat",
  "phai-font",
+ "phai-fuse-dev",
  "phai-fw",
  "phai-gzip",
  "phai-http",
@@ -1403,6 +1413,7 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-kmem",
+ "phai-kms",
  "phai-landlock",
  "phai-link",
  "phai-netlink",
@@ -1433,7 +1444,10 @@ dependencies = [
  "phai-vpn",
  "phai-wayland",
  "phai-win",
+ "phai-wingdi",
  "phai-winload",
+ "phai-winreg",
+ "phai-winuser",
  "phai-xml",
 ]
 
@@ -1550,6 +1564,10 @@ dependencies = [
 
 [[package]]
 name = "phai-kmem"
+version = "0.1.0"
+
+[[package]]
+name = "phai-kms"
 version = "0.1.0"
 
 [[package]]
@@ -1987,11 +2005,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-wingdi"
+version = "0.1.0"
+
+[[package]]
 name = "phai-winload"
 version = "0.1.0"
 dependencies = [
  "phai-pe",
 ]
+
+[[package]]
+name = "phai-winreg"
+version = "0.1.0"
+
+[[package]]
+name = "phai-winuser"
+version = "0.1.0"
 
 [[package]]
 name = "phai-x11"
