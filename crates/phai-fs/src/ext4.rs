@@ -74,6 +74,8 @@ fn mkfs_opts(o: &Options) -> phai_ext4::mkfs::MkfsOptions {
         hash_seed: random16(),
         signed_hash: true,
         hash_version: 1,
+        orphan_file: false,
+        largedir: false,
     }
 }
 

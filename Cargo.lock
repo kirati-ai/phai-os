@@ -1238,6 +1238,13 @@ name = "phai-dbus"
 version = "1.0.0"
 
 [[package]]
+name = "phai-devfs"
+version = "0.1.0"
+dependencies = [
+ "phai-vfs",
+]
+
+[[package]]
 name = "phai-dhcp"
 version = "1.0.0"
 dependencies = [
@@ -1368,6 +1375,7 @@ dependencies = [
  "phai-bluetooth",
  "phai-cpio",
  "phai-crypto",
+ "phai-devfs",
  "phai-dhcp",
  "phai-discover",
  "phai-display",
@@ -1642,6 +1650,7 @@ name = "phai-procfs"
 version = "0.1.0"
 dependencies = [
  "phai-sys",
+ "phai-vfs",
 ]
 
 [[package]]
