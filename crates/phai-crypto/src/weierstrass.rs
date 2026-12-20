@@ -18,6 +18,8 @@
 //!
 //! Inversions use Fermat (x^(m-2)) with the public exponent m-2.
 
+use alloc::{vec, vec::Vec};
+
 /// W little-endian 64-bit limbs.
 pub(crate) type L<const W: usize> = [u64; W];
 

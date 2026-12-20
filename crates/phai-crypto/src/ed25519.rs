@@ -6,6 +6,7 @@
 //! the same work whatever the secret (adds are always computed, then selected), but this is not a
 //! hardened implementation against measuring power or cache.
 
+use alloc::vec::Vec;
 use crate::sha512::Sha512;
 
 /// An element of GF(2^255 - 19): five 51-bit limbs, little-end first. Every operation gives limbs
@@ -356,22 +357,31 @@ struct Shared {
     table: Vec<[Point; 16]>,
 }
 
-fn shared() -> &'static Shared {
-    static SHARED: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
-    SHARED.get_or_init(|| {
-        let c = consts();
-        let mut step = base(&c); // 16^i B
-        let mut table = Vec::with_capacity(64);
-        for _ in 0..64 {
-            let mut row = [Point::IDENTITY; 16];
-            for j in 1..16 {
-                row[j] = row[j - 1].add(&step, &c);
-            }
-            table.push(row);
-            step = step.double().double().double().double();
+fn make_shared() -> Shared {
+    let c = consts();
+    let mut step = base(&c); // 16^i B
+    let mut table = Vec::with_capacity(64);
+    for _ in 0..64 {
+        let mut row = [Point::IDENTITY; 16];
+        for j in 1..16 {
+            row[j] = row[j - 1].add(&step, &c);
         }
-        Shared { c, table }
-    })
+        table.push(row);
+        step = step.double().double().double().double();
+    }
+    Shared { c, table }
+}
+
+fn shared() -> crate::RefOrOwned<'static, Shared> {
+    #[cfg(any(feature = "std", test))]
+    {
+        static SHARED: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+        crate::RefOrOwned::Ref(SHARED.get_or_init(make_shared))
+    }
+    #[cfg(not(any(feature = "std", test)))]
+    {
+        crate::RefOrOwned::Owned(make_shared())
+    }
 }
 
 /// row[i] for a secret i in 0..16, read without an index on i: every entry is read and kept or

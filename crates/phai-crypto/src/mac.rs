@@ -2,6 +2,7 @@
 //! TLS 1.3 builds its whole key schedule on (RFC 8446 section 7.1), over the hash of the cipher
 //! suite (SHA-384 for TLS_AES_256_GCM_SHA384). The keys, the pads and each step are wiped.
 
+use alloc::{vec, vec::Vec};
 use crate::sha512::Sha512;
 use crate::Sha256;
 

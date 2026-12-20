@@ -2,6 +2,8 @@
 //! keyed (up to 64-byte keys). Argon2 (RFC 9106 3.2) is built on it: H0, the variable-length
 //! hash H' and, with its round function, the compression G (docs/disk-encryption.md, ข1).
 
+use alloc::vec::Vec;
+
 /// Initial vector IV[0..7] (RFC 7693 2.6): the same fractional square roots as SHA-512's H(0).
 const IV: [u64; 8] = [
     0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,

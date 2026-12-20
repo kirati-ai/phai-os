@@ -2,6 +2,7 @@
 //! "Unix crypt using SHA-256 and SHA-512" (2008, the one musl and glibc follow). A password is never
 //! kept, only this hash, made with a random salt and checked by the system's own login.
 
+use alloc::{format, string::String, vec::Vec};
 use crate::sha512::Sha512;
 
 /// The alphabet of crypt's own base 64 (not RFC 4648's).

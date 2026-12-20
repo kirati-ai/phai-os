@@ -5,6 +5,8 @@
 //! backup's wrapping key is derived from them ([`backup_key`]). The 16 random bytes come from the
 //! kernel through the caller (phai-luks's `recovery::new`), as this crate reads no device.
 
+use alloc::{format, string::String, vec::Vec};
+
 /// The groups and their length.
 pub const GROUPS: usize = 8;
 pub const GROUP_DIGITS: usize = 6;

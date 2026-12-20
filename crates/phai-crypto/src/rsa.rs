@@ -5,6 +5,8 @@
 //! RFC 8017's RSAPrivateKey and the SubjectPublicKeyInfo of RFC 5280 in DER) is what DKIM signs
 //! mail with (RFC 6376, rsa-sha256).
 
+use alloc::{vec, vec::Vec};
+use core::cmp::Ordering;
 use crate::bignum::{self, cmp, from_be, to_be, Limbs, Mont};
 use crate::sha512::{sha384, Sha512};
 use crate::Sha256;
@@ -159,9 +161,9 @@ impl Drop for PrivateKey {
     }
 }
 
-impl std::fmt::Debug for PrivateKey {
+impl core::fmt::Debug for PrivateKey {
     /// Never the secret parts in a log.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "PrivateKey({} bits)", self.n.len() * 8)
     }
 }
@@ -206,7 +208,7 @@ fn probably_prime(n: &[u32], rounds: usize, rand: &mut dyn FnMut(&mut [u8])) -> 
             rand(&mut buf);
             let Some(a) = from_be(&buf, limbs) else { continue };
             let a = m.reduce_long(&a);
-            if bignum::bits(&a) > 1 && cmp(&a, &n1) == std::cmp::Ordering::Less {
+            if bignum::bits(&a) > 1 && cmp(&a, &n1) == Ordering::Less {
                 break a;
             }
         };
@@ -264,7 +266,7 @@ impl PrivateKey {
         loop {
             let p = prime(bits / 2, rand);
             let q = prime(bits / 2, rand);
-            let (big, small) = if cmp(&p, &q) == std::cmp::Ordering::Greater { (&p, &q) } else { (&q, &p) };
+            let (big, small) = if cmp(&p, &q) == Ordering::Greater { (&p, &q) } else { (&q, &p) };
             let mut diff = big.clone();
             bignum::sub_in(&mut diff, small);
             if bignum::bits(&diff) <= bits / 2 - 100 {
@@ -442,7 +444,7 @@ fn long_mod(x: &[u32], m: &[u32]) -> Limbs {
             *limb = (*limb << 1) | carry;
             carry = nc;
         }
-        if cmp(&r, &m) != std::cmp::Ordering::Less {
+        if cmp(&r, &m) != Ordering::Less {
             bignum::sub_in(&mut r, &m);
         }
     }
@@ -481,6 +483,8 @@ impl PublicKey {
 
 /// Just enough DER (X.690) for the keys above.
 mod der {
+    use alloc::{vec, vec::Vec};
+
     pub fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
         let n = body.len();

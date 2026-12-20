@@ -7,7 +7,8 @@
 //! a 32-bit one per step, and R^2 mod n is found by doublings then a few Montgomery squarings
 //! (2048 bits: about 576 doublings and 2 squarings) instead of 2 x 64n doublings.
 
-use std::cmp::Ordering;
+use alloc::{vec, vec::Vec};
+use core::cmp::Ordering;
 
 /// Big-endian bytes to `n` limbs of 64 bits, least significant first (None when it does not fit).
 pub fn from_be(b: &[u8], n: usize) -> Option<Vec<u64>> {

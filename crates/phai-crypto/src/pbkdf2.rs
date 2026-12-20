@@ -5,6 +5,7 @@
 //! PBES2 names it (PHS's openssl_pkcs12_read). [`MAX_ITERATIONS`] is the most a file read from
 //! outside may ask for.
 
+use alloc::{vec, vec::Vec};
 use crate::sha512::Sha512;
 use crate::Sha256;
 
@@ -200,7 +201,7 @@ pub fn pbkdf2(h: Hash, password: &[u8], salt: &[u8], iterations: u32, out: &mut 
         let mut t = u.clone();
         for _ in 1..iterations.max(1) {
             mac.mac(&[&u], &mut next);
-            std::mem::swap(&mut u, &mut next);
+            core::mem::swap(&mut u, &mut next);
             for (a, b) in t.iter_mut().zip(&u) {
                 *a ^= b;
             }

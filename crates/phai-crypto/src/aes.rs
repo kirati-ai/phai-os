@@ -9,6 +9,8 @@
 //! the planes. Up to four blocks go through at once (CTR, XTS); nothing branches on the state or
 //! the key (docs/cert/phai-crypto.md 2).
 
+use alloc::vec::Vec;
+
 /// a b in GF(2^8), eight steps whatever the bytes, by masks rather than branches (a is the
 /// state, a secret: phai-ssh's audit, 2026-12-09).
 fn gmul(mut a: u8, mut b: u8) -> u8 {

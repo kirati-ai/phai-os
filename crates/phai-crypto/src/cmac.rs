@@ -2,6 +2,7 @@
 //! HMAC-SHA256 (NIST SP 800-108 section 5.1): how SMB 3 signs its messages and makes its keys
 //! (MS-SMB2 3.1.4.1 and 3.1.4.2).
 
+use alloc::vec::Vec;
 use crate::aes::Aes;
 use crate::mac::hmac_sha256;
 

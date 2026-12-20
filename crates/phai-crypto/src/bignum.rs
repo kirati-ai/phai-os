@@ -6,6 +6,9 @@
 //! its secret exponent with them, and blinds the base, so the time follows neither d nor the
 //! message. Every number ([`Limbs`]) wipes its buffer when it is dropped.
 
+use alloc::{vec, vec::Vec};
+use core::cmp::Ordering;
+
 /// A number as 32-bit limbs, least significant first. Its whole allocation (the spare capacity
 /// too) is wiped when it is dropped: ECDH's steps work on values made from a private key, and
 /// each step's temporaries are freed at once. Its length is fixed when it is made (no `push`, no
@@ -85,14 +88,14 @@ pub fn to_be(l: &[u32], len: usize) -> Vec<u8> {
     out
 }
 
-pub fn cmp(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
+pub fn cmp(a: &[u32], b: &[u32]) -> Ordering {
     for i in (0..a.len().max(b.len())).rev() {
         let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
         if x != y {
             return x.cmp(&y);
         }
     }
-    std::cmp::Ordering::Equal
+    Ordering::Equal
 }
 
 pub fn is_zero(a: &[u32]) -> bool {
@@ -217,7 +220,7 @@ impl Mont {
             *limb = (*limb << 1) | carry;
             carry = nc;
         }
-        if carry == 1 || cmp(x, &self.m) != std::cmp::Ordering::Less {
+        if carry == 1 || cmp(x, &self.m) != Ordering::Less {
             sub_in(x, &self.m);
         }
     }
@@ -312,7 +315,7 @@ impl Mont {
             t[n] = t[n + 1] + (s >> 32) as u32;
         }
         let mut r = Limbs::from_slice(&t[..n]);
-        if t[n] != 0 || cmp(&r, &self.m) != std::cmp::Ordering::Less {
+        if t[n] != 0 || cmp(&r, &self.m) != Ordering::Less {
             sub_in(&mut r, &self.m);
         }
         r
@@ -339,7 +342,7 @@ impl Mont {
     pub fn add(&self, a: &[u32], b: &[u32]) -> Limbs {
         let mut r = Limbs::from_slice(a);
         let c = add_in(&mut r, b);
-        if c == 1 || cmp(&r, &self.m) != std::cmp::Ordering::Less {
+        if c == 1 || cmp(&r, &self.m) != Ordering::Less {
             sub_in(&mut r, &self.m);
         }
         r
@@ -383,7 +386,7 @@ impl Mont {
         r.0.extend_from_slice(x);
         r.0.resize(self.n, 0);
         if bits(&r) <= bits(&self.m) + 1 {
-            while cmp(&r, &self.m) != std::cmp::Ordering::Less {
+            while cmp(&r, &self.m) != Ordering::Less {
                 sub_in(&mut r, &self.m);
             }
             return r;
@@ -396,7 +399,7 @@ impl Mont {
                 *limb = (*limb << 1) | carry;
                 carry = nc;
             }
-            if cmp(&acc, &self.m) != std::cmp::Ordering::Less {
+            if cmp(&acc, &self.m) != Ordering::Less {
                 sub_in(&mut acc, &self.m);
             }
         }

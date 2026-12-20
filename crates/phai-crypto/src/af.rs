@@ -3,6 +3,7 @@
 //! area loses the key. Split takes random stripes from the kernel and the last one is chosen so
 //! that merging gives the key back.
 
+use alloc::{vec, vec::Vec};
 use crate::pbkdf2::Hash;
 
 /// The diffusion H1 (LUKS1 2.4): the block hashed in digest-sized pieces, each prefixed with its

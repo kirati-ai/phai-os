@@ -7,6 +7,7 @@
 //! secret. (ecdsa.rs keeps the faster variable-time code for verifying, where everything is
 //! public.)
 
+use alloc::{vec, vec::Vec};
 use crate::mac::hmac_sha256;
 
 use crate::weierstrass::{self as w, is_zero, lt, select, sub_raw};
@@ -30,10 +31,18 @@ const GX: L = [0xf4a1_3945_d898_c296, 0x7703_7d81_2deb_33a0, 0xf8bc_e6e5_63a4_40
 const GY: L = [0xcbb6_4068_37bf_51f5, 0x2bce_3357_6b31_5ece, 0x8ee7_eb4a_7c0f_9e16, 0x4fe3_42e2_fe1a_7f9b];
 
 /// The curve, with G's table, made once (the table: about a thousand additions).
+#[cfg(any(feature = "std", test))]
 static CURVE: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(|| Curve::new(P, &B, &GX, &GY));
 
-fn curve() -> &'static Curve {
-    &CURVE
+fn curve() -> crate::RefOrOwned<'static, Curve> {
+    #[cfg(any(feature = "std", test))]
+    {
+        crate::RefOrOwned::Ref(&CURVE)
+    }
+    #[cfg(not(any(feature = "std", test)))]
+    {
+        crate::RefOrOwned::Owned(Curve::new(P, &B, &GX, &GY))
+    }
 }
 
 #[cfg(test)]

@@ -16,11 +16,15 @@
 //! Rust inside those functions (no pointers: blocks go in and out through 64-bit halves).
 //! docs/security.md rule 4 names this place.
 
+use alloc::vec::Vec;
+
 #[cfg(target_arch = "x86_64")]
 mod x86 {
+    use alloc::vec::Vec;
     use core::arch::x86_64::*;
 
     /// The processor has every instruction the functions below are compiled for. Asked once.
+    #[cfg(any(feature = "std", test))]
     pub(super) fn available() -> bool {
         static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *HAS.get_or_init(|| {
@@ -29,6 +33,11 @@ mod x86 {
                 && std::is_x86_feature_detected!("ssse3")
                 && std::is_x86_feature_detected!("sse4.1")
         })
+    }
+
+    #[cfg(not(any(feature = "std", test)))]
+    pub(super) fn available() -> bool {
+        false
     }
 
     /// 16 bytes as AES-NI holds them: byte 0 the lowest.
@@ -116,8 +125,8 @@ mod x86 {
         for r in k.rk.iter_mut() {
             *r = _mm_setzero_si128();
         }
-        std::hint::black_box(&mut k.rk);
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        core::hint::black_box(&mut k.rk);
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     }
 
     #[target_feature(enable = "aes,pclmulqdq,ssse3,sse4.1")]

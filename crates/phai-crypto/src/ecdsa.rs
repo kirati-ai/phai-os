@@ -8,6 +8,7 @@
 //! every value is public. Whatever touches a private key (`public`, `shared`) goes through
 //! p256.rs and p384.rs, in constant time.
 
+use alloc::vec::Vec;
 use crate::bignum::{cmp, from_be, is_zero, to_be, Limbs, Mont};
 
 #[derive(Clone)]
@@ -37,8 +38,15 @@ impl Curve {
     /// P-256: made once (its Montgomery constants cost more than a handshake's key share now)
     /// and copied for each caller.
     pub fn p256() -> Curve {
-        static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p256);
-        C.clone()
+        #[cfg(any(feature = "std", test))]
+        {
+            static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p256);
+            C.clone()
+        }
+        #[cfg(not(any(feature = "std", test)))]
+        {
+            Curve::make_p256()
+        }
     }
 
     fn make_p256() -> Curve {
@@ -55,8 +63,15 @@ impl Curve {
 
     /// P-384, made once as P-256.
     pub fn p384() -> Curve {
-        static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p384);
-        C.clone()
+        #[cfg(any(feature = "std", test))]
+        {
+            static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p384);
+            C.clone()
+        }
+        #[cfg(not(any(feature = "std", test)))]
+        {
+            Curve::make_p384()
+        }
     }
 
     fn make_p384() -> Curve {
@@ -184,7 +199,7 @@ impl Curve {
     pub fn secret(&self, random: &[u8]) -> Option<Vec<u8>> {
         // k wipes itself when dropped
         let k = from_be(random, self.bytes / 4).filter(|_| random.len() == self.bytes)?;
-        let good = !is_zero(&k) && cmp(&k, &self.n.m) == std::cmp::Ordering::Less;
+        let good = !is_zero(&k) && cmp(&k, &self.n.m) == core::cmp::Ordering::Less;
         good.then(|| random.to_vec())
     }
 
@@ -238,7 +253,7 @@ impl Curve {
         let limbs = l / 4;
         let (Some(qx), Some(qy), Some(r), Some(s)) = (from_be(&public[1..1 + l], limbs), from_be(&public[1 + l..], limbs), from_be(r, limbs), from_be(s, limbs)) else { return false };
         let n = &self.n;
-        let lt = |a: &[u32], b: &[u32]| cmp(a, b) == std::cmp::Ordering::Less;
+        let lt = |a: &[u32], b: &[u32]| cmp(a, b) == core::cmp::Ordering::Less;
         if is_zero(&r) || is_zero(&s) || !lt(&r, &n.m) || !lt(&s, &n.m) || !lt(&qx, &self.p.m) || !lt(&qy, &self.p.m) {
             return false;
         }

@@ -2,6 +2,8 @@
 //! HChaCha20 and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, for WireGuard's 24-byte cookie
 //! nonces): fast without AES instructions, which old machines lack.
 
+use alloc::vec::Vec;
+
 fn quarter(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
     s[d] = (s[d] ^ s[a]).rotate_left(16);

@@ -2,6 +2,8 @@
 //! (RFC 8032) hashes with it. The constants of 4.2.3 and 5.3.5 were derived again from their
 //! definition (integer cube and square roots of the first primes) when this was written.
 
+use alloc::vec;
+
 const K: [u64; 80] = [
     0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
     0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
@@ -104,7 +106,7 @@ impl Sha512 {
         let mut pad = vec![0x80u8];
         let rest = (self.used + 1) % 128;
         let zeros = if rest <= 112 { 112 - rest } else { 240 - rest };
-        pad.extend(std::iter::repeat(0).take(zeros));
+        pad.extend(core::iter::repeat_n(0, zeros));
         pad.extend_from_slice(&length.to_be_bytes());
         self.update(&pad);
         debug_assert_eq!(self.used, 0);

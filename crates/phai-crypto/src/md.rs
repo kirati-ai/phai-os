@@ -2,6 +2,8 @@
 //! signatures, kept only because NTLM (MS-NLMP) is built on them and Windows' file sharing
 //! (SMB, phai-smb) still signs in with NTLM. Never use them for anything new.
 
+use alloc::vec::Vec;
+
 /// The four 32-bit words of state and the message cut into 64-byte blocks, as both hashes do.
 fn run(data: &[u8], mut state: [u32; 4], block: fn(&mut [u32; 4], &[u32; 16])) -> [u8; 16] {
     let bits = (data.len() as u64).wrapping_mul(8);
@@ -64,11 +66,21 @@ pub fn md4(data: &[u8]) -> [u8; 16] {
     run(data, START, block)
 }
 
-/// MD5's table T[i] = floor(2^32 * |sin(i + 1)|) (RFC 1321 section 3.4), made from its
-/// definition, not typed in.
+/// MD5's table T[i] = floor(2^32 * |sin(i + 1)|) (RFC 1321 section 3.4); verified against `sin`
+/// in `sha1_tests` below so `md5` needs neither `OnceLock` nor `std`'s `f64::sin`.
+const MD5_T: [u32; 64] = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+];
+
 fn md5_t() -> &'static [u32; 64] {
-    static T: std::sync::OnceLock<[u32; 64]> = std::sync::OnceLock::new();
-    T.get_or_init(|| core::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4_294_967_296.0) as u32))
+    &MD5_T
 }
 
 /// MD5 of `data` (RFC 1321 section 3).
@@ -269,5 +281,8 @@ mod sha1_tests {
         assert_eq!(hex(&hmac_sha1(&[0x0b; 20], b"Hi There")), "b617318655057264e28bc0b6fb378c8ef146be00");
         assert_eq!(hex(&hmac_sha1(b"Jefe", b"what do ya want for nothing?")), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
         assert_eq!(hex(&hmac_sha1(&[0xaa; 80], b"Test Using Larger Than Block-Size Key - Hash Key First")), "aa4ae5e15272d00e95705637ce8a3b55ed402112");
+        for (i, &w) in MD5_T.iter().enumerate() {
+            assert_eq!(w, ((i as f64 + 1.0).sin().abs() * 4_294_967_296.0) as u32, "MD5_T[{i}]");
+        }
     }
 }

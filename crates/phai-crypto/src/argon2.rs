@@ -11,6 +11,7 @@
 //! with `try_reserve` so a machine without it gets an error, not an abort, and every block is
 //! zeroed before it is given back (no passphrase-derived state left in freed memory).
 
+use alloc::{vec, vec::Vec};
 use crate::blake2b::{blamka_g, Blake2b};
 
 /// Which of the three (RFC 9106 3.1, the y parameter).
@@ -43,8 +44,8 @@ pub enum Error {
     Memory(u64),
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::Param(p) => write!(f, "Argon2: {p}"),
             Error::Memory(kib) => write!(f, "Argon2: cannot get {kib} KiB of memory"),
@@ -52,7 +53,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl Params {
     /// RFC 9106 3.1's ranges, and memory no more than `max_kib`.
@@ -303,17 +304,24 @@ pub fn hash(params: &Params, password: &[u8], salt: &[u8], secret: &[u8], ad: &[
 
     for pass in 0..params.time {
         for slice in 0..SYNC_POINTS {
-            let mut column: Vec<Vec<Block>> = mem.iter_mut().map(|lane| std::mem::take(&mut lane[slice])).collect();
+            let mut column: Vec<Vec<Block>> = mem.iter_mut().map(|lane| core::mem::take(&mut lane[slice])).collect();
             if p == 1 {
                 fill_segment(&shape, &mem, &mut column[0], pass, 0, slice);
             } else {
-                let shared = &mem;
-                std::thread::scope(|sc| {
-                    for (l, own) in column.iter_mut().enumerate() {
-                        let shape = &shape;
-                        sc.spawn(move || fill_segment(shape, shared, own, pass, l, slice));
-                    }
-                });
+                #[cfg(any(feature = "std", test))]
+                {
+                    let shared = &mem;
+                    std::thread::scope(|sc| {
+                        for (l, own) in column.iter_mut().enumerate() {
+                            let shape = &shape;
+                            sc.spawn(move || fill_segment(shape, shared, own, pass, l, slice));
+                        }
+                    });
+                }
+                #[cfg(not(any(feature = "std", test)))]
+                for (l, own) in column.iter_mut().enumerate() {
+                    fill_segment(&shape, &mem, own, pass, l, slice);
+                }
             }
             for (lane, seg) in mem.iter_mut().zip(column) {
                 lane[slice] = seg;

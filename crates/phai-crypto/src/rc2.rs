@@ -2,6 +2,8 @@
 //! under pbeWithSHAAnd40BitRC2-CBC (what Windows and OpenSSL's `-legacy` write). A 40-bit key is
 //! no protection at all; nothing here encrypts with it.
 
+use alloc::vec::Vec;
+
 /// PITABLE of RFC 2268 section 2: a permutation of 0..255 from the digits of pi.
 const PI: [u8; 256] = [
     0xd9, 0x78, 0xf9, 0xc4, 0x19, 0xdd, 0xb5, 0xed, 0x28, 0xe9, 0xfd, 0x79, 0x4a, 0xa0, 0xd8, 0x9d, //
@@ -96,7 +98,7 @@ pub fn rc2_cbc_decrypt(key: &[u8], bits: usize, iv: &[u8; 8], data: &[u8]) -> Op
         prev = block;
     }
     k.iter_mut().for_each(|w| *w = 0);
-    std::hint::black_box(&k);
+    core::hint::black_box(&k);
     let pad = *out.last()? as usize;
     if pad == 0 || pad > 8 || !out[out.len() - pad..].iter().all(|&b| b as usize == pad) {
         crate::zeroize(&mut out);

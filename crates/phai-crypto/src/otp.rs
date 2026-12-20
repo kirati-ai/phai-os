@@ -7,6 +7,7 @@
 //! the code is typed with spaces or a dash ("123 456") (they go); letters, too few or too many digits (refused);
 //! the clock before 1970 (step 0). Codes are compared in the same time wherever they differ.
 
+use alloc::{format, string::String, vec::Vec};
 use crate::md::hmac_sha1;
 
 /// RFC 4226 5.3: the `digits`-digit code for `counter`.

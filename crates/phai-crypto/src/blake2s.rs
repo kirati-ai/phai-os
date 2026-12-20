@@ -2,6 +2,8 @@
 //! keyed (up to 32-byte keys), plus HMAC-BLAKE2s (RFC 2104) and HKDF (RFC 5869) for WireGuard's
 //! `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s` handshake and `mac1`/`mac2` cookies (`docs/vpn.md`).
 
+use alloc::vec::Vec;
+
 /// Initial vector IV[0..7] (RFC 7693 2.6): same fractional square roots of the first 8 primes as SHA-256.
 const IV: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,

@@ -17,7 +17,28 @@
 // `unsafe` is denied in every file but one: aes_ni.rs, whose calls into the processor's AES
 // and carry-less multiply are made only after the processor was seen to have them (its header
 // says why that is sound; docs/security.md rule 4). The test below keeps it that way.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(unsafe_code)]
+
+extern crate alloc;
+use alloc::string::String;
+
+pub(crate) enum RefOrOwned<'a, T> {
+    #[cfg_attr(not(any(feature = "std", test)), allow(dead_code))]
+    Ref(&'a T),
+    #[cfg_attr(any(feature = "std", test), allow(dead_code))]
+    Owned(T),
+}
+
+impl<T> core::ops::Deref for RefOrOwned<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        match self {
+            RefOrOwned::Ref(r) => r,
+            RefOrOwned::Owned(v) => v,
+        }
+    }
+}
 
 pub mod aes;
 pub mod aes_ni;
@@ -91,7 +112,7 @@ pub(crate) fn wipe<T: Word>(buf: &mut [T]) {
     for x in buf.iter_mut() {
         *x = T::ZERO;
     }
-    std::hint::black_box(&mut *buf);
+    core::hint::black_box(&mut *buf);
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     #[cfg(test)]
     tests::WIPES.with(|n| n.set(n.get() + 1));

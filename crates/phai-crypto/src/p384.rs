@@ -2,6 +2,7 @@
 //! 3.2.1.4), on weierstrass.rs's field, complete formulas and ladder: TLS 1.3's secp384r1 key
 //! share. Verifying stays in ecdsa.rs (public values).
 
+use alloc::vec::Vec;
 use crate::weierstrass::{self as w};
 
 type L = w::L<6>;
@@ -13,10 +14,18 @@ const GX: L = [0x3a54_5e38_7276_0ab7, 0x5502_f25d_bf55_296c, 0x59f7_41e0_8254_2a
 const GY: L = [0x7a43_1d7c_90ea_0e5f, 0x0a60_b1ce_1d7e_819d, 0xe9da_3113_b5f0_b8c0, 0xf8f4_1dbd_289a_147c, 0x5d9e_98bf_9292_dc29, 0x3617_de4a_9626_2c6f];
 
 /// The curve, with G's table, made once.
+#[cfg(any(feature = "std", test))]
 static CURVE: std::sync::LazyLock<w::Curve<6>> = std::sync::LazyLock::new(|| w::Curve::new(P, &B, &GX, &GY));
 
-fn curve() -> &'static w::Curve<6> {
-    &CURVE
+fn curve() -> crate::RefOrOwned<'static, w::Curve<6>> {
+    #[cfg(any(feature = "std", test))]
+    {
+        crate::RefOrOwned::Ref(&CURVE)
+    }
+    #[cfg(not(any(feature = "std", test)))]
+    {
+        crate::RefOrOwned::Owned(w::Curve::new(P, &B, &GX, &GY))
+    }
 }
 
 #[cfg(test)]
