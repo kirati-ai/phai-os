@@ -1327,6 +1327,9 @@ dependencies = [
 [[package]]
 name = "phai-fs"
 version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+]
 
 [[package]]
 name = "phai-fuse"
