@@ -227,8 +227,8 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
 }
 
 /// English a page may hold: names and units (docs/admin.md 5), languages among the names, and the licence's
-/// own name (ใบอนุญาตไผ่ 1.1 · Phai License 1.1, Thai first, on the thanks page).
-const ALLOWED: [&str; 16] = ["GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
+/// own name (GNU GPL รุ่น 2 · GPL-2.0-only, Thai first, on the thanks page).
+const ALLOWED: [&str; 17] = ["GNU", "GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
 
 fn thai_only(html: &str, data: &[&str]) {
     assert!(html.contains("<html lang=\"th\">"), "lang=th");

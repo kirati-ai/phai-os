@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [dependencies]
 # MP4's boxes, tracks and sample tables are read by phai-audio's mp4 (one reader for sound and

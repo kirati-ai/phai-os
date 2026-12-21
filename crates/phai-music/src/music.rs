@@ -1940,7 +1940,7 @@ impl Program for Music {
                 let msg = self.w(
                     "เพลงไผ่ · Phai Music\nเครื่องเล่นเพลงของ Phai Desktop\nเล่นได้: MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus, WAV\nเสียงออกทาง PipeWire หรือการ์ดเสียงโดยตรง",
                     "Phai Music (เพลงไผ่)\nPhai Desktop's music player\nPlays MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus and WAV\nSound through PipeWire or the sound card itself",
-                ) + "\n" + phai_ui::license::NAME + "\n" + phai_ui::license::COPYRIGHT;
+                ) + "\n" + phai_ui::license::of(env!("CARGO_PKG_LICENSE")).name + "\n" + phai_ui::license::COPYRIGHT;
                 self.live.dialog = Some(Dialog::alert(&self.w("เกี่ยวกับเพลงไผ่", "About Phai Music"), &msg, &self.w("ตกลง", "OK")));
             }
             "quit" => self.order = Some(Order::Close),

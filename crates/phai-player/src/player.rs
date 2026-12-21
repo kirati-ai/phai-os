@@ -602,7 +602,7 @@ impl Program for Player {
                 // the licence and the signature from the one place every Phai program reads (phai_ui::license)
                 let msg = format!(
                     "วิดีโอไผ่ · Phai Video\nเครื่องเล่นวิดีโอของ Phai Desktop\nอ่านไฟล์ MKV, WebM, MP4 และ IVF ด้วยโค้ดของไผ่เอง\nภาพ: VP9 · เสียง: Opus, AAC, Vorbis, MP3, FLAC\nคำบรรยาย: SRT, ASS, WebVTT (ไทยมาก่อน)\n{}\n{}",
-                    phai_ui::license::NAME,
+                    phai_ui::license::of(env!("CARGO_PKG_LICENSE")).name,
                     phai_ui::license::COPYRIGHT
                 );
                 self.live.dialog = Some(Dialog::alert("เกี่ยวกับวิดีโอไผ่", &msg, "ตกลง"));

@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [dependencies]
 # AES-128 for LE legacy pairing's confirm values (SMP's c1, Core Vol 3 Part H 2.2.3) and LE Encrypt
