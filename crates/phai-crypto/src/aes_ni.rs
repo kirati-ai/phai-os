@@ -297,6 +297,12 @@ pub(crate) fn seal(key: &[u8], j0: &[u8; 16], aad: &[u8], plain: &[u8]) -> Optio
 /// the answer: Some(None) for a wrong tag.
 #[allow(unsafe_code)]
 pub(crate) fn open(key: &[u8], j0: &[u8; 16], aad: &[u8], ct: &[u8], tag: &[u8]) -> Option<Option<Vec<u8>>> {
+    // Only a whole 128-bit tag is ever checked: the comparison below zips the two, so a shorter
+    // `tag` would be checked on its first bytes alone (an empty one on none). `gcm_open` always
+    // hands 16 bytes, but the rule lives here too, so no other caller can make it weaker.
+    if tag.len() != 16 {
+        return Some(None);
+    }
     #[cfg(target_arch = "x86_64")]
     if x86::available() {
         // SAFETY: as in seal: the four features were seen on this processor

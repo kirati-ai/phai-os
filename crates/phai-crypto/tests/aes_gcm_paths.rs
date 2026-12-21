@@ -122,3 +122,34 @@ fn the_field_multiply_agrees() {
         assert_eq!(aes_ni::gf_mul_hw(a, b), Some(aes::gf_mul_portable(a, b)), "{a:x} * {b:x}");
     }
 }
+
+/// A tag shorter than 128 bits is never taken, on either path: every sealed text shorter than the
+/// tag (0-15 bytes, the empty one too), and a right seal with its tag cut short by 1-16 bytes, or a
+/// tag of the right length with any byte changed. NIST's GCMVS short-tag cases are skipped in
+/// nist_cavp.rs (TLS and SSH send the whole tag); this is the refusal that skip relies on.
+#[test]
+fn short_and_cut_tags_are_refused_on_both_paths() {
+    let key = [7u8; 16];
+    let nonce = [9u8; 12];
+    for n in 0..16 {
+        let short = vec![0u8; n];
+        assert!(aes::gcm_open(&key, &nonce, b"", &short).is_none(), "{n} bytes");
+        assert!(aes::gcm_open_portable(&key, &nonce, b"", &short).is_none(), "{n} bytes, portable");
+    }
+    for msg_len in [0usize, 1, 15, 16, 17, 100] {
+        let msg = vec![0x5au8; msg_len];
+        let sealed = aes::gcm_seal(&key, &nonce, b"aad", &msg);
+        assert_eq!(aes::gcm_open(&key, &nonce, b"aad", &sealed).as_deref(), Some(&msg[..]));
+        for cut in 1..=16 {
+            let s = &sealed[..sealed.len() - cut];
+            assert!(aes::gcm_open(&key, &nonce, b"aad", s).is_none(), "len {msg_len} cut {cut}");
+            assert!(aes::gcm_open_portable(&key, &nonce, b"aad", s).is_none(), "len {msg_len} cut {cut}, portable");
+        }
+        for i in sealed.len() - 16..sealed.len() {
+            let mut s = sealed.clone();
+            s[i] ^= 1;
+            assert!(aes::gcm_open(&key, &nonce, b"aad", &s).is_none(), "len {msg_len} tag byte {i}");
+            assert!(aes::gcm_open_portable(&key, &nonce, b"aad", &s).is_none());
+        }
+    }
+}
