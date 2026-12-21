@@ -90,7 +90,7 @@ mod linux {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use phai_rc::{extra_commands, parse_checkpath, parse_depend, plan, retry_schedule, runlevel_change, depend_shell, PRELUDE};
+    use phai_rc::{extra_commands, firewall_refresh, parse_checkpath, parse_depend, plan, retry_schedule, runlevel_change, depend_shell, PRELUDE};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -532,6 +532,14 @@ mod linux {
                     None => {
                         std::fs::remove_file(&link).map_err(|e| format!("{name} is not in {level}: {e}"))?;
                         println!(" * service {name} removed from runlevel {level}");
+                    }
+                }
+                // the firewall follows: a port `on NAME` opens with the link and closes without it
+                if let Some([fw, verb, svc]) = firewall_refresh(name).filter(|_| std::path::Path::new(phai_rc::PHAI_FW).exists()) {
+                    match Command::new(&fw).args([&verb, &svc]).status() {
+                        Ok(s) if s.success() => {}
+                        Ok(s) => eprintln!("rc-update: {fw} {verb} {svc}: {s}"),
+                        Err(e) => eprintln!("rc-update: {fw}: {e}"),
                     }
                 }
                 Ok(0)

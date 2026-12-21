@@ -1,8 +1,8 @@
 //! `/etc/phai/firewall.conf`: the ports Phai Server opens, one per line.
 //!
 //! ```text
-//! # proto port  what it is
-//! tcp 22   SSH
+//! # [on SERVICE] [lan] proto port  what it is
+//! on phai-ssh tcp 22  SSH, open only while phai-ssh is turned on
 //! tcp 80   admin pages (phaid)
 //! udp 5353 mDNS (phaid)
 //! udp 123  NTP for the office (phai-ntp)
@@ -14,6 +14,13 @@
 //! `forward` and `masquerade` are for the VPN role (docs/vpn.md, `reach = office-lan`): phaid
 //! writes them when the role is turned on. With any `forward` line, TCP's MSS is clamped to the
 //! route's MTU on everything forwarded (a 1420-byte tunnel and a 1500-byte LAN).
+//!
+//! `on SERVICE` first: the port is open only while that service is turned on, that is linked in
+//! a runlevel (`rc-update add SERVICE default`, as phai-install and phaid link one); turned off,
+//! the port is closed (docs/security.md: closed by default). The link decides, not whether the
+//! program runs this moment, so a restart, a crash or a firewall reloaded halfway through a
+//! restart opens and closes nothing. `phai-fw refresh SERVICE` puts the rules in place again;
+//! phai-rc's `rc-update add|del` and the service's own start run it.
 
 use crate::{Port, TCP, UDP};
 
@@ -29,8 +36,9 @@ pub const DEFAULT: &str = "\
 # the network. Everything else coming in is dropped, except replies, loopback, ping and IPv6's
 # housekeeping. After a change: rc-service phai-fw reload
 #
-# [lan] proto port  what it is (lan: open only to the office's own networks, never the internet)
-tcp 22   SSH
+# [on SERVICE] [lan] proto port  what it is (on: open only while SERVICE is turned on, linked in a
+# runlevel; lan: open only to the office's own networks, never the internet)
+on phai-ssh tcp 22  SSH (phai-ssh), only while it is turned on: rc-update add phai-ssh default
 tcp 80   admin pages (phaid), the web role (phai-web) when it is on
 tcp 443  admin pages over HTTPS (phaid)
 udp 5353 mDNS (phaid)
@@ -82,6 +90,40 @@ pub fn links(text: &str) -> Result<Links, String> {
     Ok(out)
 }
 
+/// A service's name as `on` takes it: rc-update's (letters, digits, `-`, `_`, `.`), at most 64.
+pub fn service_ok(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+/// The SSH line every CD wrote before `on` (`tcp 22   SSH`): read as `on phai-ssh`, so a machine
+/// installed before it stops opening 22 with nothing listening. Any other words keep 22 open always.
+fn old_ssh_line(p: &Port) -> bool {
+    p.service.is_none() && !p.lan_only && p.proto == TCP && p.port == 22 && p.comment == "SSH"
+}
+
+/// The ports open now: those without `on`, and those whose service `is_on` says is turned on.
+pub fn open_now(ports: &[Port], is_on: impl Fn(&str) -> bool) -> Vec<Port> {
+    ports.iter().filter(|p| p.service.as_deref().is_none_or(&is_on)).cloned().collect()
+}
+
+/// Is `service` linked in any runlevel under `root` (/etc/runlevels)? The link itself is looked
+/// at: it points at /etc/init.d or a Phai service file, which need not exist where it is read.
+pub fn linked_under(root: &std::path::Path, service: &str) -> bool {
+    if !service_ok(service) {
+        return false;
+    }
+    std::fs::read_dir(root).map(|d| d.flatten().any(|level| std::fs::symlink_metadata(level.path().join(service)).is_ok())).unwrap_or(false)
+}
+
+/// Should `phai-fw refresh [SERVICE]` put the rules in place? Only when phai-fw itself is turned
+/// on (a firewall its admin turned off stays off), and with SERVICE only when a port is `on` it.
+pub fn refresh_wanted(ports: &[Port], service: Option<&str>, is_on: impl Fn(&str) -> bool) -> bool {
+    is_on("phai-fw") && service.is_none_or(|s| ports.iter().any(|p| p.service.as_deref() == Some(s)))
+}
+
+/// Where the runlevels are.
+pub const RUNLEVELS: &str = "/etc/runlevels";
+
 pub fn parse(text: &str) -> Result<Vec<Port>, String> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -90,7 +132,20 @@ pub fn parse(text: &str) -> Result<Vec<Port>, String> {
             continue;
         }
         let bad = || format!("line {}: {line}", n + 1);
-        // `lan` first: the office's own networks only
+        // `on SERVICE` first: open only while the service is turned on
+        let (service, line) = match line.strip_prefix("on") {
+            Some(rest) if rest.starts_with(char::is_whitespace) => {
+                let rest = rest.trim_start();
+                let (name, after) = rest.split_once(char::is_whitespace).ok_or_else(bad)?;
+                // `on lan tcp 22` is a mistake, not a service called lan
+                if !service_ok(name) || ["lan", "tcp", "udp", "on"].contains(&name) {
+                    return Err(bad());
+                }
+                (Some(name.to_string()), after.trim_start())
+            }
+            _ => (None, line),
+        };
+        // then `lan`: the office's own networks only
         let (lan_only, line) = match line.strip_prefix("lan") {
             Some(rest) if rest.starts_with(char::is_whitespace) => (true, rest.trim_start()),
             _ => (false, line),
@@ -104,7 +159,11 @@ pub fn parse(text: &str) -> Result<Vec<Port>, String> {
         let port: u16 = w.next().and_then(|p| p.parse().ok()).filter(|p| *p > 0).ok_or_else(bad)?;
         let comment = w.next().unwrap_or("").trim().to_string();
         let comment = if comment.is_empty() { format!("{} {port}", if proto == TCP { "tcp" } else { "udp" }) } else { comment };
-        out.push(Port { proto, port, comment, lan_only });
+        let mut p = Port { proto, port, comment, lan_only, service };
+        if old_ssh_line(&p) {
+            p.service = Some("phai-ssh".into());
+        }
+        out.push(p);
     }
     Ok(out)
 }

@@ -31,4 +31,10 @@ start_pre() {
 		eerror "$RC_SVCNAME is phai-init's here: phai-init restart $RC_SVCNAME"
 		return 1
 	fi
+	# port 22 is open only while phai-ssh is linked in a runlevel (firewall.conf's `on phai-ssh`)
+	/usr/local/bin/phai-fw refresh phai-ssh >/dev/null 2>&1 || true
+}
+
+stop_post() {
+	/usr/local/bin/phai-fw refresh phai-ssh >/dev/null 2>&1 || true
 }

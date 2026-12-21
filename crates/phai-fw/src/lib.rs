@@ -86,6 +86,9 @@ pub struct Port {
     /// Open only to the office's own networks ([`LAN_V4`], [`LAN_V6`]), never to the internet a
     /// server's other card may face (the shared folders, docs/smb.md ส6).
     pub lan_only: bool,
+    /// `on SERVICE`: open only while that service is turned on (linked in a runlevel), as SSH
+    /// is (docs/security.md, closed by default); [`conf::open_now`] leaves it out otherwise.
+    pub service: Option<String>,
 }
 
 /// The office's own IPv4 networks: RFC 1918's private ranges and RFC 3927's link-local.

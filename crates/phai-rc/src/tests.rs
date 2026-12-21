@@ -81,3 +81,10 @@ fn a_zombie_has_ended() {
     assert_eq!(proc_state("77 (a) b (c)) R 1 2"), Some('R'), "a name with ') ' in it");
     assert_eq!(proc_state("broken"), None);
 }
+
+#[test]
+fn rc_update_lets_the_firewall_follow() {
+    let c = firewall_refresh("phai-ssh").unwrap();
+    assert_eq!(c, ["/usr/local/bin/phai-fw".to_string(), "refresh".into(), "phai-ssh".into()]);
+    assert_eq!(firewall_refresh("phai-fw"), None, "the firewall's own link turns nothing on");
+}

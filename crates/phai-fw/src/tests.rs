@@ -52,7 +52,7 @@ fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
 
 #[test]
 fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
-    let p = Port { proto: TCP, port: 22, comment: "SSH".into(), lan_only: false };
+    let p = Port { proto: TCP, port: 22, comment: "SSH".into(), lan_only: false, service: None };
     let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules(), forward: vec![], nat: vec![] }, 100);
     // BEGIN, newtable, deltable, newtable, 3 chains, 1 rule, END.
     assert_eq!(seqs, (101..=107).collect::<Vec<_>>());
@@ -227,4 +227,75 @@ fn forward_and_masquerade_for_the_vpn() {
     // no forward line: the forward chain stays empty, no NAT chain at all (no nf_nat needed)
     let plain = Ruleset::new(&conf::default_ports());
     assert!(plain.forward.is_empty() && plain.nat.is_empty());
+}
+
+#[test]
+fn ssh_is_open_only_while_phai_ssh_is_turned_on() {
+    let ports = conf::default_ports();
+    assert_eq!(ports[0].service.as_deref(), Some("phai-ssh"), "22 is `on phai-ssh` by default");
+    assert!(ports[1..].iter().all(|p| p.service.is_none()), "only SSH waits on its service");
+    // no key at install: phai-ssh is in no runlevel, 22 is closed
+    let off = conf::open_now(&ports, |_| false);
+    assert!(!off.iter().any(|p| p.port == 22 && p.proto == TCP), "closed by default");
+    assert_eq!(input_rules(&off).len(), 97, "the 98 of every port less SSH's one");
+    // a key given at install, a TEST CD (PHAI_TEST_KEY: genapkovl links phai-ssh), or turned on later
+    let on = conf::open_now(&ports, |s| s == "phai-ssh");
+    assert_eq!(on, ports, "turned on: everything, 22 first as before");
+    assert_eq!(input_rules(&on)[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
+    // another service turned on opens nothing of SSH's
+    assert!(!conf::open_now(&ports, |s| s == "sshd").iter().any(|p| p.port == 22));
+}
+
+#[test]
+fn on_service_lines_are_read_and_odd_ones_refused() {
+    let p = conf::parse("on phai-ssh tcp 22 SSH\non my-app lan udp 9000 a game\n").unwrap();
+    assert_eq!((p[0].service.as_deref(), p[0].lan_only, p[0].port, p[0].comment.as_str()), (Some("phai-ssh"), false, 22, "SSH"));
+    assert_eq!((p[1].service.as_deref(), p[1].lan_only, p[1].proto), (Some("my-app"), true, UDP));
+    for bad in ["on", "on phai-ssh", "on phai-ssh 22", "on ../x tcp 22", "on a/b tcp 22", "on lan tcp 22 x", "online tcp 1", "lan on x tcp 22"] {
+        assert!(conf::parse(bad).is_err(), "{bad}");
+    }
+    assert!(conf::parse("on phai-ssh tcp 22").unwrap()[0].comment == "tcp 22");
+    assert!(conf::parse(&format!("on {} tcp 1", "x".repeat(65))).is_err(), "a name of at most 64");
+}
+
+#[test]
+fn a_machine_installed_before_keeps_no_ssh_port_open_by_mistake() {
+    // the line every CD wrote before `on`: read as `on phai-ssh`
+    let old = conf::parse("tcp 22   SSH\n").unwrap();
+    assert_eq!(old[0].service.as_deref(), Some("phai-ssh"));
+    // the owner's own words for 22: open always, as they wrote it
+    assert_eq!(conf::parse("tcp 22 SSH for the branch office").unwrap()[0].service, None);
+    assert_eq!(conf::parse("lan tcp 22 SSH").unwrap()[0].service, None);
+    assert_eq!(conf::parse("tcp 2222 SSH").unwrap()[0].service, None);
+}
+
+#[test]
+fn turned_on_means_linked_in_a_runlevel() {
+    let root = std::env::temp_dir().join(format!("phai-fw-runlevels-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("default")).unwrap();
+    std::fs::create_dir_all(root.join("boot")).unwrap();
+    assert!(!conf::linked_under(&root, "phai-ssh"), "no link: off");
+    // rc-update's link (a file here: Windows makes no symlink without rights; symlink_metadata reads both)
+    std::fs::write(root.join("default").join("phai-ssh"), "").unwrap();
+    std::fs::write(root.join("boot").join("phai-fw"), "").unwrap();
+    assert!(conf::linked_under(&root, "phai-ssh") && conf::linked_under(&root, "phai-fw"), "any runlevel counts");
+    assert!(!conf::linked_under(&root, "../default/phai-ssh") && !conf::linked_under(&root, ""), "only a service's name");
+    // phai-ssh restarting or crashed: the link is still there, so a reload meanwhile keeps 22 open
+    let on = |s: &str| conf::linked_under(&root, s);
+    assert!(conf::open_now(&conf::default_ports(), on).iter().any(|p| p.port == 22));
+    // rc-update del: closed at the next apply
+    std::fs::remove_file(root.join("default").join("phai-ssh")).unwrap();
+    assert!(!conf::open_now(&conf::default_ports(), |s| conf::linked_under(&root, s)).iter().any(|p| p.port == 22));
+    assert!(!conf::linked_under(&root.join("none"), "phai-ssh"), "no runlevels at all: off");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn refresh_never_turns_on_a_firewall_turned_off() {
+    let ports = conf::default_ports();
+    assert!(!conf::refresh_wanted(&ports, Some("phai-ssh"), |s| s == "phai-ssh"), "phai-fw off: nothing");
+    assert!(conf::refresh_wanted(&ports, Some("phai-ssh"), |s| s == "phai-fw"), "SSH turned off: closed now");
+    assert!(conf::refresh_wanted(&ports, None, |s| s == "phai-fw"));
+    assert!(!conf::refresh_wanted(&ports, Some("phai-smb"), |_| true), "no port `on phai-smb`: no change");
 }

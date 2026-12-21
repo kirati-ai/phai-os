@@ -158,6 +158,16 @@ pub fn runlevel_change(op: &str, name: &str, level: &str) -> Result<(String, Opt
     }
 }
 
+/// Phai's firewall program: after `rc-update add|del NAME`, `phai-fw refresh NAME` opens or closes
+/// the ports that are `on NAME` in /etc/phai/firewall.conf (SSH's 22: docs/security.md, closed by
+/// default). phai-fw decides whether anything changes; a link to phai-fw itself changes nothing.
+pub const PHAI_FW: &str = "/usr/local/bin/phai-fw";
+
+/// The command rc-update runs after changing `name`'s link, if any.
+pub fn firewall_refresh(name: &str) -> Option<[String; 3]> {
+    (name != "phai-fw").then(|| [PHAI_FW.to_string(), "refresh".to_string(), name.to_string()])
+}
+
 /// `checkpath`'s arguments (openrc-run(8): -d dir, -f file, -p pipe, -D/-F truncate, -m mode,
 /// -o owner[:group], -W writable test, -q quiet).
 #[derive(Debug, Clone, Default, PartialEq)]

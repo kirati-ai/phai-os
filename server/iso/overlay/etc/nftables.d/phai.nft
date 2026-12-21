@@ -3,15 +3,19 @@
 # Alpine's own /etc/nftables.nft (from the nftables package) includes this
 # file. It already drops everything coming in except replies, loopback, ping
 # and the IPv6 housekeeping, and forwards nothing; this only adds to its
-# "input" chain: SSH, the admin pages phaid answers (docs/admin.md), NTP for the
+# "input" chain: the admin pages phaid answers (docs/admin.md), NTP for the
 # office (phai-ntp), mDNS,
 # so the machine is found as NAME.local (RFC 6762), and SMB for the shared folders (phai-smb).
+#
+# No SSH here: 22 is open only while phai-ssh is turned on, which phai-fw decides
+# (firewall.conf's `on phai-ssh`). On this way back, add by hand
+#   tcp dport 22 accept comment "SSH"
+# while SSH is wanted, and take it away when it is not.
 #
 # After a change: rc-service nftables reload
 
 table inet filter {
 	chain input {
-		tcp dport 22 accept comment "SSH"
 		tcp dport 80 accept comment "admin pages (phaid), the office's sites while the web role is on (phai-web)"
 		tcp dport 443 accept comment "admin pages over HTTPS (phaid), the sites over HTTPS while the web role is on (phai-web)"
 		udp dport 5353 accept comment "mDNS (phaid)"

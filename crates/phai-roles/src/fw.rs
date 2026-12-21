@@ -128,7 +128,9 @@ pub fn rows(ports: &[Port]) -> Vec<Row> {
         .map(|p| {
             let who = if p.lan_only { "เฉพาะวงแลนของออฟฟิศ" } else { "ทุกเครือข่าย" };
             let whose = if p.comment.starts_with(HAND) { "เปิดเอง" } else { "ของระบบ" };
-            Row::new(format!("{}-{}", proto_word(p.proto), p.port), purpose(p)).more(format!("{} {} · {who} · {whose}", proto_word(p.proto), p.port)).icon(if p.lan_only { "lock" } else { "web" })
+            // `on SERVICE`: open only while that service is turned on (SSH: docs/security.md)
+            let when = p.service.as_deref().map(|s| format!(" · เฉพาะเมื่อเปิดบริการ {s}")).unwrap_or_default();
+            Row::new(format!("{}-{}", proto_word(p.proto), p.port), purpose(p)).more(format!("{} {} · {who} · {whose}{when}", proto_word(p.proto), p.port)).icon(if p.lan_only { "lock" } else { "web" })
         })
         .collect()
 }
@@ -165,7 +167,7 @@ pub fn typed(port: &str, proto: usize, who: usize, what: &str) -> Result<Port, S
         return Err(format!("คำอธิบายยาวได้ไม่เกิน {MOST_WORDS} ตัว"));
     }
     let comment = if what.is_empty() { HAND.to_string() } else { format!("{HAND} {what}") };
-    Ok(Port { proto: if proto == 1 { UDP } else { TCP }, port, comment, lan_only: who == 0 })
+    Ok(Port { proto: if proto == 1 { UDP } else { TCP }, port, comment, lan_only: who == 0, service: None })
 }
 
 /// The file's text with `p` opened (its line added at the end): Err in Thai when it is open
@@ -501,7 +503,7 @@ mod tests {
         let hand = r.iter().find(|r| r.id == "TCP-8080").unwrap();
         assert_eq!(hand.words, "โปรแกรมบัญชีของร้าน");
         assert_eq!(hand.more, "TCP 8080 · เฉพาะวงแลนของออฟฟิศ · เปิดเอง");
-        assert_eq!(r.iter().find(|r| r.id == "TCP-22").unwrap().more, "TCP 22 · ทุกเครือข่าย · ของระบบ");
+        assert_eq!(r.iter().find(|r| r.id == "TCP-22").unwrap().more, "TCP 22 · ทุกเครือข่าย · ของระบบ · เฉพาะเมื่อเปิดบริการ phai-ssh");
         assert!(r.iter().find(|r| r.id == "UDP-51820").unwrap().words.contains("ทางเข้าออฟฟิศ"));
         let st = state_words(&s);
         assert!(st.starts_with(&format!("เปิด {} ช่อง", ports.len())) && st.contains("ส่งต่อให้ทางเข้าออฟฟิศ"), "{st}");

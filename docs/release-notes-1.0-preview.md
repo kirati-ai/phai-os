@@ -18,7 +18,7 @@
   (แชร์ไฟล์, DHCP, DNS, เว็บ, ฐานข้อมูลไผ่, จดหมาย, VPN, เครื่องพิมพ์)
 
 **ที่ยังไม่มีหรือยังไม่ได้ลอง**
-- SSH ปิดไว้ (Phai SSH ยังผ่านการตรวจไม่ครบ) ผู้ดูแลเปิดเองได้ด้วย `rc-update add phai-ssh default` หรือใส่กุญแจ SSH ตอนติดตั้ง
+- SSH ปิดไว้ (Phai SSH ยังผ่านการตรวจไม่ครบ) ผู้ดูแลเปิดเองได้ด้วย `rc-update add phai-ssh default` แล้ว `rc-service phai-ssh start` หรือใส่กุญแจ SSH ตอนติดตั้ง ไฟร์วอลล์เปิดพอร์ต 22 ให้เฉพาะตอนที่ SSH เปิดอยู่
 - ไม่มีใครเข้าระบบเป็น root ด้วยรหัสว่างได้ ทั้งบนแผ่นและหลังติดตั้ง หน้าจอข้อความ (Ctrl+Alt+F2) ของแผ่นจึงเข้า root ไม่ได้
 - ยังไม่ใช้การ์ดจอ (ฟีเจอร์การ์ดจอยังเข้ากับ GPL-2.0 ไม่ได้)
 - เดสก์ท็อปไผ่ยังไม่เคยลองบนเครื่องจริง เซิร์ฟเวอร์ไผ่ลองบนเครื่องจริงมาแล้วหนึ่งเครื่อง
@@ -48,7 +48,8 @@ network; Thai login and setup screens drawn by the processor (no graphics card n
 `http://HOSTNAME/phai/` on the LAN, the Server Manager and its roles turned on one at a time.
 
 **What does not, yet**: SSH is off (Phai SSH's certification is not complete; an admin turns it on with
-`rc-update add phai-ssh default`, or gives an SSH key at install). Nobody logs in as root with an empty password, on the disc or
+`rc-update add phai-ssh default` then `rc-service phai-ssh start`, or gives an SSH key at install; the firewall opens port 22
+only while SSH is turned on). Nobody logs in as root with an empty password, on the disc or
 after install. No graphics-card drawing (its feature is not GPL-2.0-compatible yet). Phai Desktop has never been tried on a real
 machine; Phai Server has been tried on one. No Phai Browser on the disc yet.
 

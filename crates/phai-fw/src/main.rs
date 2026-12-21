@@ -1,6 +1,11 @@
 //! `phai-fw`: Phai's firewall (in place of `nft -f /etc/nftables.nft`).
 //!
 //!   phai-fw apply [--conf FILE]   put the rules in place: Alpine's base, then the ports in the file
+//!                                 (an `on SERVICE` port only while SERVICE is linked in a runlevel)
+//!   phai-fw refresh [SERVICE]     `apply` again, only when phai-fw itself is turned on (linked in a
+//!                                 runlevel) and, with SERVICE, only when a port is `on SERVICE`:
+//!                                 what rc-update and a service's start run, never turning on a
+//!                                 firewall its admin turned off
 //!   phai-fw off                   take Phai's rules away (nothing filtered)
 //!   phai-fw show [--conf FILE]    print the rules that `apply` would put in place
 //!   phai-fw scan HOST [--udp] [FIRST-LAST]   what another machine sees: open, closed, filtered
@@ -16,12 +21,18 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let conf_path = args.iter().position(|a| a == "--conf").and_then(|i| args.get(i + 1)).cloned();
     let r = match args.first().map(String::as_str) {
-        Some("show") => ruleset(conf_path).map(|rs| print!("{}", rs.describe())),
-        Some("apply") => ruleset(conf_path).and_then(|rs| apply(&rs)),
+        Some("show") => ruleset(conf_path).map(|(rs, shut)| {
+            print!("{}", rs.describe());
+            for p in shut {
+                println!("# closed now: {} {} (on {}, not turned on)", if p.proto == phai_fw::TCP { "tcp" } else { "udp" }, p.port, p.service.unwrap_or_default());
+            }
+        }),
+        Some("apply") => ruleset(conf_path).and_then(|(rs, _)| apply(&rs)),
+        Some("refresh") => refresh(args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str), conf_path),
         Some("off") => off(),
         Some("scan") if args.len() > 1 => scan(&args[1], args.iter().any(|a| a == "--udp"), args.iter().skip(2).find(|a| a.contains('-') && !a.starts_with("--"))),
         _ => {
-            eprintln!("usage: phai-fw apply [--conf FILE] | off | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
+            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
             return ExitCode::from(2);
         }
     };
@@ -34,13 +45,29 @@ fn main() -> ExitCode {
     }
 }
 
-fn ruleset(path: Option<String>) -> Result<Ruleset, String> {
+fn read(path: Option<String>) -> Result<(Vec<phai_fw::Port>, conf::Links), String> {
     let path = path.unwrap_or_else(|| conf::PATH.to_string());
-    let (ports, links) = match std::fs::read_to_string(&path) {
+    Ok(match std::fs::read_to_string(&path) {
         Ok(t) => (conf::parse(&t).map_err(|e| format!("{path}: {e}"))?, conf::links(&t).map_err(|e| format!("{path}: {e}"))?),
         Err(_) => (conf::default_ports(), conf::Links::default()),
-    };
-    Ok(Ruleset::with_links(&ports, &links))
+    })
+}
+
+/// The rules for the ports open now, and the `on` ports left closed (their service is off).
+fn ruleset(path: Option<String>) -> Result<(Ruleset, Vec<phai_fw::Port>), String> {
+    let (ports, links) = read(path)?;
+    let on = |s: &str| conf::linked_under(std::path::Path::new(conf::RUNLEVELS), s);
+    let open = conf::open_now(&ports, on);
+    let shut = ports.into_iter().filter(|p| !open.contains(p)).collect();
+    Ok((Ruleset::with_links(&open, &links), shut))
+}
+
+fn refresh(service: Option<&str>, path: Option<String>) -> Result<(), String> {
+    let (ports, _) = read(path.clone())?;
+    if !conf::refresh_wanted(&ports, service, |s| conf::linked_under(std::path::Path::new(conf::RUNLEVELS), s)) {
+        return Ok(());
+    }
+    ruleset(path).and_then(|(rs, _)| apply(&rs))
 }
 
 #[cfg(target_os = "linux")]

@@ -256,7 +256,7 @@ runlevel จนกว่าผู้ดูแลเปิดบทบาทน�
 | `phai-display` | ✓ | ✓ | `/usr/local/bin/phai-display` (มี `before` ที่รอการ์ดจอได้ถึง 10 วินาที) |
 | `phaid` | ✓ | - | `/usr/local/bin/phaid` |
 | `phai-fw` | ✓ | - | `/usr/local/bin/phai-fw apply` (`once = yes`) |
-| `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` (เปิดเฉพาะเครื่องที่ติดตั้งพร้อมกุญแจของ root; ไม่มีกุญแจก็ไม่มี SSH) |
+| `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` (เปิดเฉพาะเครื่องที่ติดตั้งพร้อมกุญแจของ root; ไม่มีกุญแจก็ไม่มี SSH); `before = phai-fw refresh phai-ssh` เปิดพอร์ต 22 ตอนเริ่ม ซึ่งไฟร์วอลล์เปิดให้เฉพาะเมื่ออยู่ใน runlevel |
 | `sshd` | ✓ (ไม่อยู่ใน runlevel) | - | `/usr/sbin/sshd -D -e` (`before = ssh-keygen -A`): ทางกลับไปหา OpenSSH หนึ่งรุ่น |
 | `phai-web` | บทบาท | - | `/usr/local/bin/phai-web serve` ([web.md](web.md)) |
 | `phai-php` | บทบาท | - | `/usr/sbin/php-fpm85 --nodaemonize` เป็นผู้ใช้ `phai-php`; `phaid` ใส่ลิงก์เมื่อมีเว็บ PHP ([web.md](web.md) ว3) |
