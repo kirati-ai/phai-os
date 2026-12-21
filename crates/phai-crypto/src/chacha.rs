@@ -133,7 +133,7 @@ pub fn poly1305(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
     g3 &= 0x3ffffff;
     let g4 = h4.wrapping_add(c).wrapping_sub(1 << 26);
     // g4's top bit clear: h >= p, take g
-    let mask = (g4 >> 31).wrapping_sub(1);
+    let mask = crate::hidden(g4 >> 31).wrapping_sub(1);
     let (h0, h1, h2, h3, h4) = ((h0 & !mask) | (g0 & mask), (h1 & !mask) | (g1 & mask), (h2 & !mask) | (g2 & mask), (h3 & !mask) | (g3 & mask), (h4 & !mask) | (g4 & mask));
     // h as 128 bits, plus s
     let w0 = (h0 | (h1 << 26)) as u64;

@@ -5,7 +5,7 @@ use crate::ed25519::Fe;
 
 /// Swaps a and b when `swap` is 1, with the same work either way.
 fn cswap(swap: u64, a: &mut Fe, b: &mut Fe) {
-    let mask = 0u64.wrapping_sub(swap);
+    let mask = 0u64.wrapping_sub(crate::hidden(swap));
     for i in 0..5 {
         let t = mask & (a.0[i] ^ b.0[i]);
         a.0[i] ^= t;

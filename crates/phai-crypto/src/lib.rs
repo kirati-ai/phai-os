@@ -124,6 +124,17 @@ pub(crate) fn wipe<T: Word>(buf: &mut [T]) {
     tests::WIPES.with(|n| n.set(n.get() + 1));
 }
 
+/// `x` with its value hidden from the optimizer: every mask made from a secret goes through it before it is
+/// used. Without it the optimizer sees that a mask is all ones or all zeros and turns
+/// `(a & m) | (b & !m)` back into a branch: rustc 1.100 at opt-level 3 made P-256's masked scan of 16
+/// points a chain of `cmp` and `je` on the secret nibble, reading only the entry it names (seen in the
+/// assembly, 2026-12-22). As in [`wipe`], `black_box` is the compiler's best effort, not a promise:
+/// docs/cert/phai-crypto.md 2 says how the assembly is read again after a new rustc.
+#[inline(always)]
+pub(crate) fn hidden<T>(x: T) -> T {
+    core::hint::black_box(x)
+}
+
 /// How much stack [`wipe_stack`] clears: the deepest signing path (Ed25519's sign down to one
 /// field multiplication, P-256's ladder, SHA-512's compress) went about 3 KiB below its caller,
 /// in release and in dev builds (measured 2026-12-12, x86-64); 16 KiB leaves room for builds at

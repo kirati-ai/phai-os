@@ -232,7 +232,7 @@ impl Mont {
         let mut d = r.clone();
         let borrow = sub_in(&mut d, &self.m);
         // keep d when the top limb carried or r >= m (no borrow); top and borrow are 0 or 1
-        let keep_d = (top | (borrow ^ 1)).wrapping_neg();
+        let keep_d = crate::hidden(top | (borrow ^ 1)).wrapping_neg();
         for (x, &y) in d.iter_mut().zip(r.iter()) {
             *x = (*x & keep_d) | (y & !keep_d);
         }
@@ -247,7 +247,7 @@ impl Mont {
             for bit in (0..8).rev() {
                 acc = self.mul_ct(&acc, &acc);
                 let t = self.mul_ct(&acc, base);
-                let keep_t = (((byte >> bit) & 1) as u32).wrapping_neg();
+                let keep_t = crate::hidden(((byte >> bit) & 1) as u32).wrapping_neg();
                 for (x, &y) in acc.iter_mut().zip(t.iter()) {
                     *x = (y & keep_t) | (*x & !keep_t);
                 }
@@ -377,6 +377,14 @@ impl Mont {
         self.pow(x, &to_be(&e, self.n * 4))
     }
 
+    /// [`Mont::inv`] for a secret modulus (an RSA prime, whose m - 2 is the exponent): the same steps whatever
+    /// m's bits are.
+    pub fn inv_secret(&self, x: &[u32]) -> Limbs {
+        let mut e = self.m.clone();
+        sub_in(&mut e, &[2]);
+        self.pow_secret(x, &to_be(&e, self.n * 4))
+    }
+
     /// x mod m for any x of up to n limbs: by subtracting when x is below a few times m, else bit
     /// by bit (shift and subtract), so a small m under a big x never takes long (phai-os's).
     pub fn reduce(&self, x: &[u32]) -> Limbs {
@@ -440,6 +448,31 @@ mod tests {
     }
 
     /// A dropped number runs its wipe, and so does each clone, on its own buffer.
+    #[test]
+    fn a_secret_inverse_is_the_inverse() {
+        // 2^255 - 19 and 2^521 - 1 (primes); x from 1 to 40, and p - 1 (its own inverse)
+        let mut p25519 = [0xffu8; 32];
+        (p25519[0], p25519[31]) = (0x7f, 0xed);
+        let mut p521 = [0xffu8; 68];
+        (p521[0], p521[1], p521[2]) = (0, 0, 1);
+        for (p, limbs) in [(&p25519[..], 8), (&p521[..], 17)] {
+            let m = Mont::new(from_be(p, limbs).unwrap());
+            let mut last = m.m.clone();
+            sub_in(&mut last, &[1]);
+            let small = (1..=40u32).map(|v| {
+                let mut x = Limbs::zero(limbs);
+                x[0] = v;
+                x
+            });
+            for x in small.chain([last]) {
+                let xm = m.to(&x);
+                let i = m.inv_secret(&xm);
+                assert!(m.mul(&i, &xm) == m.one(), "x x^-1 = 1");
+                assert!(i == m.inv(&xm), "as inv gives it");
+            }
+        }
+    }
+
     #[test]
     fn a_dropped_number_is_wiped() {
         let a = from_be(&[0xab; 32], 8).unwrap();

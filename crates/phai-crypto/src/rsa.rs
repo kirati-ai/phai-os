@@ -212,13 +212,14 @@ fn probably_prime(n: &[u32], rounds: usize, rand: &mut dyn FnMut(&mut [u8])) -> 
                 break a;
             }
         };
-        let mut x = m.pow(&m.to(&a), &d_be);
+        // n may be the key's own p or q, and d is all of it but its low bits: the same steps whatever they are
+        let mut x = m.pow_secret(&m.to(&a), &d_be);
         if x == one || x == minus_one {
             continue;
         }
         let mut witness = true;
         for _ in 1..s {
-            x = m.mul(&x, &x);
+            x = m.mul_ct(&x, &x);
             if x == minus_one {
                 witness = false;
                 break;
@@ -379,9 +380,9 @@ impl PrivateKey {
         bignum::sub_in(&mut q1, &[1]);
         let dp = rem(&d, &p1);
         let dq = rem(&d, &q1);
-        // qInv = q^-1 mod p (p prime: Fermat)
+        // qInv = q^-1 mod p (p prime: Fermat; the exponent p - 2 is as secret as p)
         let mp = Mont::new(p.clone());
-        let qinv = mp.from(&mp.inv(&mp.to(&mp.reduce_long(&q))));
+        let qinv = mp.from(&mp.inv_secret(&mp.to(&mp.reduce_long(&q))));
         let ints: Vec<Vec<u8>> = vec![vec![0], self.n.clone(), self.e.clone(), self.d.clone(), self.p.clone(), self.q.clone(), to_be(&dp, self.p.len()), to_be(&dq, self.q.len()), to_be(&qinv, self.p.len())];
         der::seq(&ints.iter().map(|i| der::int(i)).collect::<Vec<_>>().concat())
     }

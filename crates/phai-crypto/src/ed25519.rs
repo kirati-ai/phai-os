@@ -193,7 +193,7 @@ impl Fe {
     }
 
     pub(crate) fn select(a: Fe, b: Fe, choose_b: bool) -> Fe {
-        let m = 0u64.wrapping_sub(choose_b as u64);
+        let m = 0u64.wrapping_sub(crate::hidden(choose_b as u64));
         let mut r = [0u64; 5];
         for i in 0..5 {
             r[i] = (a.0[i] & !m) | (b.0[i] & m);
@@ -444,7 +444,7 @@ fn reduce(mut n: [u64; 8]) -> [u8; 32] {
             d[i] = d2;
             borrow = (b1 as u64) | (b2 as u64);
         }
-        let keep = borrow.wrapping_sub(1); // all ones when no borrow
+        let keep = crate::hidden(borrow).wrapping_sub(1); // all ones when no borrow
         for i in 0..8 {
             n[i] = (d[i] & keep) | (n[i] & !keep);
         }

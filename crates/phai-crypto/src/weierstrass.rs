@@ -62,6 +62,7 @@ fn add_raw<const W: usize>(a: &L<W>, b: &L<W>) -> (L<W>, u64) {
 
 /// `mask` all ones picks a, all zeros picks b.
 pub(crate) fn select<const W: usize>(mask: u64, a: &L<W>, b: &L<W>) -> L<W> {
+    let mask = crate::hidden(mask);
     core::array::from_fn(|i| (a[i] & mask) | (b[i] & !mask))
 }
 
@@ -219,7 +220,7 @@ fn select_point<const W: usize>(table: &[Point<W>; 16], i: u64) -> Point<W> {
     let mut out = Point { x: [0; W], y: [0; W], z: [0; W] };
     for (j, e) in table.iter().enumerate() {
         // all ones when j == i: (x - 1) >> 63 is 1 only for x = 0 (x below 2^63)
-        let m = ((j as u64 ^ i).wrapping_sub(1) >> 63).wrapping_neg();
+        let m = crate::hidden((j as u64 ^ i).wrapping_sub(1) >> 63).wrapping_neg();
         for (o, v) in [(&mut out.x, &e.x), (&mut out.y, &e.y), (&mut out.z, &e.z)] {
             for t in 0..W {
                 o[t] |= v[t] & m;

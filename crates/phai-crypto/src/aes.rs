@@ -16,9 +16,9 @@ use alloc::vec::Vec;
 fn gmul(mut a: u8, mut b: u8) -> u8 {
     let mut p = 0u8;
     for _ in 0..8 {
-        p ^= a & (b & 1).wrapping_neg();
+        p ^= a & crate::hidden(b & 1).wrapping_neg();
         let hi = a >> 7;
-        a = (a << 1) ^ (0x1b & hi.wrapping_neg());
+        a = (a << 1) ^ (0x1b & crate::hidden(hi).wrapping_neg());
         b >>= 1;
     }
     p
@@ -494,7 +494,7 @@ impl Xts {
                     *b ^= x;
                 }
                 // multiply by alpha in GF(2^128), little-endian (IEEE 1619 5.2)
-                t = (t << 1) ^ (0x87 & (t >> 127).wrapping_neg());
+                t = (t << 1) ^ (0x87 & crate::hidden(t >> 127).wrapping_neg());
             }
             if enc {
                 self.data.encrypt_blocks(chunk);
@@ -544,9 +544,9 @@ fn gf_mul(x: u128, y: u128) -> u128 {
     let mut v = y;
     // masks, not branches: x and v carry H, GHASH's secret key (phai-ssh's audit, 2026-12-09)
     for i in 0..128 {
-        z ^= v & ((x >> (127 - i)) & 1).wrapping_neg();
+        z ^= v & crate::hidden((x >> (127 - i)) & 1).wrapping_neg();
         let lsb = v & 1;
-        v = (v >> 1) ^ ((0xe1u128 << 120) & lsb.wrapping_neg());
+        v = (v >> 1) ^ ((0xe1u128 << 120) & crate::hidden(lsb).wrapping_neg());
     }
     z
 }
