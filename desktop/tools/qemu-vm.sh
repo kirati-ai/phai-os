@@ -81,7 +81,8 @@ set -- -name "$ed_name" $accel -machine q35 -smp "$ed_smp" -m "$ed_mem" \
 set -- "$@" -global ICH9-LPC.noreboot=true
 # QEMU_SOUND_FILE=out.wav: the guest's sound written to a file (proof that a program played), not to the speakers
 if [ -n "${QEMU_SOUND_FILE:-}" ]; then sound="wav,id=snd,path=$(win "$QEMU_SOUND_FILE")"; else sound="dsound,id=snd"; fi
-[ "$edition" = desktop ] && set -- "$@" -audiodev "$sound" -device intel-hda -device hda-duplex,audiodev=snd
+# both editions: the Server has Phai's sounds too (signing in, shutting down)
+set -- "$@" -audiodev "$sound" -device intel-hda -device hda-duplex,audiodev=snd
 # QEMU_EXTRA: more of QEMU's own options, as words (a test's: "-rtc base=localtime", a second disk)
 # shellcheck disable=SC2086
 [ -n "${QEMU_EXTRA:-}" ] && set -- "$@" $QEMU_EXTRA

@@ -8,7 +8,7 @@
 #   disk         desktop/out/qemu-disk.qcow2       server/out/qemu-disk.qcow2
 #   SSH          2226                              2231 (its web pages on 8031)
 #   monitor      4445 (QMP 4465)                   4451 (QMP 4471)
-#   machine      4 CPUs, 4 GB, sound               2 CPUs, 2 GB
+#   machine      4 CPUs, 4 GB, sound               2 CPUs, 2 GB, sound
 #   firmware     BIOS (QEMU_UEFI=1: UEFI)          UEFI (QEMU_UEFI=0: BIOS)
 #   from the CD  800 x 600 (the installer)         1280 x 800
 #   from disk    1280 x 800, following the window  1280 x 800, following the window
