@@ -16,36 +16,42 @@ kind = "panel"
 id = "g_net"
 class = "group"
 bounds = [260, 64, 720, 114]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_users"
 class = "group"
 bounds = [260, 64, 720, 76]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_time"
 class = "group"
 bounds = [260, 64, 720, 76]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_kb"
 class = "group"
 bounds = [260, 180, 720, 54]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_win"
 class = "group"
 bounds = [260, 64, 720, 54]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_upd"
 class = "group"
 bounds = [260, 64, 720, 114]
+anchor = "left top right"
 
 # ปรับแต่ง (Personalization, 2026-12-12; the owner: "ใน windows มีเลือก theme ของเราก็น่าจะมีให้เลือก
 # theme ด้วยนะ", the sketch accepted: "ทำตามร่างเลย"): the preview and six themes on top, then the rows
@@ -55,6 +61,7 @@ kind = "panel"
 id = "g_look"
 class = "group"
 bounds = [260, 262, 720, 240]
+anchor = "left top right"
 
 # the machine's fonts (phai-font-manager, 2026-12-11): a row of ปรับแต่ง that opens ฟอนต์
 [[control]]
@@ -62,6 +69,7 @@ kind = "panel"
 id = "g_fonts"
 class = "group"
 bounds = [260, 514, 720, 60]
+anchor = "left top right"
 
 # ปรับแต่ง › พื้นหลัง: what the wallpaper is, the person's pictures, how one is laid, a plain colour,
 # the login page's wind
@@ -70,6 +78,7 @@ kind = "panel"
 id = "g_lkb"
 class = "group"
 bounds = [260, 252, 720, 270]
+anchor = "left top right"
 
 # ปรับแต่ง › สี: light or dark, the accent, the accent from the picture, the windows' colour
 [[control]]
@@ -77,6 +86,7 @@ kind = "panel"
 id = "g_lkc"
 class = "group"
 bounds = [260, 64, 720, 216]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -346,6 +356,7 @@ kind = "edit"
 id = "machine_newname"
 text = "ชื่อใหม่ของเครื่อง"
 bounds = [580, 134, 220, 34]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -353,6 +364,7 @@ id = "machine_rename_ok"
 text = "เปลี่ยน"
 class = "primary"
 bounds = [808, 134, 80, 34]
+anchor = "right top"
 on_click = "machine_rename_ok"
 
 [[control]]
@@ -361,6 +373,7 @@ id = "machine_rename_no"
 text = "ยกเลิก"
 class = "flat"
 bounds = [894, 134, 76, 34]
+anchor = "right top"
 on_click = "machine_rename"
 
 [[control]]
@@ -369,6 +382,7 @@ id = "machine_note"
 text = ""
 class = "dim"
 bounds = [262, 180, 718, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -395,24 +409,28 @@ kind = "panel"
 id = "c_often0"
 class = "group"
 bounds = [260, 290, 356, 58]
+share = "0 0 1/2 0"
 
 [[control]]
 kind = "panel"
 id = "c_often1"
 class = "group"
 bounds = [624, 290, 356, 58]
+share = "1/2 0 1 0"
 
 [[control]]
 kind = "panel"
 id = "c_often2"
 class = "group"
 bounds = [260, 354, 356, 58]
+share = "0 0 1/2 0"
 
 [[control]]
 kind = "panel"
 id = "c_often3"
 class = "group"
 bounds = [624, 354, 356, 58]
+share = "1/2 0 1 0"
 
 [[control]]
 kind = "button"
@@ -421,6 +439,7 @@ text = "โปรแกรมที่ติดตั้ง\nติดตั้�
 class = "link tile tile-green"
 image = "install"
 bounds = [260, 290, 356, 58]
+share = "0 0 1/2 0"
 anchor = "left top"
 on_click = "page_apps"
 
@@ -431,6 +450,7 @@ text = "จอ\nความละเอียด ขนาด และตั�
 class = "link tile tile-blue"
 image = "window"
 bounds = [624, 290, 356, 58]
+share = "1/2 0 1 0"
 anchor = "left top"
 on_click = "page_display"
 
@@ -441,6 +461,7 @@ text = "ผู้ใช้\nคนที่ใช้เครื่องนี�
 class = "link tile tile-orange"
 image = "user"
 bounds = [260, 354, 356, 58]
+share = "0 0 1/2 0"
 anchor = "left top"
 on_click = "page_people"
 
@@ -451,6 +472,7 @@ text = "พลังงานและแบตเตอรี่\nพักเ�
 class = "link tile tile-orange"
 image = "power"
 bounds = [624, 354, 356, 58]
+share = "1/2 0 1 0"
 anchor = "left top"
 on_click = "page_power"
 
@@ -532,6 +554,7 @@ id = "lbl_switch"
 text = "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู"
 class = "dim"
 bounds = [262, 244, 718, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -543,6 +566,7 @@ bounds = [314, 77, 400, 28]
 kind = "checkbox"
 id = "wine_wayland"
 bounds = [920, 78, 46, 26]
+anchor = "right top"
 on_click = "wine_wayland"
 class = "switch"
 
@@ -584,6 +608,7 @@ kind = "panel"
 id = "g_display"
 class = "group"
 bounds = [260, 86, 720, 112]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -604,6 +629,7 @@ id = "screen"
 items = ["ตามจอ"]
 on_change = "screen_changed"
 bounds = [600, 97, 200, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -611,12 +637,14 @@ id = "refresh"
 items = ["ตามจอ"]
 on_change = "refresh_changed"
 bounds = [808, 97, 158, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_display"
 class = "line"
 bounds = [314, 141, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -637,6 +665,7 @@ id = "text_scale"
 items = ["ตามจอ", "100%", "125%", "150%", "175%", "200%", "225%", "250%", "300%", "350%"]
 on_change = "scale_changed"
 bounds = [690, 153, 276, 34]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -650,6 +679,7 @@ kind = "panel"
 id = "g_text"
 class = "group"
 bounds = [260, 234, 720, 96]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -670,6 +700,7 @@ id = "text_now"
 text = "13 px"
 class = "dim"
 bounds = [500, 248, 90, 28]
+anchor = "right top"
 
 [[control]]
 kind = "slider"
@@ -677,6 +708,7 @@ id = "text_size"
 image = "edit"
 on_change = "text_size_changed"
 bounds = [620, 247, 346, 30]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -697,6 +729,7 @@ kind = "panel"
 id = "g_dock"
 class = "group"
 bounds = [260, 366, 720, 54]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -717,12 +750,14 @@ id = "dock_hide"
 on_click = "dock_hide"
 class = "switch"
 bounds = [920, 380, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "g_sound"
 class = "group"
 bounds = [260, 66, 720, 280]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -743,12 +778,14 @@ id = "volume"
 image = "sound-1"
 on_change = "volume_changed"
 bounds = [620, 79, 346, 30]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_sound"
 class = "line"
 bounds = [314, 121, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -769,12 +806,14 @@ id = "mute"
 on_click = "sound_mute"
 class = "switch"
 bounds = [920, 137, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_chime"
 class = "line"
 bounds = [314, 177, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -795,12 +834,14 @@ id = "chimes"
 on_click = "sound_chimes"
 class = "switch"
 bounds = [920, 193, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_startup"
 class = "line"
 bounds = [314, 233, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -821,12 +862,14 @@ id = "startup_sound"
 on_click = "sound_startup"
 class = "switch"
 bounds = [920, 249, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_shutdown"
 class = "line"
 bounds = [314, 289, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -847,6 +890,7 @@ id = "shutdown_sound"
 on_click = "sound_shutdown"
 class = "switch"
 bounds = [920, 305, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -966,6 +1010,7 @@ items = ["เกษมณี", "ปัตตะโชติ"]
 on_change = "layout_changed"
 class = "segmented"
 bounds = [700, 190, 266, 34]
+anchor = "right top"
 
 [[control]]
 kind = "picture"
@@ -1005,6 +1050,7 @@ bounds = [314, 145, 560, 28]
 kind = "checkbox"
 id = "update_look"
 bounds = [920, 146, 46, 26]
+anchor = "right top"
 on_click = "update_look"
 class = "switch"
 
@@ -1034,6 +1080,7 @@ id = "open_fonts"
 text = "เปิดฟอนต์"
 image = "font"
 bounds = [818, 524, 148, 38]
+anchor = "right top"
 on_click = "open_fonts"
 
 [[control]]
@@ -1043,6 +1090,7 @@ items = ["ค่อยๆ จาง", "ไหลเข้า dock"]
 on_change = "windows_anim"
 class = "segmented"
 bounds = [666, 452, 300, 34]
+anchor = "right top"
 
 # ปรับแต่ง: the preview of the look, the six colour families (each a button with its picture and the
 # name of its light or dark theme, personalize.rs gives them)
@@ -1064,6 +1112,7 @@ id = "lk_themes"
 text = "เลือกธีม"
 class = "section"
 bounds = [530, 60, 200, 22]
+anchor = "right top"
 
 # light, dark or by the time, beside the themes: six colours, each light and dark (twelve themes)
 [[control]]
@@ -1073,42 +1122,49 @@ items = ["สว่าง", "มืด", "ตามเวลา"]
 class = "segmented"
 on_change = "look_pick"
 bounds = [736, 52, 230, 30]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t0"
 on_click = "look_pick"
 bounds = [530, 86, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t1"
 on_click = "look_pick"
 bounds = [677, 86, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t2"
 on_click = "look_pick"
 bounds = [824, 86, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t3"
 on_click = "look_pick"
 bounds = [530, 168, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t4"
 on_click = "look_pick"
 bounds = [677, 168, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "button"
 id = "lk_t5"
 on_click = "look_pick"
 bounds = [824, 168, 142, 74]
+anchor = "right top"
 
 [[control]]
 kind = "picture"
@@ -1130,12 +1186,14 @@ text = "ป่าไผ่  ›"
 class = "flat"
 on_click = "look_pick"
 bounds = [666, 272, 300, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lk0"
 class = "line"
 bounds = [314, 321, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1157,12 +1215,14 @@ text = "มืด · ป่าไผ่  ›"
 class = "flat"
 on_click = "look_pick"
 bounds = [666, 332, 300, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lk1"
 class = "line"
 bounds = [314, 381, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1183,12 +1243,14 @@ id = "lk_glass"
 image = "window"
 on_change = "look_pick"
 bounds = [666, 394, 300, 30]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lk2"
 class = "line"
 bounds = [314, 441, 652, 1]
+anchor = "left top right"
 
 # a part of ปรับแต่ง: back to it
 [[control]]
@@ -1221,12 +1283,14 @@ items = ["ป่าไผ่", "ภาพ", "สีเรียบ"]
 class = "segmented"
 on_change = "look_pick"
 bounds = [666, 262, 300, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lkb0"
 class = "line"
 bounds = [314, 305, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1271,12 +1335,14 @@ id = "lk_nopics"
 text = "ไม่มีภาพ PNG หรือ JPEG ในโฟลเดอร์ รูปภาพ"
 class = "dim right"
 bounds = [530, 319, 436, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "l_lkb1"
 class = "line"
 bounds = [314, 359, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1298,12 +1364,14 @@ items = ["เต็มจอ", "พอดีจอ", "ยืด", "กลาง�
 class = "segmented"
 on_change = "look_pick"
 bounds = [606, 370, 360, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lkb2"
 class = "line"
 bounds = [314, 413, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1359,6 +1427,7 @@ kind = "panel"
 id = "l_lkb3"
 class = "line"
 bounds = [314, 467, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1379,6 +1448,7 @@ id = "lk_wind"
 class = "switch"
 on_click = "look_pick"
 bounds = [920, 482, 46, 26]
+anchor = "right top"
 
 # ปรับแต่ง › สี
 [[control]]
@@ -1401,12 +1471,14 @@ items = ["สว่าง", "มืด", "ตามเวลา"]
 class = "segmented"
 on_change = "look_pick"
 bounds = [666, 74, 300, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lkc0"
 class = "line"
 bounds = [314, 117, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1476,6 +1548,7 @@ kind = "panel"
 id = "l_lkc1"
 class = "line"
 bounds = [314, 171, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1496,12 +1569,14 @@ id = "lk_frompic"
 class = "switch"
 on_click = "look_pick"
 bounds = [920, 186, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_lkc2"
 class = "line"
 bounds = [314, 225, 652, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1556,6 +1631,7 @@ kind = "panel"
 id = "g_off"
 class = "group"
 bounds = [260, 64, 720, 76]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1639,6 +1715,7 @@ kind = "panel"
 id = "g_batt"
 class = "group"
 bounds = [260, 64, 720, 72]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1667,6 +1744,7 @@ kind = "label"
 id = "batt_health"
 class = "dim right"
 bounds = [700, 70, 266, 24]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -1674,6 +1752,7 @@ id = "lbl_saver_now"
 text = "ประหยัดแบตตอนนี้"
 class = "right"
 bounds = [710, 100, 200, 28]
+anchor = "right top"
 
 [[control]]
 kind = "checkbox"
@@ -1681,6 +1760,7 @@ id = "saver_now"
 class = "switch"
 on_click = "saver_now"
 bounds = [920, 101, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -1695,6 +1775,7 @@ id = "head_ac"
 text = "เสียบปลั๊ก"
 class = "dim"
 bounds = [672, 148, 142, 22]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -1702,12 +1783,14 @@ id = "head_dc"
 text = "ใช้แบตเตอรี่"
 class = "dim"
 bounds = [824, 148, 142, 22]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "g_plan"
 class = "group"
 bounds = [260, 172, 720, 240]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1728,6 +1811,7 @@ id = "mode_ac"
 items = ["สมดุล"]
 on_change = "power_changed"
 bounds = [672, 182, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1735,12 +1819,14 @@ id = "mode_dc"
 items = ["สมดุล"]
 on_change = "power_changed"
 bounds = [824, 182, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_plan0"
 class = "line"
 bounds = [312, 218, 654, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1767,6 +1853,7 @@ kind = "panel"
 id = "l_plan4"
 class = "line"
 bounds = [312, 256, 654, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1787,6 +1874,7 @@ id = "off_ac"
 items = ["10 นาที"]
 on_change = "power_changed"
 bounds = [672, 258, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1794,12 +1882,14 @@ id = "off_dc"
 items = ["10 นาที"]
 on_change = "power_changed"
 bounds = [824, 258, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_plan1"
 class = "line"
 bounds = [312, 294, 654, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1820,6 +1910,7 @@ id = "sleep_ac"
 items = ["30 นาที"]
 on_change = "power_changed"
 bounds = [672, 296, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1827,12 +1918,14 @@ id = "sleep_dc"
 items = ["30 นาที"]
 on_change = "power_changed"
 bounds = [824, 296, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_plan2"
 class = "line"
 bounds = [312, 332, 654, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1853,6 +1946,7 @@ id = "lid_ac"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
 bounds = [672, 334, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1860,12 +1954,14 @@ id = "lid_dc"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
 bounds = [824, 334, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_plan3"
 class = "line"
 bounds = [312, 370, 654, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -1886,6 +1982,7 @@ id = "button_ac"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
 bounds = [672, 372, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1893,6 +1990,7 @@ id = "button_dc"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
 bounds = [824, 372, 142, 34]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -1906,6 +2004,7 @@ kind = "panel"
 id = "g_use"
 class = "group"
 bounds = [260, 448, 354, 172]
+share = "0 0 1/2 0"
 
 [[control]]
 kind = "label"
@@ -1979,18 +2078,21 @@ id = "sec_batt"
 text = "แบตเตอรี่"
 class = "section"
 bounds = [628, 424, 340, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_battery"
 class = "group"
 bounds = [626, 448, 354, 172]
+share = "1/2 0 1 0"
 
 [[control]]
 kind = "label"
 id = "lbl_saver_at"
 text = "ประหยัดแบตเมื่อเหลือ"
 bounds = [642, 462, 180, 28]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -1998,18 +2100,21 @@ id = "saver_at"
 items = ["20%"]
 on_change = "power_changed"
 bounds = [826, 459, 140, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_bat0"
 class = "line"
 bounds = [642, 496, 324, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "lbl_saver_dim"
 text = "ลดแสงจอขณะประหยัดแบต"
 bounds = [642, 502, 260, 28]
+anchor = "right top"
 
 [[control]]
 kind = "checkbox"
@@ -2017,18 +2122,21 @@ id = "saver_dim"
 class = "switch"
 on_click = "power_changed"
 bounds = [920, 503, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_bat1"
 class = "line"
 bounds = [642, 536, 324, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "lbl_low"
 text = "เตือนเมื่อแบตเหลือ"
 bounds = [642, 542, 180, 28]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -2036,18 +2144,21 @@ id = "low_at"
 items = ["10%"]
 on_change = "power_changed"
 bounds = [826, 539, 140, 34]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "l_bat2"
 class = "line"
 bounds = [642, 576, 324, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "lbl_crit"
 text = "เหลือ"
 bounds = [642, 580, 66, 28]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -2055,6 +2166,7 @@ id = "critical_at"
 items = ["5%"]
 on_change = "power_changed"
 bounds = [712, 577, 96, 30]
+anchor = "right top"
 
 [[control]]
 kind = "combo"
@@ -2062,6 +2174,7 @@ id = "critical_do"
 items = ["ไฮเบอร์เนต"]
 on_change = "power_changed"
 bounds = [814, 577, 152, 30]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2077,6 +2190,7 @@ kind = "edit"
 id = "print_addr"
 text = "หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40"
 bounds = [420, 64, 380, 34]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2085,6 +2199,7 @@ text = "เพิ่มตามที่อยู่"
 image = "add"
 on_click = "print_add"
 bounds = [810, 64, 170, 34]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2092,6 +2207,7 @@ id = "print_note"
 text = ""
 class = "dim"
 bounds = [262, 102, 718, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
@@ -2104,6 +2220,7 @@ kind = "panel"
 id = "g_pr"
 class = "group"
 bounds = [572, 130, 408, 276]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -2118,6 +2235,7 @@ id = "pr_name"
 text = ""
 bold = true
 bounds = [630, 142, 334, 24]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2125,6 +2243,7 @@ id = "pr_state"
 text = ""
 class = "dim"
 bounds = [630, 166, 334, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2132,24 +2251,28 @@ id = "pr_where"
 text = ""
 class = "dim"
 bounds = [588, 192, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "lbl_ink"
 text = "หมึก"
 bounds = [588, 218, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "ink_l0"
 text = ""
 bounds = [588, 242, 120, 20]
+anchor = "right top"
 
 [[control]]
 kind = "progress"
 id = "ink0"
 max = 100
 bounds = [712, 247, 196, 10]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2157,18 +2280,21 @@ id = "ink_p0"
 text = ""
 class = "dim"
 bounds = [914, 242, 50, 20]
+anchor = "right top"
 
 [[control]]
 kind = "label"
 id = "ink_l1"
 text = ""
 bounds = [588, 268, 120, 20]
+anchor = "right top"
 
 [[control]]
 kind = "progress"
 id = "ink1"
 max = 100
 bounds = [712, 273, 196, 10]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2176,18 +2302,21 @@ id = "ink_p1"
 text = ""
 class = "dim"
 bounds = [914, 268, 50, 20]
+anchor = "right top"
 
 [[control]]
 kind = "label"
 id = "ink_l2"
 text = ""
 bounds = [588, 294, 120, 20]
+anchor = "right top"
 
 [[control]]
 kind = "progress"
 id = "ink2"
 max = 100
 bounds = [712, 299, 196, 10]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2195,18 +2324,21 @@ id = "ink_p2"
 text = ""
 class = "dim"
 bounds = [914, 294, 50, 20]
+anchor = "right top"
 
 [[control]]
 kind = "label"
 id = "ink_l3"
 text = ""
 bounds = [588, 320, 120, 20]
+anchor = "right top"
 
 [[control]]
 kind = "progress"
 id = "ink3"
 max = 100
 bounds = [712, 325, 196, 10]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2214,6 +2346,7 @@ id = "ink_p3"
 text = ""
 class = "dim"
 bounds = [914, 320, 50, 20]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2222,6 +2355,7 @@ text = "ตั้งเป็นเครื่องหลัก"
 on_click = "pr_default"
 class = "flat"
 bounds = [588, 358, 124, 32]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2230,6 +2364,7 @@ text = "พิมพ์หน้าทดสอบ"
 image = "file"
 on_click = "pr_test"
 bounds = [716, 358, 154, 32]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2238,6 +2373,7 @@ text = "เอาออก"
 on_click = "pr_remove"
 class = "flat"
 bounds = [876, 358, 88, 32]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2283,6 +2419,7 @@ id = "pr_color"
 items = ["-"]
 on_change = "pr_prefs"
 bounds = [516, 482, 180, 30]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
@@ -2321,6 +2458,7 @@ id = "pr_quality"
 items = ["-"]
 on_change = "pr_prefs"
 bounds = [516, 548, 180, 30]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2328,6 +2466,7 @@ id = "sec_jobs"
 text = "งานที่รอพิมพ์"
 class = "section"
 bounds = [724, 420, 256, 22]
+anchor = "right top"
 
 [[control]]
 kind = "list"
@@ -2335,6 +2474,7 @@ id = "jobs"
 text = "ไม่มีงานค้าง"
 class = "compact"
 bounds = [722, 444, 258, 100]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2344,12 +2484,14 @@ image = "cancel"
 on_click = "job_cancel"
 class = "flat"
 bounds = [722, 550, 258, 32]
+anchor = "right top"
 
 [[control]]
 kind = "panel"
 id = "g_bt"
 class = "group"
 bounds = [260, 64, 720, 72]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -2378,6 +2520,7 @@ id = "bt_power"
 class = "switch"
 on_click = "bt_power"
 bounds = [918, 87, 46, 26]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2393,6 +2536,7 @@ id = "bt_note"
 text = ""
 class = "dim"
 bounds = [442, 152, 538, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
@@ -2405,6 +2549,7 @@ kind = "panel"
 id = "g_btd"
 class = "group"
 bounds = [572, 190, 408, 214]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -2468,6 +2613,7 @@ id = "btd_name"
 text = ""
 bold = true
 bounds = [630, 202, 334, 24]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2475,6 +2621,7 @@ id = "btd_state"
 text = ""
 class = "dim"
 bounds = [630, 226, 334, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2482,6 +2629,7 @@ id = "btd_where"
 text = ""
 class = "dim"
 bounds = [588, 254, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2489,18 +2637,21 @@ id = "btd_signal"
 text = ""
 class = "dim"
 bounds = [588, 278, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "lbl_btbat"
 text = "แบตเตอรี่"
 bounds = [588, 304, 120, 20]
+anchor = "right top"
 
 [[control]]
 kind = "progress"
 id = "btbat"
 max = 100
 bounds = [712, 309, 196, 10]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2508,6 +2659,7 @@ id = "btbat_p"
 text = ""
 class = "dim"
 bounds = [914, 304, 50, 20]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2546,6 +2698,7 @@ kind = "panel"
 id = "g_ask"
 class = "group"
 bounds = [572, 416, 408, 166]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -2560,12 +2713,14 @@ id = "ask_title"
 text = "จับคู่อุปกรณ์"
 bold = true
 bounds = [630, 428, 334, 24]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "ask_text"
 text = ""
 bounds = [630, 452, 334, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2574,12 +2729,14 @@ text = ""
 bold = true
 font_size = 18
 bounds = [630, 472, 334, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "edit"
 id = "ask_code"
 text = "พิมพ์ตัวเลขที่นี่"
 bounds = [588, 498, 376, 34]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2589,6 +2746,7 @@ class = "primary"
 image = "yes"
 on_click = "ask_yes"
 bounds = [588, 540, 184, 32]
+anchor = "right top"
 
 [[control]]
 kind = "button"
@@ -2597,6 +2755,7 @@ text = "ไม่ใช่ ยกเลิก"
 class = "flat"
 on_click = "ask_no"
 bounds = [780, 540, 184, 32]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -2604,18 +2763,21 @@ id = "sec_bta"
 text = "ตัวรับส่งบลูทูธของเครื่องนี้"
 class = "section"
 bounds = [574, 418, 406, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "g_bta"
 class = "group"
 bounds = [572, 442, 408, 140]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "bta_0"
 text = ""
 bounds = [588, 454, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2623,6 +2785,7 @@ id = "bta_1"
 text = ""
 class = "dim"
 bounds = [588, 478, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2630,6 +2793,7 @@ id = "bta_2"
 text = ""
 class = "dim"
 bounds = [588, 502, 376, 20]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2637,11 +2801,13 @@ id = "bta_3"
 text = ""
 class = "dim"
 bounds = [588, 526, 376, 44]
+anchor = "left top right"
 [[control]]
 kind = "panel"
 id = "c_net"
 class = "group"
 bounds = [260, 200, 356, 58]
+share = "0 0 1/2 0"
 
 [[control]]
 kind = "button"
@@ -2650,6 +2816,7 @@ text = "เครือข่าย\nยังไม่ได้ต่อ"
 class = "link tile tile-blue"
 image = "network"
 bounds = [260, 200, 356, 58]
+share = "0 0 1/2 0"
 on_click = "page_network"
 
 [[control]]
@@ -2657,6 +2824,7 @@ kind = "panel"
 id = "c_upd"
 class = "group"
 bounds = [624, 200, 356, 58]
+share = "1/2 0 1 0"
 
 [[control]]
 kind = "button"
@@ -2665,6 +2833,7 @@ text = "อัปเดตไผ่\nเป็นรุ่นล่าสุด"
 class = "link tile tile-indigo"
 image = "update"
 bounds = [624, 200, 356, 58]
+share = "1/2 0 1 0"
 on_click = "page_update"
 
 [[control]]
@@ -2715,6 +2884,7 @@ kind = "panel"
 id = "c_display"
 class = "group"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2723,6 +2893,7 @@ text = "จอ\nความละเอียด ขนาด และตั�
 class = "link tile tile-blue"
 image = "window"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 on_click = "page_display"
 
 [[control]]
@@ -2730,6 +2901,7 @@ kind = "panel"
 id = "c_sound"
 class = "group"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2738,6 +2910,7 @@ text = "เสียง\nความดังและปิดเสียง"
 class = "link tile tile-pink"
 image = "sound"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 on_click = "page_sound"
 
 [[control]]
@@ -2745,6 +2918,7 @@ kind = "panel"
 id = "c_power"
 class = "group"
 bounds = [260, 198, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2753,6 +2927,7 @@ text = "พลังงานและแบตเตอรี่\nพักเ�
 class = "link tile tile-orange"
 image = "battery-charge"
 bounds = [260, 198, 720, 60]
+anchor = "left top right"
 on_click = "page_power"
 
 [[control]]
@@ -2760,6 +2935,7 @@ kind = "panel"
 id = "c_about"
 class = "group"
 bounds = [260, 262, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2768,6 +2944,7 @@ text = "เกี่ยวกับเครื่อง\nชื่อ รุ่
 class = "link tile tile-gray"
 image = "help"
 bounds = [260, 262, 720, 60]
+anchor = "left top right"
 on_click = "page_about"
 
 # การเข้าดูแลเครื่องทาง SSH (docs/ssh-access.md, the owner 2026-12-21): its row under ระบบ; Phai Server's
@@ -2777,6 +2954,7 @@ kind = "panel"
 id = "c_ssh"
 class = "group"
 bounds = [260, 326, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2785,6 +2963,7 @@ text = "การเข้าดูแลเครื่องทาง SSH\nใ
 class = "link tile tile-slate"
 image = "shield"
 bounds = [260, 326, 720, 60]
+anchor = "left top right"
 on_click = "page_ssh"
 
 [[control]]
@@ -2792,6 +2971,7 @@ kind = "panel"
 id = "c_bt"
 class = "group"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2800,6 +2980,7 @@ text = "บลูทูธ\nหูฟัง ลำโพง เมาส์ แ�
 class = "link tile tile-blue"
 image = "bluetooth"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 on_click = "page_bt"
 
 [[control]]
@@ -2807,6 +2988,7 @@ kind = "panel"
 id = "c_print"
 class = "group"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2815,6 +2997,7 @@ text = "เครื่องพิมพ์\nเพิ่มเครื่อ�
 class = "link tile tile-slate"
 image = "printer"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 on_click = "page_print"
 
 [[control]]
@@ -2822,6 +3005,7 @@ kind = "panel"
 id = "c_apps"
 class = "group"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2830,6 +3014,7 @@ text = "โปรแกรมที่ติดตั้ง\nติดตั้�
 class = "link tile tile-green"
 image = "install"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 on_click = "page_apps"
 
 [[control]]
@@ -2837,6 +3022,7 @@ kind = "panel"
 id = "c_windows"
 class = "group"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2845,6 +3031,7 @@ text = "โปรแกรม Windows\nเปิดโปรแกรม .exe �
 class = "link tile tile-teal"
 image = "office"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 on_click = "page_windows"
 
 [[control]]
@@ -2852,6 +3039,7 @@ kind = "panel"
 id = "c_users"
 class = "group"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2860,6 +3048,7 @@ text = "ผู้ใช้\nคนที่ใช้เครื่องนี�
 class = "link tile tile-orange"
 image = "user"
 bounds = [260, 70, 720, 60]
+anchor = "left top right"
 on_click = "page_people"
 
 [[control]]
@@ -2867,6 +3056,7 @@ kind = "panel"
 id = "c_office"
 class = "group"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -2875,6 +3065,7 @@ text = "ออฟฟิศ\nเข้าร่วมเซิร์ฟเวอ�
 class = "link tile tile-green"
 image = "share"
 bounds = [260, 134, 720, 60]
+anchor = "left top right"
 on_click = "page_office"
 
 [[control]]
@@ -2882,6 +3073,7 @@ kind = "panel"
 id = "g_about"
 class = "group"
 bounds = [260, 70, 720, 328]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2895,6 +3087,7 @@ kind = "label"
 id = "ab_v0"
 text = ""
 bounds = [490, 86, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -2908,6 +3101,7 @@ kind = "label"
 id = "ab_v1"
 text = ""
 bounds = [490, 130, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -2927,6 +3121,7 @@ kind = "label"
 id = "ab_v2"
 text = ""
 bounds = [490, 174, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -2946,6 +3141,7 @@ kind = "label"
 id = "ab_v3"
 text = ""
 bounds = [490, 218, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -2965,6 +3161,7 @@ kind = "label"
 id = "ab_v4"
 text = ""
 bounds = [490, 262, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -2984,6 +3181,7 @@ kind = "label"
 id = "ab_v5"
 text = ""
 bounds = [490, 306, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -3003,6 +3201,7 @@ kind = "label"
 id = "ab_v6"
 text = ""
 bounds = [490, 350, 470, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -3028,6 +3227,7 @@ kind = "panel"
 id = "c_disk"
 class = "group"
 bounds = [260, 198, 720, 60]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -3036,6 +3236,7 @@ text = "เข้ารหัสดิสก์\nป้องกันข้อ�
 class = "link tile tile-slate"
 image = "lock"
 bounds = [260, 198, 720, 60]
+anchor = "left top right"
 on_click = "page_disk"
 
 [[control]]
@@ -3043,6 +3244,7 @@ kind = "panel"
 id = "g_disk"
 class = "group"
 bounds = [260, 64, 720, 76]
+anchor = "left top right"
 
 [[control]]
 kind = "picture"
@@ -3133,6 +3335,7 @@ kind = "label"
 id = "key_text"
 text = ""
 bounds = [440, 244, 540, 28]
+anchor = "left top right"
 font_size = 15
 bold = true
 
@@ -3141,6 +3344,7 @@ kind = "label"
 id = "key_text2"
 text = ""
 bounds = [440, 274, 540, 28]
+anchor = "left top right"
 font_size = 15
 bold = true
 
@@ -3149,6 +3353,7 @@ kind = "label"
 id = "key_note"
 text = "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดดิสก์เมื่อลืมรหัสผ่าน"
 bounds = [440, 308, 540, 48]
+anchor = "left top right"
 
 [[control]]
 kind = "button"

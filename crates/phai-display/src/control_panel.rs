@@ -1839,6 +1839,36 @@ pub fn slider_at(r: Rect, l: &Live, x: i32, y: i32) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// แผงควบคุม maximized fills the window as Server Manager does (the owner, 2026-12-21: "ด้านในมันน่าจะขยายตาม"):
+    /// each page's groups and rows reach the right margin, what sits at a row's right (switches, choices, values)
+    /// keeps to it, the home page's two columns of tiles take half the growth each, the pages down the left and the
+    /// rows' own words stay; at the designed size nothing moved.
+    #[test]
+    fn the_control_panel_fills_the_window() {
+        let [fw, fh] = FORM.size;
+        for (w, h) in [(fw, fh), (1280, 800), (1920, 1080), (2560, 1440)] {
+            let area = Rect::new(0, 0, w, h);
+            let r = |id: &str| FORM.rect(area, id).unwrap();
+            let margin = fw - FORM.get("g_display").unwrap().bounds[0] - FORM.get("g_display").unwrap().bounds[2];
+            for g in ["g_display", "g_net", "g_sound", "g_users", "g_time", "g_upd"] {
+                assert_eq!((r(g).x, r(g).right()), (260, w - margin), "{w}: {g} across the page");
+            }
+            for (switch, label) in [("dock_hide", "lbl_dock_hide"), ("chimes", "lbl_chime"), ("mute", "lbl_mute")] {
+                assert_eq!(r(switch).right(), w - 1000 + FORM.get(switch).unwrap().bounds[0] + FORM.get(switch).unwrap().bounds[2], "{w}: {switch} at its row's right");
+                assert_eq!(r(label).x, FORM.get(label).unwrap().bounds[0], "{w}: {label} where it was");
+            }
+            // a choice beside another at a row's right moves with it, the gap kept
+            assert_eq!(r("refresh").x - r("screen").right(), 8, "{w}: the screen's two choices together");
+            let (a, b, c, d) = (r("c_often0"), r("c_often1"), r("c_often2"), r("c_often3"));
+            assert_eq!((a.x, b.right(), b.x - a.right()), (260, w - margin, 8), "{w}: two columns with their gap");
+            assert!((a.w - b.w).abs() <= 1 && c.w == a.w && d.w == b.w, "{w}: halves {a:?} {b:?}");
+            assert_eq!((r("go_programs"), r("go_display")), (a, b), "{w}: the tiles on their cards");
+            assert_eq!(r("p_home").x, FORM.get("p_home").unwrap().bounds[0], "{w}: the pages down the left stay");
+            // the home page's row of looks stays whole at the left
+            assert_eq!(r("h_t5").x, FORM.get("h_t5").unwrap().bounds[0], "{w}: the looks in one row");
+        }
+    }
+
     /// Every page has its row in the form, a click on it asks for it, each page shows its own
     /// controls and hides the others', the chosen options are marked, a search finds a page.
     /// The control panel in English (`language = en`; control_panel.en.phs, built in by Phai
