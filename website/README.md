@@ -17,5 +17,10 @@ here, commit, then copy it out.
 - The grove's moving clips (`public/shots/grove-ID.webp`, about 4 MB each, one per look) are not in git:
   `sh tools/grove-themes.sh` draws them with phai-display's own code (piped to the encoder, nothing large on the
   disk); the served copy has them.
+- The moving clips of the real Desktop (`public/clips/NAME.webp` and `NAME-still.webp`, in git, about 0.75 MB for four):
+  recorded from a Preview CD installed in QEMU (QMP screendump, about 10 frames a second) and made by
+  `python tools/clip-encode.py FRAMES NAME`; a page names one `<img data-clip="/clips/NAME.webp" src="/clips/NAME-still.webp">`
+  and v2.js plays it when it comes near, never for a visitor who asked for less motion. Recorded in the grove look: the
+  same clip in every look. Record them again when the screens they show change.
 - Putting the site on the server (`sh tools/deploy.sh`) is the owner's word, every time.
 - Nothing secret lives here: the signing key and the SSH key that deploy.sh names stay in the owner's home folder.

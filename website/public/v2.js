@@ -141,6 +141,33 @@
 
     // the moving grove behind the welcome, in the theme worn: its still first (small), then the moving one once it
     // has come, and only while the welcome is on screen; a new theme's grove fades in over the old one
+    // the moving clips of an installed Phai Desktop (public/clips/, recorded in QEMU, tools/clip-encode.py): the still
+    // first; the clip only for a visitor who has not asked for less motion, fetched when its card comes near the
+    // screen, swapped in once it has come (a clip that fails keeps its still); asking for less motion later puts the
+    // stills back. One look's clip for every look: the clips are of the real machine, recorded in the grove.
+    const clips = all('img[data-clip]').filter((im) => /^\/clips\/[a-z0-9-]+\.webp(\?v=[a-z0-9]+)?$/.test(im.dataset.clip || ''));
+    if (clips.length) {
+        const motion = matchMedia('(prefers-reduced-motion: reduce)');
+        for (const im of clips) im.dataset.still = im.getAttribute('src') || '';
+        const play = (im) => {
+            if (motion.matches || im.dataset.on) return;
+            im.dataset.on = '1';
+            const next = new Image();
+            next.onload = () => { if (!motion.matches) im.src = im.dataset.clip; };
+            next.onerror = () => { delete im.dataset.on; };
+            next.src = im.dataset.clip;
+        };
+        const near = 'IntersectionObserver' in window ? new IntersectionObserver((es) => {
+            for (const e of es) if (e.isIntersecting) { near.unobserve(e.target); play(e.target); }
+        }, { rootMargin: '200px' }) : null;
+        const start = () => { for (const im of clips) near ? near.observe(im) : play(im); };
+        motion.addEventListener?.('change', () => {
+            if (!motion.matches) return start();
+            for (const im of clips) { delete im.dataset.on; if (im.dataset.still) im.src = im.dataset.still; }
+        });
+        start();
+    }
+
     const groveBox = $('.welcome .grove');
     if (groveBox) {
         let img = $('img', groveBox), on = true, want = '', moving = null;
