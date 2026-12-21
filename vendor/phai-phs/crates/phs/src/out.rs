@@ -39,6 +39,11 @@ pub trait Wire {
     fn began(&self) -> Option<std::time::Instant> {
         None
     }
+    /// Whether the site's pages carry PHS's signature (crate::sign): on unless the site switched it
+    /// off (`Cargo.toml` `[package.metadata.phs] signature = false`, [`crate::sign::Seal::on`]).
+    fn signs(&self) -> bool {
+        true
+    }
     /// A whole answer whose body is all here: the head, the body and the end. A wire may send it
     /// in one go (HTTP: one `writev` of the head and the page, no copy, one system call).
     fn whole(&mut self, status: u16, fields: &[(String, String)], body: &[u8]) -> io::Result<()> {
@@ -301,7 +306,7 @@ pub struct Out<'a> {
     /// The last [`Out::form_action`] led away from the site: the CSRF field after it is left out.
     form_action_external: bool,
     /// PHS's signature (crate::sign): when the time is counted from, whether this answer takes
-    /// it (HTML, a status with a page), whether it is in, and what the page's start said
+    /// it (the site has it on, HTML, a status with a page), whether it is in, and what the page's start said
     /// (a whole document? its language), read once from the first piece.
     began: std::time::Instant,
     takes_sign: bool,
@@ -312,7 +317,7 @@ pub struct Out<'a> {
 impl<'a> Out<'a> {
     pub fn new(wire: &'a mut dyn Wire, status: u16, fields: Vec<(String, String)>, dev: bool) -> Out<'a> {
         let began = wire.began().unwrap_or_else(std::time::Instant::now);
-        let takes_sign = crate::sign::answer_takes_it(status, &fields);
+        let takes_sign = wire.signs() && crate::sign::answer_takes_it(status, &fields);
         Out { buf: Vec::with_capacity(PIECE), wire: Some(wire), status, fields, dev, scratch: String::new(), form_action_external: false, began, takes_sign, signed: false, looked: None }
     }
 
@@ -339,9 +344,9 @@ impl<'a> Out<'a> {
         *self.looked.get_or_insert_with(|| (crate::sign::is_document(&self.buf), crate::sign::lang_of(&self.buf)))
     }
 
-    /// PHS's signature (crate::sign, LICENSE): phs-compile writes `out.sign()?;` before the last
-    /// `</body>` of every whole page. Written once; nothing in a part made into `Html`, nor in an
-    /// answer that is not HTML. A page that never calls it gets it at its end all the same
+    /// PHS's signature (crate::sign), on by default: phs-compile writes `out.sign()?;` before the
+    /// last `</body>` of every whole page. Written once; nothing in a part made into `Html`, nor in
+    /// an answer that is not HTML, nor on a site that switched it off. A page that never calls it gets it at its end all the same
     /// ([`Out::finish`]).
     pub fn sign(&mut self) -> io::Result<()> {
         if self.wire.is_none() || self.signed || !self.takes_sign {
@@ -560,7 +565,7 @@ impl<'a> Out<'a> {
     pub fn finish(mut self) -> io::Result<()> {
         // a whole page that did not sign itself (its generated code changed, a page made in a
         // .rs) is signed here: before its last `</body>` if that is still here, else at its end.
-        // Only PHS's own code can leave it out (LICENSE)
+        // A site that switched the signature off has none (`takes_sign` is false: Wire::signs)
         if self.wire.is_some() && !self.signed && self.takes_sign {
             let (doc, lang) = self.look();
             if doc || crate::sign::is_document(&self.buf) {

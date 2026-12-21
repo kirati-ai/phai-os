@@ -1,4 +1,4 @@
-# Copied from phai-phs@6e2727b crates/phs-form by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@607e35d crates/phs-form by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs-form"
 version = "0.1.0"
@@ -24,4 +24,4 @@ opt-level = 3
 
 [dev-dependencies]
 # a POST made by hand in the tests
-phai-http = { path = "../../../../crates/phai-http" }
+phai-http = { path = "../../../phai-os/crates/phai-http" }

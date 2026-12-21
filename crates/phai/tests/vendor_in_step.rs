@@ -1,7 +1,7 @@
 //! vendor/ holds the crates of Phai's other repositories that Phai OS builds with, so a fork of phai-os alone
-//! compiles (vendor/README.md). The mother repositories are the source of truth: when they sit beside phai-os (the
-//! owner's machine), `tools/vendor-sync.sh --check` must say vendor/ is in step with their HEAD and that no manifest
-//! reaches outside phai-os. A fork without them has nothing to compare: the test says so and passes.
+//! compiles with tools/fork-setup.sh (vendor/README.md). The mother repositories are the source of truth: when they
+//! sit beside phai-os (the owner's machine), `tools/vendor-sync.sh --check` must say vendor/ is in step with their HEAD and that no manifest
+//! reaches a crate a fork would not have. A fork without them (or with fork-setup's copies) has nothing to compare: it passes.
 
 use std::path::Path;
 use std::process::Command;

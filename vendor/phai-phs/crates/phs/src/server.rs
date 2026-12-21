@@ -31,9 +31,10 @@ pub struct Site<D: 'static> {
     pub call: fn(usize, &mut Request, &D, &mut Answer) -> Result<()>,
     /// Opens the site's database, once for each thread.
     pub open_db: fn() -> Result<D>,
-    /// What phs-compile says of PHS's signature in the site's pages (crate::sign, LICENSE): a
-    /// site whose pages lack it is not served ([`serve`]). [`crate::sign::Seal::CODE`] for a
-    /// site written in code.
+    /// What phs-compile says of PHS's signature (crate::sign): whether the site has it on (its
+    /// `Cargo.toml` `[package.metadata.phs] signature`), and the scheme its code was compiled by
+    /// (another scheme is not served: [`serve`]). [`crate::sign::Seal::CODE`] for a site written in
+    /// code, [`crate::sign::Seal::OFF`] for one without the line.
     pub sign: crate::sign::Seal,
 }
 
@@ -361,7 +362,7 @@ fn send_reply(wire: &mut dyn Wire, r: Reply, root: &std::path::Path) -> io::Resu
     // carries PHS's signature as a compiled page does (crate::sign); a file sent as it is never
     if let Body::Bytes(b) = &mut body {
         let took = wire.began().map(|t| t.elapsed()).unwrap_or_default();
-        crate::sign::into_body(r.status, &fields, b, took);
+        crate::sign::into_body(wire.signs(), r.status, &fields, b, took);
     }
     match body {
         Body::Bytes(b) => {
@@ -446,6 +447,8 @@ struct HttpWire<'a> {
     /// When the request was ready for the page: its head says how long the answer took
     /// (`Server-Timing`, [`crate::out::server_timing`]).
     began: Option<Instant>,
+    /// The site has PHS's signature on ([`crate::sign::Seal::on`]).
+    signs: bool,
 }
 
 /// Where an answer is written. A page whose body is all here goes out by [`HttpWire::whole`].
@@ -628,6 +631,10 @@ impl Wire for HttpWire<'_> {
     fn began(&self) -> Option<Instant> {
         self.began
     }
+
+    fn signs(&self) -> bool {
+        self.signs
+    }
 }
 
 /// What a thread is doing, for the watch over pages that never end. One word, `(since << 2) |
@@ -796,7 +803,8 @@ struct Shared<D: 'static> {
 
 /// Starts serving `site` and returns at once.
 pub fn serve<D: 'static>(site: Site<D>, mut cfg: Config) -> io::Result<Server> {
-    // PHS's signature is part of its licence: a site compiled without it is not served (crate::sign)
+    // a site compiled by a PHS of another scheme is not served: its code and this runtime would
+    // not agree (crate::sign). Whether its pages carry the signature is the site's own setting.
     if let Err(why) = site.sign.check() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     }
@@ -2011,7 +2019,7 @@ fn serve_http<D: 'static>(shared: &Shared<D>, conn: &TcpStream, ticket: &crate::
                 }
                 Streamed::Refused(r) => {
                     // the rest of the body is still on the way: answer, then close gently
-                    let mut wire = HttpWire { w: answer_writer(conn), keep: false, head_only: http.method == "HEAD", minor: http.minor, chunked: false, started: false, slot: Some(slot), began: None };
+                    let mut wire = HttpWire { w: answer_writer(conn), keep: false, head_only: http.method == "HEAD", minor: http.minor, chunked: false, started: false, slot: Some(slot), began: None, signs: shared.site.sign.on };
                     let _ = send_reply(&mut wire, r, &cfg.root);
                     drop(wire);
                     if let Ok(c) = conn.try_clone() {
@@ -2043,7 +2051,7 @@ fn serve_http<D: 'static>(shared: &Shared<D>, conn: &TcpStream, ticket: &crate::
             && asks_to_keep(&http)
             && !shared.stop.load(Ordering::SeqCst);
         let head_only = http.method == "HEAD";
-        let mut wire = HttpWire { w: answer_writer(conn), keep, head_only, minor: http.minor, chunked: false, started: false, slot: Some(slot), began: Some(Instant::now()) };
+        let mut wire = HttpWire { w: answer_writer(conn), keep, head_only, minor: http.minor, chunked: false, started: false, slot: Some(slot), began: Some(Instant::now()), signs: shared.site.sign.on };
         let whole = answer(shared, http, form, &mut wire, ensure_db(shared, db), slot, visitor);
         after_panic(slot, db);
         shared.served.fetch_add(1, Ordering::Relaxed);
@@ -2118,7 +2126,7 @@ fn fastcgi_conn<D: 'static>(shared: &Shared<D>, conn: &TcpStream, db: &mut Optio
                     // that the connection ends
                     let mut stdin = fastcgi::Stdin::new(&mut d, inc.id);
                     let drained = io::copy(&mut (&mut stdin).take(cfg.limits.body as u64 + 1), &mut io::sink()).is_ok() && stdin.done();
-                    let sent = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only), r, &cfg.root).is_ok();
+                    let sent = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only).signing(shared.site.sign.on), r, &cfg.root).is_ok();
                     if d.w.flush().is_err() || !sent || !drained || !keep {
                         return;
                     }
@@ -2140,7 +2148,7 @@ fn fastcgi_conn<D: 'static>(shared: &Shared<D>, conn: &TcpStream, db: &mut Optio
                             keep &= ended;
                         }
                         Streamed::Refused(r) => {
-                            let _ = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only), r, &cfg.root);
+                            let _ = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only).signing(shared.site.sign.on), r, &cfg.root);
                             let _ = d.w.flush();
                             return;
                         }
@@ -2152,7 +2160,7 @@ fn fastcgi_conn<D: 'static>(shared: &Shared<D>, conn: &TcpStream, db: &mut Optio
                         Err(_) => return,
                         Ok(n) if n > cfg.limits.body => {
                             // the rest of the body is still on the way: answer, then end the connection
-                            let _ = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, false), text_reply(413, "ส่งมาใหญ่เกินไป (too large)"), &cfg.root);
+                            let _ = send_reply(&mut fastcgi::FcgiWire::new(&mut d.w, inc.id, false).signing(shared.site.sign.on), text_reply(413, "ส่งมาใหญ่เกินไป (too large)"), &cfg.root);
                             let _ = d.w.flush();
                             return;
                         }
@@ -2160,7 +2168,7 @@ fn fastcgi_conn<D: 'static>(shared: &Shared<D>, conn: &TcpStream, db: &mut Optio
                     }
                 }
                 let whole = {
-                    let mut wire = fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only).timed(Instant::now());
+                    let mut wire = fastcgi::FcgiWire::new(&mut d.w, inc.id, head_only).signing(shared.site.sign.on).timed(Instant::now());
                     answer(shared, inc.request, form, &mut wire, ensure_db(shared, db), slot, visitor)
                 };
                 after_panic(slot, db);
@@ -2172,7 +2180,7 @@ fn fastcgi_conn<D: 'static>(shared: &Shared<D>, conn: &TcpStream, db: &mut Optio
             Err(Refused::Gone(_)) => return,
             Err(Refused::TooLarge(id, _)) => {
                 // the rest of the body is still on the way: answer, then end the connection
-                let mut wire = fastcgi::FcgiWire::new(&mut d.w, id, false);
+                let mut wire = fastcgi::FcgiWire::new(&mut d.w, id, false).signing(shared.site.sign.on);
                 let _ = send_reply(&mut wire, text_reply(413, "ส่งมาใหญ่เกินไป (too large)"), &cfg.root);
                 let _ = d.w.flush();
                 return;
@@ -2595,7 +2603,7 @@ mod reply_tests {
         slot.begin(5);
         let w = slot.work.load(Ordering::SeqCst);
         assert!(slot.work.compare_exchange(w, (w & !3) | GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst).is_ok());
-        let mut wire = HttpWire { w: BufWriter::new(&server), keep: true, head_only: false, minor: 1, chunked: false, started: false, slot: Some(&slot), began: None };
+        let mut wire = HttpWire { w: BufWriter::new(&server), keep: true, head_only: false, minor: 1, chunked: false, started: false, slot: Some(&slot), began: None, signs: true };
         assert!(wire.head(200, &[], Some(2)).is_err());
         assert!(!wire.started() && !wire.keep);
         let _ = wire.end();
@@ -2607,7 +2615,7 @@ mod reply_tests {
         let slot = Slot::new();
         slot.begin(5);
         let seen = slot.work.load(Ordering::SeqCst);
-        let mut wire = HttpWire { w: BufWriter::new(&server), keep: true, head_only: false, minor: 1, chunked: false, started: false, slot: Some(&slot), began: None };
+        let mut wire = HttpWire { w: BufWriter::new(&server), keep: true, head_only: false, minor: 1, chunked: false, started: false, slot: Some(&slot), began: None, signs: true };
         wire.head(200, &[], Some(2)).unwrap();
         assert!(slot.work.compare_exchange(seen, (seen & !3) | GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst).is_err());
         // a request over and the next begun: what the watch saw of the one before is no claim

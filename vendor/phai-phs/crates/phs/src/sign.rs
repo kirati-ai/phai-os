@@ -1,18 +1,29 @@
-//! PHS's signature (LICENSE, the Phai License 1.1): one quiet line at the end of every full HTML page
-//! a PHS site serves - "หน้านี้ PHS สร้างใน 0.44 มิลลิวินาที · วัดอย่างไร", in English on an
-//! English page - with the real time this page took and a link to how it is measured.
+//! PHS's signature: one quiet line at the end of every full HTML page a PHS site serves - "หน้านี้
+//! PHS สร้างใน 0.44 มิลลิวินาที · วัดอย่างไร", in English on an English page - with the real time
+//! this page took and a link to how it is measured.
 //!
-//! It cannot be switched off: there is no setting. Three places hold it, so taking it away means
-//! changing PHS's own code:
+//! It is PHS's default, not a licence term: PHS is under GPL-2.0-only with the PHS Runtime
+//! Exception (LICENSE, LICENSES/PHS-runtime-exception.txt), which adds no such condition. A new
+//! site carries it; a site may switch it off in its own settings, the site's `Cargo.toml`:
+//!
+//! ```toml
+//! [package.metadata.phs]
+//! signature = false
+//! ```
+//!
+//! phs-compile reads it ([`Seal::on`]); with it off, no page of the site carries the line, and the
+//! site runs as any other. With it on (the default), three places put it in:
 //! 1. **phs-compile** writes `out.sign()?;` just before the last `</body>` of every page and
 //!    layout that is a whole document (`page.rs`, `Node::Sign`), and counts them into the site's
 //!    [`Seal`].
-//! 2. **At load**, [`crate::run`] refuses a site whose seal says its pages were compiled without
-//!    it, or by a compiler of another scheme ([`Seal::check`]).
+//! 2. **At load**, [`crate::run`] refuses a site compiled by a compiler of another scheme
+//!    ([`Seal::check`]): its generated code and this runtime would not agree on what they share.
+//!    That is a check that the build matches this PHS, not a demand of any licence.
 //! 3. **As it serves**, [`crate::Out`] and the server's replies put it in themselves when a whole
 //!    document reaches the end without it (generated code edited, a page made in a `.rs`, a page
 //!    converted from PHP, PHS's own 404 and 403): before the last `</body>` (else the last
-//!    `</html>`) still in hand, else at the end.
+//!    `</html>`) still in hand, else at the end. Switched off, they put in nothing, and
+//!    `out.sign()` writes nothing.
 //!
 //! What it never goes on: anything not `text/html`, a download (`Content-Disposition:
 //! attachment`), a compressed body, a redirect, 204, 205, 206, 304, 1xx, the files of `public/`
@@ -44,7 +55,7 @@ pub const CSS_HREF: &str = "/__phs/sign.css?v=1";
 /// Small, centred, a little faded; the site's font, colours and link colour as they are. No box,
 /// no background, never fixed over the page: a theme's `p` margins and colours are taken back to
 /// these few, nothing more.
-pub const CSS: &str = "/* ภาษาไผ่ · PHS: the signature at the end of every page PHS makes (LICENSE, the Phai License 1.1) */\n\
+pub const CSS: &str = "/* ภาษาไผ่ · PHS: the signature at the end of every page PHS makes (on by default; a site may switch it off) */\n\
 .phs-sign{display:block;position:static;float:none;clear:both;box-sizing:border-box;max-width:none;margin:1.5em auto .75em;padding:0 1em;\
 border:0;background:none;box-shadow:none;text-align:center;font-size:.8rem;line-height:1.5;opacity:.65;visibility:visible}\n\
 .phs-sign small{font-size:inherit}\n\
@@ -54,35 +65,37 @@ border:0;background:none;box-shadow:none;text-align:center;font-size:.8rem;line-
 /// another scheme is refused at load ([`Seal::check`]).
 pub const SCHEME: u32 = 1;
 
-/// What phs-compile wrote into a site (`SITE.sign` in `src/phs_site.rs`): how many of its pages
-/// are whole documents, and how many of those carry `out.sign()`.
+/// What phs-compile wrote into a site (`SITE.sign` in `src/phs_site.rs`): whether the site's pages
+/// carry the signature, how many of its pages are whole documents, and how many of those carry
+/// `out.sign()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seal {
     pub scheme: u32,
     pub documents: u32,
     pub signed: u32,
+    /// The site's own setting (`Cargo.toml` `[package.metadata.phs] signature`, true unless it
+    /// says `false`): whether its pages carry the line.
+    pub on: bool,
 }
 
 impl Seal {
-    /// A site written in code, with no compiled pages (tests, small programs): the runtime still
-    /// signs every whole page it serves.
-    pub const CODE: Seal = Seal { scheme: SCHEME, documents: 0, signed: 0 };
+    /// A site written in code, with no compiled pages (tests, small programs): the runtime signs
+    /// every whole page it serves.
+    pub const CODE: Seal = Seal { scheme: SCHEME, documents: 0, signed: 0, on: true };
 
-    /// Whether this site may be served: compiled by a compiler of this scheme, every document
-    /// page signed. The error says why, in Thai and in English.
+    /// A site written in code that has switched the signature off.
+    pub const OFF: Seal = Seal { on: false, ..Seal::CODE };
+
+    /// Whether this site may be served: compiled by a compiler of this scheme, so its generated
+    /// code and this runtime agree. A page without the signature is never a reason to refuse a
+    /// site: with the signature on, the runtime puts it in itself; with it off, there is none.
+    /// The error says why, in Thai and in English.
     pub fn check(&self) -> Result<(), String> {
         if self.scheme != SCHEME {
             return Err(format!(
-                "เว็บนี้ถูก build ด้วย PHS ที่ไม่ตรงกับตัวที่รันอยู่ (ลายเซ็นแบบ {} ไม่ใช่ {SCHEME}): build ใหม่ด้วย phs build\n\
-                 this site was built by a PHS that does not match this one (signature scheme {} is not {SCHEME}): build it again with phs build",
+                "เว็บนี้ถูก build ด้วย PHS ที่ไม่ตรงกับตัวที่รันอยู่ (แบบ {} ไม่ใช่ {SCHEME}): build ใหม่ด้วย phs build\n\
+                 this site was built by a PHS that does not match this one (scheme {} is not {SCHEME}): build it again with phs build",
                 self.scheme, self.scheme
-            ));
-        }
-        if self.signed < self.documents {
-            let n = self.documents - self.signed;
-            return Err(format!(
-                "เว็บนี้มี {n} หน้าที่ไม่มีลายเซ็นของ PHS: ลายเซ็นเป็นเงื่อนไขของใบอนุญาตไผ่ 1.1 (LICENSE) เอาออกไม่ได้ build ใหม่ด้วย phs build\n\
-                 {n} page(s) of this site lack PHS's signature, a condition of the Phai License 1.1 (LICENSE) that cannot be taken away: build it again with phs build"
             ));
         }
         Ok(())
@@ -262,9 +275,10 @@ pub fn answer_takes_it(status: u16, fields: &[(String, String)]) -> bool {
     !field("content-disposition").is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"))
 }
 
-/// A whole body in memory (a [`crate::Reply`]): signed when it is a document and the answer takes it.
-pub fn into_body(status: u16, fields: &[(String, String)], body: &mut Vec<u8>, took: Duration) {
-    if answer_takes_it(status, fields) && is_document(body) {
+/// A whole body in memory (a [`crate::Reply`]): signed when the site has the signature on, the
+/// body is a document and the answer takes it.
+pub fn into_body(on: bool, status: u16, fields: &[(String, String)], body: &mut Vec<u8>, took: Duration) {
+    if on && answer_takes_it(status, fields) && is_document(body) {
         let line = html(lang_of(body), took);
         insert(body, line.as_bytes());
     }
@@ -364,22 +378,30 @@ mod tests {
     #[test]
     fn a_whole_body() {
         let mut b = b"<!doctype html><html lang=en><body><h1>x</h1></body></html>".to_vec();
-        into_body(200, &html_fields(), &mut b, Duration::from_micros(300));
+        into_body(true, 200, &html_fields(), &mut b, Duration::from_micros(300));
         let s = String::from_utf8(b).unwrap();
         assert!(s.contains("<h1>x</h1><link rel=\"stylesheet\"") && s.ends_with("</small></p>\n</body></html>"), "{s}");
         assert!(s.contains("made by PHS in <b>0.30</b> ms"));
         let mut frag = b"<div>x</div>".to_vec();
-        into_body(200, &html_fields(), &mut frag, Duration::ZERO);
+        into_body(true, 200, &html_fields(), &mut frag, Duration::ZERO);
         assert_eq!(frag, b"<div>x</div>");
+        // a site that switched it off: the page goes as it was written
+        let page = b"<!doctype html><html lang=en><body><h1>x</h1></body></html>".to_vec();
+        let mut off = page.clone();
+        into_body(false, 200, &html_fields(), &mut off, Duration::from_micros(300));
+        assert_eq!(off, page);
     }
 
     #[test]
     fn the_seal() {
-        assert!(Seal::CODE.check().is_ok());
-        assert!(Seal { scheme: SCHEME, documents: 3, signed: 3 }.check().is_ok());
-        let e = Seal { scheme: SCHEME, documents: 3, signed: 2 }.check().unwrap_err();
-        assert!(e.contains("1 page(s)") && e.contains("Phai License 1.1"), "{e}");
-        assert!(Seal { scheme: 0, documents: 0, signed: 0 }.check().unwrap_err().contains("scheme 0"));
+        assert!(Seal::CODE.check().is_ok() && Seal::CODE.on);
+        assert!(Seal::OFF.check().is_ok() && !Seal::OFF.on);
+        assert!(Seal { scheme: SCHEME, documents: 3, signed: 3, on: true }.check().is_ok());
+        // pages without it are no reason to refuse: on, the runtime signs them; off, there is none
+        assert!(Seal { scheme: SCHEME, documents: 3, signed: 2, on: true }.check().is_ok());
+        assert!(Seal { scheme: SCHEME, documents: 3, signed: 0, on: false }.check().is_ok());
+        let e = Seal { scheme: 0, documents: 0, signed: 0, on: true }.check().unwrap_err();
+        assert!(e.contains("scheme 0") && !e.to_lowercase().contains("licen") && !e.contains("ใบอนุญาต"), "{e}");
     }
 
     #[test]
@@ -389,7 +411,7 @@ mod tests {
         b.extend(std::iter::repeat_n(b"<tr><td>row</td></tr>".iter().copied(), 400_000).flatten());
         b.extend_from_slice(b"</body></html>");
         let t = std::time::Instant::now();
-        into_body(200, &html_fields(), &mut b, Duration::ZERO);
+        into_body(true, 200, &html_fields(), &mut b, Duration::ZERO);
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
         assert!(String::from_utf8_lossy(&b[b.len() - 400..]).contains("phs-sign"));
     }

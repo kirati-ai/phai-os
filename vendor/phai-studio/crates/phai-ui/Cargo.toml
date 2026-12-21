@@ -50,9 +50,9 @@ phai-surface = { path = "../phai-surface", optional = true }
 phai-icon = { path = "../phai-icon", optional = true }
 # What the drawn forms still take from phai-os (Phai OS's painter and fonts, Wayland's wire, keyboard layouts):
 # to move into Studio (docs/phai-ui-merge.md ม2).
-phai-display = { path = "../../../../crates/phai-display", optional = true }
-phai-wayland = { path = "../../../../crates/phai-wayland", optional = true }
-phai-input = { path = "../../../../crates/phai-input", optional = true }
+phai-display = { path = "../../../phai-os/crates/phai-display", optional = true }
+phai-wayland = { path = "../../../phai-os/crates/phai-wayland", optional = true }
+phai-input = { path = "../../../phai-os/crates/phai-input", optional = true }
 
 # Windows' own controls: the Win32 forms (every module but `drawn` and the plain ones) are built on Windows only.
 [target.'cfg(windows)'.dependencies]

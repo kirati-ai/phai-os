@@ -339,11 +339,19 @@ pub struct FcgiWire<'a, W: Write> {
     started: bool,
     buf: Vec<u8>,
     began: Option<std::time::Instant>,
+    /// The site has PHS's signature on (crate::sign): true unless [`FcgiWire::signing`] says not.
+    signs: bool,
 }
 
 impl<'a, W: Write> FcgiWire<'a, W> {
     pub fn new(w: &'a mut W, id: u16, head_only: bool) -> Self {
-        FcgiWire { w, id, head_only, started: false, buf: Vec::new(), began: None }
+        FcgiWire { w, id, head_only, started: false, buf: Vec::new(), began: None, signs: true }
+    }
+
+    /// Whether the site's pages carry PHS's signature ([`crate::sign::Seal::on`]).
+    pub fn signing(mut self, on: bool) -> Self {
+        self.signs = on;
+        self
     }
 
     /// The answer's head says how long it took from `began` (`Server-Timing`).
@@ -398,6 +406,10 @@ impl<W: Write> crate::out::Wire for FcgiWire<'_, W> {
 
     fn began(&self) -> Option<std::time::Instant> {
         self.began
+    }
+
+    fn signs(&self) -> bool {
+        self.signs
     }
 }
 
@@ -568,5 +580,24 @@ mod tests {
         assert_eq!(status, 404);
         assert_eq!(fields[0].1, "text/html; charset=utf-8");
         assert_eq!(body.len(), 70_003);
+    }
+
+    #[test]
+    fn a_page_signed_or_not_as_the_site_says() {
+        let page = |on: bool| {
+            let mut bytes = Vec::new();
+            {
+                let mut w = FcgiWire::new(&mut bytes, 3, false).signing(on);
+                let mut out = crate::Out::new(&mut w, 200, vec![("Content-Type".into(), "text/html; charset=utf-8".into())], false);
+                out.text("<!doctype html><html lang=th><body><p>x</p>").unwrap();
+                out.sign().unwrap();
+                out.text("</body></html>").unwrap();
+                out.finish().unwrap();
+            }
+            let (_, _, body) = read_response(&mut std::io::Cursor::new(bytes), 3).unwrap();
+            String::from_utf8(body).unwrap()
+        };
+        assert_eq!(page(true).matches("class=\"phs-sign\"").count(), 1);
+        assert_eq!(page(false), "<!doctype html><html lang=th><body><p>x</p></body></html>");
     }
 }

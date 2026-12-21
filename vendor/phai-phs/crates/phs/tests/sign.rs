@@ -1,6 +1,7 @@
-//! PHS's signature (crates/phs/src/sign.rs, LICENSE) on a site run for real: on every whole page,
-//! once, with its real time, in the page's language; never on JSON, files, redirects, HEAD, 304,
-//! downloads or fragments; and a site compiled without it is not served.
+//! PHS's signature (crates/phs/src/sign.rs) on a site run for real: on by default, on every whole
+//! page, once, with its real time, in the page's language; never on JSON, files, redirects, HEAD,
+//! 304, downloads or fragments. A site that switched it off (`[package.metadata.phs] signature =
+//! false`) runs with none on any page; only a site compiled by a PHS of another scheme is refused.
 
 use phs::sign::Seal;
 use phs::{Answer, Config, Reply, Request, Result, Route, Seg, Site};
@@ -77,7 +78,11 @@ fn root() -> std::path::PathBuf {
 }
 
 fn start() -> (phs::Server, String) {
-    let site = Site { name: "sign", routes: ROUTES, call, open_db: || Ok(()), sign: Seal::CODE };
+    start_with(Seal::CODE)
+}
+
+fn start_with(seal: Seal) -> (phs::Server, String) {
+    let site = Site { name: "sign", routes: ROUTES, call, open_db: || Ok(()), sign: seal };
     let cfg = Config { listen: "127.0.0.1:0".into(), root: root(), ..Config::default() };
     let s = phs::serve(site, cfg).unwrap();
     let addr = s.addr.to_string();
@@ -211,9 +216,29 @@ fn a_huge_page_is_signed_at_its_end() {
 }
 
 #[test]
-fn a_site_compiled_without_it_is_not_served() {
+fn a_site_that_switched_it_off_runs_without_it() {
+    // as phs-compile writes it for `signature = false`: pages counted, none signed, off
+    let (s, a) = start_with(Seal { scheme: phs::sign::SCHEME, documents: 12, signed: 0, on: false });
+    // compiled pages (their out.sign() writes nothing), a page that never signs, a page made in
+    // code, a huge one, a strict policy, phs's own 404: the page as the site wrote it
+    for path in ["/", "/en", "/code", "/csp", "/two", "/slow", "/hx", "/no/such/page"] {
+        let r = phai_http::get(&a, path).unwrap();
+        let body = text(&r);
+        assert_eq!(signs(&body), 0, "{path}: {body}");
+        assert!(!body.contains("/__phs/sign.css") && !body.contains("PHS สร้างใน") && !body.contains("made by PHS"), "{path}: {body}");
+        assert_eq!(r.header("content-length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(r.body.len()), r.body.len(), "{path}");
+    }
+    let body = text(&phai_http::get(&a, "/").unwrap());
+    assert!(body.contains("<h1>ร้านไผ่</h1>\n</body>\n</html>\n"), "{body}");
+    let body = text(&phai_http::get(&a, "/big").unwrap());
+    assert!(signs(&body) == 0 && body.ends_with("</table>\n</body></html>\n"), "{}", &body[body.len() - 200..]);
+    s.stop();
+}
+
+#[test]
+fn only_another_scheme_is_refused() {
     let refused = |seal: Seal| {
-        let site = Site { name: "unsigned", routes: ROUTES, call, open_db: || Ok(()), sign: seal };
+        let site = Site { name: "seal", routes: ROUTES, call, open_db: || Ok(()), sign: seal };
         match phs::serve(site, Config { listen: "127.0.0.1:0".into(), root: root(), ..Config::default() }) {
             Ok(s) => {
                 s.stop();
@@ -222,9 +247,11 @@ fn a_site_compiled_without_it_is_not_served() {
             Err(e) => Some(e.to_string()),
         }
     };
-    let why = refused(Seal { scheme: phs::sign::SCHEME, documents: 5, signed: 4 }).expect("a page without the signature is refused");
-    assert!(why.contains("1 page(s) of this site lack PHS's signature") && why.contains("Phai License 1.1") && why.contains("ลายเซ็นของ PHS"), "{why}");
-    let why = refused(Seal { scheme: phs::sign::SCHEME + 1, documents: 5, signed: 5 }).expect("another scheme is refused");
-    assert!(why.contains("phs build"), "{why}");
-    assert!(refused(Seal { scheme: phs::sign::SCHEME, documents: 5, signed: 5 }).is_none());
+    let why = refused(Seal { scheme: phs::sign::SCHEME + 1, documents: 5, signed: 5, on: true }).expect("another scheme is refused");
+    assert!(why.contains("phs build") && why.contains("ไม่ตรงกับตัวที่รันอยู่"), "{why}");
+    assert!(!why.to_lowercase().contains("licen") && !why.contains("ใบอนุญาต"), "not a licence matter: {why}");
+    // pages without out.sign() are served: on, the runtime signs them; off, there is none
+    assert!(refused(Seal { scheme: phs::sign::SCHEME, documents: 5, signed: 4, on: true }).is_none());
+    assert!(refused(Seal { scheme: phs::sign::SCHEME, documents: 5, signed: 0, on: false }).is_none());
+    assert!(refused(Seal::OFF).is_none() && refused(Seal::CODE).is_none());
 }

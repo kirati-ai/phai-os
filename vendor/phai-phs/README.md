@@ -1,5 +1,6 @@
 # phai-phs (copied)
 
-Copied from phai-phs@6e2727b by `tools/vendor-sync.sh`. **Never edit here**: change the mother repository
+Copied from phai-phs@607e35d by `tools/vendor-sync.sh`. **Never edit here**: change the mother repository
 (phai-phs), commit there, run `sh tools/vendor-sync.sh` in phai-os and commit `vendor/`.
-Inside Phai OS these crates are taken under GPL-2.0-only (their licence: "Phai License 1.1 or GPL-2.0-only").
+Inside Phai OS these crates are taken under Phai OS's own licence (SOURCES names each one's).
+A fork puts this folder beside phai-os as ../phai-phs with `sh tools/fork-setup.sh`.

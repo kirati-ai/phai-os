@@ -1,4 +1,4 @@
-# Copied from phai-phs@6e2727b crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@607e35d crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs"
 version = "0.3.2"
@@ -10,15 +10,15 @@ description = "ภาษาไผ่ · PHS: what a site's pages run on - escapi
 
 [dependencies]
 # Phai's own HTTP/1.1 (RFC 9110/9112), phai-os's crate (docs/blueprint.md ร-ค)
-phai-http = { path = "../../../../crates/phai-http" }
+phai-http = { path = "../../../phai-os/crates/phai-http" }
 # SHA-256 for tokens on Windows, SHA-512-crypt for passwords: written from their specifications
-phai-crypto = { path = "../../../../crates/phai-crypto" }
+phai-crypto = { path = "../../../phai-os/crates/phai-crypto" }
 # random bytes from the kernel (getrandom(2), RtlGenRandom), never a weaker stand-in: phai-os's crate
-phai-sys = { path = "../../../../crates/phai-sys" }
+phai-sys = { path = "../../../phai-os/crates/phai-sys" }
 # DEFLATE (RFC 1951) for ZipArchive: phai-os's crate
 phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
 # TLS 1.3 for curl's https:// and STARTTLS: Phai's own, from RFC 8446
-phai-tls = { path = "../../../../crates/phai-tls" }
+phai-tls = { path = "../../../phai-os/crates/phai-tls" }
 # every request's memory budget (--max-memory) is counted by phai-alloc's Counted on every system;
 # on musl (one heap behind one lock: most of a page's time on 4 cores, perf 2026-12-13) it counts
 # in front of Phai's own Shards, elsewhere in front of the system's allocator
@@ -26,8 +26,8 @@ phai-alloc = { path = "../../crates/phai-alloc" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # public files opened beneath public/ with openat2 (RESOLVE_BENEATH, no links), phai-os's crate
-phai-beneath = { path = "../../../../crates/phai-beneath" }
+phai-beneath = { path = "../../../phai-os/crates/phai-beneath" }
 # the wall around a site's process: Landlock, seccomp, NO_NEW_PRIVS (p3)
-phai-box = { path = "../../../../crates/phai-box" }
+phai-box = { path = "../../../phai-os/crates/phai-box" }
 # the listening socket phs serve gives each version of a site
 phs-keep = { path = "../phs-keep" }

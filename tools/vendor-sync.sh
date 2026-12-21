@@ -5,20 +5,27 @@
 #   sh tools/vendor-sync.sh           copy again from the mother repositories (their committed HEAD), write vendor/SOURCES
 #   sh tools/vendor-sync.sh --check   exit 1 when a mother repository's HEAD holds another version of a crate copied
 #                                     here (vendor/TREES, git's tree ids: a second), or when a manifest of phai-os or of
-#                                     vendor/ still reaches outside phai-os
+#                                     vendor/ reaches a crate that is neither in phai-os nor in vendor/
 #   sh tools/vendor-sync.sh --check-full   the same, and vendor/ copied again into a scratch folder and compared file
 #                                     by file (catches a hand edit here; about a minute on Windows)
 #
 # The mother repositories are the source of truth (Phai Studio is the eldest): vendor/ is never edited by hand; change
 # the mother, commit there, run this again, commit vendor/ here. They are found beside phai-os (as on the owner's
 # machine, D:\Project.Rust), or where PHAI_STUDIO, PHAI_PHS, PHAI_SQL say. Without them (a fork) there is nothing to
-# copy from and the script says so: a fork builds from the vendor/ it cloned.
+# copy from and the script says so: a fork builds from the vendor/ it cloned (tools/fork-setup.sh).
+#
+# Why phai-os's manifests keep their paths to ../phai-studio, ../phai-phs, ../phai-sql, and vendor/ is put there by
+# tools/fork-setup.sh on a fork, instead of the manifests pointing into vendor/: the other repositories (phai-phs,
+# phai-studio, phai-browser, phai-desk, phai-office) read phai-os's crates by path. Had phai-http read phai-gzip from
+# phai-os/vendor while phai-phs reads it from ../phai-studio, one build would hold two phai-gzip and cargo refuses it
+# ("package collision in the lockfile", 2026-12-21). Cargo's [patch] cannot replace a path dependency, so the one way
+# that keeps one copy per build in every repository, with none of them changed, is the one layout: a sibling folder.
 #
 # Each crate is copied whole from `git archive HEAD` (no target/, nothing uncommitted), keeping the mother's own layout
-# (vendor/phai-studio/crates/phai-ui as phai-studio/crates/phai-ui), so the crates' paths to each other and to files
-# beside them (phai-gpu's ../../phai-3d/src/scene.wgsl) stay right. Their Cargo.toml is then made to stand alone:
-# what it took from its workspace (version.workspace, windows = { workspace = true }) is written out, and a path into
-# phai-os (phai-ui's phai-display, PHS's phai-http) points back into this repository.
+# (vendor/phai-studio/crates/phai-ui as phai-studio/crates/phai-ui), so the crates' paths to each other, to files beside
+# them (phai-gpu's ../../phai-3d/src/scene.wgsl) and to phai-os (../../../phai-os/crates/phai-http) stay right once
+# fork-setup puts vendor/phai-studio at ../phai-studio. Their Cargo.toml is made to stand alone: what it took from its
+# workspace (version.workspace, windows = { workspace = true }) is written out, as its workspace root is not copied.
 #
 # The list is what `cargo metadata` of every workspace in phai-os reaches, optional dependencies too (2026-12-21);
 # --check fails, naming it, when a manifest reaches a crate that is not here, so a new one is added below.
@@ -46,10 +53,9 @@ case "${1:-}" in
 esac
 
 # What a manifest took from its workspace, written out from the mother's [workspace.package] and
-# [workspace.dependencies]; paths into phai-os made to point back into it. $1 the mother's Cargo.toml, $2 the crate's
-# (rewritten in place), $3 the path from the crate's folder up to phai-os's root ("../../../.." for vendor/X/crates/c).
+# [workspace.dependencies]. $1 the mother's Cargo.toml, $2 the crate's (rewritten in place), $3 unused, $4 its source.
 standalone() {
-	awk -v up="$3" -v src="$4" '
+	awk -v src="$4" '
 		FNR == NR {
 			if ($0 ~ /^\[/) { sec = $0; next }
 			if (sec == "[workspace.package]" && match($0, /^[a-z-]+[ \t]*=/)) {
@@ -72,7 +78,6 @@ standalone() {
 				if (!(k in dep)) { print "vendor-sync: " FILENAME ": " k " has no version in the mother workspace" > "/dev/stderr"; exit 3 }
 				sub(/workspace[ \t]*=[ \t]*true/, "version = \"" dep[k] "\"", line)
 			}
-			gsub(/"\.\.\/\.\.\/\.\.\/phai-os\//, "\"" up "/", line)
 			print line
 		}
 	' "$1" "$2" > "$2.new"
@@ -94,7 +99,8 @@ note() {
 
 Copied from $2@$3 by \`tools/vendor-sync.sh\`. **Never edit here**: change the mother repository
 ($2), commit there, run \`sh tools/vendor-sync.sh\` in phai-os and commit \`vendor/\`.
-Inside Phai OS these crates are taken under GPL-2.0-only (their licence: "Phai License 1.1 or GPL-2.0-only").
+Inside Phai OS these crates are taken under Phai OS's own licence (SOURCES names each one's).
+A fork puts this folder beside phai-os as ../$2 with \`sh tools/fork-setup.sh\`.
 EOF
 }
 
@@ -108,7 +114,7 @@ sync() {
 	qc=$(git -C "$sql" rev-parse --short HEAD)
 	{
 		echo "# What vendor/ holds and where it came from: repository commit crate licence (tools/vendor-sync.sh writes it)."
-		echo "# Inside Phai OS every crate here is taken under GPL-2.0-only."
+		echo "# Inside Phai OS every crate here is taken under Phai OS's own licence (LICENSE, NOTICE)."
 	} > "$out/SOURCES"
 	: > "$out/TREES"
 	for p in $(studio_paths); do echo "phai-studio $p $(git -C "$studio" rev-parse "HEAD:$p")" >> "$out/TREES"; done
@@ -159,8 +165,10 @@ lic() {
 	sed -n 's/^license[ \t]*=[ \t]*"\(.*\)".*/\1/p' "$1" | head -1
 }
 
-# Every path dependency of phai-os's manifests and of vendor/'s must be a crate inside phai-os: one awk over them all,
-# each path joined to its manifest's folder and its ".." taken away, then looked up among the manifests' own folders.
+# Every path dependency of phai-os's manifests and of vendor/'s must be a crate that a fork has: one awk over them all,
+# each path joined to its manifest's folder and its ".." taken away. A path above phai-os into a sister repository
+# (../phai-studio/crates/phai-ui) must be in vendor/ (vendor/phai-studio/crates/phai-ui); a path from vendor/ back
+# into phai-os (vendor/phai-studio/crates/phai-ui's ../../../phai-os/crates/phai-display) must be phai-os's own.
 paths_inside() {
 	(
 		cd "$root"
@@ -173,15 +181,22 @@ paths_inside() {
 				p = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", p); sub(/"$/, "", p)
 				if (p ~ /\.rs$/) next
 				d = FILENAME; sub(/\/?Cargo\.toml$/, "", d)
-				n = split((d == "" ? "" : d "/") p, part, "/"); k = 0; out = 0
+				# phai-os stands at "phai-os" among its sisters: a path above it lands on "../NAME/...", which a fork
+				# has as vendor/NAME/...; vendor/NAME/... is itself a sister at ../NAME, so its "../phai-os/" is the root.
+				full = (d == "" ? "" : d "/") p
+				if (full ~ /^vendor\/phai-(studio|phs|sql)(\/|$)/) full = "../" substr(full, 8)
+				n = split("phai-os/" full, part, "/"); k = 0; out = 0
 				for (i = 1; i <= n; i++) {
 					if (part[i] == "" || part[i] == ".") continue
 					if (part[i] == "..") { if (k == 0) { out = 1; break } k--; continue }
 					seg[++k] = part[i]
 				}
 				r = ""; for (i = 1; i <= k; i++) r = r (i > 1 ? "/" : "") seg[i]
+				if (r == "phai-os") r = ""
+				else if (substr(r, 1, 8) == "phai-os/") r = substr(r, 9)
+				else r = "vendor/" r
 				if (out || !(r in crate)) {
-					print "vendor-sync: " FILENAME ": path \"" p "\" is not a crate inside phai-os (add it to tools/vendor-sync.sh, or point it into vendor/)" > "/dev/stderr"
+					print "vendor-sync: " FILENAME ": path \"" p "\" is a crate neither in phai-os nor in vendor/ (add it to tools/vendor-sync.sh)" > "/dev/stderr"
 					bad = 1
 				}
 			}

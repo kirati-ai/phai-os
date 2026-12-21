@@ -1,4 +1,4 @@
-# Copied from phai-phs@6e2727b crates/phs-db by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@607e35d crates/phs-db by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs-db"
 version = "0.3.2"
@@ -21,7 +21,7 @@ phai-sql = { path = "../../../phai-sql" }
 
 # SSH to a database server whose port is closed: phai-os's phai-ssh (the family's one copy, on
 # phai-os's phai-crypto as phs is), given to phai-data in place of its own (src/ssh.rs)
-phai-ssh = { path = "../../../../crates/phai-ssh" }
+phai-ssh = { path = "../../../phai-os/crates/phai-ssh" }
 
 # A workspace of its own: phai-data is Phai Studio's and needs Studio beside phai-phs; the rest of
 # phai-phs builds without it (the root Cargo.toml's exclude)

@@ -31,12 +31,12 @@ phai-sql = { path = "../../../phai-sql" }
 # RFCs on phai-crypto (D:\Project.Rust\phai-os, MIT), not a crate from outside.
 # A feature, on unless turned off: a web server (phs-db) reaches its database straight, and its
 # phai-crypto is its own copy, which two of in one build Cargo refuses.
-phai-ssh = { path = "../../../../crates/phai-ssh", optional = true }
+phai-ssh = { path = "../../../phai-os/crates/phai-ssh", optional = true }
 
 # Saved connections' secrets: the system's keeper (DPAPI on Windows, the kernel keyring on Linux), phai-os's
 # phai-secret, the same as Phai Browser's (phai-browser docs/decisions.md 2026-12-18); on phai-os's phai-crypto,
 # the one copy phs and phai-ssh take too.
-phai-secret = { path = "../../../../crates/phai-secret" }
+phai-secret = { path = "../../../phai-os/crates/phai-secret" }
 
 [features]
 default = ["ssh"]
