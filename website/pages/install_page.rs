@@ -313,7 +313,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("\" loading=\"lazy\"><figcaption>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่", "Phai Server")))?;
     out.text("</figcaption></figure></div><div class=\"svc-more\" hidden><ul><li>")?;
-    phs_put!(out, (req.tr("ตอนเข้าระบบมีเสียงลมผ่านป่าไผ่ ปิดได้ที่ ตั้งค่า > เสียง > เสียงของระบบ", "Logging in plays wind through bamboo; turn it off in Settings > Sound > System sounds.")))?;
+    phs_put!(out, (req.tr("ตอนเข้าระบบมีเสียงระนาดเอก ปิดได้ที่ ตั้งค่า > เสียง > เสียงของระบบ", "Logging in plays a ranat ek (Thai xylophone) phrase; turn it off in Settings > Sound > System sounds.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่: เปิดบริการที่ออฟฟิศต้องใช้จาก เพิ่มบริการ ใน จัดการเซิร์ฟเวอร์", "Phai Server: turn on the services the office needs from Add services in Server Manager.")))?;
     out.text("</li></ul></div></li>\n    </ol>\n\n    <div class=\"need\">\n      <h2><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;

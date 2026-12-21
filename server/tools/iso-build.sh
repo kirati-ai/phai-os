@@ -89,7 +89,7 @@ cp -R "$root/assets/fonts/google-thai" "$fonts/google-thai"
 cp -R "$root/assets/fonts/office" "$fonts/office"
 cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$fonts/th-sarabun-psk"
 rm -f "$fonts"/*/SHA256SUMS "$fonts"/google-thai/*/METADATA.pb
-# เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
+# เสียงของระบบ (phai-sound's chime.rs; the startup and shutdown are the ระนาดเอก the owner chose, 2026-12-21):
 # made here from their recipe, by phai-sound built for this computer, never kept in git
 rm -rf "$server/iso/overlay/usr/share/sounds/phai"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$server/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"

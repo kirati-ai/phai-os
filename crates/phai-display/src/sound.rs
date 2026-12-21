@@ -126,3 +126,44 @@ mod tests {
         assert_eq!(session_line(0, "/usr/bin/dbus-daemon", &["--session", "--nofork"], "/r"), "sleep 0; exec /usr/bin/dbus-daemon --session --nofork");
     }
 }
+
+/// The longest the machine waits for the shutdown sound (เสียงตอนปิดเครื่อง, the ranat's, 1.95 s) before it
+/// powers off or restarts (the owner, 2026-12-21).
+pub const GOODBYE_MAX: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Waits until `done` says so or `max` has passed, looking every 20 ms: whether it was done in time. A sound
+/// stuck on a device that never answers costs `max`, never more.
+pub fn wait_at_most(mut done: impl FnMut() -> bool, max: std::time::Duration) -> bool {
+    let t0 = std::time::Instant::now();
+    loop {
+        if done() {
+            return true;
+        }
+        if t0.elapsed() >= max {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20).min(max.saturating_sub(t0.elapsed())));
+    }
+}
+
+#[cfg(test)]
+mod goodbye_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// What if the sound never ends (a stuck device): the wait ends at its limit; one that ends sooner
+    /// is not waited for longer.
+    #[test]
+    fn the_shutdown_sound_never_holds_the_machine() {
+        let t0 = Instant::now();
+        assert!(!wait_at_most(|| false, Duration::from_millis(150)));
+        let took = t0.elapsed();
+        assert!(took >= Duration::from_millis(150) && took < Duration::from_millis(400), "{took:?}");
+        let mut n = 0;
+        let t0 = Instant::now();
+        assert!(wait_at_most(|| { n += 1; n >= 3 }, GOODBYE_MAX));
+        assert!(t0.elapsed() < Duration::from_millis(500));
+        assert!(wait_at_most(|| true, Duration::ZERO));
+        assert_eq!(GOODBYE_MAX, Duration::from_secs(2));
+    }
+}

@@ -1,11 +1,11 @@
 //! เสียงของระบบ: Phai OS's own system sounds (signing in, the screen locked and unlocked, a notice,
 //! a warning...), made here from nothing but waves and noise: nothing recorded, nothing copied.
 //!
-//! The owner chose them by ear on 2026-12-13 from ten drafts: "ลมผ่านป่าไผ่" (wind through a bamboo
-//! grove) - a breath of wind, a soft chord, wooden bamboo notes - with the strong bass ("เบสมาก").
-//! The drafts were made in Python (numpy) and listened to; this is the same recipe in Rust, step for
-//! step, so what the CD carries is what was chosen: the same voices, room and loudness (the noise
-//! differs sample by sample, as any two gusts of wind do).
+//! The startup (sign-in) and shutdown sounds are the ระนาดเอก (ranat ek): the owner chose "ระนาด 2" by ear
+//! on 2026-12-21 from six drafts of ranat and khlui ("ฉันชอบ ระนาด 2 จัดเลย เอาเก่าเอาออก"), after the
+//! older ones were "คล้ายกับ windows เกินไป": a slower pentatonic phrase struck in octaves, its last
+//! note rolled (ระนาดรัว) and ringing; the shutdown the same falling. The shorter sounds (lock, a
+//! notice, mail...) are wooden bamboo notes over a breath of wind (2026-12-13).
 //!
 //! Every sound is equally loud (-23 dB RMS) and never above -6 dB at its peak: a system sound is
 //! never loud. [`render`] makes one as 48 kHz stereo; `phai-sound make DIR` writes them all as WAV
@@ -26,8 +26,8 @@ pub struct Event {
     pub skippable: bool,
 }
 
-/// Every system sound, in the order the drafts were heard.
-pub const EVENTS: [Event; 11] = [
+/// Every system sound, in the order the drafts were heard; the shutdown sound last (the owner, 2026-12-21).
+pub const EVENTS: [Event; 12] = [
     Event { id: "login", thai: "เข้าระบบ", skippable: false },
     Event { id: "logout", thai: "ออกจากระบบ", skippable: false },
     Event { id: "unlock", thai: "ปลดล็อก", skippable: false },
@@ -39,27 +39,14 @@ pub const EVENTS: [Event; 11] = [
     Event { id: "plug", thai: "เสียบอุปกรณ์", skippable: true },
     Event { id: "unplug", thai: "ถอดอุปกรณ์", skippable: true },
     Event { id: "battery-low", thai: "แบตเตอรี่ใกล้หมด", skippable: false },
+    Event { id: "shutdown", thai: "ปิดเครื่อง", skippable: false },
 ];
 
 /// The longest the shutdown sound may be: the machine waits for it before the screen goes dark.
 pub const SHUTDOWN_MAX_SECONDS: f64 = 2.0;
 
-/// The longest a startup sound of the pairs may be.
+/// The longest the startup (sign-in) sound may be.
 pub const STARTUP_MAX_SECONDS: f64 = 3.0;
-
-/// Pairs of drafts for the startup and shutdown sounds, for the owner to choose by ear (the owner, 2026-12-21: the sounds
-/// were "คล้ายกับ windows เกินไป", then "เอา ระนาด กับ ขลุ่ย มาให้เลือกสักอย่างละ 3 แบบ"): Thai bamboo and wood, not synth pads;
-/// a pentatonic scale (C D E G A). Each is `ID-startup` and `ID-shutdown` for [`render`] (the shutdown the same instrument
-/// falling), its name, what it is. The pair chosen becomes `login` and the event `shutdown`; until then none is on the
-/// CD (`phai-sound drafts DIR` writes them).
-pub const PAIRS: [(&str, &str, &str); 6] = [
-    ("r1", "ระนาด 1", "ranat ek: a bright quick run up, a ringing last note struck in octaves; down to a low octave"),
-    ("r2", "ระนาด 2", "ranat ek: a slower phrase, the last note rolled (two mallets in octaves, tremolo) and ringing"),
-    ("r3", "ระนาด 3", "ranat ek: two bars struck together (a fifth, then a sixth), each with a soft echo"),
-    ("k1", "ขลุ่ย 1", "khlui: a short breathy rising phrase, vibrato on the last note; falling to rest"),
-    ("k2", "ขลุ่ย 2", "khlui: grace notes, slides and a turn between the notes, Thai style"),
-    ("k3", "ขลุ่ย 3", "khlui over a soft bamboo knock pulse (two woods, tok-tak)"),
-];
 
 /// The sound named `id`, if there is one (anything else, a path or a typo, is none).
 pub fn event(id: &str) -> Option<Event> {
@@ -182,7 +169,7 @@ fn bass(f: f64, d: f64) -> Vec<f64> {
 /// How strong the bass is under every chord: "เบสมาก" (the drafts' 1.0; 0.35 and 0.6 were the others).
 pub const BASS: f64 = 1.0;
 
-// ---- Thai voices: ระนาดเอก, ขลุ่ย, the bamboo knock (PAIRS) ------------------------------------------
+// ---- ระนาดเอก: the startup and shutdown sounds ---------------------------------------------------
 
 /// A bar of the ระนาดเอก (ranat ek) struck by a hard mallet: the tone, the 4th partial a tuned bar is
 /// cut to (about 3.9 times), a weaker inharmonic one, the higher ones dying faster, and the click of
@@ -233,128 +220,21 @@ fn ranat_roll(t: &mut Take, note: &str, start: f64, d: f64, rate: f64, gain: f64
     }
 }
 
-/// A note of a khlui phrase: when, which, how long, and where its pitch comes from: a grace note
-/// (`from` another note, sliding over `glide` seconds) or the note before (`from` empty).
-type Blow<'a> = (f64, &'a str, f64, &'a str, f64);
-
-/// The ขลุ่ย (khlui, a bamboo flute): one breath through a phrase, legato. The tone (a soft fundamental,
-/// a little 2nd and 3rd), its breath (a band of noise, strongest at each note's start, the chiff),
-/// vibrato growing on a held note, and the pitch sliding between notes as `Blow` says.
-fn khlui(notes: &[Blow], d: f64, n: &mut Noise) -> Vec<f64> {
-    let total = len(d);
-    let raw: Vec<f64> = (0..total).map(|_| n.normal()).collect();
-    let (a, b) = (boxcar(&raw, 4), boxcar(&raw, 24));
-    let end = notes.last().map(|x| x.0 + x.2).unwrap_or(0.0);
-    let begin = notes.first().map(|x| x.0).unwrap_or(0.0);
-    let mut phase = 0.0;
-    let mut out = Vec::with_capacity(total);
-    let mut seg = 0;
-    for i in 0..total {
-        let t = i as f64 / R;
-        while seg + 1 < notes.len() && t >= notes[seg + 1].0 {
-            seg += 1;
-        }
-        let (st, note, _, from, glide) = notes[seg];
-        let target = hz(note);
-        let source = if !from.is_empty() {
-            hz(from)
-        } else if seg > 0 {
-            hz(notes[seg - 1].1)
-        } else {
-            target
-        };
-        let into = t - st;
-        let mut f = if glide > 0.0 && into < glide {
-            let x = (into / glide).clamp(0.0, 1.0);
-            let x = x * x * (3.0 - 2.0 * x);
-            source * (target / source).powf(x)
-        } else {
-            target
-        };
-        // vibrato, after a quarter second on the note
-        let held = (into - 0.25).max(0.0);
-        f *= 1.0 + 0.006 * (held / 0.3).min(1.0) * (2.0 * PI * 5.3 * t).sin();
-        phase += 2.0 * PI * f / R;
-        // the breath: in at the phrase's start, out at its end, a dip at each new note (tongued lightly)
-        let env = ((t - begin) / 0.07).clamp(0.0, 1.0) * ((end - t) / 0.28).clamp(0.0, 1.0) * (1.0 - 0.3 * (-into / 0.035).exp() * if seg > 0 { 1.0 } else { 0.0 });
-        let chiff = 1.0 + 2.2 * (-into / 0.05).exp();
-        let tone = phase.sin() + 0.16 * (2.0 * phase).sin() + 0.07 * (3.0 * phase).sin();
-        let breath = (a[i] - b[i]) * 0.45 * chiff;
-        out.push((tone + breath) * env * if t < begin { 0.0 } else { 1.0 });
-    }
-    out
+/// เสียงเปิดเครื่อง (the sign-in): a slower pentatonic phrase E5 G5 A5 struck in octaves, then C6 rolled for a
+/// second and left to ring ("ระนาด 2", the owner's choice, 2026-12-21).
+fn ranat_up(n: &mut Noise) -> Take {
+    let mut t = Take::new(2.8);
+    ranat_phrase(&mut t, &[(0.05, "E5", 0.55, 0.3), (0.27, "G5", 0.55, 0.3), (0.49, "A5", 0.55, 0.3)], true, n);
+    ranat_roll(&mut t, "C6", 0.71, 1.0, 13.0, 0.42, n);
+    t
 }
 
-/// The bamboo knock (กรับ, a slit drum's tok): a short hollow tone, struck, gone in a tenth of a second.
-fn knock(f: f64, d: f64) -> Vec<f64> {
-    (0..len(d))
-        .map(|i| {
-            let t = i as f64 / R;
-            let s = (2.0 * PI * f * t).sin() + 0.4 * (2.0 * PI * 2.32 * f * t).sin() * (-t * 60.0).exp();
-            s * (1.0 - (-t / 0.0006).exp()) * (-t * 28.0).exp()
-        })
-        .collect()
-}
-
-/// One of the PAIRS: its startup (`up`) or its shutdown.
-fn pair(id: &str, up: bool, n: &mut Noise) -> Option<Take> {
-    let mut t = Take::new(if up { 2.8 } else { 1.95 });
-    match (id, up) {
-        // a bright run up, the last note in octaves, ringing
-        ("r1", true) => {
-            let run = ["C5", "D5", "E5", "G5", "A5", "C6", "D6"];
-            let notes: Vec<Strike> = run.iter().enumerate().map(|(i, &x)| (0.05 + i as f64 * 0.075, x, 0.55, 0.22)).chain([(0.62, "E6", 0.8, 1.1)]).collect();
-            ranat_phrase(&mut t, &notes, false, n);
-            t.put(0.62, &ranat(hz("E5"), 2.1, 1.3, n), 0.5, 0.5);
-        }
-        ("r1", false) => {
-            let run = ["E6", "D6", "C6", "A5", "G5", "E5", "D5"];
-            let notes: Vec<Strike> = run.iter().enumerate().map(|(i, &x)| (0.04 + i as f64 * 0.075, x, 0.5, 0.2)).chain([(0.6, "C5", 0.75, 0.75)]).collect();
-            ranat_phrase(&mut t, &notes, false, n);
-            t.put(0.6, &ranat(hz("C4"), 1.3, 0.9, n), 0.55, 0.5);
-        }
-        // a slower phrase in octaves, the last note rolled
-        ("r2", true) => {
-            ranat_phrase(&mut t, &[(0.05, "E5", 0.55, 0.3), (0.27, "G5", 0.55, 0.3), (0.49, "A5", 0.55, 0.3)], true, n);
-            ranat_roll(&mut t, "C6", 0.71, 1.0, 13.0, 0.42, n);
-        }
-        ("r2", false) => {
-            ranat_phrase(&mut t, &[(0.04, "C6", 0.5, 0.25), (0.22, "A5", 0.5, 0.25), (0.40, "G5", 0.5, 0.25), (0.58, "E5", 0.5, 0.25)], true, n);
-            ranat_roll(&mut t, "C5", 0.76, 0.55, 12.0, 0.42, n);
-        }
-        // two bars struck together, each with a soft echo
-        ("r3", true) => {
-            for (st, lo, hi, g) in [(0.05, "C5", "G5", 0.7), (0.4, "C5", "G5", 0.22), (0.85, "E5", "C6", 0.75), (1.2, "E5", "C6", 0.24), (1.55, "E5", "C6", 0.09)] {
-                ranat_phrase(&mut t, &[(st, lo, g, 0.8), (st, hi, g * 0.85, 0.8)], false, n);
-            }
-        }
-        ("r3", false) => {
-            for (st, lo, hi, g) in [(0.04, "E5", "C6", 0.65), (0.36, "E5", "C6", 0.2), (0.7, "C4", "G4", 0.8), (1.02, "C4", "G4", 0.24), (1.34, "C4", "G4", 0.08)] {
-                ranat_phrase(&mut t, &[(st, lo, g, 0.6), (st, hi, g * 0.85, 0.6)], false, n);
-            }
-        }
-        // a short breathy rising phrase
-        ("k1", true) => t.put(0.0, &khlui(&[(0.08, "G4", 0.34, "", 0.0), (0.42, "A4", 0.3, "", 0.06), (0.72, "C5", 0.3, "", 0.06), (1.02, "D5", 0.26, "", 0.06), (1.28, "G5", 1.15, "", 0.09)], 2.8, n), 0.6, 0.5),
-        ("k1", false) => t.put(0.0, &khlui(&[(0.05, "D5", 0.3, "", 0.0), (0.35, "C5", 0.3, "", 0.07), (0.65, "A4", 0.3, "", 0.07), (0.95, "G4", 0.72, "", 0.1)], 1.95, n), 0.6, 0.5),
-        // grace notes, slides and a turn
-        ("k2", true) => t.put(0.0, &khlui(&[(0.08, "C5", 0.36, "A4", 0.1), (0.44, "D5", 0.24, "E5", 0.035), (0.68, "E5", 0.3, "", 0.13), (0.98, "G5", 0.12, "", 0.03), (1.1, "A5", 0.07, "", 0.02), (1.17, "G5", 0.07, "", 0.02), (1.24, "A5", 0.08, "", 0.02), (1.32, "G5", 1.0, "", 0.15)], 2.8, n), 0.6, 0.5),
-        ("k2", false) => t.put(0.0, &khlui(&[(0.05, "A5", 0.3, "C6", 0.04), (0.35, "G5", 0.1, "", 0.03), (0.45, "A5", 0.06, "", 0.02), (0.51, "G5", 0.24, "", 0.03), (0.75, "E5", 0.3, "", 0.15), (1.05, "D5", 0.16, "", 0.05), (1.21, "C5", 0.52, "", 0.2)], 1.95, n), 0.6, 0.5),
-        // over a soft knock pulse
-        ("k3", true) => {
-            for i in 0..6 {
-                t.put(0.04 + i as f64 * 0.4, &knock(if i % 2 == 0 { 420.0 } else { 300.0 }, 0.3), 0.32 * if i == 5 { 0.6 } else { 1.0 }, if i % 2 == 0 { 0.35 } else { 0.65 });
-            }
-            t.put(0.0, &khlui(&[(0.06, "G4", 0.4, "", 0.0), (0.46, "C5", 0.4, "", 0.07), (0.86, "D5", 0.4, "", 0.07), (1.26, "E5", 0.4, "", 0.07), (1.66, "G5", 0.85, "", 0.1)], 2.8, n), 0.55, 0.5);
-        }
-        ("k3", false) => {
-            for i in 0..4 {
-                t.put(0.04 + i as f64 * 0.4, &knock(if i % 2 == 0 { 420.0 } else { 300.0 }, 0.3), 0.32 * (1.0 - 0.18 * i as f64), if i % 2 == 0 { 0.35 } else { 0.65 });
-            }
-            t.put(0.0, &khlui(&[(0.06, "G5", 0.4, "", 0.0), (0.46, "E5", 0.4, "", 0.07), (0.86, "D5", 0.4, "", 0.07), (1.26, "C5", 0.42, "", 0.08)], 1.95, n), 0.55, 0.5);
-        }
-        _ => return None,
-    }
-    Some(t)
+/// เสียงปิดเครื่อง: the same falling, C6 A5 G5 E5, then C5 rolled and left to ring.
+fn ranat_down(n: &mut Noise) -> Take {
+    let mut t = Take::new(1.95);
+    ranat_phrase(&mut t, &[(0.04, "C6", 0.5, 0.25), (0.22, "A5", 0.5, 0.25), (0.40, "G5", 0.5, 0.25), (0.58, "E5", 0.5, 0.25)], true, n);
+    ranat_roll(&mut t, "C5", 0.76, 0.55, 12.0, 0.42, n);
+    t
 }
 
 // ---- putting together --------------------------------------------------------------------------
@@ -412,22 +292,11 @@ fn grove(r: &Recipe, n: &mut Noise) -> Take {
     t
 }
 
-/// The sign-in sound: the chosen draft ("10 · ลมผ่านป่าไผ่", round 1) with its bass.
-fn signin(n: &mut Noise) -> Take {
-    let mut t = Take::new(3.6);
-    t.put(0.0, &wind(3.5, n), 0.25, 0.5);
-    t.put(0.3, &pad(&[hz("C4"), hz("G4"), hz("E5")], 3.2), 0.4, 0.5);
-    t.put(0.25, &bass(hz("C2"), 3.3), BASS, 0.5);
-    for (i, (note, pan)) in [("G5", 0.3), ("E5", 0.7), ("C6", 0.5)].into_iter().enumerate() {
-        t.put(0.6 + i as f64 * 0.35, &bamboo(hz(note), 1.2), 0.7, pan);
-    }
-    t
-}
-
 fn take(id: &str, n: &mut Noise) -> Option<Take> {
     let r = |total, notes, chord, breeze, chord_gain, low, low_gain| Recipe { total, notes, chord, breeze, chord_gain, low, low_gain };
     let t = match id {
-        "login" => signin(n),
+        "login" => ranat_up(n),
+        "shutdown" => ranat_down(n),
         "logout" => grove(&r(2.8, &[(0.3, "C6", 0.5), (0.62, "E5", 0.7), (0.94, "G4", 0.3)], &["C4", "G4", "C5"], 0.25, 0.4, Some("C2"), 1.0), n),
         "unlock" => grove(&r(1.5, &[(0.12, "E5", 0.4), (0.36, "C6", 0.6)], &["C4", "G4"], 0.15, 0.3, Some("C2"), 0.5), n),
         "lock" => grove(&r(1.3, &[(0.08, "C6", 0.6), (0.32, "E5", 0.4)], &["C4", "G4"], 0.12, 0.25, Some("C2"), 0.5), n),
@@ -438,14 +307,7 @@ fn take(id: &str, n: &mut Noise) -> Option<Take> {
         "plug" => grove(&r(0.75, &[(0.02, "C5", 0.4), (0.14, "G5", 0.6)], &[], 0.0, 0.4, None, 0.0), n),
         "unplug" => grove(&r(0.75, &[(0.02, "G5", 0.6), (0.14, "C5", 0.4)], &[], 0.0, 0.4, None, 0.0), n),
         "battery-low" => grove(&r(1.6, &[(0.04, "G5", 0.5), (0.36, "E5", 0.5), (0.68, "C5", 0.5)], &["C4"], 0.04, 0.2, Some("C2"), 0.6), n),
-        // the PAIRS: ID-startup, ID-shutdown
-        other => {
-            let (pid, which) = other.split_once('-')?;
-            if !PAIRS.iter().any(|p| p.0 == pid) || !matches!(which, "startup" | "shutdown") {
-                return None;
-            }
-            pair(pid, which == "startup", n)?
-        }
+        _ => return None,
     };
     Some(t)
 }
@@ -626,7 +488,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_as_long_as_its_recipe_equally_loud_and_never_above_minus_6_db() {
-        let lengths = [3.6, 2.8, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6, 1.8];
+        let lengths = [2.8, 2.8, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6, 1.95];
         for (e, secs) in EVENTS.iter().zip(lengths) {
             let x = render(e.id).unwrap();
             assert_eq!(x.len(), len(secs) * 2, "{}", e.id);
@@ -641,58 +503,33 @@ mod tests {
         }
     }
 
-    /// Every pair of drafts: made the same every time from its recipe, the startup no longer than 3 s and the
-    /// shutdown than the machine waits for it, as loud as the other sounds and never above -6 dB, each different;
-    /// anything else of the form ID-WHICH is no sound.
+    /// The ranat's two (the owner, 2026-12-21): the same every time, the startup at most 3 s and the shutdown no
+    /// longer than the machine waits for it, as loud as the others, never above -6 dB, different from each other.
     #[test]
-    fn the_pairs_are_short_equal_and_the_same_every_time() {
-        let mut all = vec![];
-        for (id, _, _) in PAIRS {
-            for (which, max) in [("startup", STARTUP_MAX_SECONDS), ("shutdown", SHUTDOWN_MAX_SECONDS)] {
-                let name = format!("{id}-{which}");
-                let x = render(&name).unwrap();
-                let secs = x.len() as f64 / 2.0 / RATE as f64;
-                assert!(secs <= max, "{name}: {secs} s");
-                assert!(x.iter().fold(0.0f32, |m, v| m.max(v.abs())) <= 0.5 + 1e-6, "{name}");
-                let r = db(rms(&x));
-                assert!(r <= -22.9 && r > -27.0, "{name}: {r:.1} dB RMS");
-                assert!(x.iter().all(|v| v.is_finite()), "{name}");
-                assert!(!all.contains(&x), "{name} is another's");
-                all.push(x);
-            }
+    fn the_ranat_startup_and_shutdown() {
+        let up = render("login").unwrap();
+        let down = render("shutdown").unwrap();
+        assert_eq!(render("shutdown").unwrap(), down, "the same every time");
+        for (x, max) in [(&up, STARTUP_MAX_SECONDS), (&down, SHUTDOWN_MAX_SECONDS)] {
+            let secs = x.len() as f64 / 2.0 / RATE as f64;
+            assert!(secs <= max, "{secs} s");
+            assert!(x.iter().fold(0.0f32, |m, v| m.max(v.abs())) <= 0.5 + 1e-6);
+            let r = db(rms(x));
+            assert!(r <= -22.9 && r > -27.0, "{r:.1} dB RMS");
+            assert!(x.iter().all(|v| v.is_finite()));
         }
-        // the same every time (one is enough: every recipe takes its noise from its name alone)
-        assert_eq!(render("r2-startup").unwrap(), all[2]);
-        for bad in ["r9-startup", "r1-", "-startup", "r1-login", "r1", "k1-shutdown-x", "shutdown-1"] {
-            assert!(render(bad).is_none(), "{bad}");
+        assert_ne!(up, down);
+        assert!(event("shutdown").is_some_and(|e| !e.skippable));
+        // the drafts are gone: no other name of theirs is a sound
+        for old in ["r2-startup", "r1-shutdown", "k1-startup", "shutdown-1", "shutdown-4"] {
+            assert!(render(old).is_none(), "{old}");
         }
-        // not on the CD until one is chosen
-        assert!(EVENTS.iter().all(|e| e.id != "shutdown" && !PAIRS.iter().any(|p| e.id.starts_with(p.0))));
-        let w = wav_at(&all[0], 44100);
-        assert_eq!(u32::from_le_bytes([w[24], w[25], w[26], w[27]]), 44100);
     }
 
     #[test]
     fn the_same_sound_every_time_so_two_builds_of_a_cd_agree() {
         assert_eq!(render("unlock"), render("unlock"));
         assert_ne!(render("lock"), render("unlock"));
-    }
-
-    #[test]
-    fn the_sign_in_sound_carries_the_strong_bass_the_owner_chose() {
-        // the drafts measured 43 % of "เบสมาก"'s energy below 200 Hz (23 % for the middle one)
-        let x = render("login").unwrap();
-        let mono: Vec<f64> = x.chunks_exact(2).map(|c| (c[0] as f64 + c[1] as f64) / 2.0).collect();
-        let n = mono.len().next_power_of_two();
-        let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
-        re[..mono.len()].copy_from_slice(&mono);
-        fft(&mut re, &mut im, false);
-        let power = |i: usize| re[i] * re[i] + im[i] * im[i];
-        let cut = 200 * n / RATE as usize;
-        let low: f64 = (1..cut).map(power).sum();
-        let all: f64 = (1..n / 2).map(power).sum();
-        let share = low / all;
-        assert!((0.33..0.55).contains(&share), "{:.0} % below 200 Hz", share * 100.0);
     }
 
     #[test]

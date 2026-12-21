@@ -908,6 +908,7 @@ mod desk {
 
     // ให้คนอื่นเข้ามาช่วยเครื่องนี้: the socket and the desktop's side (docs/share.md)
     include!("main_share.rs");
+    include!("main_goodbye.rs");
 
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
@@ -2571,6 +2572,9 @@ mod desk {
                 return;
             }
             let cmd = argv.join(" ");
+            if matches!(prog.as_str(), "poweroff" | "reboot") {
+                self.goodbye();
+            }
             match self.command_as(prog, true).args(&argv[1..]).spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} as root ({})", c.id());
@@ -8006,6 +8010,7 @@ mod desk {
 
         fn power(&mut self) {
             if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
+                self.goodbye();
                 let _ = std::process::Command::new("poweroff").spawn();
             }
             self.quit = true;
@@ -8013,6 +8018,7 @@ mod desk {
 
         fn restart(&mut self) {
             if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
+                self.goodbye();
                 let _ = std::process::Command::new("reboot").spawn();
             }
             self.quit = true;

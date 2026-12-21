@@ -1,12 +1,11 @@
 //! `phai-sound`: Phai OS's system sounds (chime.rs).
 //!
 //!   phai-sound make DIR     write every sound as DIR/ID.wav (the CD's build, on the build computer)
-//!   phai-sound drafts DIR   the startup and shutdown pairs (chime::PAIRS) as DIR/ID-startup.wav and
-//!                           DIR/ID-shutdown.wav, at 44.1 kHz, for the owner to choose by ear
 //!   phai-sound play ID      play one, as the person whose session it is (phai-display runs it)
 //!   phai-sound off | on     the person's own switch (ตั้งค่า > เสียง > เสียงของระบบ)
 //!   phai-sound state        "on" or "off"
-//!   phai-sound shutdown off | on | state   the shutdown sound's own switch (on unless turned off)
+//!   phai-sound startup off | on | state    เสียงตอนเปิดเครื่อง: the sign-in sound's own switch (on unless turned off)
+//!   phai-sound shutdown off | on | state   เสียงตอนปิดเครื่อง: the shutdown sound's own switch (on unless turned off)
 //!   phai-sound list         the sounds' ids and Thai names
 //!
 //! What if, for `play`:
@@ -39,25 +38,24 @@ fn main() -> ExitCode {
             Some(dir) => make(Path::new(dir)),
             None => Err("usage: phai-sound make DIR".into()),
         },
-        Some("drafts") => match arg(1) {
-            Some(dir) => drafts(Path::new(dir)),
-            None => Err("usage: phai-sound drafts DIR".into()),
-        },
         Some("play") => match arg(1).and_then(chime::event) {
             Some(e) => play(e),
             None => Err(format!("no such sound: {} (phai-sound list)", arg(1).unwrap_or(""))),
         },
         Some("off") => set(false),
         Some("on") => set(true),
-        Some("shutdown") => match arg(1) {
-            Some("off") => set_in(shutdown_file(), false),
-            Some("on") => set_in(shutdown_file(), true),
-            Some("state") => {
-                println!("{}", if shutdown_on() { "on" } else { "off" });
-                Ok(())
+        Some(which @ ("startup" | "shutdown")) => {
+            let file = own_file(which);
+            match arg(1) {
+                Some("off") => set_in(file, false),
+                Some("on") => set_in(file, true),
+                Some("state") => {
+                    println!("{}", if switched_on(file) { "on" } else { "off" });
+                    Ok(())
+                }
+                _ => Err(format!("usage: phai-sound {which} on | off | state")),
             }
-            _ => Err("usage: phai-sound shutdown on | off | state".into()),
-        },
+        }
         Some("state") => {
             println!("{}", if on() { "on" } else { "off" });
             Ok(())
@@ -90,20 +88,6 @@ fn make(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn drafts(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let list = chime::PAIRS.iter().flat_map(|(id, _, _)| [format!("{id}-startup"), format!("{id}-shutdown")]);
-    for id in list {
-        let name = &id;
-        let x = chime::render(&id).ok_or("no recipe")?;
-        let y = phai_sound::mix::Rate::new(chime::RATE, 44100).run(&x);
-        let p = dir.join(format!("{name}.wav"));
-        std::fs::write(&p, chime::wav_at(&y, 44100)).map_err(|err| format!("{}: {err}", p.display()))?;
-        println!("{} {:.2} s ({id})", p.display(), y.len() as f64 / 2.0 / 44100.0);
-    }
-    Ok(())
-}
-
 /// The person's switch: `~/.config/phai/sounds` holds "off" while their system sounds are off.
 fn switch_file() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/phai/sounds"))
@@ -114,14 +98,25 @@ fn on() -> bool {
     switch_file().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim() != "off").unwrap_or(true)
 }
 
-/// The shutdown sound's own switch (เสียงตอนปิดเครื่อง): `~/.config/phai/sounds-shutdown` holds "off" while it is
-/// off; on by default. System sounds off silence it too.
-fn shutdown_file() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/phai/sounds-shutdown"))
+/// The startup and shutdown sounds' own switches (แผงควบคุม › เสียง: เสียงตอนเปิดเครื่อง, เสียงตอนปิดเครื่อง):
+/// `~/.config/phai/sounds-startup` and `sounds-shutdown` hold "off" while one is off; on by default.
+fn own_file(which: &str) -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| Path::new(&h).join(format!(".config/phai/sounds-{which}")))
 }
 
-fn shutdown_on() -> bool {
-    shutdown_file().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim() != "off").unwrap_or(true)
+fn switched_on(file: Option<PathBuf>) -> bool {
+    file.and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim() != "off").unwrap_or(true)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+/// Whether the sound `id` plays: system sounds on, and for the sign-in (เสียงตอนเปิดเครื่อง) and the shutdown
+/// (เสียงตอนปิดเครื่อง) their own switch on too; system sounds off silence both.
+fn allowed(id: &str, sounds: bool, startup: bool, shutdown: bool) -> bool {
+    sounds && match id {
+        "login" => startup,
+        "shutdown" => shutdown,
+        _ => true,
+    }
 }
 
 fn set(on: bool) -> Result<(), String> {
@@ -157,9 +152,11 @@ fn play(e: chime::Event) -> Result<(), String> {
         std::thread::sleep(Duration::from_secs(10));
         std::process::exit(0);
     });
-    if !on() || (e.id == "shutdown" && !shutdown_on()) {
+    if !allowed(e.id, on(), switched_on(own_file("startup")), switched_on(own_file("shutdown"))) {
         return Ok(());
     }
+    // at power off the machine waits at most 2 s (phai-display): PipeWire is waited for 1 s, not 6
+    let wait_server = Duration::from_secs(if e.id == "shutdown" { 1 } else { 6 });
     // a notice right after another sound is skipped: a burst is one sound
     let last = std::env::var_os("XDG_RUNTIME_DIR").map(|d| Path::new(&d).join("phai-sound.last"));
     if let Some(p) = &last {
@@ -183,7 +180,7 @@ fn play(e: chime::Event) -> Result<(), String> {
         loop {
             match phai_sound::open(phai_sound::Out::Server, chime::RATE, e.thai) {
                 Ok(s) => break s,
-                Err(why) if t0.elapsed() > Duration::from_secs(6) => return Err(format!("PipeWire did not come: {why}")),
+                Err(why) if t0.elapsed() > wait_server => return Err(format!("PipeWire did not come: {why}")),
                 Err(_) => std::thread::sleep(Duration::from_millis(150)),
             }
         }
@@ -197,4 +194,30 @@ fn play(e: chime::Event) -> Result<(), String> {
     // what was written is heard before the program (and its stream) ends
     std::thread::sleep(Duration::from_secs_f64(sink.delay().clamp(0.0, 2.0) + 0.05));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// เสียงตอนเปิดเครื่อง and เสียงตอนปิดเครื่อง: each its own switch; system sounds off silence both;
+    /// the other sounds follow system sounds alone.
+    #[test]
+    fn the_switches() {
+        assert!(allowed("login", true, true, true) && allowed("shutdown", true, true, true));
+        assert!(!allowed("login", true, false, true) && allowed("shutdown", true, false, true));
+        assert!(allowed("login", true, true, false) && !allowed("shutdown", true, true, false));
+        assert!(!allowed("login", false, true, true) && !allowed("shutdown", false, true, true) && !allowed("lock", false, true, true));
+        assert!(allowed("lock", true, false, false));
+        // a switch file: "off" is off, anything else or none is on
+        let dir = std::env::temp_dir().join(format!("phai-sound-switch-{}", std::process::id()));
+        let f = dir.join("sounds-startup");
+        assert!(switched_on(Some(f.clone())) && switched_on(None));
+        set_in(Some(f.clone()), false).unwrap();
+        assert!(!switched_on(Some(f.clone())));
+        set_in(Some(f.clone()), true).unwrap();
+        assert!(switched_on(Some(f.clone())));
+        set_in(Some(f.clone()), true).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
