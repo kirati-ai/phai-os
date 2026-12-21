@@ -8,20 +8,23 @@ profile_phai_server() {
 	profile_standard
 	kernel_flavors="lts"
 	kernel_addons=
+	# the quiet boot, as the Desktop's (the owner, 2026-12-08: "อย่าลืม boot screen ด้วยนะ
+	# ฉันไม่ชอบหน้าดำๆ"; decision 42: no black text screen for people): phai-init as PID 1
+	# (Alpine's initramfs reads init= and switch_roots to it), the kernel silent, its words
+	# and the CD initramfs's on the second console (Ctrl+Alt+F2, for rescue); phai-init's
+	# boot screen (phai-splash) is the first picture. If phai-init fails it hands over to
+	# /sbin/init (BusyBox init and OpenRC).
+	kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 console=tty2 init=/usr/local/bin/phai-init"
+	# the boot menu's second entry: Alpine's init and OpenRC with their words, the way back
+	kernel_cmdline_back="quiet"
 	case "$ARCH" in
 	arm*|aarch64)
-		kernel_cmdline="console=tty0 console=ttyAMA0"
-		;;
-	*)
-		# the quiet boot, as the Desktop's (the owner, 2026-12-08: "อย่าลืม boot screen ด้วยนะ
-		# ฉันไม่ชอบหน้าดำๆ"; decision 42: no black text screen for people): phai-init as PID 1
-		# (Alpine's initramfs reads init= and switch_roots to it), the kernel silent, its words
-		# and the CD initramfs's on the second console (Ctrl+Alt+F2, for rescue); phai-init's
-		# boot screen (phai-splash) is the first picture. If phai-init fails it hands over to
-		# /sbin/init (BusyBox init and OpenRC).
-		kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 console=tty2 init=/usr/local/bin/phai-init"
-		# the boot menu's second entry: Alpine's init and OpenRC with their words, the way back
-		kernel_cmdline_back="quiet"
+		# ARM the same as x86_64 since 2026-12-21 (until then the ARM CD booted OpenRC
+		# straight, with no phai-init, while the installed ARM disk booted phai-init): the first
+		# serial port (ttyAMA0, QEMU's virt and most ARM boards and cloud machines) gets the
+		# kernel's words too, before tty2, which stays /dev/console as on x86_64
+		kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 console=ttyAMA0 console=tty2 init=/usr/local/bin/phai-init"
+		kernel_cmdline_back="console=ttyAMA0 console=tty0"
 		;;
 	esac
 	syslinux_serial="0 115200"
@@ -201,7 +204,7 @@ syslinux_gen_config() {
 # Same as mkimg.base.sh, but with a named menu entry and a 3 second wait (UEFI)
 grub_gen_config() {
 	local _f _p _initrd
-	# hidden: Esc or Shift in that second shows the menu (the way back); ARM keeps its 3 s
+	# hidden: Esc or Shift in that second shows the menu (the way back), on x86_64 and ARM alike
 	if [ -n "$kernel_cmdline_back" ]; then
 		echo "set timeout_style=hidden"
 		echo "set timeout=1"
