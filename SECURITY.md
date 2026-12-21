@@ -31,6 +31,22 @@ in the release notes if they wish.
 
 ก่อน 1.0 แก้เฉพาะรุ่นล่าสุด / Before 1.0, only the latest release gets fixes.
 
+## ช่องโหว่ที่รู้แล้วในแผ่นรุ่น Preview / Known issues in the Preview CDs
+
+ตรวจกับแพ็กเกจในแผ่นจริงและฐานข้อมูลแพ็กเกจของ Alpine (pkgs.alpinelinux.org) เมื่อ 2026-12-21 ·
+Checked against the packages on the CDs and Alpine's package index on 2026-12-21.
+
+| ช่องโหว่ / Issue | อยู่ในแผ่น / On the CD | สถานะ / Status |
+|---|---|---|
+| **FFmpeg CVE-2026-156404** (CVSS 7.3): heap buffer overflow ใน filter `siti` บนระบบ 32-bit เมื่อประมวลผลวิดีโอขนาดใหญ่ / in the `siti` filter on 32-bit systems with large video | Desktop: `ffmpeg-libavfilter 8.1.4-r0` (Alpine v3.24) · Server: ไม่มี FFmpeg / none | **ยังเปิดอยู่ / OPEN.** Alpine v3.24 ยังไม่มีรุ่นที่แก้ (8.1.4-r0, 2026-12-02); ยังไม่มีหน้าใน security.alpinelinux.org. ความเสี่ยงต่ำ: แผ่นเป็น 64-bit (x86_64) เท่านั้น และ `siti` เป็น filter วัดคุณภาพภาพ ไม่ทำงานตอนเปิดดูวิดีโอตามปกติ แต่ยืนยัน 100% ไม่ได้จนกว่าต้นทางจะลงรายละเอียด. แก้เมื่อ Alpine ออกแพ็กเกจที่แก้ แล้วส่งเป็นอัปเดตที่เซ็นของ Phai / Low risk: the CDs are 64-bit only and `siti` is a quality-measuring filter that ordinary playback does not run; not confirmed until upstream publishes details. Fixed when Alpine ships a patched package, delivered as a signed Phai update. |
+| Linux CVE-2026-98432 (CVSS 9.8): use-after-free ในโค้ด IPv4 / in IPv4 networking | ทั้งสองแผ่น / both: `linux-lts 6.18.68-r0` | **แก้แล้ว / FIXED** |
+| OpenSSH (ช่องโหว่ 2026-12) | `openssh-server 10.3_p1-r2` | **แก้แล้ว / FIXED**, และ SSH ปิดไว้ตั้งแต่แรก เปิดเมื่อผู้ติดตั้งให้กุญแจเท่านั้น / and SSH is off unless a key is given at install |
+| root บน live CD ไม่มีรหัสผ่าน / live CD root with an empty password | — | **แก้แล้ว / FIXED**: บัญชีรหัสว่างถูกล็อกก่อนหน้า login ขึ้น (`phai-live-lock`) / accounts with an empty password are locked before any login prompt |
+
+แผ่นรุ่น Preview ใช้ Linux kernel และแพ็กเกจของ Alpine Linux: ช่องโหว่ของ Alpine เป็นของแผ่นเราด้วยจนกว่าจะได้อัปเดต ·
+The Preview CDs run Alpine Linux's kernel and packages: Alpine's vulnerabilities are ours too until an update is shipped.
+รายการการโจมตีที่ทดสอบกับโค้ดของไผ่เอง / attacks tested against Phai's own code: docs/known-attacks.md.
+
 ## สิ่งที่ทำอยู่แล้ว / What is already done
 
 ดู docs/security.md (กฎของทุกโปรแกรมไผ่) และ docs/cert (ใบรับรองของทุกประตูที่หันออกเครือข่าย: เทสต์จากสเปก ใช้กับโปรแกรมจริง และ fuzz)
