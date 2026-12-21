@@ -125,6 +125,16 @@ pub fn ours(root: &Path) -> Vec<(String, String, String, u64)> {
     v
 }
 
+/// The programs an edition's CD installs (roles/common.list and the edition's list name their
+/// /usr/local/bin file), in PROGRAMS' order, sized 0 (not on this machine): the page as that
+/// edition shows it, for pictures drawn on another machine (`phai-center --picture OUT --edition`).
+/// Both editions run this one program and this one form; only what is installed differs.
+pub fn edition_programs(edition: &str) -> Vec<(String, String, String, u64)> {
+    let own = if edition == "server" { LISTS[1] } else { LISTS[2] };
+    let named = |f: &str| [LISTS[0], own].iter().flat_map(|t| t.lines()).map(str::trim).any(|l| l == format!("/usr/local/bin/{f}"));
+    PROGRAMS.iter().filter(|(f, _, _)| named(f)).map(|(f, th, what)| (f.to_string(), th.to_string(), what.to_string(), 0)).collect()
+}
+
 /// One Windows program the person installed (an `ID.app` file of phai-win).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinApp {
@@ -585,6 +595,20 @@ mod tests {
         let mut c = c;
         Program::clicked(&mut c, FORM.get("updates").unwrap());
         assert!(!c.live().hidden.contains("find") && c.live().hidden.contains("install"), "find, and nothing to install yet");
+    }
+
+    /// One program, one form for both editions: each edition's page lists what its CD installs, the
+    /// family's programs on both, the roles' only on the Server, the Desktop's apps only on the Desktop.
+    #[test]
+    fn both_editions_one_page_their_own_programs() {
+        let (server, desktop) = (edition_programs("server"), edition_programs("desktop"));
+        let has = |v: &[(String, String, String, u64)], f: &str| v.iter().any(|p| p.0 == f);
+        for both in ["phai-center", "phai-studio", "phai-dbstudio", "phai-desk", "phai-display"] {
+            assert!(has(&server, both) && has(&desktop, both), "{both}");
+        }
+        assert!(has(&server, "phai-roles") && !has(&desktop, "phai-roles"));
+        assert!(!has(&server, "phai-browser") && !has(&desktop, "phai-browser"), "on no CD yet");
+        assert!(server.len() >= 10 && desktop.len() >= 10, "{} {}", server.len(), desktop.len());
     }
 
     /// Every program of Phai's that the two editions install has its name here, and the page lists the

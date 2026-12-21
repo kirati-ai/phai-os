@@ -42,6 +42,14 @@ impl Work for Fake {
     fn power(&self, _: Power) -> Result<(), String> {
         Ok(())
     }
+    /// A made-up authority (any DER does for the page): the certificate's button, its fingerprint and steps.
+    fn ca(&self) -> Option<Vec<u8>> {
+        Some(b"\x30\x82\x01\x0a phai-office preview authority".to_vec())
+    }
+    /// As an installed machine with HTTPS: the status page's address and QR say https://.
+    fn https(&self) -> bool {
+        !self.cd
+    }
     fn packages(&self) -> String {
         "busybox-1.37.0-r30 x86_64 {busybox} (GPL-2.0-only) [installed]\nmusl-1.2.5-r21 x86_64 {musl} (MIT) [installed]\nopenssh-10.3_p1-r2 x86_64 {openssh} (SSH-OpenSSH) [installed]\n".into()
     }
