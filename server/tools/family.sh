@@ -143,7 +143,7 @@ licence phai-studio "$studio"
 # today's look; the names are its linux/pack/build.sh's. The Server's relay (ศูนย์รีโมทไผ่) is server/tools/iso-build.sh's.
 desk=${PHAI_DESK:-$root/../phai-desk}
 checked phai-desk "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/linux/Cargo.toml"
-musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" --bin phai-desk --bin phai-desk-agent || die "phai-desk was not built"
+musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" -p phai-desk-linux -p phai-desk-linux-host --bin phai-desk --bin phai-desk-agent || die "phai-desk was not built"
 cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk" "$overlay/usr/local/bin/phai-desk"
 # its agent (phai-desk a997fbd, linux/host): this machine's ID and password beside Connect, sharing the screen only when
 # the person turns ให้คนอื่นเข้ามาช่วยเครื่องนี้ได้ on; phai-display starts it at sign-in and lets only this exact file,
