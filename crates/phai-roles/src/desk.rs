@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub const PORT: u16 = 5601;
 const SECRET: &str = "/etc/phai/desk/agent-secret";
 const LOG: &str = "/var/log/phai-desk-relay.log";
+const PROGRAM: &str = "/usr/local/bin/phai-desk-relay";
 /// The role is on: its runlevel link (the link itself; it points at /etc/init.d).
 const ON: &str = "/etc/runlevels/default/phai-desk-relay";
 const DNS_SETTINGS: &str = "/etc/phai/dns.conf";
@@ -35,6 +36,8 @@ pub const MAX_READ: u64 = 4 << 20;
 /// What the window knows of the machine (or given, in tests and pictures).
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
+    /// The relay's program is on this machine (a CD built before it came has none: an update brings it).
+    pub program: bool,
     pub on: bool,
     /// Something listens on 5601 (the relay is up).
     pub listening: bool,
@@ -108,6 +111,7 @@ impl Seen {
         }
         let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
         Seen {
+            program: std::path::Path::new(PROGRAM).is_file(),
             on,
             listening,
             connected,
@@ -121,12 +125,15 @@ impl Seen {
     /// An office's Server as an example (a picture of the window on Windows).
     #[cfg_attr(unix, allow(dead_code))]
     pub fn example() -> Seen {
-        Seen { on: true, listening: true, connected: 37, secret: true, host: "office-srv".into(), domain: "home.arpa".into(), addr: Some([192, 168, 1, 10]) }
+        Seen { program: true, on: true, listening: true, connected: 37, secret: true, host: "office-srv".into(), domain: "home.arpa".into(), addr: Some([192, 168, 1, 10]) }
     }
 }
 
 /// How the role is, in Thai.
 pub fn state_words(s: &Seen) -> String {
+    if !s.program && !s.on {
+        return "ยังไม่มีโปรแกรมของศูนย์บนเครื่องนี้ มากับอัปเดตของไผ่".into();
+    }
     match (s.on, s.listening) {
         (false, _) => "ปิดอยู่ กด เปิดใช้ ให้ช่างเข้าถึงเครื่องในออฟฟิศผ่านเครื่องนี้ด้วยเลข ID".into(),
         (true, true) => format!("ทำงานอยู่ รอเครื่องลูกข่ายที่พอร์ต {PORT}"),
@@ -227,6 +234,10 @@ impl DeskEvents for Desk {
             return;
         }
         let on = !self.seen.on;
+        if on && !self.seen.program {
+            self.say("เปิดใช้ไม่ได้: ยังไม่มีโปรแกรมของศูนย์บนเครื่องนี้");
+            return;
+        }
         if !on && !self.confirm {
             self.confirm = true;
             self.say("กด ยืนยันปิด ช่างที่กำลังดูแลเครื่องผ่านศูนย์นี้จะหลุด รหัสลับยังเก็บไว้");
@@ -368,5 +379,10 @@ broken line
         assert_eq!(w.live.text["toggle"], "เปิดใช้");
         DeskEvents::toggle(&mut w, FORM.get("toggle").unwrap());
         assert!(w.job.is_some());
+        // a machine whose CD came before the relay: said, and nothing is asked of phaid
+        let mut w = Desk::new(Seen { program: false, on: false, ..Seen::example() }, false);
+        assert!(w.live.text["state"].starts_with("ยังไม่มีโปรแกรม"));
+        DeskEvents::toggle(&mut w, FORM.get("toggle").unwrap());
+        assert!(w.job.is_none() && w.live.text["said"].starts_with("เปิดใช้ไม่ได้"));
     }
 }

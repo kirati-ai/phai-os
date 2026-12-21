@@ -36,7 +36,8 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     if req.cmd == "services" {
         let mut list: Vec<Value> = ROLES.iter().map(|(role, svc)| {
             let on = std::fs::symlink_metadata(Path::new(RUNLEVEL).join(svc)).is_ok();
-            let here = Path::new(SERVICES).join(svc).is_file();
+            // a role whose program is not on this machine (a CD built before it came) is not offered
+            let here = Path::new(SERVICES).join(svc).is_file() && program_here(role);
             Value::object([("name", Value::from(*role)), ("service", Value::from(*svc)), ("on", Value::from(on)), ("here", Value::from(here))])
         }).collect();
         // Firefox ESR and LibreOffice for now: packages put on and taken off, no service of their own
@@ -109,6 +110,9 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
             fixed_note = crate::print::ready().map_err(|e| Fault::new(Code::Failed, e))?;
         }
     }
+    if on && !program_here(role) {
+        return Err(Fault::new(Code::Failed, format!("{name}: its program is not on this machine (an update brings it)")));
+    }
     if *role == "desk" && on {
         // ศูนย์รีโมทไผ่: its user, its folder and secret, the firewall's 5601 while it is on (desk_centre.rs)
         #[cfg(unix)]
@@ -163,6 +167,19 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         crate::web::yield_ports(false);
     }
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
+}
+
+/// The program a role runs that comes from another repository and so may be missing from a CD built
+/// before it came (ศูนย์รีโมทไผ่'s relay from phai-desk); None for the rest, always on the CD with phaid.
+pub fn program_of(role: &str) -> Option<&'static str> {
+    match role {
+        "desk" => Some("/usr/local/bin/phai-desk-relay"),
+        _ => None,
+    }
+}
+
+fn program_here(role: &str) -> bool {
+    program_of(role).is_none_or(|p| Path::new(p).is_file())
 }
 
 /// SIGHUP to a daemon: read your settings again (phai-sys, shared with the roles' programs).

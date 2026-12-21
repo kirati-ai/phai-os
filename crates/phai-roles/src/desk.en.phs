@@ -27,5 +27,3 @@ l_now.Text = Connected now
 now.Text =
 # รายชื่อเครื่องและสิทธิ์ของช่าง (แดชบอร์ด) ยังไม่มีบนเครื่องนี้
 next.Text = The list of computers and technicians' rights (the dashboard) is not on this machine yet
-#
-said.Text =

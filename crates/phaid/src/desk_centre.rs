@@ -144,5 +144,8 @@ mod tests {
         assert!(n("--max-per-address") <= 256);
         assert!(s.before.iter().any(|b| b == "/usr/local/bin/phai-fw refresh phai-desk-relay"));
         assert!(crate::services::ROLES.contains(&("desk", "phai-desk-relay")));
+        // the program the service runs is the one whose absence keeps the role out of เพิ่มบริการ
+        assert_eq!(crate::services::program_of("desk"), Some(w[0]));
+        assert_eq!(crate::services::program_of("mail"), None);
     }
 }
