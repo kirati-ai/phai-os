@@ -17,10 +17,16 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ))?;
-    out.text("\" as=\"font\" type=\"font/ttf\" crossorigin>\n<script nonce=\"")?;
+    out.text("\" as=\"font\" type=\"font/ttf\" crossorigin>\n<script src=\"")?;
+    out.local_url(&( BUILD.asset("/themes.js") ))?;
+    out.text("\"")?;
+    out.text(&req.nonce_attr())?;
+    out.text("></script>\n<script nonce=\"")?;
     phs_put!(out, ( req.nonce() ))?;
-    out.text("\">(function(){var L=[\"grove\",\"morning\",\"ocean\",\"sunset\",\"royal\",\"graphite\"],t=null;try{t=localStorage.getItem(\"phai-look\");var o=localStorage.getItem(\"phai-theme\");if(!t&&o)t=o===\"dark\"?\"grove\":\"morning\";}catch(e){}if(L.indexOf(t)<0)t=matchMedia(\"(prefers-color-scheme: dark)\").matches?\"grove\":\"morning\";var r=document.documentElement;r.dataset.look=t;r.dataset.theme=t===\"morning\"?\"light\":\"dark\";})();</script>\n<link rel=\"stylesheet\" href=\"")?;
+    out.text("\">/* the theme worn, before the first paint: the colour kept (phai-look: a family, or an old theme's id) and the mode (phai-look-mode: light, dark, auto by the hour as Phai OS); nothing kept: green as the machine is light or dark. v2.js asks it again (phaiLookNow). */\nwindow.phaiLookNow=function(){var P=window.PHAI_THEMES,T=P?P.themes:[{id:\"grove\",family:\"grove\",light:false}],f=null,m=null,i,t=null,v=null;try{f=localStorage.getItem(\"phai-look\");m=localStorage.getItem(\"phai-look-mode\");var o=localStorage.getItem(\"phai-theme\");if(!f&&o)f=o===\"dark\"?\"grove\":\"morning\";}catch(e){}for(i=0;i<T.length;i++)if(T[i].id===f)t=T[i];var chosen=!!t;if(!t)t=T[0];if(m!==\"light\"&&m!==\"dark\"&&m!==\"auto\")m=chosen?(t.light?\"light\":\"dark\"):(matchMedia(\"(prefers-color-scheme: dark)\").matches?\"dark\":\"light\");var d=P?P.day:[6,18],h=new Date().getHours(),L=m===\"light\"||(m===\"auto\"&&h>=d[0]&&h<d[1]);for(i=0;i<T.length;i++)if(T[i].family===t.family&&T[i].light===L)v=T[i];v=v||T[0];return{family:t.family,mode:m,id:v.id,light:L,chosen:chosen};};\n(function(){var n=window.phaiLookNow(),r=document.documentElement;r.dataset.look=n.id;r.dataset.theme=n.light?\"light\":\"dark\";})();</script>\n<link rel=\"stylesheet\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/v2.css") ))?;
+    out.text("\">\n<link rel=\"stylesheet\" href=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/themes.css") ))?;
     out.text("\">\n<script src=\"")?;
     out.local_url(&( BUILD.asset("/site.js") ))?;
     out.text("\" defer")?;
@@ -95,19 +101,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("ธีมของ Phai OS", "Phai OS's themes")))?;
     out.text("\" hidden><p>")?;
     phs_put!(out, (req.tr("ธีมของ Phai OS", "Phai OS's themes")))?;
-    out.text("</p><button type=\"button\" role=\"menuitemradio\" data-look=\"grove\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("ป่าไผ่", "Bamboo Grove")))?;
-    out.text("</button><button type=\"button\" role=\"menuitemradio\" data-look=\"morning\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("ป่าไผ่ยามเช้า", "Bamboo Morning")))?;
-    out.text("</button><button type=\"button\" role=\"menuitemradio\" data-look=\"ocean\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("มหาสมุทร", "Ocean")))?;
-    out.text("</button><button type=\"button\" role=\"menuitemradio\" data-look=\"sunset\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("อาทิตย์ตก", "Sunset")))?;
-    out.text("</button><button type=\"button\" role=\"menuitemradio\" data-look=\"royal\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("ราชา", "Royal")))?;
-    out.text("</button><button type=\"button\" role=\"menuitemradio\" data-look=\"graphite\" aria-checked=\"false\"><i class=\"dot\"></i>")?;
-    phs_put!(out, (req.tr("แกรไฟต์", "Graphite")))?;
-    out.text("</button></div>\n    </div>\n    </div>\n  </div>\n</header>\n<main id=\"top\">\n")?;
+    out.text("</p></div>\n    </div>\n    </div>\n  </div>\n</header>\n<main id=\"top\">\n")?;
     out.text("\n<section class=\"welcome dark\">\n  <div class=\"grove\" aria-hidden=\"true\" data-grove=\"")?;
     phs_put!(out, ( BUILD.asset("/shots/grove-grove-still.webp") ))?;
     out.text(" ")?;
@@ -134,7 +128,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, ( BUILD.asset("/shots/grove-graphite.webp") ))?;
     out.text("\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/shots/grove-grove-still.webp") ))?;
-    out.text("\" width=\"1920\" height=\"1080\" alt=\"\"></div>\n  <div class=\"wrap center\">\n    <h1 class=\"eyebrow\">ระบบปฏิบัติการไผ่ · Phai OS 1.0 - Alpha</h1>\n    <h2 class=\"display\">")?;
+    out.text("\" width=\"1920\" height=\"1080\" alt=\"\"></div>\n  <div class=\"wrap center\">\n    <h1 class=\"eyebrow\">ระบบปฏิบัติการไผ่ · Phai OS 1.0 Preview</h1>\n    <h2 class=\"display\">")?;
     if req.lang() == "th" {
     out.text("ระบบปฏิบัติการ<span class=\"nb\">ของเราเอง</span>")?;
     } else if req.lang() == "en" {
@@ -349,7 +343,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</li></ul><dl><dt>")?;
     phs_put!(out, (req.tr("ใบอนุญาต", "Licence")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("GPL-2.0 โอเพนซอร์ส ใช้ฟรี แก้ได้ มาช่วยเขียนได้", "GPL-2.0-only: open source, free to use, to change and to help write")))?;
+    phs_put!(out, (req.tr("GPL-2.0 โอเพนซอร์ส ใช้ฟรี แก้ได้ มาช่วยเขียนได้", "GPL-2.0: open source, free to use, to change and to help write")))?;
     out.text("</dd></dl></div></div>\n    </div>\n    <p class=\"verdict reveal-me\">")?;
     phs_put!(out, (req.tr("เร็ว ปลอดภัย กินแรมน้อย ไฟล์เล็ก ได้ครบในภาษาเดียว ตอนนี้ยังไม่มีอะไรดีกว่า Rust", "Fast, safe, easy on memory and small, all in one language. Right now nothing beats Rust.")))?;
     out.text("</p>\n    <h3 class=\"why-h reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;

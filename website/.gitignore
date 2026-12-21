@@ -6,5 +6,5 @@
 # the grove's moving clips (about 4 MB each): made again by tools/grove-themes.sh; the stills are kept
 /public/shots/grove-*.webp
 !/public/shots/grove-*-still.webp
-# pictures of the pages taken while working (website/shots/README.md says which)
+# large pictures of the pages taken while working stay out (the small JPEGs in shots/ are kept)
 /shots/*.png

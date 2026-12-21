@@ -8,8 +8,12 @@
 <meta name="description" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ทุกส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี" | "Phai OS: a Thai-first operating system, every part of its own written in Rust from the specifications. Works offline, keeps your data on your machine, free." ?>">
 <link rel="icon" href="<?= BUILD.asset("/logo.svg") ?>">
 <link rel="preload" href="<?= BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ?>" as="font" type="font/ttf" crossorigin>
-<script nonce="<?= req.nonce() ?>">(function(){var L=["grove","morning","ocean","sunset","royal","graphite"],t=null;try{t=localStorage.getItem("phai-look");var o=localStorage.getItem("phai-theme");if(!t&&o)t=o==="dark"?"grove":"morning";}catch(e){}if(L.indexOf(t)<0)t=matchMedia("(prefers-color-scheme: dark)").matches?"grove":"morning";var r=document.documentElement;r.dataset.look=t;r.dataset.theme=t==="morning"?"light":"dark";})();</script>
+<script src="<?= BUILD.asset("/themes.js") ?>"></script>
+<script nonce="<?= req.nonce() ?>">/* the theme worn, before the first paint: the colour kept (phai-look: a family, or an old theme's id) and the mode (phai-look-mode: light, dark, auto by the hour as Phai OS); nothing kept: green as the machine is light or dark. v2.js asks it again (phaiLookNow). */
+window.phaiLookNow=function(){var P=window.PHAI_THEMES,T=P?P.themes:[{id:"grove",family:"grove",light:false}],f=null,m=null,i,t=null,v=null;try{f=localStorage.getItem("phai-look");m=localStorage.getItem("phai-look-mode");var o=localStorage.getItem("phai-theme");if(!f&&o)f=o==="dark"?"grove":"morning";}catch(e){}for(i=0;i<T.length;i++)if(T[i].id===f)t=T[i];var chosen=!!t;if(!t)t=T[0];if(m!=="light"&&m!=="dark"&&m!=="auto")m=chosen?(t.light?"light":"dark"):(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");var d=P?P.day:[6,18],h=new Date().getHours(),L=m==="light"||(m==="auto"&&h>=d[0]&&h<d[1]);for(i=0;i<T.length;i++)if(T[i].family===t.family&&T[i].light===L)v=T[i];v=v||T[0];return{family:t.family,mode:m,id:v.id,light:L,chosen:chosen};};
+(function(){var n=window.phaiLookNow(),r=document.documentElement;r.dataset.look=n.id;r.dataset.theme=n.light?"light":"dark";})();</script>
 <link rel="stylesheet" href="<?= BUILD.asset("/v2.css") ?>">
+<link rel="stylesheet" href="<?= BUILD.asset("/themes.css") ?>">
 <script src="<?= BUILD.asset("/site.js") ?>" defer></script>
 <script src="<?= BUILD.asset("/v2.js") ?>" defer></script>
 </head>
@@ -31,7 +35,7 @@
     <?phs } ?>
     <div class="look-pick">
       <button class="theme" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="<?t "เลือกธีม" | "Choose a theme" ?>" title="<?t "ธีมของ Phai OS" | "Phai OS's themes" ?>"><i class="dot"></i></button>
-      <div class="looks" role="menu" aria-label="<?t "ธีมของ Phai OS" | "Phai OS's themes" ?>" hidden><p><?t "ธีมของ Phai OS" | "Phai OS's themes" ?></p><button type="button" role="menuitemradio" data-look="grove" aria-checked="false"><i class="dot"></i><?t "ป่าไผ่" | "Bamboo Grove" ?></button><button type="button" role="menuitemradio" data-look="morning" aria-checked="false"><i class="dot"></i><?t "ป่าไผ่ยามเช้า" | "Bamboo Morning" ?></button><button type="button" role="menuitemradio" data-look="ocean" aria-checked="false"><i class="dot"></i><?t "มหาสมุทร" | "Ocean" ?></button><button type="button" role="menuitemradio" data-look="sunset" aria-checked="false"><i class="dot"></i><?t "อาทิตย์ตก" | "Sunset" ?></button><button type="button" role="menuitemradio" data-look="royal" aria-checked="false"><i class="dot"></i><?t "ราชา" | "Royal" ?></button><button type="button" role="menuitemradio" data-look="graphite" aria-checked="false"><i class="dot"></i><?t "แกรไฟต์" | "Graphite" ?></button></div>
+      <div class="looks" role="menu" aria-label="<?t "ธีมของ Phai OS" | "Phai OS's themes" ?>" hidden><p><?t "ธีมของ Phai OS" | "Phai OS's themes" ?></p></div>
     </div>
     </div>
   </div>

@@ -378,7 +378,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</span></div></div><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("บอกรุ่นของระบบ ชื่อเครื่อง และสิ่งที่อยู่ในเครื่อง", "The system's release, the machine's name and what is in it.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("ใบอนุญาตของระบบ GPL-2.0 อ่านจากที่เดียวกับทุกโปรแกรมของไผ่", "The system's licence, GPL-2.0-only, read from the one place every Phai program reads it.")))?;
+    phs_put!(out, (req.tr("ใบอนุญาตของระบบ GPL-2.0 อ่านจากที่เดียวกับทุกโปรแกรมของไผ่", "The system's licence, GPL-2.0, read from the one place every Phai program reads it.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("ขอบคุณส่วนประกอบของคนอื่นที่ระบบใช้ พร้อมใบอนุญาตของแต่ละชิ้น", "Thanks to the parts by others the system uses, each with its licence.")))?;
     out.text("</li></ul><dl><dt>")?;
@@ -570,7 +570,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</span></div></div><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("บอกรุ่นของระบบ ชื่อเครื่อง และสิ่งที่อยู่ในเครื่อง", "The system's release, the machine's name and what is in it.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("ใบอนุญาตของระบบ GPL-2.0 อ่านจากที่เดียวกับทุกโปรแกรมของไผ่", "The system's licence, GPL-2.0-only, read from the one place every Phai program reads it.")))?;
+    phs_put!(out, (req.tr("ใบอนุญาตของระบบ GPL-2.0 อ่านจากที่เดียวกับทุกโปรแกรมของไผ่", "The system's licence, GPL-2.0, read from the one place every Phai program reads it.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("ขอบคุณส่วนประกอบของคนอื่นที่ระบบใช้ พร้อมใบอนุญาตของแต่ละชิ้น", "Thanks to the parts by others the system uses, each with its licence.")))?;
     out.text("</li></ul><dl><dt>")?;

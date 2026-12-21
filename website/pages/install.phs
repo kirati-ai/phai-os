@@ -13,7 +13,7 @@
         <li><b><?t "เครื่อง" | "Machine" ?></b> <?t "คอม x86-64 (Intel/AMD 64 บิต) แรมอย่างน้อย 2 GB ได้ทั้ง UEFI และ BIOS แบบเก่า" | "an x86-64 computer (Intel/AMD 64-bit) with at least 2 GB of memory; UEFI and old BIOS both work" ?></li>
         <li><b>USB</b> <?t "ขนาด 2 GB ขึ้นไป ข้อมูลเดิมใน USB จะหายหมด" | "2 GB or more; everything on it is wiped" ?></li>
         <li><b><?t "ดิสก์" | "Disk" ?></b> <?t "ตัวติดตั้งลบทั้งดิสก์ที่เลือก ใช้ดิสก์ที่ไม่มีข้อมูลสำคัญ หรือสำรองข้อมูลไว้ก่อน" | "the installer erases the whole disk you choose: use one with nothing you need, or back it up first" ?></li>
-        <li><b><?t "ตอนนี้" | "Now" ?></b> <?t "ยังเป็นช่วงลองใช้ (Alpha) ติดตั้งผ่านบนเครื่องจำลองแล้ว และบูตบนเครื่องจริงมาแล้ว" | "still an Alpha: it installs on virtual machines and has booted on real ones" ?></li>
+        <li><b><?t "ตอนนี้" | "Now" ?></b> <?t "ยังเป็นรุ่นพรีวิว (Preview) ติดตั้งผ่านบนเครื่องจำลองแล้ว และบูตบนเครื่องจริงมาแล้ว ลำดับรุ่นต่อไปคือ Alpha, Beta, RC แล้วจึงเป็น 1.0" | "still a Preview: it installs on virtual machines and has booted on real ones; next come Alpha, Beta, RC, then 1.0" ?></li>
       </ul>
     </div>
 

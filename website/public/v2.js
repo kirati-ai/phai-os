@@ -15,37 +15,88 @@
     const pills = $('.topbar');
     const links = all('.pills a');
     const chapters = all('main section[id]'); // every chapter, so one without a link in the bar lights none
-    // the theme: one of Phai OS's six, the visitor's choice remembered (else the machine's light or dark);
-    // it sets the colours, and the grove behind the welcome is drawn in it
+    // the theme: one of Phai OS's twelve (six colours, each dark and light: themes.js, written from Phai Studio's
+    // phai-theme), with light, dark or by the time beside them, as Phai OS's ปรับแต่ง. The visitor's colour is kept in
+    // phai-look (the family: grove, ocean...; old values, morning too, still read) and the mode in phai-look-mode;
+    // nothing chosen: green, light or dark as the machine is. layouts/v2.phs wore it before the first paint.
     const root = document.documentElement, sys = matchMedia('(prefers-color-scheme: dark)');
-    const LOOKS = ['grove', 'morning', 'ocean', 'sunset', 'royal', 'graphite'];
-    const chosen = () => { try { return localStorage.getItem('phai-look'); } catch (e) { return null; } };
-    const look = () => LOOKS.includes(root.dataset.look) ? root.dataset.look : 'grove';
-    const dark = () => look() !== 'morning';
+    const P = window.PHAI_THEMES || { themes: [{ id: 'grove', family: 'grove', light: false, th: 'ป่าไผ่', en: 'Bamboo Grove' }], families: [{ id: 'grove', th: 'เขียว', en: 'Green' }], day: [6, 18] };
+    const en = root.lang === 'en';
+    const now = () => (window.phaiLookNow ? window.phaiLookNow() : { family: 'grove', mode: 'dark', id: 'grove', light: false, chosen: false });
+    const look = () => root.dataset.look || 'grove';
+    const dark = () => root.dataset.theme !== 'light';
     const picker = $('.look-pick'), themeBtn = picker && $('.theme', picker), menu = picker && $('.looks', picker);
-    const items = menu ? all('button', menu) : [];
-    const showTheme = () => items.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look())));
+    const MODES = [['light', 'สว่าง', 'Light'], ['dark', 'มืด', 'Dark'], ['auto', 'ตามเวลา', 'Auto']];
+    let items = [];
+    // the menu, made once from the list: the three modes in a row, then the six colours, each named as the theme it
+    // gives in the mode now (มหาสมุทร by night, ท้องฟ้า by day)
+    if (menu) {
+        const modes = document.createElement('div');
+        modes.className = 'modes';
+        modes.setAttribute('role', 'group');
+        modes.setAttribute('aria-label', en ? 'Light or dark' : 'สว่างหรือมืด');
+        for (const [id, th, eng] of MODES) {
+            const b = document.createElement('button');
+            b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.dataset.mode = id; b.textContent = en ? eng : th;
+            if (id === 'auto') b.title = en ? `Light from ${P.day[0]}:00 to ${P.day[1]}:00, dark otherwise` : `สว่าง ${P.day[0]}:00 ถึง ${P.day[1]}:00 นอกนั้นมืด`;
+            modes.append(b);
+        }
+        menu.append(modes);
+        for (const f of P.families) {
+            const b = document.createElement('button');
+            b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.dataset.family = f.id;
+            const dot = document.createElement('i'); dot.className = 'dot';
+            const name = document.createElement('span');
+            b.append(dot, name);
+            menu.append(b);
+        }
+        items = all('button', menu);
+    }
+    const variant = (family, light) => P.themes.find((t) => t.family === family && t.light === light) || P.themes[0];
+    const showTheme = () => {
+        const n = now();
+        for (const b of items) {
+            if (b.dataset.mode) { b.setAttribute('aria-checked', String(n.chosen && b.dataset.mode === n.mode)); continue; }
+            const v = variant(b.dataset.family, n.light), other = variant(b.dataset.family, !n.light);
+            b.dataset.look = v.id;
+            $('span', b).textContent = en ? v.en : v.th;
+            b.title = en ? `${v.en} · ${other.en}` : `${v.th} · ${other.th}`;
+            b.setAttribute('aria-checked', String(b.dataset.family === n.family));
+        }
+    };
     let setGrove = () => {};
-    const wear = (id, keep) => {
-        if (!LOOKS.includes(id)) return;
-        root.dataset.look = id;
-        root.dataset.theme = id === 'morning' ? 'light' : 'dark';
-        if (keep) try { localStorage.setItem('phai-look', id); } catch (e) { /* not kept: still worn */ }
-        showTheme(); place(); setGrove(id);
+    // wear what is kept now (after a choice here, in another tab, or the hour or the machine's mode turning)
+    const wear = () => {
+        const n = now();
+        const changed = root.dataset.look !== n.id;
+        root.dataset.look = n.id;
+        root.dataset.theme = n.light ? 'light' : 'dark';
+        showTheme();
+        if (!changed) return;
+        place(); setGrove(n.id);
         const t = $('#thai-in'); if (t) t.dispatchEvent(new Event('input'));
+    };
+    const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not kept: still worn */ } };
+    const choose = (b) => {
+        const n = now();
+        // the first choice keeps what is worn: a colour keeps the mode, a mode keeps the colour
+        if (b.dataset.mode) { keep('phai-look-mode', b.dataset.mode); if (!n.chosen) keep('phai-look', n.family); }
+        else { keep('phai-look', b.dataset.family); if (!n.chosen) keep('phai-look-mode', n.light ? 'light' : 'dark'); }
+        wear();
     };
     const shutMenu = (focus) => { if (!menu || menu.hidden) return; menu.hidden = true; themeBtn.setAttribute('aria-expanded', 'false'); if (focus) themeBtn.focus(); };
     if (themeBtn) {
         themeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             if (!menu.hidden) { shutMenu(); return; }
+            showTheme();
             menu.hidden = false; themeBtn.setAttribute('aria-expanded', 'true');
-            (items.find((b) => b.dataset.look === look()) || items[0]).focus();
+            (items.find((b) => b.dataset.family && b.getAttribute('aria-checked') === 'true') || items[0]).focus();
         });
         items.forEach((b, i) => {
-            b.addEventListener('click', () => { wear(b.dataset.look, true); shutMenu(true); });
+            b.addEventListener('click', (e) => { e.stopPropagation(); choose(b); if (b.dataset.family) shutMenu(true); });
             b.addEventListener('keydown', (e) => {
-                const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+                const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: b.dataset.mode ? 1 : 0, ArrowLeft: b.dataset.mode ? -1 : 0 }[e.key];
                 if (step) { e.preventDefault(); items[(i + step + items.length) % items.length].focus(); }
                 if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
                 if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
@@ -54,16 +105,17 @@
         menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); shutMenu(true); } if (e.key === 'Tab') shutMenu(); });
         document.addEventListener('click', (e) => { if (!picker.contains(e.target)) shutMenu(); });
     }
-    // another tab chose a theme: wear it here too; the machine turned dark or light, and nothing was chosen
-    addEventListener('storage', (e) => { if (e.key === 'phai-look' && e.newValue) wear(e.newValue, false); });
-    sys.addEventListener('change', () => { if (!chosen()) wear(sys.matches ? 'grove' : 'morning', false); });
+    // another tab chose; the machine turned dark or light (when nothing is chosen); the hour turned (by the time)
+    addEventListener('storage', (e) => { if (e.key === 'phai-look' || e.key === 'phai-look-mode') wear(); });
+    sys.addEventListener('change', wear);
+    setInterval(() => { if (now().mode === 'auto') wear(); }, 60000);
 
     // the lit chapter, worked out on scroll once a frame (no observer misses a jump)
     let queued = false;
     const place = () => {
         queued = false;
         const mid = innerHeight * 0.45;
-        pills.classList.toggle('light', !dark()); // one theme for the whole page: light everywhere in morning
+        pills.classList.toggle('light', !dark()); // one theme for the whole page: light everywhere in a light theme
         let id = 'top';
         for (const c of chapters) if (c.getBoundingClientRect().top <= mid) id = c.id;
         links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${id}`));
@@ -93,7 +145,12 @@
                 setTimeout(() => { old.remove(); next.style.position = ''; }, 950);
             }).catch(() => {});
         };
-        setGrove = (id) => {
+        // a theme with a clip of its own wears it; the others wear the green one of their lightness, turned to their
+        // hue by CSS (data-turned: --grove-turn, the same turn as Phai OS's)
+        setGrove = (theme) => {
+            const t = P.themes.find((x) => x.id === theme);
+            const id = groveBox.dataset[theme] ? theme : t && t.light ? 'morning' : 'grove';
+            if (id === theme) delete groveBox.dataset.turned; else groveBox.dataset.turned = '';
             if (id === want) return;
             want = id;
             const [stillSrc, play] = srcs(id);

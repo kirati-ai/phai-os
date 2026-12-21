@@ -24,9 +24,9 @@
     --field: #fff;
     color-scheme: light;
 }
-/* Phai OS's six themes (phai-theme look::PRESETS), worn by the whole page: the accent, the dark chapters' tint,
-   and the grove behind the welcome, drawn in that theme by the desktop's own code. data-look is set before the
-   first paint (layouts/v2.phs); data-theme says light (morning) or dark (the other five). */
+/* Phai OS's twelve themes (six colours, each dark and light) are themes.css, written by tools/themes.sh from Phai
+   Studio's phai-theme: the colours of the theme pack each wears. data-look (the theme worn) and data-theme (light or
+   dark) are set before the first paint (layouts/v2.phs). What follows is the page before any theme: ป่าไผ่. */
 :root {
     --hi-rgb: 43 208 110; --acc-rgb: 14 158 76; --deep: #04140d; --deep-rgb: 4 10 7; --veil-rgb: 8 40 24;
     --grad: #8ff0bf, #2bd06e 45%, #c8ffe2; --dot: radial-gradient(circle at 35% 30%, #8ff0bf, #0e9e4c 55%, #04140d);
@@ -34,31 +34,6 @@
 :root[data-theme="dark"] { --light: #0f1713; --white: #070c09; --ink: #eef3f0; --gray: #9aa59f; --link: #4fdc8a; --field: #16201b; color-scheme: dark; }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) { --light: #0f1713; --white: #070c09; --ink: #eef3f0; --gray: #9aa59f; --link: #4fdc8a; --field: #16201b; color-scheme: dark; }
-}
-:root[data-look="morning"] { --green: #0f8a5f; --link: #0f7a55; --acc-rgb: 15 138 95; --dot: radial-gradient(circle at 35% 30%, #fff, #cfe8dc 50%, #0f8a5f); }
-:root[data-look="ocean"] {
-    --green: #0284c7; --green-hi: #38bdf8; --link: #5cc8fa; --hi-rgb: 56 189 248; --acc-rgb: 2 132 199;
-    --dark2: #0a1220; --light: #0d1626; --white: #060b14; --field: #121d30; --gray: #98a6b8; --gray-dark: #a3afc0;
-    --deep: #04101e; --deep-rgb: 4 8 16; --veil-rgb: 8 26 48; --grad: #a5e4ff, #38bdf8 45%, #d6f2ff;
-    --dot: radial-gradient(circle at 35% 30%, #a5e4ff, #0284c7 55%, #04101e);
-}
-:root[data-look="sunset"] {
-    --green: #ea580c; --green-hi: #fb923c; --link: #fdab6a; --hi-rgb: 251 146 60; --acc-rgb: 234 88 12;
-    --dark2: #1a0f09; --light: #1c120c; --white: #0d0806; --field: #261911; --gray: #b4a196; --gray-dark: #c0aea3;
-    --deep: #1a0a04; --deep-rgb: 16 7 3; --veil-rgb: 48 20 8; --grad: #ffd0a8, #fb923c 45%, #ffe6d1;
-    --dot: radial-gradient(circle at 35% 30%, #ffd0a8, #ea580c 55%, #1a0a04);
-}
-:root[data-look="royal"] {
-    --green: #9333ea; --green-hi: #c084fc; --link: #d0a2fd; --hi-rgb: 192 132 252; --acc-rgb: 147 51 234;
-    --dark2: #140c1f; --light: #170f24; --white: #0a0612; --field: #20162e; --gray: #a99cba; --gray-dark: #b6aac6;
-    --deep: #0e0618; --deep-rgb: 9 5 16; --veil-rgb: 32 14 52; --grad: #e6ccff, #c084fc 45%, #f2e6ff;
-    --dot: radial-gradient(circle at 35% 30%, #e6ccff, #9333ea 55%, #0e0618);
-}
-:root[data-look="graphite"] {
-    --green: #64748b; --green-hi: #a8b4c6; --link: #b6c1d1; --hi-rgb: 168 180 198; --acc-rgb: 100 116 139;
-    --dark2: #16181b; --light: #1b1d20; --white: #0e0f11; --field: #24272b; --gray: #a2a7ad; --gray-dark: #b0b5bb;
-    --deep: #111214; --deep-rgb: 10 11 12; --veil-rgb: 30 32 36; --grad: #e2e8f0, #a8b4c6 45%, #f1f5f9;
-    --dot: radial-gradient(circle at 35% 30%, #e2e8f0, #64748b 55%, #111214);
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 60px; -webkit-text-size-adjust: 100%; }
@@ -154,31 +129,31 @@ svg.i.big { display: block; width: 24px; height: 24px; margin: 0 0 12px; color: 
 .welcome .intro { color: #c9d3ce; }
 .welcome .grove img { transition: opacity .9s ease; }
 .welcome .grove img + img { position: absolute; inset: 0; }
-/* morning: the light grove, the words dark over it */
-[data-look="morning"] .welcome { background: #eef4f0; color: #0f1a14; }
-[data-look="morning"] .welcome .grove::after { background: radial-gradient(ellipse 70% 55% at 50% 32%, rgb(255 255 255 / .7), rgb(255 255 255 / .3) 60%, transparent), linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0) 65%, #000); }
-[data-look="morning"] .welcome .intro { color: #33403a; }
-[data-look="morning"] .welcome .more { color: #0b6b48; }
-[data-look="morning"] .welcome .eyebrow, [data-look="morning"] .welcome .display { color: #0f1a14; }
-[data-look="morning"] .welcome .grad { background-image: linear-gradient(90deg, #0f8a5f, #0e9e4c 50%, #0b6b48); }
+/* a light theme: the light grove, the words dark over it */
+[data-theme="light"] .welcome { background: var(--welcome); color: var(--ink); }
+[data-theme="light"] .welcome .grove::after { background: radial-gradient(ellipse 70% 55% at 50% 32%, rgb(255 255 255 / .7), rgb(255 255 255 / .3) 60%, transparent), linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0) 65%, #000); }
+[data-theme="light"] .welcome .intro { color: var(--gray); }
+[data-theme="light"] .welcome .more { color: var(--link); }
+[data-theme="light"] .welcome .eyebrow, [data-theme="light"] .welcome .display { color: var(--ink); }
+[data-theme="light"] .welcome .grad { background-image: linear-gradient(90deg, var(--grad)); }
 
-/* the theme picker: the button shows the theme worn; its menu, six with a little grove each */
+/* the theme picker: the button shows the theme worn; its menu: light, dark or by the time in a row, then the six
+   colours with a little grove each, named as the theme each gives now (twelve in all) */
 .look-pick { position: relative; }
 .dot { display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--dot); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .25); }
 .looks { position: absolute; right: 0; top: calc(100% + 10px); width: 230px; padding: 8px; border-radius: 18px; background: rgb(var(--deep-rgb)); /* solid: a blur cannot work inside the bar's own blur */ border: 1px solid rgb(255 255 255 / .12); box-shadow: 0 24px 60px -12px rgb(0 0 0 / .7); animation: pop .18s ease-out both; }
 .looks[hidden] { display: none; }
+.looks .modes { display: flex; gap: 2px; margin: 0 2px 8px; padding: 3px; border-radius: 12px; background: rgb(255 255 255 / .07); }
+.looks .modes button { flex: 1 1 0; justify-content: center; min-width: 0; padding: 6px 4px; border-radius: 9px; font-size: 12px; }
+.looks .modes button[aria-checked="true"] { background: rgb(var(--hi-rgb) / .24); }
+.looks .modes button[aria-checked="true"]::after { content: none; }
 .looks p { margin: 4px 10px 8px; font-size: 11px; color: #9aa59f; }
 .looks button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: none; color: #e6ece8; font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
 .looks button:hover, .looks button:focus-visible { background: rgb(255 255 255 / .08); }
 .looks button[aria-checked="true"] { background: rgb(var(--hi-rgb) / .16); color: #fff; }
 .looks button[aria-checked="true"]::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--green-hi); }
 .looks .dot { width: 30px; height: 30px; flex: none; background-size: cover; background-position: center; }
-.looks [data-look="grove"] .dot { background-image: radial-gradient(circle at 35% 30%, #8ff0bf, #0e9e4c 55%, #04140d); }
-.looks [data-look="morning"] .dot { background-image: radial-gradient(circle at 35% 30%, #fff, #cfe8dc 50%, #0f8a5f); }
-.looks [data-look="ocean"] .dot { background-image: radial-gradient(circle at 35% 30%, #a5e4ff, #0284c7 55%, #04101e); }
-.looks [data-look="sunset"] .dot { background-image: radial-gradient(circle at 35% 30%, #ffd0a8, #ea580c 55%, #1a0a04); }
-.looks [data-look="royal"] .dot { background-image: radial-gradient(circle at 35% 30%, #e6ccff, #9333ea 55%, #0e0618); }
-.looks [data-look="graphite"] .dot { background-image: radial-gradient(circle at 35% 30%, #e2e8f0, #64748b 55%, #111214); }
+.looks .dot { background-image: var(--dot); } /* each item's own: themes.css gives .looks [data-look="ID"] its --dot */
 @keyframes pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .chapter { padding: 56px 0; }
 .chapter.tight { padding: 24px 0 56px; }
@@ -384,25 +359,24 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 }
 .nb { white-space: nowrap; }
 
-/* one theme for the whole page: in the light theme (morning) the dark chapters turn light too */
-[data-look="morning"] .dark2 { background: var(--light); color: var(--ink); --green-hi: #0f8a5f; --gray-dark: var(--gray); }
-[data-look="morning"] .dark2 :is(.card b, .layer b, .counts b, .why-h, .why b, .headline, .display) { color: var(--ink); }
-[data-look="morning"] .dark2 .card p { color: var(--gray); }
-[data-look="morning"] .dark2 .layer { background: linear-gradient(90deg, rgb(var(--acc-rgb) / .12), rgb(var(--acc-rgb) / .04)); border-color: rgb(var(--acc-rgb) / .25); }
-[data-look="morning"] .dark2 .layer.kernel { background: rgb(0 0 0 / .03); border: 1px dashed rgb(0 0 0 / .22); }
-[data-look="morning"] .dark2 .rail-nav button { color: var(--ink); background: rgb(0 0 0 / .07); }
-[data-look="morning"] .dark2 .dots button { background: rgb(0 0 0 / .22); }
-[data-look="morning"] .dark2 .dots button[aria-current="true"] { background: var(--ink); }
-[data-look="morning"] .welcome .grove::after { background: radial-gradient(ellipse 70% 55% at 50% 32%, rgb(255 255 255 / .7), rgb(255 255 255 / .3) 60%, transparent), linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0) 65%, var(--light)); }
+/* one theme for the whole page: in a light theme the dark chapters turn light too */
+[data-theme="light"] .dark2 { background: var(--light); color: var(--ink); --green-hi: var(--green); --gray-dark: var(--gray); }
+[data-theme="light"] .dark2 :is(.card b, .layer b, .counts b, .why-h, .why b, .headline, .display) { color: var(--ink); }
+[data-theme="light"] .dark2 .card p { color: var(--gray); }
+[data-theme="light"] .dark2 .layer { background: linear-gradient(90deg, rgb(var(--acc-rgb) / .12), rgb(var(--acc-rgb) / .04)); border-color: rgb(var(--acc-rgb) / .25); }
+[data-theme="light"] .dark2 .layer.kernel { background: rgb(0 0 0 / .03); border: 1px dashed rgb(0 0 0 / .22); }
+[data-theme="light"] .dark2 .rail-nav button { color: var(--ink); background: rgb(0 0 0 / .07); }
+[data-theme="light"] .dark2 .dots button { background: rgb(0 0 0 / .22); }
+[data-theme="light"] .dark2 .dots button[aria-current="true"] { background: var(--ink); }
+[data-theme="light"] .welcome .grove::after { background: radial-gradient(ellipse 70% 55% at 50% 32%, rgb(255 255 255 / .7), rgb(255 255 255 / .3) 60%, transparent), linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0) 65%, var(--light)); }
 
 /* Phai OS's screens in the theme worn: the same turn of hue about the grey axis, then saturation, that Phai OS's
-   look::Tint gives the grove (CSS hue-rotate and saturate are that very matrix); green (150°) to the theme's hue */
-:root[data-look="ocean"] { --shot: hue-rotate(64deg); }
-:root[data-look="sunset"] { --shot: hue-rotate(-126deg); }
-:root[data-look="royal"] { --shot: hue-rotate(122deg); }
-:root[data-look="graphite"] { --shot: hue-rotate(64deg) saturate(.14); }
+   look::Tint gives the grove (CSS hue-rotate and saturate are that very matrix); green (150°) to the theme's hue:
+   --shot, from themes.css */
 img[src*="/shots/"] { filter: var(--shot, none); transition: filter .6s ease; }
 .welcome .grove img { filter: none; }
+/* a theme with no grove clip of its own wears the green one (dark or light) turned to its hue */
+.welcome .grove[data-turned] img { filter: var(--grove-turn, none); }
 
 /* pictures only: a picture's caption and its words are read out, and shown in its window once clicked */
 .slide figcaption, .rail .card p { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -422,9 +396,9 @@ img[src*="/shots/"] { filter: var(--shot, none); transition: filter .6s ease; }
 .welcome .slides { gap: 16px; }
 .welcome .dots { margin-top: 18px; }
 .welcome .playpause.small { bottom: -6px; width: 30px; height: 30px; }
-[data-look="morning"] .welcome .dots button { background: rgb(0 0 0 / .22); }
-[data-look="morning"] .welcome .dots button[aria-current="true"] { background: var(--ink); }
-[data-look="morning"] .welcome .slide { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 18px 40px -20px rgb(0 0 0 / .45); }
+[data-theme="light"] .welcome .dots button { background: rgb(0 0 0 / .22); }
+[data-theme="light"] .welcome .dots button[aria-current="true"] { background: var(--ink); }
+[data-theme="light"] .welcome .slide { box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 18px 40px -20px rgb(0 0 0 / .45); }
 /* the welcome's row of pictures within the bar's edges, fading out at both sides */
 .welcome .gallery { width: 100%; max-width: calc(var(--wrap) + 44px); margin-left: auto; margin-right: auto; }
 .welcome .slides { padding: 0 22px; scroll-padding: 0 22px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 72px), transparent); mask-image: linear-gradient(90deg, transparent, #000 72px, #000 calc(100% - 72px), transparent); }
@@ -504,7 +478,7 @@ img[src*="/shots/"] { filter: var(--shot, none); transition: filter .6s ease; }
 /* the welcome: get it, or try it here; then the programs, installing, the source */
 .cta.ghost { color: var(--white); background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .35); }
 .cta.ghost:hover { background: rgb(255 255 255 / .18); filter: none; }
-[data-look="morning"] .cta.ghost { color: var(--ink); background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
+[data-theme="light"] .cta.ghost { color: var(--ink); background: rgb(255 255 255 / .55); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
 .links.small { margin-top: 16px; gap: 22px; }
 .links.small .more { font-size: 13px; }
 .links { row-gap: 12px; }
@@ -516,7 +490,7 @@ img[src*="/shots/"] { filter: var(--shot, none); transition: filter .6s ease; }
 .welcome .slides { gap: 14px; }
 /* the clear button reads on every dark theme (--white is not white in all of them) */
 .cta.ghost { color: #fff; }
-[data-look="morning"] .cta.ghost { color: var(--ink); }
+[data-theme="light"] .cta.ghost { color: var(--ink); }
 /* a picture opened by the mouse shows no focus ring when its window closes; by the keyboard it does */
 .by-mouse:focus-visible { outline: none; }
 /* the lab compact, as the rest of the page */
@@ -547,7 +521,7 @@ main .why > div svg.i.big { flex: none; margin: 2px 0 0; }
 .facets > div p, main .why > div p { flex: 1; min-width: 0; }
 .facets > div p b, main .why > div p b { display: block; margin-bottom: 3px; }
 .why-lede { margin: -8px 0 24px; font-size: 16px; font-weight: 600; color: var(--green-hi); }
-[data-look="morning"] .why-lede { color: var(--green); }
+[data-theme="light"] .why-lede { color: var(--green); }
 .chapter-links { margin-top: 18px; }
 /* ---- the technology chapter, told so it is felt: numbers, reasons, the tower ---- */
 .counts.big { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 34px 0 54px; }
@@ -588,10 +562,10 @@ main .why > div svg.i.big { flex: none; margin: 2px 0 0; }
     .tower summary, .tower .layer.kernel { flex-wrap: wrap; row-gap: 4px; }
     .tower .layer i { flex-basis: 100%; padding-left: 34px; }
 }
-[data-look="morning"] .why.cards > div { background: #fff; border-color: rgb(0 0 0 / .07); }
-[data-look="morning"] .why.cards > div.wide { background: linear-gradient(120deg, rgb(var(--acc-rgb) / .14), rgb(var(--acc-rgb) / .03)); }
-[data-look="morning"] .ibox svg.i.big, [data-look="morning"] .tower summary::after, [data-look="morning"] .tower summary > svg.i { color: var(--green); }
-[data-look="morning"] .counts.big div { background: rgb(var(--acc-rgb) / .06); }
+[data-theme="light"] .why.cards > div { background: var(--white); border-color: rgb(0 0 0 / .07); }
+[data-theme="light"] .why.cards > div.wide { background: linear-gradient(120deg, rgb(var(--acc-rgb) / .14), rgb(var(--acc-rgb) / .03)); }
+[data-theme="light"] .ibox svg.i.big, [data-theme="light"] .tower summary::after, [data-theme="light"] .tower summary > svg.i { color: var(--green); }
+[data-theme="light"] .counts.big div { background: rgb(var(--acc-rgb) / .06); }
 /* live: Phai OS's own Rust measured on the visitor's machine */
 .bench { margin: -30px 0 56px; padding: 20px 22px; border-radius: 18px; background: radial-gradient(120% 140% at 0% 0%, rgb(var(--hi-rgb) / .14), transparent 60%), rgb(255 255 255 / .03); border: 1px solid rgb(var(--hi-rgb) / .22); }
 .bench-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -608,17 +582,17 @@ main .why > div svg.i.big { flex: none; margin: 2px 0 0; }
 .bench-grid span { display: block; margin-top: 6px; font-size: 12px; color: var(--gray-dark); }
 .bench-note { margin: 12px 0 0; font-size: 12px; color: var(--gray-dark); }
 @media (max-width: 760px) { .bench-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-[data-look="morning"] .bench { background: radial-gradient(120% 140% at 0% 0%, rgb(var(--acc-rgb) / .12), transparent 60%), #fff; border-color: rgb(var(--acc-rgb) / .25); }
-[data-look="morning"] :is(.bench-head b, .bench-grid b) { color: var(--ink); }
-[data-look="morning"] .bench-grid > div { background: rgb(var(--acc-rgb) / .06); }
-[data-look="morning"] :is(.live, .again) { color: var(--green); }
-[data-look="morning"] .live i { background: var(--green); }
+[data-theme="light"] .bench { background: radial-gradient(120% 140% at 0% 0%, rgb(var(--acc-rgb) / .12), transparent 60%), var(--white); border-color: rgb(var(--acc-rgb) / .25); }
+[data-theme="light"] :is(.bench-head b, .bench-grid b) { color: var(--ink); }
+[data-theme="light"] .bench-grid > div { background: rgb(var(--acc-rgb) / .06); }
+[data-theme="light"] :is(.live, .again) { color: var(--green); }
+[data-theme="light"] .live i { background: var(--green); }
 /* a note's mark: a small "i", its words in a bubble beside it (hover, focus or tap), the full list at the foot */
 sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-width: 1.5em; padding: 0; }
 .notes-h { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--gray-dark); }
 .note-pop { position: fixed; z-index: 60; max-width: min(300px, calc(100vw - 24px)); padding: 10px 13px; border-radius: 12px; font-size: 13px; line-height: 1.55; color: #e8f2ec; background: rgb(14 22 18 / .96); border: 1px solid rgb(var(--hi-rgb) / .35); box-shadow: 0 12px 32px -12px rgb(0 0 0 / .6); pointer-events: none; }
 .note-pop[hidden] { display: none; }
-[data-look="morning"] .note-pop { color: var(--ink); background: #fff; border-color: rgb(var(--acc-rgb) / .3); }
+[data-theme="light"] .note-pop { color: var(--ink); background: var(--white); border-color: rgb(var(--acc-rgb) / .3); }
 /* the technology chapter's cards rise under the mouse: lifted, a shadow beneath, a clear edge in the theme's colour */
 .counts.big div, .bench-grid > div, .why.cards > div { border: 1px solid transparent; transition: transform .2s, box-shadow .2s, border-color .2s; }
 .counts.big div, .why.cards > div { border-color: rgb(var(--hi-rgb) / .14); }
@@ -627,14 +601,14 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
         transform: translateY(-4px); border-color: rgb(var(--hi-rgb) / .6);
         box-shadow: 0 18px 34px -14px rgb(0 0 0 / .8), 0 4px 10px -4px rgb(0 0 0 / .45);
     }
-    [data-look="morning"] :is(.counts.big div, .bench-grid > div, .why.cards > div):hover {
+    [data-theme="light"] :is(.counts.big div, .bench-grid > div, .why.cards > div):hover {
         border-color: rgb(var(--acc-rgb) / .6); box-shadow: 0 18px 32px -14px rgb(15 60 40 / .4), 0 4px 9px -4px rgb(15 60 40 / .22);
     }
 }
 @media (prefers-reduced-motion: reduce) { .counts.big div:hover, .bench-grid > div:hover, .why.cards > div:hover { transform: none; } }
 /* a headline's second half in the theme's green, as the welcome's ("เขียนด้วย Rust ทั้งหมด") */
 .headline .hi { color: var(--green-hi); }
-[data-look="morning"] .headline .hi { color: var(--green); }
+[data-theme="light"] .headline .hi { color: var(--green); }
 .headline sup a.info { font-size: 13px; vertical-align: super; }
 /* the services' cards open their details (v2.js): the card says so, lifts on hover, and the window
    is the pictures' window with words in place of the picture */
@@ -675,7 +649,7 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
 .why.cards.svc > div:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .why.cards.svc > div.by-mouse:focus { outline: none; }
 .why .svc-hint { color: var(--green-hi); }
-[data-look="morning"] .why .svc-hint { color: var(--green); }
+[data-theme="light"] .why .svc-hint { color: var(--green); }
 /* the download page: GitHub at the top right beside the heading, the programs on the image below the cards */
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .gh { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; padding: 9px 16px; border-radius: 999px; border: 1px solid rgb(0 0 0 / .14); color: var(--ink); font-weight: 600; font-size: 14px; text-decoration: none; white-space: nowrap; transition: border-color .2s, background-color .2s; }
