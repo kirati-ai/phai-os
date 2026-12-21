@@ -505,7 +505,17 @@ fn people_and_groups_page() {
     let p = post("op=add-person&display=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2+%3Cb%3E&login=somchai&password=12345678&extra=1");
     assert!(p.contains("บันทึกแล้ว") && p.contains("สมชาย &lt;b&gt;") && !p.contains("สมชาย <b>"), "{p}");
     assert_eq!(a.work.changes.lock().unwrap()[0], r#"rung(page) {"op":"add-person","display":"สมชาย <b>","login":"somchai","password":"12345678"}"#, "unknown fields dropped, the admin named");
-    post("op=add-member&group=admins&member=somchai");
+    // a new administrator: the admin's own password asked once (docs/security.md 4 ข้อ 10); nothing changed before it
+    let p = post("op=add-member&group=admins&member=somchai");
+    assert!(p.contains("เพิ่มผู้ดูแล") && p.contains("name=\"password\"") && p.contains("name=\"member\" value=\"somchai\""), "{p}");
+    assert!(post("op=add-member&group=admins&member=somchai&button=sure&password=wrong").contains("รหัสผ่านไม่ถูกต้อง"));
+    assert!(a.work().admins().iter().all(|(l, _)| l != "somchai"), "not an admin yet");
+    let p = post(&format!("op=add-member&group=admins&member=somchai&button=sure&password={OWNER_PASSWORD}"));
+    assert!(p.contains("บันทึกแล้ว"), "{p}");
+    assert!(a.work().admins().iter().any(|(l, _)| l == "somchai"));
+    // within 15 minutes: not asked again; everyday work never is
+    post("op=add-group&display=x&name=other");
+    assert!(post("op=add-member&group=admins&member=other").contains("บันทึกแล้ว"));
     post("op=add-group&display=%E0%B8%9D%E0%B9%88%E0%B8%B2%E0%B8%A2%E0%B8%82%E0%B8%B2%E0%B8%A2&name=sales");
     post("op=add-member&group=sales&member=somchai");
     post("op=add-share&display=Docs&name=Docs");

@@ -6,7 +6,7 @@ format = 1
 [form]
 name = "Confirm"
 title = "ลบ"
-size = [440, 284]
+size = [440, 328]
 platform = "phai"
 
 [[control]]
@@ -30,12 +30,20 @@ text = ""
 bounds = [16, 104, 568, 120]
 
 [[control]]
+kind = "edit"
+id = "password"
+text = "รหัสผ่านของคุณ"
+class = "password"
+bounds = [16, 232, 280, 36]
+visible = false
+
+[[control]]
 kind = "button"
 id = "sure"
 text = "ลบ"
 class = "danger"
 image = "delete"
-bounds = [16, 232, 200, 36]
+bounds = [16, 276, 200, 36]
 on_click = "sure"
 
 [[control]]
@@ -43,5 +51,5 @@ kind = "button"
 id = "cancel"
 text = "ไม่ลบ"
 class = "flat"
-bounds = [224, 232, 200, 36]
+bounds = [224, 276, 200, 36]
 on_click = "cancel"

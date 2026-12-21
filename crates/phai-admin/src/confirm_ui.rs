@@ -10,13 +10,14 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Confirm",
     title: "ลบ",
-    size: [440, 284],
+    size: [440, 328],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "ลบ?", bounds: [16, 12, 568, 36], anchor: 3, class: "heading", image: "warning", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "what", text: "", bounds: [16, 56, 568, 40], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "goes", text: "", bounds: [16, 104, 568, 120], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "sure", text: "ลบ", bounds: [16, 232, 200, 36], anchor: 3, class: "danger", image: "delete", font_size: 0, bold: false, on_click: "sure" },
-        Control { kind: Kind::Button, id: "cancel", text: "ไม่ลบ", bounds: [224, 232, 200, 36], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "cancel" },
+        Control { kind: Kind::Edit, id: "password", text: "รหัสผ่านของคุณ", bounds: [16, 232, 280, 36], anchor: 3, class: "password start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "sure", text: "ลบ", bounds: [16, 276, 200, 36], anchor: 3, class: "danger", image: "delete", font_size: 0, bold: false, on_click: "sure" },
+        Control { kind: Kind::Button, id: "cancel", text: "ไม่ลบ", bounds: [224, 276, 200, 36], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "cancel" },
     ],
 };
 

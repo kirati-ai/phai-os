@@ -821,6 +821,18 @@ impl<W: Work> Admin<W> {
         st.confirmed.retain(|(t, _)| !same(t, token));
     }
 
+    /// `login`'s own password typed again, right, and they are still an admin: one try at a time for the
+    /// whole machine, each 1 s, as signing in.
+    fn recheck(&self, login: &str, password: &str) -> bool {
+        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+        self.work.pause(Duration::from_secs(1));
+        let right = !login.is_empty() && password.len() <= 1024 && self.work.sign_in(login, password).is_ok_and(|s| s.admin && s.login == login);
+        if !right {
+            self.work.log(&format!("phaid: {login}'s password asked again was wrong"));
+        }
+        right
+    }
+
     /// The session `token`'s admin typed their password again less than 15 minutes ago.
     fn confirmed(&self, token: &str, now: u64) -> bool {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1298,6 +1310,24 @@ impl<W: Work> Admin<W> {
                     },
                     _ => form,
                 };
+                // a new administrator: a big thing, the admin's own password once in 15 minutes (docs/security.md 4 ข้อ 10)
+                if people::makes_admin(&form) {
+                    if let Some(Role::Admin(login)) = &role {
+                        let token = req.cookie(COOKIE).unwrap_or_default();
+                        if !self.confirmed(&token, now) {
+                            let password = form.iter().find(|(k, _)| k == "password").map(|(_, v)| v.as_str()).unwrap_or("");
+                            if !sure || password.is_empty() {
+                                return html("ผู้ใช้และกลุ่ม", "/phai/people", people::admin_body(&dir, &form, None), None);
+                            }
+                            if !self.recheck(login, password) {
+                                return html("ผู้ใช้และกลุ่ม", "/phai/people", people::admin_body(&dir, &form, Some("รหัสผ่านไม่ถูกต้อง")), None);
+                            }
+                            self.confirm(&token, now);
+                        }
+                    }
+                }
+                // the admin's own password asked again is never part of the change
+                let form: Vec<(String, String)> = if people::makes_admin(&form) { form.iter().filter(|(k, _)| k != "password").cloned().collect() } else { form.clone() };
                 let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).unwrap_or("");
                 if people::DELETES.contains(&op) && !sure {
                     return html("ผู้ใช้และกลุ่ม", "/phai/people", people::confirm_body(&dir, &form), None);
@@ -1354,14 +1384,7 @@ impl<W: Work> Admin<W> {
                     if password.is_empty() {
                         return page_now(Some((false, "ใส่รหัสผ่านของคุณ")));
                     }
-                    let right = {
-                        // one try at a time for the whole machine, each 1 s, as signing in
-                        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
-                        self.work.pause(Duration::from_secs(1));
-                        password.len() <= 1024 && self.work.sign_in(&login, &password).is_ok_and(|s| s.admin && s.login == login)
-                    };
-                    if !right {
-                        self.work.log(&format!("phaid: {login}'s password asked again for SSH access was wrong"));
+                    if !self.recheck(&login, &password) {
                         return page_now(Some((false, "รหัสผ่านไม่ถูกต้อง")));
                     }
                     self.confirm(&token, now);

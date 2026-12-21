@@ -337,3 +337,27 @@ pub fn confirm_body(dir: &Value, form: &[(String, String)]) -> String {
     }
     html::page_with_icons(&confirm_ui::FORM, &live, "/phai/people", &[("op", op), (key, name)], |n| crate::icons::icon(n, 20))
 }
+/// A person or group put in ผู้ดูแลออฟฟิศ (the group `admins`): a big thing (docs/security.md 4 ข้อ 10).
+pub fn makes_admin(form: &[(String, String)]) -> bool {
+    let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+    get("op") == "add-member" && get("group") == "admins"
+}
+
+/// Asked before a person or group becomes an administrator: the admin's own password, once in 15
+/// minutes; the change rides in hidden fields, pressed with `sure`. `note`: why it is asked again.
+pub fn admin_body(dir: &Value, form: &[(String, String)], note: Option<&str>) -> String {
+    let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+    let member = get("member");
+    let _ = dir;
+    let shown = member.to_string();
+    let mut live = confirm_ui::FORM.live();
+    live.set_text("title", "เพิ่มผู้ดูแล");
+    live.set_text("what", format!("{shown} จะจัดการเครื่องและออฟฟิศได้ทั้งหมด ใส่รหัสผ่านของคุณเพื่อยืนยัน{}", note.map(|n| format!(" ({n})")).unwrap_or_default()));
+    live.hidden.insert("goes".into());
+    live.hidden.remove("password");
+    live.set_text("sure", "เพิ่มผู้ดูแล");
+    live.set_text("cancel", "ไม่เพิ่ม");
+    html::page_with_icons(&confirm_ui::FORM, &live, "/phai/people", &[("op", "add-member"), ("group", "admins"), ("member", member)], |n| crate::icons::icon(n, 20))
+}
+
+

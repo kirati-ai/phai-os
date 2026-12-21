@@ -608,6 +608,8 @@ mod desk {
         /// The machine's new name to give phaid (`set-hostname`) once the password is right, in
         /// place of a command (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา).
         sudo_host: Option<String>,
+        /// แผงควบคุม's big thing to do once the password is right (the disk's encryption; confirm.rs).
+        sudo_cp: Option<phai_display::control_panel::Cp>,
         /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
         asks: Option<UnixListener>,
         /// ให้คนอื่นเข้ามาช่วยเครื่องนี้ (main_share.rs, docs/share.md): its socket, the one session, the switch.
@@ -1252,6 +1254,7 @@ mod desk {
             sudo: Sudo::default(),
             sudo_then: Vec::new(),
             sudo_host: None,
+            sudo_cp: None,
             asks: None,
             share: ShareHub::default(),
             sudo_asker: None,
@@ -2203,11 +2206,14 @@ mod desk {
             self.full = true;
         }
 
-        /// The machine renamed (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา, ตั้งค่าไผ่'s หน้าแรก): the owner's
-        /// password asked first; the live CD has none (nobody has one there): straight to phaid.
+        /// The machine renamed (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา, ตั้งค่าไผ่'s หน้าแรก): a setting, everyday work, so
+        /// an owner signed in is not asked again (docs/security.md 4 ข้อ 10); someone else is asked an owner's
+        /// password; the live CD has none (nobody has one there): straight to phaid.
         fn rename_asked(&mut self, name: String) {
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
             match self.person.clone().filter(|_| !self.live) {
                 None => self.rename_now(name),
+                Some(a) if account::is_owner(&group, &a.name) => self.rename_now(name),
                 Some(a) => {
                     self.refuse_asker();
                     self.sudo = Sudo { who: a.full_name.clone(), what: format!("เปลี่ยนชื่อเครื่องเป็น {name}"), act: true, only: true, ..Sudo::default() };
@@ -2549,9 +2555,24 @@ mod desk {
                 self.run_root(&argv);
                 return;
             };
-            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), ..Sudo::default() };
+            // one rule on both editions (docs/security.md 4 ข้อ 10): an owner's everyday work asks nothing;
+            // a big thing asks the password once, then 15 minutes for this session
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            if account::is_owner(&group, &a.name) && (!phai_display::confirm::big(&argv, &shell::admin_terminal().first().cloned().unwrap_or_default()) || phai_display::confirm::fresh(&a.name)) {
+                eprintln!("phai-display: {} as root for the owner {} (no password asked: {})", argv.join(" "), a.name, if phai_display::confirm::fresh(&a.name) { "typed within 15 minutes" } else { "everyday work" });
+                self.run_root(&argv);
+                return;
+            }
+            self.sudo_open(&a, what);
             self.sudo_then = argv;
+        }
+
+        /// The password window opened for `a`, asking for `what`.
+        fn sudo_open(&mut self, a: &Account, what: &str) {
+            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), ..Sudo::default() };
+            self.sudo_then = Vec::new();
             self.sudo_host = None;
+            self.sudo_cp = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
@@ -2620,6 +2641,13 @@ mod desk {
                 return;
             }
             self.sudo_fails = 0;
+            phai_display::confirm::remember(&a.name);
+            if let Some(k) = self.sudo_cp.take() {
+                self.sudo_close();
+                eprintln!("phai-display: the owner's password was right: {k:?}");
+                self.cp_do(k);
+                return;
+            }
             let host = self.sudo_host.take();
             // the program that asked is answered by run_root, not refused as the window closes
             let asker = self.sudo_asker.take();
@@ -2635,8 +2663,21 @@ mod desk {
             self.run_root(&argv);
         }
 
+        /// A big thing of แผงควบคุม (`k`) may go on now: the password typed in this session's last 15 minutes;
+        /// else the password window asks for it and does `k` once it is right.
+        fn big_ok(&mut self, what: &str, k: phai_display::control_panel::Cp) -> bool {
+            let Some(a) = self.person.clone().filter(|_| !self.live) else { return true };
+            if phai_display::confirm::fresh(&a.name) {
+                return true;
+            }
+            self.sudo_open(&a, what);
+            self.sudo_cp = Some(k);
+            false
+        }
+
         fn sudo_close(&mut self) {
             self.refuse_asker();
+            self.sudo_cp = None;
             self.sudo.password = String::new();
             // the password window put away before a new name was given: หน้าแรก no longer waits
             if self.sudo_host.take().is_some() && self.cp_view.machine_note.starts_with("ใส่รหัสผ่าน") {
@@ -3381,6 +3422,8 @@ mod desk {
                         self.office_job(OfficeJob::Leave(name), vec![]);
                     }
                 }
+                // the disk's encryption, on or off: a big thing, the owner's password once in 15 minutes
+                Cp::DiskOn | Cp::DiskGo if !self.big_ok("การเข้ารหัสดิสก์", k) => {}
                 Cp::DiskOn => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::Encrypt), vec![]),
                 Cp::DiskNewKey => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::NewKey), vec![]),
                 Cp::DiskBackupKey => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::Backups), vec![]),
