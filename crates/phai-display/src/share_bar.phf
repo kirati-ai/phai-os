@@ -1,0 +1,53 @@
+# มีคนเข้ามาช่วยเครื่องนี้ (ShareBar): while a helper is connected through รีโมทไผ่, a strip at the top in the
+# middle, drawn by phai-display over everything (programs' windows, full-screen films, the lock screen), so no
+# program can cover it (docs/share.md). It asks nothing, it only shows: who (the helper's ID as the agent
+# gives it), since when, whether they see or control, the hotkey, and หยุด. A form for Phai OS, designed in
+# Phai Studio; share_bar.rs fills it; Studio writes share_bar_ui.rs.
+format = 1
+
+[form]
+name = "ShareBar"
+title = "มีคนเข้ามาช่วยเครื่องนี้"
+size = [440, 44]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card sm"
+bounds = [0, 0, 440, 44]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "picture"
+id = "sign"
+image = "eye"
+bounds = [14, 10, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "state"
+text = "123 456 789 กำลังควบคุมเครื่องนี้"
+font_size = 11
+bold = true
+bounds = [48, 3, 300, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "hint"
+text = "ตั้งแต่ 14:05 · Win+Esc หยุดทันที"
+class = "dim"
+font_size = 9
+bounds = [48, 22, 300, 18]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "stop"
+text = "หยุด"
+class = "danger"
+bounds = [360, 7, 68, 30]
+anchor = "right top"

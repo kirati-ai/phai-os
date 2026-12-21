@@ -607,6 +607,8 @@ mod desk {
         sudo_host: Option<String>,
         /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
         asks: Option<UnixListener>,
+        /// ให้คนอื่นเข้ามาช่วยเครื่องนี้ (main_share.rs, docs/share.md): its socket, the one session, the switch.
+        share: ShareHub,
         /// The program whose request the password window is asking for, answered on its own
         /// connection (shell::ASK_NO when it is not done, ASK_YES when it runs).
         sudo_asker: Option<UnixStream>,
@@ -893,6 +895,9 @@ mod desk {
             (fs == drives::Fs::Ext && label == phai_install::install::ROOT_LABEL).then(|| format!("/dev/{}", drives::disk_of(&p)))
         })
     }
+
+    // ให้คนอื่นเข้ามาช่วยเครื่องนี้: the socket and the desktop's side (docs/share.md)
+    include!("main_share.rs");
 
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
@@ -1229,6 +1234,7 @@ mod desk {
             sudo_then: Vec::new(),
             sudo_host: None,
             asks: None,
+            share: ShareHub::default(),
             sudo_asker: None,
             ask_jobs: Vec::new(),
             sudo_fails: 0,
@@ -1402,6 +1408,9 @@ mod desk {
             if let Some(a) = &d.asks {
                 fds.push(PollFd { fd: a.as_raw_fd(), events: 1, revents: 0 });
             }
+            for (fd, events) in d.share_fds() {
+                fds.push(PollFd { fd, events, revents: 0 });
+            }
             // XWayland: its sockets while it does not run (an X program knocking starts it), the
             // window manager's connection while it does
             let x_base = fds.len();
@@ -1428,6 +1437,7 @@ mod desk {
                 (true, true) => 0,
                 (true, false) => interval.saturating_sub(d.last_draw.elapsed()).as_millis() as i32,
             };
+            let timeout = d.share_timeout(timeout);
             // SAFETY: `fds` is a live array of `fds.len()` pollfd records.
             unsafe { poll(fds.as_mut_ptr(), fds.len() as u64, timeout) };
             if fds[0].revents != 0 {
@@ -1486,6 +1496,7 @@ mod desk {
                 d.devices.remove(n);
             }
             d.owner_asks();
+            d.share_tick();
             d.sync_windows();
             d.sound_answer();
             d.update_look();
@@ -1524,6 +1535,7 @@ mod desk {
             if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && due {
                 d.render();
             }
+            d.share_send();
             // frames a second: the busiest second of each ten
             if d.second.0.elapsed().as_secs() >= 1 {
                 d.busiest = d.busiest.max(d.second.1);
@@ -6643,6 +6655,10 @@ mod desk {
         }
 
         fn input(&mut self, kind: Kind, e: evdev::Event) {
+            // a helper connected: Win+Esc and the bar's หยุด are the person's, first
+            if self.share_input(&e) {
+                return;
+            }
             // the lid and the power keys are the power settings' (power.rs), not input
             if let Some(closed) = evdev::lid_event(&e) {
                 eprintln!("phai-display: the lid {}", if closed { "closed" } else { "opened" });
@@ -8752,6 +8768,7 @@ mod desk {
                 let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), self.ptr.0 as i32, self.ptr.1 as i32);
+                self.share_overlay(cur.as_ref());
                 self.show(clip, t);
                 return;
             }
@@ -8879,6 +8896,8 @@ mod desk {
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), px, py);
             }
+            // a helper connected: the bar over everything, programs and the lock screen too
+            self.share_overlay(cur.as_ref());
             if !show {
                 return;
             }
@@ -8934,6 +8953,7 @@ mod desk {
                     }
                 }
             }
+            self.share_damage(changed);
             if let Err(e) = self.screen.present((changed.x, changed.y, changed.w, changed.h)) {
                 // the driver cannot flip: the picture is in the buffer shown, one buffer from now on
                 eprintln!("phai-display: no flipping on this screen ({e}); one buffer");
