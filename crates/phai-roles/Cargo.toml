@@ -8,8 +8,8 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-phai-ui = { path = "../../vendor/phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
-phai-surface = { path = "../../vendor/phai-studio/crates/phai-surface" }
+phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-dhcp = { path = "../phai-dhcp" }
 phai-dns = { path = "../phai-dns" }
 # Phai Firewall reads firewall.conf with phai-fw's own reader (phai-fw applies it)
@@ -38,10 +38,10 @@ phai-print = { path = "../phai-print" }
 # its device's file as a QR code for a phone
 phai-qr = { path = "../phai-qr" }
 # Phai SQL reads its users with phai-sql's own reader and sets them with its own set_user
-phai-sql = { path = "../../vendor/phai-sql" }
+phai-sql = { path = "../../../phai-sql" }
 # the databases' copies (stage 3: SHA-256, free space, UTC names) and .sql.gz dumps
 phai-backup = { path = "../phai-backup" }
 phai-crypto = { path = "../phai-crypto" }
 # ใบรับรองไผ่ (บร5): the office's authority read for its name and end
 phai-tls = { path = "../phai-tls" }
-phai-gzip = { path = "../../vendor/phai-studio/crates/phai-gzip" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }

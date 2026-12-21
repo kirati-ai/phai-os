@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
-phai-gzip = { path = "../../vendor/phai-studio/crates/phai-gzip" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
 phai-tar = { path = "../phai-tar" }
 phai-backup = { path = "../phai-backup" }
 phai-sys = { path = "../phai-sys" }
