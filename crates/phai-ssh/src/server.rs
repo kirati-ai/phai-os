@@ -546,7 +546,7 @@ impl Conn {
         if first && a.ext_info {
             // RFC 8308 3.1: which signature algorithms we take for publickey
             let mut w = Writer::new(transport::MSG_EXT_INFO);
-            w.u32(1).text("server-sig-algs").text("ssh-ed25519,rsa-sha2-256,rsa-sha2-512");
+            w.u32(1).text("server-sig-algs").text("ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,rsa-sha2-256,rsa-sha2-512");
             self.tx.send(&w.0)?;
         }
         Ok(())

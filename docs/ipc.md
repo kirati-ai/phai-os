@@ -118,6 +118,11 @@ by `code`.
 | `disk-decrypt` | `password`: text, required | `phai-luks decrypt-start --password-stdin` started: `{"started": true}` once it has begun (it carries on alone), or refused when the password is not the disk's |
 | `disk-recovery-new` | `password`: text, required | the kept key put in place of the disk's recovery key (`phai-luks recovery-new`): `{"replaced": true}` |
 | `disk-cancel` | none | an encryption started but not yet begun by the boot called off: `{"cancelled": true}` |
+| `ssh-state` | none | SSH access (docs/ssh-access.md): `{"on", "here", "host", "keys": [{"kind", "kind_words", "name", "fingerprint", "works"}], "max", "drives", "pubs": [{"file", "fingerprint"}]}` |
+| `ssh-on`, `ssh-off` | `login`, `password`: text, required | the person checked (the group wheel, their own password), the service linked or unlinked and port 22 opened or closed: `{"on"}` |
+| `ssh-key-make` | `login`, `password`, `passphrase`, `to` (a USB drive): required | a new Ed25519 key, its private half sealed on the drive only: `{"fingerprint", "private", "public"}` |
+| `ssh-key-add` | `login`, `password`: required; `file` (a .pub on a USB drive) or `text` | one key added to root's keys: `{"fingerprint", "name"}` |
+| `ssh-key-remove` | `login`, `password`, `fingerprint`: required | that key taken out: `{"fingerprint", "name"}` |
 
 `update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
 made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`

@@ -25,32 +25,16 @@ fn run(_: &[String]) -> Result<(), String> {
     Err("phai-ssh serves on Linux".into())
 }
 
+/// The host key (phai_ssh::access::host_key, which SSH access also calls as it turns on), said in
+/// the log when it was made now.
 #[cfg(target_os = "linux")]
 fn host_key() -> Result<phai_ssh::keys::HostKey, String> {
-    use phai_ssh::keys::HostKey;
-    use std::os::unix::fs::MetadataExt;
-    for path in ["/etc/ssh/ssh_host_ed25519_key", "/etc/phai/ssh_host_ed25519_key"] {
-        let Ok(m) = std::fs::symlink_metadata(path) else { continue };
-        // as sshd: a host key anyone but root may read, or change, is not used (it may be known)
-        if m.file_type().is_symlink() || m.uid() != 0 || m.mode() & 0o077 != 0 {
-            return Err(format!("{path}: readable or writable by others than root (chmod 600, chown root): not used"));
-        }
-        if let Ok(t) = std::fs::read_to_string(path) {
-            return HostKey::from_openssh(&t).ok_or_else(|| format!("{path}: not an unencrypted ed25519 key"));
-        }
+    let m = phai_ssh::access::Machine::this();
+    let before = phai_ssh::access::state(&m).host;
+    let k = phai_ssh::access::host_key(&m)?;
+    if before.is_none() {
+        eprintln!("phai-ssh: a new host key in {}: {}", phai_ssh::access::HOST_KEYS[1], k.fingerprint());
     }
-    let seed: [u8; 32] = phai_ssh::server::random(32).try_into().unwrap();
-    let k = HostKey::from_seed(seed);
-    let check = u32::from_be_bytes(phai_ssh::server::random(4).try_into().unwrap());
-    let path = "/etc/phai/ssh_host_ed25519_key";
-    let _ = std::fs::create_dir_all("/etc/phai");
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| format!("{path}: {e}"))?;
-        f.write_all(k.to_openssh("phai-ssh host key", check).as_bytes()).map_err(|e| e.to_string())?;
-    }
-    eprintln!("phai-ssh: a new host key in {path}: {}", k.fingerprint());
     Ok(k)
 }
 

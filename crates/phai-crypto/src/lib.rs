@@ -8,7 +8,8 @@
 //! BLAKE2s (RFC 7693) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha). For disk encryption
 //! (docs/disk-encryption.md): BLAKE2b (RFC 7693), Argon2 (RFC 9106), PBKDF2 (RFC 8018), XTS-AES
 //! (IEEE 1619) and LUKS's AF splitter; the recovery key's digits, shared by the disk and the
-//! backups (`recovery`). For PHS's openssl functions, reading old PKCS #12 files only: AES-CBC
+//! backups (`recovery`). For OpenSSH's key files with a passphrase: Blowfish and bcrypt_pbkdf (`bcrypt`), AES-CTR
+//! (SP 800-38A 6.5, [`aes::ctr128`]). For PHS's openssl functions, reading old PKCS #12 files only: AES-CBC
 //! decryption, 3DES-CBC and RC2-CBC decryption (`des`, `rc2`; docs/security.md section 5).
 //!
 //! Secrets are wiped when they are no longer needed ([`zeroize`]): key schedules, hash states,
@@ -47,6 +48,7 @@ pub mod aes;
 pub mod aes_ni;
 pub mod af;
 pub mod argon2;
+pub mod bcrypt;
 pub mod des;
 pub mod bignum;
 pub mod blake2b;

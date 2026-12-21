@@ -115,6 +115,8 @@ pub enum Cp {
     DiskKept,
     DiskGo,
     DiskBack,
+    /// การเข้าดูแลเครื่องทาง SSH's buttons (ssh_page.rs carries them out).
+    Ssh(crate::ssh_page::SshAct),
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
     /// One of ปรับแต่ง's controls (personalize.rs carries it out in [`click`] and [`drag`]; main sees
@@ -123,7 +125,7 @@ pub enum Cp {
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 20] = [
+pub const PAGES: [(&str, &str, &str); 21] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ เปลี่ยนชื่อ ธีม"),
     ("r_display", "จอ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi รีเฟรช refresh hz display"),
     ("p_network", "เครือข่ายและอินเทอร์เน็ต", "เครือข่าย อินเทอร์เน็ต ไอพี ip wifi สาย network"),
@@ -145,6 +147,7 @@ pub const PAGES: [(&str, &str, &str); 20] = [
     ("p_programs", "โปรแกรม", "programs"),
     ("p_users", "บัญชีและความปลอดภัย", "บัญชี ความปลอดภัย accounts security"),
     ("r_disk", "เข้ารหัสดิสก์", "เข้ารหัส ดิสก์ ล็อก ปลอดภัย ความปลอดภัย กุญแจ กู้คืน กุญแจกู้คืน รหัสผ่าน encrypt encryption disk recovery luks"),
+    ("r_ssh", "การเข้าดูแลเครื่องทาง SSH", "ssh ผู้ช่วย ช่าง ดูแล เข้าเครื่อง รีโมท กุญแจ ลายนิ้วมือ พอร์ต 22 key helper remote root"),
 ];
 
 /// The groups' pages.
@@ -154,13 +157,15 @@ pub const PROGRAMS: usize = 17;
 pub const ACCOUNTS: usize = 18;
 /// เข้ารหัสดิสก์ (under บัญชีและความปลอดภัย).
 pub const DISK: usize = 19;
+/// การเข้าดูแลเครื่องทาง SSH (under ระบบ; ssh_page.rs).
+pub const SSH: usize = 20;
 
 /// The group a page is in (the side bar's row lit, the title's first part, ‹ back): a page of a
 /// group's, its group; a group's or one alone (หน้าแรก, ปรับแต่ง...), itself. Phai Server has no
 /// บลูทูธและอุปกรณ์: its printers are in ระบบ.
 pub fn parent(page: usize, server: bool) -> usize {
     match page {
-        1 | 10 | 13 | 14 => SYSTEM,
+        1 | 10 | 13 | 14 | SSH => SYSTEM,
         11 if server => SYSTEM,
         11 | 12 => DEVICES,
         4 | 7 => PROGRAMS,
@@ -173,14 +178,14 @@ pub fn parent(page: usize, server: bool) -> usize {
 fn rows(ids: &'static [&'static str]) -> impl Iterator<Item = String> {
     ids.iter().flat_map(|r| [format!("c_{}", &r[2..]), r.to_string()])
 }
-const SYSTEM_ROWS: [&str; 5] = ["r_display", "r_sound", "r_power", "r_about", "r_sysprint"];
+const SYSTEM_ROWS: [&str; 6] = ["r_display", "r_sound", "r_power", "r_about", "r_ssh", "r_sysprint"];
 const DEVICE_ROWS: [&str; 2] = ["r_bt", "r_print"];
 const PROGRAM_ROWS: [&str; 2] = ["r_apps", "r_windows"];
 const ACCOUNT_ROWS: [&str; 3] = ["r_users", "r_office", "r_disk"];
 
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 20] = [
+const ON_PAGE: [&[&str]; 21] = [
     &["machine_card", "machine_wall", "machine_name", "machine_model", "machine_rename", "machine_note", "c_net", "h_net", "c_upd", "h_upd", "lbl_often", "c_often0", "c_often1", "c_often2", "c_often3", "go_programs", "go_display", "go_users", "go_power", "h_themes", "h_t0", "h_t1", "h_t2", "h_t3", "h_t4", "h_t5", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_dock", "g_dock", "t_dock", "lbl_dock_hide", "dock_hide"],
@@ -204,6 +209,7 @@ const ON_PAGE: [&[&str]; 20] = [
     &[],
     &[],
     DISK_PAGE,
+    crate::ssh_page::PAGE,
 ];
 
 /// เข้ารหัสดิสก์'s controls ([`disk_refresh`] hides those its state and step do not use).
@@ -504,6 +510,8 @@ pub struct View {
     pub bt_note: String,
     /// เข้ารหัสดิสก์.
     pub disk: Disk,
+    /// การเข้าดูแลเครื่องทาง SSH, as ssh_page.rs shows it.
+    pub ssh: crate::ssh_page::Shown,
 }
 
 /// The choices each of the page's combos offers on this machine, in their order (what is shown
@@ -1185,6 +1193,9 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     if page == DISK {
         disk_refresh(l, &v.disk);
     }
+    if page == SSH {
+        crate::ssh_page::refresh(l, &v.ssh, l.english());
+    }
     // a machine started by an old BIOS, or a firmware that cannot be asked: no such button
     if !v.bios {
         l.hidden.insert("bios".into());
@@ -1615,6 +1626,27 @@ impl ControlPanelEvents for Asked {
     }
     fn page_disk(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(DISK));
+    }
+    fn page_ssh(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(SSH));
+    }
+    fn ssh_switch(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Switch));
+    }
+    fn ssh_make(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Make));
+    }
+    fn ssh_add(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Add));
+    }
+    fn ssh_remove(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Remove));
+    }
+    fn ssh_go(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Go));
+    }
+    fn ssh_back(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Back));
     }
     fn disk_on(&mut self, _: &Control) {
         self.0 = Some(Cp::DiskOn);

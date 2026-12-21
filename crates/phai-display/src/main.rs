@@ -668,6 +668,8 @@ mod desk {
         /// เข้ารหัสดิสก์: what the page shows, phaid's answer on its way, when it was last asked.
         disk: phai_display::control_panel::Disk,
         disk_rx: Option<std::sync::mpsc::Receiver<(DiskJob, Result<phai_json::Value, String>)>>,
+        /// การเข้าดูแลเครื่องทาง SSH (ssh_page.rs: its state and its one job running).
+        ssh: phai_display::ssh_page::Ssh,
         disk_asked: Instant,
         /// เครื่องพิมพ์: the machine's printers (/etc/phai/printers.conf); what the chosen one said
         /// and its jobs; what is being done, in words; the threads' channel; what is on its way
@@ -1287,6 +1289,7 @@ mod desk {
             office_rx: None,
             disk: Default::default(),
             disk_rx: None,
+            ssh: Default::default(),
             disk_asked: Instant::now(),
             printers: phai_print::printers::Printers::parse(&std::fs::read_to_string(phai_print::printers::FILE).unwrap_or_default()),
             printer_status: None,
@@ -1519,6 +1522,10 @@ mod desk {
             d.wifi_tick();
             d.office_tick();
             d.disk_tick();
+            if d.ssh.tick(d.cp.english()) {
+                d.cp_fill();
+                d.full = true;
+            }
             d.print_tick();
             d.bt_tick();
             d.bounce();
@@ -2849,6 +2856,7 @@ mod desk {
                 office_note: self.office_note.clone(),
                 office_may: self.office_may(),
                 disk: self.disk.clone(),
+                ssh: self.ssh.shown.clone(),
                 printers: self.printers.clone(),
                 printer_status: self.printer_status.clone(),
                 jobs: self.printer_jobs.clone(),
@@ -3141,6 +3149,11 @@ mod desk {
                         self.bt_look();
                     }
                     // เข้ารหัสดิสก์: where the disk stands, asked at once (and again while it works)
+                    // การเข้าดูแลเครื่องทาง SSH: its state asked at once
+                    if p == phai_display::control_panel::SSH {
+                        let may = self.office_may();
+                        self.ssh.open(may, &mut self.cp);
+                    }
                     if p == phai_display::control_panel::DISK {
                         self.disk.step = Default::default();
                         self.disk.note.clear();
@@ -3366,6 +3379,12 @@ mod desk {
                     self.disk.step = phai_display::control_panel::DiskStep::Password(phai_display::control_panel::DiskFor::Decrypt);
                     self.disk.note = "ใส่รหัสผ่านของดิสก์ แล้วกด ปิดการเข้ารหัส ข้อมูลจะถอดกลับระหว่างที่ใช้เครื่องต่อได้".into();
                     self.cp.focus = Some("disk_pass".into());
+                }
+                Cp::Ssh(a) => {
+                    let login = self.person.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                    self.ssh.act(a, &mut self.cp, &login);
+                    self.cp_fill();
+                    self.full = true;
                 }
                 Cp::DiskCancel => self.disk_job(DiskJob::Cancel, vec![]),
                 Cp::DiskUsb => self.disk_job(DiskJob::Save, vec![]),

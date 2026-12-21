@@ -321,7 +321,7 @@ fn main() {
     // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
     // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none" || v.starts_with("control-disk")) {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none" || v.starts_with("control-disk") || v.starts_with("control-ssh")) {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { bios: true, page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, dock_hide: !a.iter().any(|v| v == "nohide"), ..Default::default() };
@@ -423,6 +423,37 @@ fn main() {
                 _ => {}
             }
             v.lines = phai_display::control_panel::disk_lines(&v.disk);
+        }
+        // `control-ssh`: การเข้าดูแลเครื่องทาง SSH off with no keys; `=on` on with two keys, one chosen;
+        // `=make` making a key (a USB drive, the passphrase typed); `=add` a .pub chosen on the drive;
+        // `=off` turning it off (the password asked); `=row`: ระบบ with its row
+        if let Some(m) = a.iter().find_map(|v| v.strip_prefix("control-ssh")) {
+            use phai_display::ssh_page::{Seen, Shown, Step};
+            v.page = if m == "=row" { 15 } else { phai_display::control_panel::SSH };
+            let on = m != "" && m != "=row";
+            let keys = if on { vec![("SHA256:9cJ1yQe0uH2wq8mXz3Vb7Lr5kT4pN6sA1dF0gH2jK8".to_string(), "Ed25519".to_string(), "phai-desktop-20261221".to_string(), true), ("SHA256:Qm4tR8vW2xY6zA0bC3dE5fG7hJ9kL1mN3pQ5rS7tU9".to_string(), "ECDSA".to_string(), "somchai@helpdesk".to_string(), true)] } else { vec![] };
+            let seen = Seen { on, here: true, host: if on { "SHA256:Xk2pL9qR4sT7uV0wY3zA6bC9dE2fG5hJ8kM1nP4qR7".into() } else { String::new() }, keys, drives: vec!["/media/rung/KINGSTON".into()], pubs: vec![("/media/rung/KINGSTON/somchai.pub".into(), "SHA256:Qm4tR8vW2xY6zA0bC3dE5fG7hJ9kL1mN3pQ5rS7tU9".into()), ("/media/rung/KINGSTON/keys/old-rsa.pub".into(), String::new())] };
+            let step = match m {
+                "=make" => Step::Make,
+                "=add" => Step::Add,
+                "=off" => Step::Switch(false),
+                _ => Step::Start,
+            };
+            v.ssh = Shown { seen: Some(seen), step, may: true, ..Default::default() };
+            phai_display::control_panel::refresh(&mut cp, &v);
+            if m == "=on" {
+                cp.lists.get_mut("ssh_keys").unwrap().chosen = Some(1);
+            }
+            if m == "=add" {
+                cp.lists.get_mut("ssh_pubs").unwrap().chosen = Some(0);
+            }
+            if m == "=make" {
+                cp.edits.entry("ssh_phrase".into()).or_default().text = "ไผ่-กุญแจ-2026".into();
+                cp.edits.entry("ssh_phrase2".into()).or_default().text = "ไผ่-กุญแจ-2026".into();
+            }
+            if step != Step::Start {
+                cp.focus = Some("ssh_pass".into());
+            }
         }
         // `control-office`: ออฟฟิศ in no office, two Servers found, one chosen, a PIN typed;
         // `control-office-in`: in one, with ออกจากออฟฟิศ

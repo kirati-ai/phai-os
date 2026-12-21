@@ -382,3 +382,39 @@ disk_back.Text = Back
 sec_dock.Text = Dock
 # ซ่อน Dock เมื่อหน้าต่างเต็มจอ
 lbl_dock_hide.Text = Hide the Dock when a window is maximized
+# การเข้าดูแลเครื่องทาง SSH
+r_ssh.Text = SSH access\nLet a helper look after this computer with a key
+# ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้
+ssh_line0.Text = Off: nobody can come into this computer by SSH
+# เปิดเมื่อให้ผู้ช่วย...
+ssh_line1.Text = Turn it on while a helper looks after this computer: by key only. Turn it off when done
+# ลายนิ้วมือของเครื่อง
+ssh_host.Text = This computer's fingerprint: made when first turned on
+# กุญแจที่เข้าเครื่องได้
+sec_ssh_keys.Text = Keys that may come in
+# ยังไม่มีกุญแจ
+ssh_keys.Text = No keys yet: make a new one, or add one from a .pub file
+# สร้างกุญแจใหม่
+ssh_make.Text = Make a key
+# เพิ่มจากไฟล์
+ssh_add.Text = Add from file
+# เอาออก
+ssh_remove.Text = Remove
+# ยืนยันด้วยรหัสผ่านของคุณ
+sec_ssh_step.Text = Confirm with your password
+# ไม่พบ USB
+ssh_drive.Text = No USB drive
+# ไม่พบไฟล์ .pub
+ssh_pubs.Text = No .pub file on the USB drives in this computer
+# รหัสผ่านของกุญแจ
+ssh_phrase.Text = Key's passphrase
+# พิมพ์อีกครั้ง
+ssh_phrase2.Text = Type it again
+# ใช้เปิดกุญแจบน USB
+ssh_phrase_note.Text = Opens the key on the drive, 8 or more characters. Not kept here: keep the drive safe
+# รหัสผ่านของคุณ
+ssh_pass.Text = Your password
+# ยืนยัน
+ssh_go.Text = Confirm
+# ยกเลิก
+ssh_back.Text = Cancel

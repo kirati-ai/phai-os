@@ -759,6 +759,28 @@ fn ccm_mac(aes: &Aes, nonce: &[u8], aad: &[u8], plain: &[u8], tag_len: usize) ->
     x
 }
 
+/// AES in counter mode (SP 800-38A 6.5) with the whole 128-bit block as the counter, big-endian,
+/// as OpenSSH's aes256-ctr counts (RFC 4344 4): `data` XORed with the key stream from `iv` on, in
+/// place (encrypting and decrypting alike). None when the key is not AES's. The key stream is wiped.
+pub fn ctr128(key: &[u8], iv: &[u8; 16], data: &mut [u8]) -> Option<()> {
+    let aes = Aes::try_new(key)?;
+    let mut counter = u128::from_be_bytes(*iv);
+    let mut ks = [0u8; 64];
+    for chunk in data.chunks_mut(64) {
+        let blocks = chunk.len().div_ceil(16);
+        for cb in ks[..16 * blocks].chunks_exact_mut(16) {
+            cb.copy_from_slice(&counter.to_be_bytes());
+            counter = counter.wrapping_add(1);
+        }
+        aes.encrypt_blocks(&mut ks[..16 * blocks]);
+        for (b, k) in chunk.iter_mut().zip(ks) {
+            *b ^= k;
+        }
+    }
+    crate::zeroize(&mut ks);
+    Some(())
+}
+
 /// AES-CBC decryption (SP 800-38A 6.2) and the PKCS #7 padding taken off (RFC 5652 6.3), as
 /// PKCS #5's PBES2 encrypts: only to read old PKCS #12 files (PHS's openssl_pkcs12_read), never
 /// to make anything new (docs/security.md section 5). None when the key is not AES's, the length
@@ -810,6 +832,31 @@ mod tests {
         let k: Vec<u8> = (0..24).collect();
         let pt: [u8; 16] = core::array::from_fn(|i| (i as u8) * 0x11);
         assert_eq!(hex(&Aes::try_new(&k).unwrap().encrypt(&pt)), "dda97ca4864cdfe06eaf70a0ec0d7191");
+    }
+
+    /// CTR-AES256 of SP 800-38A F.5.5 (four blocks; the counter's last byte goes over ff into the
+    /// next byte), back again, a part that is not whole blocks, and a counter going round at 2^128.
+    #[test]
+    fn ctr128_of_sp800_38a() {
+        let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        let key = unhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let iv: [u8; 16] = unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff").try_into().unwrap();
+        let pt = unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+        let mut d = pt.clone();
+        ctr128(&key, &iv, &mut d).unwrap();
+        assert_eq!(hex(&d), "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6");
+        ctr128(&key, &iv, &mut d).unwrap();
+        assert_eq!(d, pt);
+        let mut part = pt[..21].to_vec();
+        ctr128(&key, &iv, &mut part).unwrap();
+        assert_eq!(hex(&part), "601ec313775789a5b7a7f504bbf3d228f443e3ca4d");
+        // at the top the counter goes round to zero, as a 128-bit number does
+        let mut a = [0u8; 32];
+        ctr128(&key, &[0xff; 16], &mut a).unwrap();
+        let mut b = [0u8; 16];
+        ctr128(&key, &[0; 16], &mut b).unwrap();
+        assert_eq!(a[16..], b);
+        assert!(ctr128(&[0; 20], &iv, &mut a).is_none());
     }
 
     /// AES-256-CBC of SP 800-38A F.2.6 (its first block) and of PHP 8.2's openssl

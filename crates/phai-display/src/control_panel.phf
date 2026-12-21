@@ -801,7 +801,7 @@ kind = "label"
 id = "lbl_power"
 text = "ปิดเครื่องและออกจากระบบ"
 class = "section"
-bounds = [262, 400, 400, 22]
+bounds = [262, 464, 400, 22]
 
 [[control]]
 kind = "button"
@@ -810,7 +810,7 @@ class = "owner"
 text = "เริ่มเครื่องใหม่"
 image = "restart"
 on_click = "restart"
-bounds = [260, 426, 170, 38]
+bounds = [260, 490, 170, 38]
 
 [[control]]
 kind = "button"
@@ -818,7 +818,7 @@ id = "shutdown"
 text = "ปิดเครื่อง"
 image = "power"
 on_click = "shutdown"
-bounds = [440, 426, 140, 38]
+bounds = [440, 490, 140, 38]
 
 [[control]]
 kind = "button"
@@ -826,7 +826,7 @@ id = "logout"
 text = "ออกจากระบบ"
 image = "user"
 on_click = "logout"
-bounds = [590, 426, 160, 38]
+bounds = [590, 490, 160, 38]
 
 [[control]]
 kind = "button"
@@ -834,7 +834,7 @@ id = "bios"
 class = "owner"
 text = "เริ่มใหม่เข้า BIOS"
 image = "settings"
-bounds = [760, 426, 190, 38]
+bounds = [760, 490, 190, 38]
 on_click = "bios"
 
 [[control]]
@@ -2718,11 +2718,28 @@ image = "help"
 bounds = [260, 262, 720, 60]
 on_click = "page_about"
 
+# การเข้าดูแลเครื่องทาง SSH (docs/ssh-access.md, the owner 2026-12-21): its row under ระบบ; Phai Server's
+# printers' row comes after it
+[[control]]
+kind = "panel"
+id = "c_ssh"
+class = "group"
+bounds = [260, 326, 720, 60]
+
+[[control]]
+kind = "button"
+id = "r_ssh"
+text = "การเข้าดูแลเครื่องทาง SSH\nให้ผู้ช่วยเข้ามาดูแลเครื่องด้วยกุญแจ"
+class = "link tile tile-slate"
+image = "shield"
+bounds = [260, 326, 720, 60]
+on_click = "page_ssh"
+
 [[control]]
 kind = "panel"
 id = "c_sysprint"
 class = "group"
-bounds = [260, 326, 720, 60]
+bounds = [260, 390, 720, 60]
 
 [[control]]
 kind = "button"
@@ -2730,7 +2747,7 @@ id = "r_sysprint"
 text = "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์"
 class = "link tile tile-slate"
 image = "printer"
-bounds = [260, 326, 720, 60]
+bounds = [260, 390, 720, 60]
 on_click = "page_print"
 
 [[control]]
@@ -3156,4 +3173,177 @@ kind = "label"
 id = "disk_note"
 text = ""
 bounds = [260, 214, 720, 48]
+anchor = "left top right"
+
+# การเข้าดูแลเครื่องทาง SSH's page (ssh_page.rs says which part shows): on or off and the machine's
+# fingerprint; root's keys with สร้างกุญแจใหม่, เพิ่มกุญแจจากไฟล์ and เอาออก; then one step at a time, in
+# the keys' place: what is asked (a USB drive and the key's passphrase, a .pub file, or what will
+# change), the person's own password, ยืนยัน and ยกเลิก
+
+[[control]]
+kind = "panel"
+id = "g_ssh"
+class = "group"
+bounds = [260, 64, 720, 112]
+anchor = "left top right"
+
+[[control]]
+kind = "picture"
+id = "t_s0"
+class = "tile tile-slate"
+image = "shield"
+bounds = [274, 74, 22, 22]
+
+[[control]]
+kind = "label"
+id = "ssh_line0"
+text = "ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้"
+bounds = [306, 72, 590, 26]
+bold = true
+
+[[control]]
+kind = "checkbox"
+id = "ssh_switch"
+on_click = "ssh_switch"
+class = "switch"
+bounds = [920, 74, 46, 26]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "ssh_line1"
+text = "เปิดเมื่อให้ผู้ช่วยเข้ามาดูแลเครื่อง เข้าได้ด้วยกุญแจเท่านั้น แล้วปิดเมื่อเสร็จ"
+bounds = [306, 100, 660, 26]
+anchor = "left top right"
+
+[[control]]
+kind = "picture"
+id = "t_s1"
+class = "tile tile-gray"
+image = "key"
+bounds = [274, 142, 22, 22]
+
+[[control]]
+kind = "label"
+id = "ssh_host"
+text = "ลายนิ้วมือของเครื่อง: จะมีเมื่อเปิดครั้งแรก"
+bounds = [306, 140, 660, 26]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "sec_ssh_keys"
+text = "กุญแจที่เข้าเครื่องได้"
+class = "section"
+bounds = [262, 190, 600, 22]
+
+[[control]]
+kind = "list"
+id = "ssh_keys"
+text = "ยังไม่มีกุญแจ สร้างกุญแจใหม่ หรือเพิ่มจากไฟล์ .pub"
+bounds = [260, 216, 720, 150]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "ssh_make"
+text = "สร้างกุญแจใหม่"
+class = "primary"
+image = "key"
+bounds = [260, 378, 200, 38]
+on_click = "ssh_make"
+
+[[control]]
+kind = "button"
+id = "ssh_add"
+text = "เพิ่มจากไฟล์"
+image = "usb"
+bounds = [470, 378, 180, 38]
+on_click = "ssh_add"
+
+[[control]]
+kind = "button"
+id = "ssh_remove"
+text = "เอาออก"
+image = "delete"
+bounds = [660, 378, 140, 38]
+on_click = "ssh_remove"
+
+[[control]]
+kind = "label"
+id = "sec_ssh_step"
+text = "ยืนยันด้วยรหัสผ่านของคุณ"
+class = "section"
+bounds = [262, 190, 600, 22]
+
+[[control]]
+kind = "label"
+id = "ssh_what"
+text = ""
+bounds = [260, 216, 720, 48]
+anchor = "left top right"
+
+[[control]]
+kind = "combo"
+id = "ssh_drive"
+items = ["ไม่พบ USB"]
+bounds = [260, 216, 470, 34]
+
+[[control]]
+kind = "list"
+id = "ssh_pubs"
+text = "ไม่พบไฟล์ .pub ใน USB ที่เสียบอยู่"
+bounds = [260, 216, 720, 146]
+anchor = "left top right"
+
+[[control]]
+kind = "edit"
+id = "ssh_phrase"
+text = "รหัสผ่านของกุญแจ"
+class = "password"
+bounds = [260, 262, 230, 38]
+
+[[control]]
+kind = "edit"
+id = "ssh_phrase2"
+text = "พิมพ์อีกครั้ง"
+class = "password"
+bounds = [500, 262, 230, 38]
+
+[[control]]
+kind = "label"
+id = "ssh_phrase_note"
+text = "ใช้เปิดกุญแจบน USB อย่างน้อย 8 ตัว กุญแจส่วนตัวไม่เก็บไว้ในเครื่องนี้ เก็บ USB ไว้ให้ดี"
+bounds = [260, 308, 720, 48]
+anchor = "left top right"
+
+[[control]]
+kind = "edit"
+id = "ssh_pass"
+text = "รหัสผ่านของคุณ"
+class = "password"
+bounds = [260, 378, 230, 38]
+
+[[control]]
+kind = "button"
+id = "ssh_go"
+text = "ยืนยัน"
+class = "primary"
+image = "ok"
+bounds = [500, 378, 140, 38]
+on_click = "ssh_go"
+
+[[control]]
+kind = "button"
+id = "ssh_back"
+text = "ยกเลิก"
+image = "back"
+bounds = [650, 378, 130, 38]
+on_click = "ssh_back"
+
+[[control]]
+kind = "label"
+id = "ssh_note"
+text = ""
+bounds = [260, 428, 720, 48]
 anchor = "left top right"

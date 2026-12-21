@@ -119,11 +119,11 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_chime", text: "", bounds: [274, 192, 28, 28], anchor: 3, class: "tile tile-green", image: "music", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_chime", text: "เสียงของระบบ", bounds: [314, 192, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "chimes", text: "", bounds: [920, 193, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_chimes" },
-        Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 400, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 426, 170, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
-        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [440, 426, 140, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
-        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [590, 426, 160, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
-        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [760, 426, 190, 38], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
+        Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 464, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 490, 170, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [440, 490, 140, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [590, 490, 160, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [760, 490, 190, 38], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
         Control { kind: Kind::Picture, id: "t_n0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-teal", image: "network", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n2", text: "", bounds: [274, 148, 22, 22], anchor: 3, class: "tile tile-indigo", image: "web", font_size: 0, bold: false, on_click: "" },
@@ -402,8 +402,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "r_power", text: "พลังงานและแบตเตอรี่\nพักเครื่อง ปิดจอ และแบตเตอรี่", bounds: [260, 198, 720, 60], anchor: 3, class: "link tile tile-orange", image: "battery-charge", font_size: 0, bold: false, on_click: "page_power" },
         Control { kind: Kind::Panel, id: "c_about", text: "", bounds: [260, 262, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_about", text: "เกี่ยวกับเครื่อง\nชื่อ รุ่น หน่วยความจำ และรุ่นของระบบ", bounds: [260, 262, 720, 60], anchor: 3, class: "link tile tile-gray", image: "help", font_size: 0, bold: false, on_click: "page_about" },
-        Control { kind: Kind::Panel, id: "c_sysprint", text: "", bounds: [260, 326, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "r_sysprint", text: "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์", bounds: [260, 326, 720, 60], anchor: 3, class: "link tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
+        Control { kind: Kind::Panel, id: "c_ssh", text: "", bounds: [260, 326, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "r_ssh", text: "การเข้าดูแลเครื่องทาง SSH\nให้ผู้ช่วยเข้ามาดูแลเครื่องด้วยกุญแจ", bounds: [260, 326, 720, 60], anchor: 3, class: "link tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "page_ssh" },
+        Control { kind: Kind::Panel, id: "c_sysprint", text: "", bounds: [260, 390, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "r_sysprint", text: "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์", bounds: [260, 390, 720, 60], anchor: 3, class: "link tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
         Control { kind: Kind::Panel, id: "c_bt", text: "", bounds: [260, 70, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_bt", text: "บลูทูธ\nหูฟัง ลำโพง เมาส์ แป้นพิมพ์ และโทรศัพท์", bounds: [260, 70, 720, 60], anchor: 3, class: "link tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "page_bt" },
         Control { kind: Kind::Panel, id: "c_print", text: "", bounds: [260, 134, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -463,6 +465,29 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "disk_go", text: "เริ่มเข้ารหัส", bounds: [740, 296, 200, 38], anchor: 3, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "disk_go" },
         Control { kind: Kind::Button, id: "disk_back", text: "ย้อนกลับ", bounds: [260, 164, 160, 38], anchor: 3, class: "", image: "back", font_size: 0, bold: false, on_click: "disk_back" },
         Control { kind: Kind::Label, id: "disk_note", text: "", bounds: [260, 214, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_ssh", text: "", bounds: [260, 64, 720, 112], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_s0", text: "", bounds: [274, 74, 22, 22], anchor: 3, class: "tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ssh_line0", text: "ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้", bounds: [306, 72, 590, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Check, id: "ssh_switch", text: "", bounds: [920, 74, 46, 26], anchor: 6, class: "switch", image: "", font_size: 0, bold: false, on_click: "ssh_switch" },
+        Control { kind: Kind::Label, id: "ssh_line1", text: "เปิดเมื่อให้ผู้ช่วยเข้ามาดูแลเครื่อง เข้าได้ด้วยกุญแจเท่านั้น แล้วปิดเมื่อเสร็จ", bounds: [306, 100, 660, 26], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_s1", text: "", bounds: [274, 142, 22, 22], anchor: 3, class: "tile tile-gray", image: "key", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ssh_host", text: "ลายนิ้วมือของเครื่อง: จะมีเมื่อเปิดครั้งแรก", bounds: [306, 140, 660, 26], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_ssh_keys", text: "กุญแจที่เข้าเครื่องได้", bounds: [262, 190, 600, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "ssh_keys", text: "ยังไม่มีกุญแจ สร้างกุญแจใหม่ หรือเพิ่มจากไฟล์ .pub", bounds: [260, 216, 720, 150], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "ssh_make", text: "สร้างกุญแจใหม่", bounds: [260, 378, 200, 38], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "ssh_make" },
+        Control { kind: Kind::Button, id: "ssh_add", text: "เพิ่มจากไฟล์", bounds: [470, 378, 180, 38], anchor: 3, class: "", image: "usb", font_size: 0, bold: false, on_click: "ssh_add" },
+        Control { kind: Kind::Button, id: "ssh_remove", text: "เอาออก", bounds: [660, 378, 140, 38], anchor: 3, class: "", image: "delete", font_size: 0, bold: false, on_click: "ssh_remove" },
+        Control { kind: Kind::Label, id: "sec_ssh_step", text: "ยืนยันด้วยรหัสผ่านของคุณ", bounds: [262, 190, 600, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ssh_what", text: "", bounds: [260, 216, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "ssh_drive", text: "ไม่พบ USB", bounds: [260, 216, 470, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "ssh_pubs", text: "ไม่พบไฟล์ .pub ใน USB ที่เสียบอยู่", bounds: [260, 216, 720, 146], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "ssh_phrase", text: "รหัสผ่านของกุญแจ", bounds: [260, 262, 230, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "ssh_phrase2", text: "พิมพ์อีกครั้ง", bounds: [500, 262, 230, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ssh_phrase_note", text: "ใช้เปิดกุญแจบน USB อย่างน้อย 8 ตัว กุญแจส่วนตัวไม่เก็บไว้ในเครื่องนี้ เก็บ USB ไว้ให้ดี", bounds: [260, 308, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "ssh_pass", text: "รหัสผ่านของคุณ", bounds: [260, 378, 230, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "ssh_go", text: "ยืนยัน", bounds: [500, 378, 140, 38], anchor: 3, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "ssh_go" },
+        Control { kind: Kind::Button, id: "ssh_back", text: "ยกเลิก", bounds: [650, 378, 130, 38], anchor: 3, class: "", image: "back", font_size: 0, bold: false, on_click: "ssh_back" },
+        Control { kind: Kind::Label, id: "ssh_note", text: "", bounds: [260, 428, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -643,6 +668,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("r_power.Text", "Power & battery\nSleep, screen off and battery"),
     ("r_print.Text", "Printers\nAdd printers, test pages and print jobs"),
     ("r_sound.Text", "Sound\nVolume and mute"),
+    ("r_ssh.Text", "SSH access\nLet a helper look after this computer with a key"),
     ("r_sysprint.Text", "Printers\nAdd printers, test pages and print jobs"),
     ("r_users.Text", "Users\nPeople on this computer and passwords"),
     ("r_windows.Text", "Windows programs\nRun .exe programs on Phai with Saphan Phai"),
@@ -663,6 +689,8 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("sec_pass.Text", "The disk's password"),
     ("sec_plan.Text", "Screen, sleep and buttons"),
     ("sec_prefs.Text", "This machine's printing"),
+    ("sec_ssh_keys.Text", "Keys that may come in"),
+    ("sec_ssh_step.Text", "Confirm with your password"),
     ("sec_text.Text", "Text"),
     ("sec_use.Text", "While in use"),
     ("sec_wifi.Text", "Wi-Fi"),
@@ -670,6 +698,21 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("shutdown.Text", "Shut down"),
     ("sleep_ac.Text", "30 min"),
     ("sleep_dc.Text", "30 min"),
+    ("ssh_add.Text", "Add from file"),
+    ("ssh_back.Text", "Cancel"),
+    ("ssh_drive.Text", "No USB drive"),
+    ("ssh_go.Text", "Confirm"),
+    ("ssh_host.Text", "This computer's fingerprint: made when first turned on"),
+    ("ssh_keys.Text", "No keys yet: make a new one, or add one from a .pub file"),
+    ("ssh_line0.Text", "Off: nobody can come into this computer by SSH"),
+    ("ssh_line1.Text", "Turn it on while a helper looks after this computer: by key only. Turn it off when done"),
+    ("ssh_make.Text", "Make a key"),
+    ("ssh_pass.Text", "Your password"),
+    ("ssh_phrase.Text", "Key's passphrase"),
+    ("ssh_phrase2.Text", "Type it again"),
+    ("ssh_phrase_note.Text", "Opens the key on the drive, 8 or more characters. Not kept here: keep the drive safe"),
+    ("ssh_pubs.Text", "No .pub file on the USB drives in this computer"),
+    ("ssh_remove.Text", "Remove"),
     ("text_now.Text", "13 px"),
     ("text_sample.Text", "Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"),
     ("text_scale.Text", "Fit to screen\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%"),
@@ -706,7 +749,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n#key_text { font-weight: bold }\n#key_text2 { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n#key_text { font-weight: bold }\n#key_text2 { font-weight: bold }\n#ssh_line0 { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -920,6 +963,9 @@ pub trait ControlPanelEvents {
     fn page_about(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page_ssh(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn page_print(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -963,6 +1009,24 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn disk_back(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_switch(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_make(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_add(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_remove(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_go(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_back(&mut self, sender: &Control) {
         let _ = sender;
     }
 }
@@ -1038,6 +1102,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "ask_no" => events.ask_no(c),
         "page_sound" => events.page_sound(c),
         "page_about" => events.page_about(c),
+        "page_ssh" => events.page_ssh(c),
         "page_print" => events.page_print(c),
         "page_bt" => events.page_bt(c),
         "page_windows" => events.page_windows(c),
@@ -1053,6 +1118,12 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "key_kept" => events.key_kept(c),
         "disk_go" => events.disk_go(c),
         "disk_back" => events.disk_back(c),
+        "ssh_switch" => events.ssh_switch(c),
+        "ssh_make" => events.ssh_make(c),
+        "ssh_add" => events.ssh_add(c),
+        "ssh_remove" => events.ssh_remove(c),
+        "ssh_go" => events.ssh_go(c),
+        "ssh_back" => events.ssh_back(c),
         _ => {}
     }
 }

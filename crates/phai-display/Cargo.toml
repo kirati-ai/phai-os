@@ -20,6 +20,8 @@ phai-install = { path = "../phai-install" }
 phai-sys = { path = "../phai-sys" }
 phai-init = { path = "../phai-init" }
 phai-ipc = { path = "../phai-ipc" }
+# SSH access (แผงควบคุม › ระบบ, ssh_page.rs): done here where there is no phaid (the Desktop)
+phai-ssh = { path = "../phai-ssh" }
 phai-json = { path = "../phai-json" }
 # the recovery key's QR on เข้ารหัสดิสก์
 phai-qr = { path = "../phai-qr" }

@@ -18,6 +18,8 @@ phai-admin = { path = "../phai-admin" }
 phai-discover = { path = "../phai-discover" }
 phai-update = { path = "../phai-update" }
 phai-crypto = { path = "../phai-crypto" }
+# SSH access: root's keys, phai-ssh turned on and off, keys made (ssh_access.rs)
+phai-ssh = { path = "../phai-ssh" }
 phai-link = { path = "../phai-link" }
 phai-directory = { path = "../phai-directory" }
 # files opened beneath a share, never out of it (openat2), shared with phai-smb
@@ -33,7 +35,6 @@ phai-dns = { path = "../phai-dns" }
 phai-dhcp = { path = "../phai-dhcp" }
 
 [dev-dependencies]
-phai-ssh = { path = "../phai-ssh" }
 # the database role's service file and firewall line checked with their own readers (sql.rs)
 phai-init = { path = "../phai-init" }
 phai-fw = { path = "../phai-fw" }

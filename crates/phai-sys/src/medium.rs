@@ -14,7 +14,7 @@ pub fn media_mounts(mounts: &str) -> Vec<String> {
     mounts
         .lines()
         .filter_map(|l| l.split_whitespace().nth(1))
-        .map(|m| m.replace("\040", " "))
+        .map(|m| m.replace("\\040", " "))
         .filter(|m| m.starts_with("/media/") && m.len() > "/media/".len())
         .collect()
 }
@@ -40,11 +40,46 @@ pub fn live() -> bool {
     medium().is_some() && !std::path::Path::new("/etc/phai/installed").exists()
 }
 
+/// The mount points of removable drives in /proc/mounts' text: `removable(name)` says whether the
+/// disk `name` (sda, not sda1) is removable or on USB. The system's own `/` and `/boot` are never
+/// one. Lifted from phaid's disk.rs (the recovery key saved to USB) on 2026-12-21, for SSH access's
+/// keys too.
+pub fn usb_mounts(mounts: &str, removable: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in mounts.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() < 3 || !f[0].starts_with("/dev/sd") || f[1] == "/" || f[1].starts_with("/boot") {
+            continue;
+        }
+        let disk: String = f[0].trim_start_matches("/dev/").chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        // /proc/mounts writes a space in a path as \040
+        let at = f[1].replace("\\040", " ");
+        if removable(&disk) && !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    out
+}
+
+/// Whether the disk `name` (sda) is removable or on USB, as the kernel says (/sys/block).
+pub fn removable(disk: &str) -> bool {
+    let base = format!("/sys/block/{disk}");
+    std::fs::read_to_string(format!("{base}/removable")).is_ok_and(|r| r.trim() == "1") || std::fs::canonicalize(&base).is_ok_and(|p| p.to_string_lossy().contains("/usb"))
+}
+
+/// The USB drives mounted now, writable ones a person brought: not the stick Phai started from
+/// (it holds `apks/`), not a read-only mount.
+pub fn usb_drives() -> Vec<String> {
+    let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let read_only: Vec<String> = mounts.lines().filter(|l| l.split_whitespace().nth(3).is_some_and(|o| o.split(',').any(|x| x == "ro"))).filter_map(|l| l.split_whitespace().nth(1)).map(|m| m.replace("\\040", " ")).collect();
+    usb_mounts(&mounts, removable).into_iter().filter(|m| !read_only.contains(m) && !std::path::Path::new(m).join("apks").is_dir()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const STICK: &str = "rootfs / rootfs rw 0 0\n/dev/sda /media/sda iso9660 ro,relatime 0 0\n/dev/loop0 /.modloop squashfs ro 0 0\n/dev/sdb1 /media/rung/MY\040USB vfat rw 0 0\n";
+    const STICK: &str = "rootfs / rootfs rw 0 0\n/dev/sda /media/sda iso9660 ro,relatime 0 0\n/dev/loop0 /.modloop squashfs ro 0 0\n/dev/sdb1 /media/rung/MY\\040USB vfat rw 0 0\n";
 
     #[test]
     fn the_stick_is_found_where_alpine_mounted_it() {

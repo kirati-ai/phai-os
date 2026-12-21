@@ -100,24 +100,8 @@ pub fn key_file_name(host: &str, day: &str) -> String {
     format!("phai-recovery-{}-{day}.txt", if h.is_empty() { "machine" } else { &h })
 }
 
-/// The mount points of removable drives in /proc/mounts' text: `removable(name)` says whether the
-/// disk `name` (sda, not sda1) is removable or on USB.
-pub fn usb_mounts(mounts: &str, removable: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut out = Vec::new();
-    for l in mounts.lines() {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        if f.len() < 3 || !f[0].starts_with("/dev/sd") || f[1] == "/" || f[1].starts_with("/boot") {
-            continue;
-        }
-        let disk: String = f[0].trim_start_matches("/dev/").chars().take_while(|c| c.is_ascii_alphabetic()).collect();
-        // /proc/mounts writes a space in a path as \040
-        let at = f[1].replace("\\040", " ");
-        if removable(&disk) && !out.contains(&at) {
-            out.push(at);
-        }
-    }
-    out
-}
+/// The mount points of removable drives (phai-sys, lifted from here on 2026-12-21).
+pub use phai_sys::medium::usb_mounts;
 
 #[cfg(unix)]
 mod linux {
@@ -228,9 +212,13 @@ mod linux {
         std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or_default()
     }
 
+    /// The USB drives mounted now: where a recovery key or an SSH key may be written (phai-sys).
+    pub(crate) fn usb_drives() -> Vec<String> {
+        phai_sys::medium::usb_drives()
+    }
+
     fn removable(disk: &str) -> bool {
-        let base = format!("/sys/block/{disk}");
-        std::fs::read_to_string(format!("{base}/removable")).is_ok_and(|r| r.trim() == "1") || std::fs::canonicalize(&base).is_ok_and(|p| p.to_string_lossy().contains("/usb"))
+        phai_sys::medium::removable(disk)
     }
 
     /// Today as YYYYMMDD (UTC) and the time as people read it, from the clock alone.
@@ -394,6 +382,8 @@ mod linux {
 
 #[cfg(unix)]
 pub use linux::command;
+#[cfg(unix)]
+pub(crate) use linux::usb_drives;
 
 #[cfg(not(unix))]
 pub fn command(req: &Request) -> Result<Value, Fault> {

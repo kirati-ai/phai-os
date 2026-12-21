@@ -26,6 +26,8 @@ struct Work<'a> {
     /// The machine's name (`hostname`).
     host: &'a dyn Fn(&Request) -> Result<Value, Fault>,
     disk: &'a dyn Fn(&Request) -> Result<Value, Fault>,
+    /// SSH access (`ssh-*`, ssh_access.rs).
+    ssh: &'a dyn Fn(&Request) -> Result<Value, Fault>,
 }
 
 /// The reply to one request's body: what the protocol and the command make of it.
@@ -58,6 +60,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "set-hostname" => (work.host)(req),
         // the backups' keys share the recovery key the disk page makes and keeps (disk.rs)
         "disk-state" | "disk-recovery-key" | "disk-recovery-kept" | "disk-recovery-save" | "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" | "disk-cancel" | "backup-keys" | "backup-recovery-set" => (work.disk)(req),
+        "ssh-state" | "ssh-on" | "ssh-off" | "ssh-key-make" | "ssh-key-add" | "ssh-key-remove" => (work.ssh)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }
@@ -82,6 +85,7 @@ mod print;
 mod services;
 mod site;
 mod sql;
+mod ssh_access;
 mod two_step;
 mod vpn;
 #[cfg(unix)]
@@ -268,7 +272,7 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
 
 #[cfg(unix)]
 mod serve {
-    use super::{answer, dir, disk, hostname, job_now, link, machine_now, net, services, Work};
+    use super::{answer, dir, disk, hostname, job_now, link, machine_now, net, services, ssh_access, Work};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::io::AsRawFd;
@@ -345,7 +349,7 @@ mod serve {
                     return;
                 }
                 Ok(Some(Ok(body))) => {
-                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command, dir: &dir::command, services: &services::command, net: &net::command, host: &hostname::command, disk: &disk::command };
+                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command, dir: &dir::command, services: &services::command, net: &net::command, host: &hostname::command, disk: &disk::command, ssh: &ssh_access::command };
                     if phai_ipc::write_frame(&mut s, &answer(&body, &work)).is_err() {
                         return;
                     }
@@ -437,7 +441,7 @@ mod tests {
     }
 
     fn reply(body: &str) -> phai_ipc::Reply {
-        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job })).unwrap()
+        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job, ssh: &job })).unwrap()
     }
 
     #[test]
@@ -459,7 +463,7 @@ mod tests {
         assert_eq!(reply("{oops").result.unwrap_err().code, Code::BadJson);
         assert_eq!(reply(r#"{"v":1,"id":1,"cmd":"status","args":{"x":1}}"#).result.unwrap_err().code, Code::BadArgs);
         let failing = |_: &str| -> Result<Value, String> { Err("no /proc".into()) };
-        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job })).unwrap();
+        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job, ssh: &job })).unwrap();
         assert_eq!(r.result.unwrap_err(), Fault::new(Code::Failed, "no /proc"));
     }
 
