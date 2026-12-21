@@ -132,6 +132,23 @@ anchor = "left bottom"
 on_click = "remove"
 
 [[control]]
+kind = "button"
+id = "open"
+text = "เปิด"
+class = "primary"
+image = "play"
+bounds = [248, 468, 120, 38]
+anchor = "left bottom"
+on_click = "open"
+
+[[control]]
+kind = "label"
+id = "open_note"
+class = "dim"
+bounds = [382, 476, 362, 22]
+anchor = "left bottom right"
+
+[[control]]
 kind = "list"
 id = "winlist"
 text = "ยังไม่มีโปรแกรมของ Windows"
@@ -142,5 +159,5 @@ anchor = "all"
 kind = "list"
 id = "ours"
 text = "ไม่พบโปรแกรมของไผ่"
-bounds = [248, 66, 496, 440]
+bounds = [248, 66, 496, 390]
 anchor = "all"

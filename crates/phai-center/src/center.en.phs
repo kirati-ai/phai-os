@@ -21,3 +21,5 @@ remove.Text = Remove
 winlist.Text = No Windows programs yet
 # ไม่พบโปรแกรมของไผ่
 ours.Text = No Phai programs found
+# เปิด
+open.Text = Open

@@ -70,6 +70,53 @@ pub const PROGRAMS: [(&str, &str, &str); 45] = [
     ("phai", "คำสั่งไผ่ · Phai Command", "สถานะ สำรอง กู้คืน อัปเดต"),
 ];
 
+/// What opens a program's window: (its file, the desktop's name for it), as phai-display knows its
+/// programs (`shell::SERVER_APPS`, `APPS`, a desktop entry by its id). A program not here has no window.
+const OPENS: [(&str, &str); 16] = [
+    ("phai-display", "settings"),
+    ("phai-files", "phai-files"),
+    ("phai-notes", "phai-notes"),
+    ("phai-view", "phai-view"),
+    ("phai-music", "phai-music"),
+    ("phai-player", "phai-player"),
+    ("phai-calc", "phai-calc"),
+    ("phai-font-manager", "phai-font-manager"),
+    ("phai-help", "phai-help"),
+    ("phai-users", "users"),
+    ("phai-studio", "app phai-studio"),
+    ("phai-dbstudio", "app phai-dbstudio"),
+    ("phai-desk", "app phai-desk"),
+    ("phai-browser", "app phai-browser"),
+    ("phai-sound", "settings"),
+    ("phai-bluetooth", "settings"),
+];
+
+/// On the Server, the services' own windows (phai-roles).
+const SERVER_OPENS: [(&str, &str); 16] = [
+    ("phai-roles", "server-manager"),
+    ("phaid", "server-manager"),
+    ("phai-smb", "server-manager"),
+    ("phai-keys", "admin-keys"),
+    ("phai-print", "phai-roles print"),
+    ("phai-web", "phai-roles web"),
+    ("phai-sql-server", "phai-roles sql"),
+    ("phai-mail-server", "phai-roles mail"),
+    ("phai-desk-relay", "phai-roles desk"),
+    ("phai-dns", "phai-roles dns"),
+    ("phai-dhcp", "phai-roles dhcp"),
+    ("phai-vpn", "phai-roles vpn"),
+    ("phai-fw", "phai-roles fw"),
+    ("phai-ssh", "phai-roles ssh"),
+    ("phai-ntp", "phai-roles time"),
+    ("phai-cron", "phai-roles cron"),
+];
+
+/// What to ask the desktop to open for the program `file` on this edition; None: it has no window.
+pub fn opens(file: &str, server: bool) -> Option<&'static str> {
+    let own: &[(&str, &'static str)] = if server { &SERVER_OPENS } else { &[("phai-keys", "phai-keys")] };
+    own.iter().chain(OPENS.iter()).find(|(f, _)| *f == file).map(|(_, cmd)| *cmd)
+}
+
 /// What the roles install (phai-install's lists, the same files): a program's files are found in them.
 const LISTS: [&str; 3] = [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")];
 
@@ -210,6 +257,8 @@ pub struct Center {
     /// `winlist`: it draws the rows and takes clicks, ↑ ↓ Home End and the wheel itself).
     pub windows: Vec<WinApp>,
     pub chosen: Option<usize>,
+    /// The opening asked of the desktop, its answer awaited, and the program's name.
+    asked: Option<(phai_ui::drawn::OwnerAsked, String)>,
 }
 
 /// `KEY="value"` lines of /etc/phai-release.
@@ -237,7 +286,7 @@ pub fn places() -> Vec<PathBuf> {
 
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, looks: false, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None };
+        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, looks: false, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None, asked: None };
         c.state("กด หาอัปเดต เพื่อดูว่ามีรุ่นใหม่ไหม", &format!("ดูที่ {} และแฟลชไดรฟ์ที่เสียบอยู่", phai_update::web::Site::of_machine().map(|s| s.host).unwrap_or_default()));
         c.show(0);
         c
@@ -284,6 +333,27 @@ impl Center {
             rows.push(Row::new("alpine", "ซอฟต์แวร์ของ Alpine").more(format!("{alpine} แพ็กเกจ ซอฟต์แวร์ฟรีที่อยู่ใต้โปรแกรมของไผ่")).icon("install"));
         }
         self.live.lists.insert("ours".into(), List::new(rows));
+        self.buttons();
+    }
+
+    /// The program chosen in โปรแกรมในเครื่อง: its row's name, and what opens it when it has a window.
+    fn picked(&self) -> Option<(&Row, Option<&'static str>)> {
+        let l = self.live.lists.get("ours")?;
+        let row = l.rows.get(l.chosen?)?;
+        Some((row, opens(&row.id, self.system.2 == "server")))
+    }
+
+    /// The program chosen is opened by the desktop (phai-display): the office's policy holds, and one
+    /// that needs the machine's keeper asks the password there. Its answer comes in the tick.
+    fn open_picked(&mut self) {
+        let Some((name, Some(cmd))) = self.picked().map(|(r, c)| (r.words.clone(), c)) else { return };
+        match phai_ui::drawn::ask_owner_answered(&["open", cmd]) {
+            Ok(a) => {
+                self.asked = Some((a, name.clone()));
+                self.live.set_text("open_note", format!("กำลังเปิด {}", name.split(" · ").next().unwrap_or(&name)));
+            }
+            Err(_) => self.live.set_text("open_note", "เปิดไม่ได้ ลองเปิดจากเมนูไผ่"),
+        }
     }
 
     /// The Windows programs read again (after one is removed, or when the page opens).
@@ -318,7 +388,7 @@ impl Center {
         let on_updates = self.page == 1;
         let working = self.work != Work::Idle;
         let on_windows = self.page == 2;
-        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0)] {
+        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0), ("open", self.page == 0 && self.picked().is_some_and(|p| p.1.is_some())), ("open_note", self.page == 0)] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -450,6 +520,10 @@ impl CenterEvents for Center {
         }
     }
 
+    fn open(&mut self, _sender: &Control) {
+        self.open_picked();
+    }
+
     /// ถอนออก: asks first (the whole box goes: the program, its settings, what it kept inside).
     fn remove(&mut self, _sender: &Control) {
         let Some(a) = self.chosen.and_then(|i| self.windows.get(i)) else { return };
@@ -497,6 +571,20 @@ impl Program for Center {
     fn tick(&mut self) -> bool {
         use std::sync::mpsc::TryRecvError;
         let mut changed = false;
+        if let Some((a, name)) = &mut self.asked {
+            let said = a.answers();
+            let words = match said.last() {
+                Some(phai_ui::drawn::OwnerAnswer::No) => Some(format!("เปิด {} ไม่ได้", name.split(" · ").next().unwrap_or(name))),
+                Some(_) => Some(String::new()),
+                None if a.ended() => Some(String::new()),
+                None => None,
+            };
+            if let Some(w) = words {
+                self.asked = None;
+                self.live.set_text("open_note", w);
+                changed = true;
+            }
+        }
         while let Some(r) = self.job.as_ref().map(|j| j.said.try_recv()) {
             match r {
                 Ok(s) => self.heard(s),
@@ -546,6 +634,22 @@ impl Program for Center {
             self.chosen = Some(index);
             self.said.clear();
             self.buttons();
+        }
+        if id == "ours" {
+            let note = match self.picked() {
+                Some((_, Some(_))) => "",
+                Some((r, None)) if PROGRAMS.iter().any(|p| p.0 == r.id) => "ทำงานอยู่เบื้องหลัง ไม่มีหน้าต่างให้เปิด",
+                _ => "",
+            };
+            self.live.set_text("open_note", note);
+            self.buttons();
+        }
+    }
+
+    /// A program double-clicked opens, as เปิด does.
+    fn open_row(&mut self, id: &str, _index: usize) {
+        if id == "ours" {
+            self.open_picked();
         }
     }
 
@@ -659,6 +763,29 @@ mod tests {
         assert!(!c.live().hidden.contains("ours"));
         c.show(1);
         assert!(c.live().hidden.contains("ours"));
+    }
+
+    /// A program with a window shows เปิด when it is chosen, one that runs behind says so; what it asks
+    /// for is a program the desktop of that edition has.
+    #[test]
+    fn a_program_chosen_can_be_opened() {
+        for (edition, server) in [("server", true), ("desktop", false)] {
+            let mut c = Center::new(&format!("VARIANT_ID={edition}\n"));
+            c.set_ours(edition_programs(edition), 3);
+            assert!(c.live().hidden.contains("open"), "nothing chosen yet");
+            let n = c.live().lists["ours"].rows.len();
+            for i in 0..n {
+                c.live.lists.get_mut("ours").unwrap().chosen = Some(i);
+                Program::chose(&mut c, "ours", i);
+                let file = c.live().lists["ours"].rows[i].id.clone();
+                assert_eq!(!c.live().hidden.contains("open"), opens(&file, server).is_some(), "{file}");
+            }
+            assert!(opens("phai-files", server).is_some() && opens("phai-init", server).is_none() && opens("system", server).is_none());
+            c.show(1);
+            assert!(c.live().hidden.contains("open") && c.live().hidden.contains("open_note"));
+        }
+        assert_eq!((opens("phai-dns", true), opens("phai-dns", false)), (Some("phai-roles dns"), None));
+        assert_eq!((opens("phai-keys", true), opens("phai-keys", false)), (Some("admin-keys"), Some("phai-keys")));
     }
 
     /// The Windows programs' page: the list from phai-win's files with each box's size (Z: not

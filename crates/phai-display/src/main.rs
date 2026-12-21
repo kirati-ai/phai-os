@@ -5088,6 +5088,17 @@ mod desk {
                 }
             }
             for (line, mut s) in got {
+                // ศูนย์โปรแกรม's เปิด: as pressed in the program panel (the policy, the password where one is asked)
+                if let Some(cmd) = shell::open_asked(&line, shell::server()) {
+                    eprintln!("phai-display: asked to open {cmd}");
+                    if self.login.is_none() {
+                        tell(&mut s, shell::ASK_YES);
+                        self.launch(cmd);
+                    } else {
+                        tell(&mut s, shell::ASK_NO);
+                    }
+                    continue;
+                }
                 match shell::OwnerAsk::parse(&line) {
                     Some(ask) => {
                         let (what, argv) = ask.plan();

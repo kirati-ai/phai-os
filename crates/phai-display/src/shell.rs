@@ -1266,6 +1266,15 @@ impl OwnerAsk {
     }
 }
 
+/// A request on `phai-ask` to open a program (ศูนย์โปรแกรม's เปิด): `open`, a tab, its name as the
+/// desktop's lists have it. Only a program this edition has: nothing with arguments of the asker's,
+/// and not the desktop's own actions (a program cannot lock, log out, or call the admin's terminal).
+pub fn open_asked(line: &str, server: bool) -> Option<&'static str> {
+    let cmd = line.trim_end_matches(['\n', '\r']).strip_prefix("open\t")?;
+    let action = matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal");
+    apps_for(server).iter().find(|a| a.cmd == cmd && !action).map(|a| a.cmd)
+}
+
 /// `s` in at most `max` letters: whole when it fits, else its start and end with "…" between.
 pub fn short_words(s: &str, max: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -3856,6 +3865,24 @@ timezone = {tz}
     fn a_screenshot_is_named_by_its_thai_time() {
         // 2026-12-04 00:55:12 UTC is 07:55:12 in Thailand, 2569 in the Thai year
         assert_eq!(shot_name(1_796_345_712), "ภาพหน้าจอ 2569-12-04 07.55.12.png");
+    }
+
+    /// A program asked to be opened: one the edition has, never an action, a command line or another's.
+    #[test]
+    fn programs_asked_to_be_opened() {
+        assert_eq!(open_asked("open\tphai-files\n", true), Some("phai-files"));
+        assert_eq!(open_asked("open\tphai-roles dns\n", true), Some("phai-roles dns"));
+        assert_eq!(open_asked("open\tphai-roles dns", false), None, "the Desktop has no roles");
+        for cmd in ["admin-terminal", "logout", "lock", "setup", "screenshot", "programs", "/bin/sh", "phai-files /etc", "phai-files\t/etc", ""] {
+            assert_eq!(open_asked(&format!("open\t{cmd}"), true), None, "{cmd}");
+            assert_eq!(open_asked(&format!("open\t{cmd}"), false), None, "{cmd}");
+        }
+        // every name the software centre asks by is a program of that edition (its own test lists them)
+        for (server, cmds) in [(true, &["settings", "server-manager", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "admin-keys", "phai-roles print", "phai-roles web", "phai-roles sql", "phai-roles mail", "phai-roles desk", "phai-roles dns", "phai-roles dhcp", "phai-roles vpn", "phai-roles fw", "phai-roles ssh", "phai-roles time", "phai-roles cron"][..]), (false, &["settings", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "phai-keys"][..])] {
+            for c in cmds {
+                assert_eq!(open_asked(&format!("open\t{c}"), server), Some(*c), "server {server}");
+            }
+        }
     }
 
     /// Trying from a stick (ลองใช้ก่อน) takes the desktop's own scale, not the installer's: on QEMU's

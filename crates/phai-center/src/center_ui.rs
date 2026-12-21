@@ -28,8 +28,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "find", text: "หาอัปเดต", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "find" },
         Control { kind: Kind::Button, id: "install", text: "ติดตั้งอัปเดต", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install" },
         Control { kind: Kind::Button, id: "remove", text: "ถอนออก", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "remove" },
+        Control { kind: Kind::Button, id: "open", text: "เปิด", bounds: [248, 468, 120, 38], anchor: 9, class: "primary", image: "play", font_size: 0, bold: false, on_click: "open" },
+        Control { kind: Kind::Label, id: "open_note", text: "", bounds: [382, 476, 362, 22], anchor: 13, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "winlist", text: "ยังไม่มีโปรแกรมของ Windows", bounds: [248, 66, 496, 350], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::List, id: "ours", text: "ไม่พบโปรแกรมของไผ่", bounds: [248, 66, 496, 440], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "ours", text: "ไม่พบโปรแกรมของไผ่", bounds: [248, 66, 496, 390], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -43,6 +45,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("form.Title", "Phai Software"),
     ("install.Text", "Install updates"),
     ("installed.Text", "Installed"),
+    ("open.Text", "Open"),
     ("ours.Text", "No Phai programs found"),
     ("remove.Text", "Remove"),
     ("stop.Text", "Stop"),
@@ -98,6 +101,9 @@ pub trait CenterEvents {
     fn remove(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -108,6 +114,7 @@ pub fn clicked<E: CenterEvents + ?Sized>(events: &mut E, c: &Control) {
         "find" => events.find(c),
         "install" => events.install(c),
         "remove" => events.remove(c),
+        "open" => events.open(c),
         _ => {}
     }
 }
