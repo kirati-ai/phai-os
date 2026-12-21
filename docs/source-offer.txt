@@ -1,0 +1,47 @@
+ข้อเสนอให้ซอร์สโค้ด (GNU GPL รุ่น 2 ข้อ 3) · Written offer for the source code (GNU GPL version 2, section 3)
+=====================================================================================================
+
+ภาษาไทย
+-------
+แผ่นนี้ (และระบบที่ติดตั้งจากแผ่นนี้) มีโปรแกรมที่อยู่ภายใต้ GNU General Public License รุ่น 2 (GPL-2.0) และใบอนุญาตอื่น
+ที่ให้สิทธิ์ได้รับซอร์สโค้ด ได้แก่
+  1. ระบบปฏิบัติการไผ่ (Phai OS) เอง: โปรแกรม Rust ของไผ่ใน /usr/local/bin ที่มาจากที่เก็บ phai-os อยู่ภายใต้ GPL-2.0-only
+     (ไฟล์ LICENSE และ NOTICE ในโฟลเดอร์เดียวกับไฟล์นี้)
+  2. แพ็กเกจของ Alpine Linux 3.24 บนแผ่น (เช่น เคอร์เนล Linux, BusyBox, musl และอื่น ๆ) แต่ละแพ็กเกจมีใบอนุญาตของมันเอง
+     ชื่อและรุ่นของทุกแพ็กเกจอยู่ในโฟลเดอร์ /apks/x86_64 ของแผ่น (ชื่อไฟล์คือ ชื่อ-รุ่น.apk) และบนเครื่องที่ติดตั้งแล้วดูได้ด้วย
+     คำสั่ง apk info -v
+
+ที่ได้ซอร์สโค้ด:
+  - ระบบปฏิบัติการไผ่: https://github.com/kirati-ai/phai-os (ซอร์สของรุ่นนี้คือ commit ที่เขียนไว้ใน
+    /usr/share/licenses/phai-os/SOURCE-COMMIT)
+  - แพ็กเกจของ Alpine: สูตรสร้างที่ https://gitlab.alpinelinux.org/alpine/aports (กิ่ง 3.24-stable)
+    และไฟล์ต้นฉบับที่ https://distfiles.alpinelinux.org/distfiles/v3.24/
+
+ข้อเสนอ: ภายในสามปีนับจากวันที่ท่านได้รับแผ่นนี้ ผู้ใดก็ตามที่ขอ จะได้รับสำเนาซอร์สโค้ดที่ตรงกันครบถ้วนของทุกโปรแกรมบนแผ่นนี้
+ที่อยู่ภายใต้ GPL ในรูปที่เครื่องอ่านได้ โดยเสียค่าใช้จ่ายไม่เกินค่าทำสำเนาและส่งจริง ขอได้ที่ Phai Family by Monrak Net
+(https://monrak.net/) โดยบอกชื่อและรุ่นของแผ่น (ไฟล์ /etc/phai-release)
+
+ชื่อ "ไผ่" / "Phai" และเครื่องหมายไผ่ ไม่ได้มากับ GPL (ดู NOTICE หัวข้อ "ชื่อ")
+
+English
+-------
+This disc (and a system installed from it) carries programs under the GNU General Public License version 2 (GPL-2.0)
+and other licences that give a right to the source code:
+  1. Phai OS itself: Phai's Rust programs in /usr/local/bin built from the phai-os repository are under GPL-2.0-only
+     (LICENSE and NOTICE in the same folder as this file).
+  2. Alpine Linux 3.24's packages on the disc (the Linux kernel, BusyBox, musl and others), each under its own licence.
+     Every package's name and version is in the disc's /apks/x86_64 folder (each file is NAME-VERSION.apk); on an
+     installed system, `apk info -v` lists them.
+
+Where to get the source:
+  - Phai OS: https://github.com/kirati-ai/phai-os (this release's source is the commit written in
+    /usr/share/licenses/phai-os/SOURCE-COMMIT)
+  - Alpine's packages: their build recipes at https://gitlab.alpinelinux.org/alpine/aports (branch 3.24-stable) and
+    their original sources at https://distfiles.alpinelinux.org/distfiles/v3.24/
+
+The offer: for at least three years from the day you received this disc, anyone who asks will be given a complete,
+machine-readable copy of the corresponding source code of every program on this disc that is under the GPL, for a
+charge no more than the cost of physically making and sending it. Ask Phai Family by Monrak Net
+(https://monrak.net/), naming the disc's product and version (the file /etc/phai-release).
+
+The names "ไผ่" / "Phai" and the Phai mark are not granted by the GPL (NOTICE, "The name").

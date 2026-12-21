@@ -6,6 +6,14 @@
 #   ARCH=aarch64 sh build-iso.sh    # aarch64 (milestone ก9; UEFI only)
 #   EDITION=desktop sh build-iso.sh # Phai Desktop (ด7): desktop/tools/iso-build.sh puts the
 #                                   # desktop's profile, overlay and this script together
+#   PHAI_APKS=DIR PHAI_APORTS=DIR sh build-iso.sh
+#                                   # with no network: Alpine's packages from DIR (DIR/x86_64 with an
+#                                   # APKINDEX signed by this machine's key: the apks/ of an earlier CD)
+#                                   # and Alpine's image scripts from DIR, still checked by their pins
+#
+# STAGE beside VERSION (optional, written by the tools on Windows): the release's stage, "preview",
+# "alpha", "beta" or "rc" (docs/decisions.md 2026-12-21: Preview before Alpha); the CD is then
+# phai-EDITION-VERSION-STAGE-ARCH.iso and its /etc/phai-release says it.
 #
 # server/tools/iso-build.sh on Windows runs this for you: it puts the phai program in
 # overlay/usr/local/bin/ and the version in VERSION first.
@@ -57,6 +65,21 @@ esac
 [ -s "$here/VERSION" ] || die "missing $here/VERSION (server/tools/iso-build.sh writes it)"
 [ -s "$here/overlay/usr/local/bin/phai" ] || die "missing overlay/usr/local/bin/phai (server/tools/iso-build.sh puts it there)"
 PHAI_VERSION=$(tr -d ' \r\n' < "$here/VERSION")
+PHAI_STAGE=
+[ -s "$here/STAGE" ] && PHAI_STAGE=$(tr -d ' \r\n' < "$here/STAGE")
+case "$PHAI_STAGE" in
+"" | preview | alpha | beta | rc) ;;
+*) die "STAGE is preview, alpha, beta or rc, not $PHAI_STAGE" ;;
+esac
+# the tag mkimage names the CD by: 1.0.0, or 1.0.0-preview
+PHAI_TAG=$PHAI_VERSION${PHAI_STAGE:+-$PHAI_STAGE}
+offline=
+if [ -n "${PHAI_APKS:-}" ]; then
+	[ -s "$PHAI_APKS/$TARGET_ARCH/APKINDEX.tar.gz" ] || die "no $PHAI_APKS/$TARGET_ARCH/APKINDEX.tar.gz"
+	[ -n "${PHAI_APORTS:-}" ] && [ -d "$PHAI_APORTS" ] || die "PHAI_APKS needs PHAI_APORTS, a folder with Alpine's image scripts"
+	offline=1
+	echo ">>> No network: Alpine's packages from $PHAI_APKS, the image scripts from $PHAI_APORTS"
+fi
 
 echo ">>> Installing build tools"
 tools="abuild alpine-conf apk-tools busybox fakeroot grub mkinitfs \
@@ -64,7 +87,12 @@ tools="abuild alpine-conf apk-tools busybox fakeroot grub mkinitfs \
 case "$TARGET_ARCH" in
 x86*|i?86) tools="$tools syslinux" ;;
 esac
-apk add --quiet $tools
+if [ -n "$offline" ]; then
+	# with no network the tools must be here already: apk only checks
+	apk add --quiet --no-network $tools || die "a build tool is missing and there is no network to fetch it"
+else
+	apk add --quiet $tools
+fi
 # An ARM CD built here runs ARM programs while it is made (mkinitfs, apk's scripts): through
 # qemu-aarch64 and the kernel's binfmt_misc (Phai Suite learned this)
 case "$TARGET_ARCH" in
@@ -118,7 +146,13 @@ for f in mkimage.sh mkimg.base.sh mkimg.standard.sh; do
 	for base in $APORTS_SCRIPTS; do
 		want=$(echo "$APORTS_SHA256" | awk -v f="$f" '$2 == f { print $1 }')
 		[ -n "$want" ] || die "no pinned hash for $f"
-		if wget -q -T 20 -O "$work/scripts/$f" "$base/$f"; then
+		if [ -n "$offline" ]; then
+			[ "$base" = "${APORTS_SCRIPTS%% *}" ] || continue
+			cp "$PHAI_APORTS/$f" "$work/scripts/$f" 2> /dev/null && ok=1 || ok=
+		else
+			wget -q -T 20 -O "$work/scripts/$f" "$base/$f" && ok=1 || ok=
+		fi
+		if [ -n "$ok" ]; then
 			have=$(sha256sum "$work/scripts/$f" | cut -d' ' -f1)
 			[ "$have" = "$want" ] && got=1 && break
 			echo "build-iso: $base/$f is not the pinned file (sha256 $have), trying the next mirror" >&2
@@ -143,24 +177,29 @@ cp -R "$here/overlay" "$work/src/iso/"
 [ -s "$here/test-key.pub" ] && cp "$here/test-key.pub" "$work/src/iso/"
 chown -R "$BUILD_USER" "$work"
 
-echo ">>> Building the ISO, Phai $EDITION $PHAI_VERSION $TARGET_ARCH"
+echo ">>> Building the ISO, Phai $EDITION $PHAI_TAG $TARGET_ARCH"
+if [ -n "$offline" ]; then
+	# the earlier CD's folder, readable by the build user (mkimage runs as it)
+	repos="--repository '$PHAI_APKS'"
+else
+	repos="--repository '$MIRROR/$ALPINE_BRANCH/main' --repository '$MIRROR/$ALPINE_BRANCH/community'"
+fi
 # TMPDIR on disk: /tmp is often RAM, too small for the kernel firmware
 mkdir -p "$work/tmp"
 chown "$BUILD_USER" "$work/tmp"
 su "$BUILD_USER" -s /bin/sh -c "
 	set -e
 	export PATH='$work/bin:'\"\$PATH\"
-	export PACKAGER_PRIVKEY='$key' PHAI_SRC='$work/src/iso' PHAI_VERSION='$PHAI_VERSION'
+	export PACKAGER_PRIVKEY='$key' PHAI_SRC='$work/src/iso' PHAI_VERSION='$PHAI_VERSION' PHAI_STAGE='$PHAI_STAGE'
 	export TMPDIR='$work/tmp'
 	cd '$work/scripts'
 	sh mkimage.sh \
-		--tag '$PHAI_VERSION' \
+		--tag '$PHAI_TAG' \
 		--arch '$TARGET_ARCH' \
 		--profile phai_$EDITION \
 		--workdir '$work/mk' \
 		--outdir '$work/out' \
-		--repository '$MIRROR/$ALPINE_BRANCH/main' \
-		--repository '$MIRROR/$ALPINE_BRANCH/community'
+		$repos
 "
 
 # The kernel sections this build used are kept for the next; others (an older kernel) go
@@ -171,7 +210,7 @@ if [ -s "$work/mk/phai-kernel-used" ]; then
 fi
 echo ">>> Kept for the next build: $(du -sh "$kept" | cut -f1)"
 
-iso="phai-$EDITION-$PHAI_VERSION-$TARGET_ARCH.iso"
+iso="phai-$EDITION-$PHAI_TAG-$TARGET_ARCH.iso"
 mkdir -p "$out"
 # moved, not copied, the old one taken away first: two CDs of 1.2 GB side by side filled the
 # build VM's 7.6 GB disk (build15 of the Desktop, 2026-12-04)
