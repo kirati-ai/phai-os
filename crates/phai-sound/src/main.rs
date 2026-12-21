@@ -1,8 +1,8 @@
 //! `phai-sound`: Phai OS's system sounds (chime.rs).
 //!
 //!   phai-sound make DIR     write every sound as DIR/ID.wav (the CD's build, on the build computer)
-//!   phai-sound drafts DIR   the shutdown sound's drafts (chime::SHUTDOWN_DRAFTS) as DIR/ก.wav..., and the sign-in
-//!                           sound as DIR/startup.wav, at 44.1 kHz, for the owner to choose by ear
+//!   phai-sound drafts DIR   the startup and shutdown pairs (chime::PAIRS) as DIR/ID-startup.wav and
+//!                           DIR/ID-shutdown.wav, at 44.1 kHz, for the owner to choose by ear
 //!   phai-sound play ID      play one, as the person whose session it is (phai-display runs it)
 //!   phai-sound off | on     the person's own switch (ตั้งค่า > เสียง > เสียงของระบบ)
 //!   phai-sound state        "on" or "off"
@@ -92,9 +92,10 @@ fn make(dir: &Path) -> Result<(), String> {
 
 fn drafts(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let list = chime::SHUTDOWN_DRAFTS.iter().map(|(id, letter, _)| (*id, letter.to_string())).chain([("login", "startup".to_string())]);
-    for (id, name) in list {
-        let x = chime::render(id).ok_or("no recipe")?;
+    let list = chime::PAIRS.iter().flat_map(|(id, _, _)| [format!("{id}-startup"), format!("{id}-shutdown")]);
+    for id in list {
+        let name = &id;
+        let x = chime::render(&id).ok_or("no recipe")?;
         let y = phai_sound::mix::Rate::new(chime::RATE, 44100).run(&x);
         let p = dir.join(format!("{name}.wav"));
         std::fs::write(&p, chime::wav_at(&y, 44100)).map_err(|err| format!("{}: {err}", p.display()))?;
