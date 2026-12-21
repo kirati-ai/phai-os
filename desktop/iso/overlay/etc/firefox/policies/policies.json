@@ -1,7 +1,22 @@
 {
   "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "FirefoxHome": { "SponsoredTopSites": false, "SponsoredPocket": false, "Pocket": false },
+    "UserMessaging": {
+      "ExtensionRecommendations": false,
+      "FeatureRecommendations": false,
+      "UrlbarInterventions": false,
+      "SkipOnboarding": true,
+      "MoreFromMozilla": false
+    },
     "Preferences": {
-      "browser.tabs.inTitlebar": { "Value": 0, "Status": "default" }
+      "browser.tabs.inTitlebar": { "Value": 0, "Status": "default" },
+      "datareporting.policy.firstRunURL": { "Value": "", "Status": "locked" }
     }
   }
 }
