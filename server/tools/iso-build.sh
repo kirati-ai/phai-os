@@ -61,7 +61,8 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
-cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
+# phai-fuzz is a development tool, on no CD, and compiles the kernel's crates, which may be in the middle of a change
+cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml" --workspace --exclude phai-fuzz
 # สะพานไผ่ is set aside (the owner, 2026-12-14: "ตัดสะพานไผ่ ออกไป", "ยกเลิก แนวทางนี้ แต่ไม่ลบนะ"): no CD
 # carries it; PHAI_SAPHAN=1 puts it back (x86_64 only, with ../phai-saphan beside this repository)
 rm -f "$server/iso/overlay/usr/local/bin/saphan"
