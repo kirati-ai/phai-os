@@ -20,7 +20,7 @@ use phai_surface::{Control, Form, List, Live, Painter, Rect, Row};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
-pub const PROGRAMS: [(&str, &str, &str); 42] = [
+pub const PROGRAMS: [(&str, &str, &str); 44] = [
     ("phai-display", "หน้าจอและหน้าต่าง", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
     ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
@@ -43,8 +43,11 @@ pub const PROGRAMS: [(&str, &str, &str); 42] = [
     ("phai-print", "งานพิมพ์ไผ่ · Phai Print", "เครื่องพิมพ์"),
     ("phai-web", "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "เว็บไซต์ของออฟฟิศ"),
     ("phs", "ภาษาไผ่ · PHS", "รันเว็บที่เขียนด้วยภาษาไผ่"),
+    // server/tools/cargo-offline.sh: Rust's cargo with the crates kept on the machine (roles/common.list)
+    ("cargo", "cargo ของ Rust", "สร้างโปรแกรมและเว็บได้โดยไม่ต้องมีเน็ต"),
     ("phai-sql-server", "ฐานข้อมูลไผ่ · Phai SQL", "เก็บข้อมูลของโปรแกรม"),
     ("phai-mail-server", "จดหมายไผ่ · Phai Mail", "กล่องเมลของออฟฟิศ"),
+    ("phai-desk-relay", "ศูนย์รีโมทไผ่ · Phai Desk Centre", "ช่างดูแลเครื่องในออฟฟิศด้วยเลข ID"),
     ("phai-dns", "ชื่อเครื่องไผ่ · Phai DNS", "หาเครื่องด้วยชื่อ"),
     ("phai-dhcp", "แจกที่อยู่ไผ่ · Phai DHCP", "ที่อยู่ในเครือข่าย"),
     ("phai-vpn", "ทางเข้าออฟฟิศ · Phai VPN", "เข้าออฟฟิศจากข้างนอก"),

@@ -65,6 +65,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
 mod apps;
 mod backup_keys;
 mod desk;
+mod desk_centre;
 mod dir;
 mod disk;
 mod acme;

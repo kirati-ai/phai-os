@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 8] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail-server"), ("vpn", "phai-vpn"), ("print", "phai-print")];
+pub const ROLES: [(&str, &str); 9] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail-server"), ("vpn", "phai-vpn"), ("print", "phai-print"), ("desk", "phai-desk-relay")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -107,6 +107,13 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         #[cfg(unix)]
         {
             fixed_note = crate::print::ready().map_err(|e| Fault::new(Code::Failed, e))?;
+        }
+    }
+    if *role == "desk" && on {
+        // ศูนย์รีโมทไผ่: its user, its folder and secret, the firewall's 5601 while it is on (desk_centre.rs)
+        #[cfg(unix)]
+        {
+            fixed_note = crate::desk_centre::ready().map_err(|e| Fault::new(Code::Failed, e))?;
         }
     }
     if *role == "vpn" && on {

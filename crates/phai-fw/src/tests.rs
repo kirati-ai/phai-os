@@ -17,15 +17,16 @@ fn phais_ports_come_after_the_base() {
     let ports = conf::default_ports();
     assert_eq!(
         ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(),
-        vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445), (UDP, 3702), (TCP, 5357), (UDP, 67), (UDP, 53), (TCP, 53), (TCP, 3306), (TCP, 25), (TCP, 143), (TCP, 993), (TCP, 587), (TCP, 465), (TCP, 631)]
+        vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445), (UDP, 3702), (TCP, 5357), (UDP, 67), (UDP, 53), (TCP, 53), (TCP, 3306), (TCP, 25), (TCP, 143), (TCP, 993), (TCP, 587), (TCP, 465), (TCP, 631), (TCP, 5601)]
     );
     let r = input_rules(&ports);
-    assert_eq!(r.len(), 98, "24 of the base, 6 ports, 445, 3702 and 5357 six times each (the office's networks only), 67, 53 twice six times, 3306 six times, 25, then the people's mail ports and the printers' IPP six times each");
+    assert_eq!(r.len(), 99, "24 of the base, 6 ports, 445, 3702 and 5357 six times each (the office's networks only), 67, 53 twice six times, 3306 six times, 25, then the people's mail ports and the printers' IPP six times each, then Phai Desk's relay once");
     assert!(r[30..48].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "445, 3702, 5357 never without their source");
     assert!(!matches!(r[48].matches[0], Match::Nfproto(_)), "DHCP from anywhere: its asks come from 0.0.0.0");
     assert!(r[49..67].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "DNS and the database never without their source");
     assert!(!matches!(r[67].matches[0], Match::Nfproto(_)), "mail from other mail servers: from anywhere");
-    assert!(r[68..].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "reading and sending mail from the office's networks only");
+    assert!(r[68..98].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "reading and sending mail from the office's networks only");
+    assert!(!matches!(r[98].matches[0], Match::Nfproto(_)), "the relay from anywhere: agents away from the office come through the router");
     assert_eq!(r[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
 }
 
@@ -233,14 +234,19 @@ fn forward_and_masquerade_for_the_vpn() {
 fn ssh_is_open_only_while_phai_ssh_is_turned_on() {
     let ports = conf::default_ports();
     assert_eq!(ports[0].service.as_deref(), Some("phai-ssh"), "22 is `on phai-ssh` by default");
-    assert!(ports[1..].iter().all(|p| p.service.is_none()), "only SSH waits on its service");
-    // no key at install: phai-ssh is in no runlevel, 22 is closed
+    // SSH and Phai Desk's relay (ศูนย์รีโมทไผ่, last) wait on their services; nothing else does
+    let last = ports.len() - 1;
+    assert_eq!((ports[last].port, ports[last].service.as_deref()), (5601, Some("phai-desk-relay")));
+    assert!(ports[1..last].iter().all(|p| p.service.is_none()), "only SSH and the relay wait on their services");
+    // no key at install: phai-ssh is in no runlevel, 22 is closed; the relay is off until it is turned on
     let off = conf::open_now(&ports, |_| false);
     assert!(!off.iter().any(|p| p.port == 22 && p.proto == TCP), "closed by default");
-    assert_eq!(input_rules(&off).len(), 97, "the 98 of every port less SSH's one");
+    assert!(!off.iter().any(|p| p.port == 5601), "the relay's port is closed by default");
+    assert_eq!(input_rules(&off).len(), 97, "the 99 of every port less SSH's one and the relay's one");
     // a key given at install, a TEST CD (PHAI_TEST_KEY: genapkovl links phai-ssh), or turned on later
     let on = conf::open_now(&ports, |s| s == "phai-ssh");
-    assert_eq!(on, ports, "turned on: everything, 22 first as before");
+    assert_eq!(on, ports[..last].to_vec(), "turned on: everything but the relay, 22 first as before");
+    assert_eq!(conf::open_now(&ports, |s| s == "phai-desk-relay").last().map(|p| p.port), Some(5601), "the relay turned on opens 5601");
     assert_eq!(input_rules(&on)[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
     // another service turned on opens nothing of SSH's
     assert!(!conf::open_now(&ports, |s| s == "sshd").iter().any(|p| p.port == 22));

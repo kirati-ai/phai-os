@@ -266,6 +266,7 @@ runlevel จนกว่าผู้ดูแลเปิดบทบาทน�
 | `phai-mail-server` | บทบาท | - | `phai-mail-server serve` ([mail.md](mail.md)) |
 | `phai-smb` | บทบาท | - | `/usr/local/bin/phai-smb` ([smb.md](smb.md)) |
 | `phai-print` | บทบาท | - | `phai-print serve` |
+| `phai-desk-relay` | บทบาท | - | relay ของรีโมทไผ่ เป็นผู้ใช้ `phai-desk` ที่พอร์ต 5601 อ่านรหัสลับจาก `/etc/phai/desk/agent-secret` (`root:phai-desk 0640`); `before = phai-fw refresh phai-desk-relay` พอร์ตเปิดเฉพาะเมื่ออยู่ใน runlevel (ศูนย์รีโมทไผ่) |
 | `phai-vpn` | บทบาท | - | `phai-vpn serve` (`before = modprobe tun`; [vpn.md](vpn.md)) |
 
 ต้นฉบับ: `server/iso/overlay/etc/phai/services/` และ `desktop/iso/overlay/etc/phai/services/`

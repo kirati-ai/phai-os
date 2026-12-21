@@ -1,6 +1,6 @@
 [package]
 name = "phai-roles"
-description = "The management programs of Phai Server's roles, each its own window (Phai DHCP, Phai DNS, Phai Web, Phai Network, Phai SQL, Phai Mail, Phai VPN; Phai Studio forms, run as root after the owner's password)"
+description = "The management programs of Phai Server's roles, each its own window (Phai DHCP, Phai DNS, Phai Web, Phai Network, Phai SQL, Phai Mail, Phai VPN, Phai Desk Centre; Phai Studio forms, run as root after the owner's password)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

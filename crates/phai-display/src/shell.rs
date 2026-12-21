@@ -243,7 +243,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 32] = [
+pub const SERVER_APPS: [App; 33] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
@@ -262,6 +262,8 @@ pub const SERVER_APPS: [App; 32] = [
     // the office's printers (blueprint 10.2 พม4): Studio's ribbon icon print.svg, as Phai Users' is
     App { th: "งานพิมพ์ไผ่", en: "Phai Print", cmd: "phai-roles print", icon: "print" },
     App { th: "ใบรับรองไผ่", en: "Phai Certificates", cmd: "phai-roles cert", icon: "cert" },
+    // Phai Desk's relay, the office's own (decision 50, docs/decisions.md 2026-12-21): รีโมทไผ่'s mark
+    App { th: "ศูนย์รีโมทไผ่", en: "Phai Desk Centre", cmd: "phai-roles desk", icon: "desk" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
     App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
     // the ports open to the network (phai-fw's firewall.conf), the firewall's own program
@@ -753,7 +755,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 30] = [
+const OWNERS: [(&str, &str); 31] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -765,6 +767,7 @@ const OWNERS: [(&str, &str); 30] = [
     ("phai-mail-server", "phai-roles mail"),
     ("phai-vpn", "phai-roles vpn"),
     ("phai-print", "phai-roles print"),
+    ("phai-desk-centre", "phai-roles desk"),
     ("phai-certificates", "phai-roles cert"),
     ("phai-network", "phai-roles net"),
     ("phai-firewall", "phai-roles fw"),
@@ -2571,18 +2574,19 @@ pub const SERVER_PAGES: [(&str, &str); 11] = [
 
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
 /// with defaults once it is on).
-pub const SERVER_ROLES: [(&str, &str); 6] = [
+pub const SERVER_ROLES: [(&str, &str); 7] = [
     ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และเดสก์ท็อปไผ่ได้"),
     ("เครื่องพิมพ์กลาง", "ทุกเครื่องในออฟฟิศสั่งพิมพ์ผ่านเครื่องนี้"),
     ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
     ("อีเมลของออฟฟิศ", "ทุกคนมีกล่องเมล ชื่อผู้ใช้@โดเมน รับและส่งกันในออฟฟิศ"),
+    ("ศูนย์รีโมทไผ่", "ช่างดูแลเครื่องในออฟฟิศด้วยเลข ID ผ่านเครื่องนี้ แม้อยู่คนละเครือข่าย"),
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
     // LibreOffice until Phai's own (the owner, 2026-12-19): phaid's apps.rs
     ("โปรแกรมสำนักงาน", "LibreOffice ใช้ชั่วคราวจนกว่าโปรแกรมของไผ่จะเสร็จ"),
 ];
 
 /// Each role's name to phaid (`service-on`, `service-off`), in SERVER_ROLES' order.
-pub const SERVER_ROLE_NAMES: [&str; 6] = ["files", "print", "web", "mail", "backup-others", "apps"];
+pub const SERVER_ROLE_NAMES: [&str; 7] = ["files", "print", "web", "mail", "desk", "backup-others", "apps"];
 
 /// Is the role programs put on the machine and taken off (its button says so), not a service?
 pub fn role_is_programs(name: &str) -> bool {
@@ -2595,6 +2599,7 @@ pub fn role_on_words(name: &str, role: &str) -> String {
         "files" => format!("เปิด {role} แล้ว เครื่องในออฟฟิศเห็นเครื่องนี้ในเครือข่าย และเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน"),
         "mail" => format!("เปิด {role} แล้ว ทุกคนในออฟฟิศมีกล่องเมล ตั้งค่าเพิ่มที่ จดหมายไผ่"),
         "web" => format!("เปิด {role} แล้ว เพิ่มเว็บไซต์ได้ที่ เว็บเซิร์ฟเวอร์ไผ่"),
+        "desk" => format!("เปิด {role} แล้ว ที่อยู่และรหัสลับสำหรับเครื่องลูกข่ายดูได้ที่ ศูนย์รีโมทไผ่"),
         "print" => format!("เปิด {role} แล้ว เครื่องพิมพ์ที่พบในเครือข่ายพิมพ์ผ่านเครื่องนี้ได้ที่ ipp://ชื่อเครื่อง/printers/…"),
         // it goes on behind (minutes): the row in เพิ่มบริการ says when it is there
         "apps" => "กำลังติดตั้ง LibreOffice ใช้เวลาหลายนาที ปิดหน้านี้ได้".into(),
@@ -2608,6 +2613,7 @@ pub fn role_off_ask(name: &str, role: &str) -> String {
         "mail" => format!("กด ยืนยันปิด เพื่อปิด {role} จะรับและส่งเมลไม่ได้ เมลที่มีอยู่ยังเก็บไว้"),
         "web" => format!("กด ยืนยันปิด เพื่อปิด {role} เว็บไซต์ของออฟฟิศจะเปิดไม่ได้"),
         "print" => format!("กด ยืนยันปิด เพื่อปิด {role} งานที่รอพิมพ์ยังเก็บไว้ พิมพ์ต่อเมื่อเปิดอีกครั้ง"),
+        "desk" => format!("กด ยืนยันปิด เพื่อปิด {role} ช่างที่กำลังดูแลเครื่องผ่านเครื่องนี้จะหลุด"),
         "apps" => "กด ยืนยันถอน เพื่อถอน LibreOffice ไฟล์งานยังอยู่ครบ".into(),
         _ => format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด"),
     }
@@ -3738,7 +3744,7 @@ timezone = {tz}
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         assert_eq!(owner("phai-users", "ผู้ใช้"), Owner::App(app_index("users").unwrap()), "ผู้ใช้ (phai-app's app id)");
-        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 14, "Phai DHCP, Phai DNS, Phai Web, Phai SQL, Phai Mail, Phai VPN, Phai Print, Phai Certificates, Phai Network, Phai Firewall, Phai Clock, Phai SSH, Phai Schedule and Phai Directory on the Server");
+        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 15, "Phai DHCP, Phai DNS, Phai Web, Phai SQL, Phai Mail, Phai VPN, Phai Print, Phai Certificates, Phai Desk Centre, Phai Network, Phai Firewall, Phai Clock, Phai SSH, Phai Schedule and Phai Directory on the Server");
         assert!(OWNERS.iter().filter(|o| o.1.starts_with("phai-roles ")).all(|o| apps_for(true).iter().any(|a| a.cmd == o.1)), "each role window finds its program");
         // three windows of a program not in the list, two files windows (in the dock), the guide:
         // two tiles after the dock's own

@@ -1,0 +1,10 @@
+# Phai Server's ศูนย์รีโมทไผ่ role (Phai Desk's relay, phai-desk-relay from ../phai-desk/relay-rs; blueprint decision 50,
+# docs/decisions.md 2026-12-21): not in a runlevel until จัดการเซิร์ฟเวอร์ > เพิ่มบริการ or ศูนย์รีโมทไผ่ turns it on
+# (phaid's service-on desk), which makes its user phai-desk, /etc/phai/desk/agent-secret and the firewall's 5601 first.
+# It runs as phai-desk from the start (5601 needs no capability). Its limits are an office's: 2000 connections in all
+# (a waiting agent holds one), 300 sessions, 256 from one address; the secret is read from its file, never the
+# command line (`ps` shows that to everyone). Port 5601 is open only while this service is linked (`on phai-desk-relay`).
+before = /usr/local/bin/phai-fw refresh phai-desk-relay
+user = phai-desk
+run = /usr/local/bin/phai-desk-relay --secret-file /etc/phai/desk/agent-secret --port 5601 --max-connections 2000 --max-sessions 300 --max-per-address 256
+after = phaid

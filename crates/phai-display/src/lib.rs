@@ -194,7 +194,7 @@ const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 /// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
 /// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
 /// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
-const APP_SVGS: [(&str, &str); 36] = [
+const APP_SVGS: [(&str, &str); 37] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -233,6 +233,8 @@ const APP_SVGS: [(&str, &str); 36] = [
     ("users", include_str!("../../../assets/apps/users-logo.svg")),
     ("print", include_str!("../../../assets/apps/print-logo.svg")),
     ("cert", include_str!("../../../assets/apps/cert-logo.svg")),
+    // รีโมทไผ่'s mark (phai-browser assets/family/phai-desk.svg), for ศูนย์รีโมทไผ่ on the Server (2026-12-21)
+    ("desk", include_str!("../../../assets/apps/desk-logo.svg")),
     // กุญแจ SSH ไผ่ (phai-keys, 2026-12-15)
     ("keys", include_str!("../../../assets/apps/keys.svg")),
 ];

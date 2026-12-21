@@ -32,14 +32,16 @@ pub fn with_ports(firewall: &str) -> Option<String> {
     with_lines(firewall, &PORT_LINES)
 }
 
-/// The firewall's text with each of `lines` whose TCP port has no line yet (the mail role's and
-/// the print role's): None when none is missing.
+/// The firewall's text with each of `lines` whose TCP port has no line yet (the mail role's, the
+/// print role's and the Phai Desk centre's): None when none is missing. A line `on SERVICE ...` counts.
 pub fn with_lines(firewall: &str, lines: &[(u16, &str)]) -> Option<String> {
     let open: Vec<u16> = firewall
         .lines()
         .filter_map(|l| {
             let w: Vec<&str> = l.split('#').next().unwrap_or("").split_whitespace().collect();
-            let w: &[&str] = if w.first() == Some(&"lan") { &w[1..] } else { &w };
+            // `on SERVICE` first (phai-fw's conf.rs), then `lan`: an `on` line has its port too
+            let w: &[&str] = if w.first() == Some(&"on") { w.get(2..).unwrap_or(&[]) } else { &w };
+            let w: &[&str] = if w.first() == Some(&"lan") { &w[1..] } else { w };
             (w.first() == Some(&"tcp")).then(|| w.get(1)?.parse::<u16>().ok())?
         })
         .collect();
@@ -132,6 +134,10 @@ mod tests {
         assert_eq!(lan(993), vec![true]);
         assert_eq!(lan(587), vec![false], "the owner's own line is left alone, not added again");
         assert_eq!(with_ports(&new), None, "added once");
+        // a line that opens a port only while a service is on is a line for that port too
+        assert_eq!(with_lines("on phai-ssh tcp 22 SSH\n", &[(22, "tcp 22 SSH again")]), None);
+        assert_eq!(with_lines("on phai-ssh lan tcp 22 SSH\n", &[(22, "tcp 22 SSH again")]), None);
+        assert!(with_lines("on\n", &[(22, "tcp 22 SSH")]).is_some(), "a broken line is no port");
     }
 
     #[test]

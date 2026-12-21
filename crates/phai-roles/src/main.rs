@@ -8,6 +8,7 @@
 //! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail-server serve`, docs/mail.md);
 //! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
 //! - `phai-roles print`: **Phai Print** (print.phf), งานพิมพ์ของออฟฟิศ (`phai-print serve`, blueprint 10.2 พม4);
+//! - `phai-roles desk`: **Phai Desk Centre** (desk.phf), ศูนย์รีโมทไผ่: Phai Desk's relay (`phai-desk-relay`);
 //! - `phai-roles dir`: **Phai Directory** (phai-admin's people.phf, the page /phai/people's form,
 //!   scrolled in its window), the office's people, groups, policies and shared folders' rights;
 //! - `phai-roles cron`: **Phai Schedule** (cron.phf), the jobs run at their times (phai-cron);
@@ -30,6 +31,8 @@
 mod cert;
 mod dir;
 mod cert_ui;
+mod desk;
+mod desk_ui;
 mod dhcp;
 mod dhcp_ui;
 mod dns;
@@ -138,6 +141,13 @@ fn main() {
             }
             show(&mut w, "งานพิมพ์ไผ่ · Phai Print", "phai-print", after("--picture"), after("--scale"))
         }
+        "desk" => {
+            #[cfg(unix)]
+            let (seen, real) = (desk::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (desk::Seen::example(), false);
+            show(&mut desk::Desk::new(seen, real), "ศูนย์รีโมทไผ่ · Phai Desk Centre", "phai-desk-centre", after("--picture"), after("--scale"))
+        }
         "cert" => {
             #[cfg(unix)]
             let (seen, real) = (cert::Seen::read(), true);
@@ -211,7 +221,7 @@ fn main() {
             }
             show(&mut w, "ไดเรกทอรีไผ่ · Phai Directory", "phai-directory", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net|fw|time|ssh|cron|dir [--picture OUT.png [--scale 2]]".to_string()),
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|desk|cert|net|fw|time|ssh|cron|dir [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

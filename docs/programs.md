@@ -52,6 +52,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | งานพิมพ์ไผ่ · Phai Print | `phai-roles print` | Print Management | S | `assets/apps/print-logo.svg` (Studio's `ribbon-icons/print.svg`, 2026-12-14) |
 | ใบรับรองไผ่ · Phai Certificates | `phai-roles cert` | Certification Authority | S | `assets/apps/cert-logo.svg` (Studio's `ribbon-icons/signed.svg`, 2026-12-14) |
 | จดหมายไผ่ · Phai Mail | `phai-roles mail` (phai-mail-server's window) | Exchange's management, Postfix settings | S | `assets/apps/mail.svg` |
+| ศูนย์รีโมทไผ่ · Phai Desk Centre | `phai-roles desk` (Phai Desk's relay, phai-desk-relay) | Remote Desktop Gateway | S | `assets/apps/desk-logo.svg` (รีโมทไผ่'s mark, phai-browser `assets/family/phai-desk.svg`, 2026-12-21) |
 
 The five that had nothing (เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่) were drawn on
 2026-12-12 in assets/apps's style, checked by `phai-icon check` and looked at with `phai-icon contact` at 16-96 px
