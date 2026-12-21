@@ -568,7 +568,25 @@ pub fn set_pins(cmds: Option<Vec<String>>) {
 pub fn pinned() -> Vec<usize> {
     let pins = PINS.read().unwrap_or_else(|e| e.into_inner());
     // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
-    pins_among(apps(), pins.as_deref(), if server() { 4 } else { desktop_dock() })
+    let list = apps();
+    let mut v = pins_among(list, pins.as_deref(), if server() { 4 } else { desktop_dock() });
+    // the Server's browser on its dock, as its design says (เบราว์เซอร์ไผ่ · Phai Browser; Firefox ESR in Phai's
+    // frame until Phai Browser comes on the CD): the Desktop's shows by being installed, the Server's dock
+    // keeps no installed programs, so it is pinned there by default
+    if server() && pins.is_none() {
+        if let Some(b) = browser_in(list).filter(|b| !v.contains(b)) {
+            v.push(b);
+        }
+    }
+    v
+}
+
+/// The web browser among `list`: Phai Browser where it is installed, else Firefox (ESR); None: neither.
+pub fn browser_in(list: &[App]) -> Option<usize> {
+    let id = |a: &App| a.cmd.strip_prefix(crate::installed::CMD).or(Some(a.cmd).filter(|c| !c.contains(' ')));
+    // a desktop entry's id, bare or reverse-DNS (org.mozilla.firefox-esr)
+    let is = |a: &App, names: &[&str]| id(a).is_some_and(|i| names.iter().any(|n| i == *n || i.ends_with(&format!(".{n}"))));
+    list.iter().position(|a| is(a, &["phai-browser"])).or_else(|| list.iter().position(|a| is(a, &["firefox-esr", "firefox"])))
 }
 
 /// `cmds` found among `list`, each once, those no longer there left out, the first (ไผ่) always
@@ -654,6 +672,20 @@ pub fn installed_apps() -> Vec<usize> {
 /// Whether installed program `cmd` came with the Desktop's CD, not by the person's choice.
 fn with_the_desktop(cmd: &str) -> bool {
     cmd.strip_prefix(crate::installed::CMD).is_some_and(|id| id.starts_with("libreoffice-"))
+}
+
+/// The Server's dock carries the browser by default: Phai Browser where installed, else Firefox ESR's entry;
+/// nothing when neither is there, and a dock the person set is kept as it is.
+#[test]
+fn the_server_s_dock_has_the_browser() {
+    let app = |cmd: &'static str| App { th: "", en: "", cmd, icon: "" };
+    let ff = [app("programs"), app("settings"), app("app org.mozilla.firefox-esr"), app("app libreoffice-writer")];
+    assert_eq!(browser_in(&ff), Some(2));
+    assert_eq!(browser_in(&[app("programs"), app("app firefox-esr")]), Some(1));
+    assert_eq!(browser_in(&[app("app firefox"), app("app phai-browser")]), Some(1), "Phai Browser first");
+    assert_eq!(browser_in(&[app("phai-browser")]), Some(0));
+    assert_eq!(browser_in(&[app("programs"), app("phai-files"), app("app firefox-developer-tools-x")]), None);
+    assert_eq!(browser_in(&[]), None);
 }
 
 #[test]

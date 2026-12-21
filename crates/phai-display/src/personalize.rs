@@ -817,6 +817,31 @@ mod tests {
     }
 
     /// Twelve themes on ปรับแต่ง: six families, and light, dark or by the time beside them. The tiles
+    /// A machine nobody chose a look on wears ป่าไผ่, dark: no file, an empty or a broken one (the owner's Dell,
+    /// 2026-12-21, came up purple); every id kept from before finds its own family, never another's.
+    #[test]
+    fn nothing_chosen_is_the_grove() {
+        for l in [Look::default(), Look::parse(""), Look::parse("theme =\nmode = ???\n"), Look::parse("theme = no-such-theme\n")] {
+            assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Grove), "{l:?}");
+            for hour in [0, 12, 23] {
+                let p = l.preset_at(hour);
+                assert_eq!((p.id, p.hue), ("grove", 150.0));
+                // the grove stays green: a culm's green stays green, never purple
+                let px = l.palette(hour, None).tint().apply_px(0x00_3c_7c_42);
+                let (r, g, b) = (px >> 16 & 0xff, px >> 8 & 0xff, px & 0xff);
+                assert!(g > r && g > b, "{px:06x}");
+            }
+        }
+        for (old, family) in [("green", "grove"), ("blue", "ocean"), ("orange", "sunset"), ("purple", "royal"), ("grey", "graphite"), ("gray", "graphite"), ("pink", "lotus"), ("rose", "lotus")] {
+            assert_eq!(Look::parse(&format!("theme = {old}\n")).theme, family, "{old}");
+        }
+        for p in phai_surface::look::PRESETS.iter() {
+            let l = Look::parse(&format!("theme = {}\n", p.id));
+            assert_eq!(l.theme, p.family, "{}", p.id);
+            assert_eq!(l.preset_at(if p.light { 12 } else { 0 }).family, p.family);
+        }
+    }
+
     /// say the theme each gives now; a family clicked keeps the mode; the switch changes it.
     #[test]
     fn six_families_and_a_mode_make_twelve() {

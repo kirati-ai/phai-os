@@ -764,6 +764,10 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
         ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
+        // the look someone tried on the CD (แผงควบคุม › ปรับแต่ง writes the machine's /etc/phai/look there)
+        // is not the new machine's: it starts in Phai's own, ป่าไผ่ (the owner's Dell, 2026-12-21: both
+        // editions came up purple after royal was tried on the CDs)
+        ("", run(&["rm", "-f", &format!("{t}/etc/phai/look")])),
         // the role's name, which every program reads (VARIANT_ID): written, not copied from the CD
         ("", Step::Write("/etc/phai-release".into(), edition.release(version))),
     ]);
@@ -1193,6 +1197,10 @@ erase = yes
         let a = answers::parse("disk = /dev/sda\nerase = yes\nhostname = phai-desktop\n").unwrap();
         let s = steps_for(Arch::X86_64, Edition::Desktop, &a, "0.1.0", &["alpine-base".to_string(), "weston-clients".to_string()], 1);
         let copy = s.iter().find_map(|(_, x)| if let Step::Copy(v) = x { Some(v.clone()) } else { None }).unwrap();
+        // the CD's look is left behind: the new machine starts in ป่าไผ่
+        let at = |f: &dyn Fn(&Step) -> bool| s.iter().position(|(_, x)| f(x)).unwrap();
+        let gone = at(&|x| matches!(x, Step::Run(v) if v.last().is_some_and(|p| p.ends_with("/etc/phai/look")) && v[0] == "rm"));
+        assert!(gone > at(&|x| matches!(x, Step::Copy(_))), "after the copy");
         assert!(copy.contains(&"/usr/local/bin/phai-display".to_string()) && copy.contains(&"/etc/init.d/phai-display".to_string()));
         assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
         let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
