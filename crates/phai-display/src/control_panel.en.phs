@@ -265,6 +265,7 @@ sec_bta.Text = This computer's Bluetooth adapter
 # ปรับแต่ง (Personalize)
 lk_shown.Text = On screen
 lk_themes.Text = Choose a theme
+lk_tmode.Text = Light\nDark\nBy the time
 lbl_lk_bg.Text = Background
 lk_go_bg.Text = Bamboo grove  ›
 lbl_lk_col.Text = Colours
