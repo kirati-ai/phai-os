@@ -607,9 +607,10 @@ pub const GCM_MAX_LEN: u64 = ((1u64 << 32) - 2) * 16;
 
 /// AES-GCM sealing with a 96-bit nonce: ciphertext then the 16-byte tag. More than
 /// [`GCM_MAX_LEN`] bytes is the caller's mistake (a panic: the key stream would repeat). On the
-/// processor's AES and carry-less multiply when it has them (`aes_ni.rs`), else portable.
+/// processor's AES and carry-less multiply when it has them (`aes_ni.rs`, std builds only), else portable.
 pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u8> {
     assert!(plain.len() as u64 <= GCM_MAX_LEN, "AES-GCM: more than 2^39 - 256 bits under one nonce");
+    #[cfg(feature = "std")]
     if let Some(out) = crate::aes_ni::seal(key, &j0(nonce), aad, plain) {
         return out;
     }
@@ -635,9 +636,12 @@ pub fn gcm_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Opti
     if sealed.len() < 16 || (sealed.len() - 16) as u64 > GCM_MAX_LEN {
         return None;
     }
-    let (ct, t) = sealed.split_at(sealed.len() - 16);
-    if let Some(answer) = crate::aes_ni::open(key, &j0(nonce), aad, ct, t) {
-        return answer;
+    #[cfg(feature = "std")]
+    {
+        let (ct, t) = sealed.split_at(sealed.len() - 16);
+        if let Some(answer) = crate::aes_ni::open(key, &j0(nonce), aad, ct, t) {
+            return answer;
+        }
     }
     gcm_open_portable(key, nonce, aad, sealed)
 }

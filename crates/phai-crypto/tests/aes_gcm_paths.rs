@@ -4,7 +4,9 @@
 //! alignments, and on the field multiply alone. On a machine without the instructions both sides
 //! are the portable code, and the test says so.
 //!
-//! Run: `cargo test -p phai-crypto --test aes_gcm_paths -- --nocapture`
+//! Run: `cargo test -p phai-crypto --test aes_gcm_paths -- --nocapture` (std only: without it
+//! there is no AES-NI path, as in the kernel).
+#![cfg(feature = "std")]
 
 mod common;
 

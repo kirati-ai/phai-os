@@ -15,6 +15,12 @@
 //! undefined behaviour; the check is the whole of the proof. The instructions themselves are safe
 //! Rust inside those functions (no pointers: blocks go in and out through 64-bit halves).
 //! docs/security.md rule 4 names this place.
+//!
+//! Compiled only with the `std` feature (lib.rs): the kernel's no_std build has no way to ask the
+//! processor safely and takes the portable code alone, so none of this file is in the kernel.
+
+#[cfg(not(feature = "std"))]
+compile_error!("aes_ni.rs holds unsafe and is for std builds only: lib.rs compiles it under feature \"std\"");
 
 use alloc::vec::Vec;
 
@@ -24,7 +30,6 @@ mod x86 {
     use core::arch::x86_64::*;
 
     /// The processor has every instruction the functions below are compiled for. Asked once.
-    #[cfg(any(feature = "std", test))]
     pub(super) fn available() -> bool {
         static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *HAS.get_or_init(|| {
@@ -33,11 +38,6 @@ mod x86 {
                 && std::is_x86_feature_detected!("ssse3")
                 && std::is_x86_feature_detected!("sse4.1")
         })
-    }
-
-    #[cfg(not(any(feature = "std", test)))]
-    pub(super) fn available() -> bool {
-        false
     }
 
     /// 16 bytes as AES-NI holds them: byte 0 the lowest.

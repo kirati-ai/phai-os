@@ -16,7 +16,9 @@
 
 // `unsafe` is denied in every file but one: aes_ni.rs, whose calls into the processor's AES
 // and carry-less multiply are made only after the processor was seen to have them (its header
-// says why that is sound; docs/security.md rule 4). The test below keeps it that way.
+// says why that is sound; docs/security.md rule 4). The test below keeps it that way. aes_ni.rs is
+// compiled only with `std` (Server and Desktop programs): the kernel's no_std build takes the
+// portable constant-time AES alone, so no `unsafe` of this crate is in the kernel at all.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![deny(unsafe_code)]
 
@@ -41,6 +43,7 @@ impl<T> core::ops::Deref for RefOrOwned<'_, T> {
 }
 
 pub mod aes;
+#[cfg(feature = "std")]
 pub mod aes_ni;
 pub mod af;
 pub mod argon2;
@@ -323,6 +326,9 @@ mod tests {
         wipe::<u8>(&mut []);
         let src = include_str!("lib.rs");
         assert!(src.contains(concat!("#![deny(", "unsafe_code)]")));
+        // aes_ni.rs only with std: the kernel (no_std) holds none of this crate's unsafe
+        assert!(src.contains(concat!("#[cfg(feature = \"std\")]\npub mod ", "aes_ni;")));
+        assert_eq!(src.matches(concat!("mod ", "aes_ni")).count(), 1);
         // the sources are read where they are: a test program run on another machine (Alpine-Phai) has none
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let Ok(files) = std::fs::read_dir(dir) else { return };
