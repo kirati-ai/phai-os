@@ -15,6 +15,7 @@ id = "title"
 text = "ช่องที่เปิดรับจากเครือข่าย"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -22,12 +23,14 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_ports"
 text = "ช่องที่เปิดอยู่"
 bounds = [24, 96, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -35,6 +38,7 @@ kind = "list"
 id = "ports"
 text = "ยังไม่มีช่องที่เปิด"
 bounds = [24, 126, 592, 250]
+anchor = "all"
 
 [[control]]
 kind = "label"
@@ -42,6 +46,7 @@ id = "close_hint"
 text = "ช่องของระบบปิดได้ด้วยการปิดบริการนั้น"
 class = "dim"
 bounds = [24, 392, 430, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -49,6 +54,7 @@ id = "close"
 text = "ปิดช่องนี้"
 image = "delete"
 bounds = [466, 386, 150, 40]
+anchor = "right bottom"
 on_click = "close"
 
 [[control]]
@@ -57,12 +63,14 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 440, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_new"
 text = "เปิดช่องใหม่"
 bounds = [24, 454, 592, 26]
+anchor = "left right bottom"
 bold = true
 
 [[control]]
@@ -70,36 +78,42 @@ kind = "label"
 id = "l_port"
 text = "พอร์ต"
 bounds = [24, 498, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "port"
 text = "เช่น 8080"
 bounds = [110, 492, 110, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "proto"
 text = ""
 bounds = [232, 492, 110, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "who"
 text = ""
 bounds = [354, 492, 262, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_what"
 text = "ใช้ทำอะไร"
 bounds = [24, 544, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "what"
 text = "เช่น โปรแกรมบัญชีของร้าน"
 bounds = [110, 538, 506, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -115,5 +129,5 @@ text = "เปิดช่อง"
 class = "primary"
 image = "add"
 bounds = [466, 592, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "open"

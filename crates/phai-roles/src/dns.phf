@@ -24,6 +24,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [476, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -32,6 +33,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -45,6 +47,7 @@ kind = "list"
 id = "names"
 text = "ยังไม่มีชื่อ"
 bounds = [24, 126, 592, 196]
+anchor = "all"
 
 [[control]]
 kind = "button"
@@ -52,6 +55,7 @@ id = "remove"
 text = "ลบชื่อนี้"
 image = "delete"
 bounds = [24, 330, 160, 36]
+anchor = "left bottom"
 on_click = "remove"
 
 [[control]]
@@ -60,30 +64,35 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 380, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_name"
 text = "ชื่อเครื่อง"
 bounds = [24, 400, 180, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "name"
 text = "เช่น printer"
 bounds = [210, 394, 180, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_addr"
 text = "IP"
 bounds = [400, 400, 36, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "addr"
 text = "เช่น 192.168.1.20"
 bounds = [436, 394, 180, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -91,6 +100,7 @@ id = "add"
 text = "เพิ่มชื่อ"
 image = "add"
 bounds = [466, 440, 150, 38]
+anchor = "right bottom"
 on_click = "add"
 
 [[control]]
@@ -98,12 +108,14 @@ kind = "label"
 id = "l_forward"
 text = "ชื่ออื่นถามต่อที่"
 bounds = [24, 498, 180, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "forward"
 text = "ว่างไว้: ถามที่ที่เครื่องนี้ถามอยู่"
 bounds = [210, 492, 406, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -119,5 +131,5 @@ text = "บันทึก"
 class = "primary"
 image = "ok"
 bounds = [466, 542, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "save"

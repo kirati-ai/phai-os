@@ -17,6 +17,7 @@ id = "title"
 text = "ใบรับรองของออฟฟิศ"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 # the authority: its name, when it ends
 [[control]]
@@ -25,6 +26,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 # the authority's SHA-256 fingerprint on this machine's own screen, 16 pairs a line: what people compare with the
 # one the admin pages show beside ดาวน์โหลดใบรับรองของเครื่องนี้ before they trust it (a server that is not this
@@ -35,6 +37,7 @@ id = "print"
 text = ""
 class = "dim"
 bounds = [24, 86, 592, 46]
+anchor = "left top right"
 
 # a year or less left: what to do (hidden until then; in the place of the move's line)
 [[control]]
@@ -60,6 +63,7 @@ id = "ca_step"
 text = "เตรียม CA ใหม่"
 image = "update"
 bounds = [440, 142, 176, 34]
+anchor = "top right"
 on_click = "ca_step"
 
 [[control]]
@@ -76,6 +80,7 @@ id = "revoke"
 text = "เพิกถอน"
 image = "delete"
 bounds = [456, 188, 160, 34]
+anchor = "top right"
 on_click = "revoke"
 
 [[control]]
@@ -95,18 +100,21 @@ kind = "list"
 id = "certs"
 text = "ยังไม่มีใบที่ออก"
 bounds = [24, 276, 592, 230]
+anchor = "all"
 
 [[control]]
 kind = "panel"
 id = "line1"
 class = "line"
 bounds = [24, 520, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_hand"
 text = "ออกใบให้อุปกรณ์อื่น (เราเตอร์ NAS กล้อง)"
 bounds = [24, 532, 420, 26]
+anchor = "left bottom"
 bold = true
 
 [[control]]
@@ -116,6 +124,7 @@ text = "ออกใบ"
 class = "primary"
 image = "add"
 bounds = [456, 528, 160, 34]
+anchor = "right bottom"
 on_click = "issue"
 
 # the request pasted, as the device's own page gives it
@@ -124,6 +133,7 @@ kind = "textarea"
 id = "csr"
 text = "วางคำขอใบรับรอง (CSR) ที่ขึ้นต้นด้วย -----BEGIN CERTIFICATE REQUEST-----"
 bounds = [24, 568, 592, 96]
+anchor = "left right bottom"
 
 # the certificate made, then the authority, to give the device
 [[control]]
@@ -132,9 +142,11 @@ id = "out"
 text = ""
 class = "readonly"
 bounds = [24, 672, 592, 96]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
 bounds = [24, 776, 592, 40]
+anchor = "left right bottom"

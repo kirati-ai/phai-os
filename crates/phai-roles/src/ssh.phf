@@ -16,6 +16,7 @@ id = "title"
 text = "เข้าเครื่องนี้ด้วย SSH"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -23,12 +24,14 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_who"
 text = "ใครเข้าได้"
 bounds = [24, 96, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -36,6 +39,7 @@ kind = "list"
 id = "people"
 text = "ไม่มีบัญชีที่เข้าด้วย SSH ได้"
 bounds = [24, 126, 592, 220]
+anchor = "all"
 
 [[control]]
 kind = "panel"
@@ -43,12 +47,14 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 362, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_how"
 text = "วิธีเข้า"
 bounds = [24, 378, 592, 26]
+anchor = "left right bottom"
 bold = true
 
 [[control]]
@@ -56,17 +62,20 @@ kind = "checkbox"
 id = "password"
 text = "ใช้รหัสผ่านเข้าได้"
 bounds = [24, 412, 592, 28]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_root"
 text = "ผู้ดูแล (root)"
 bounds = [24, 458, 160, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "root"
 bounds = [196, 452, 420, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -74,9 +83,10 @@ id = "keys_hint"
 text = "กุญแจของแต่ละคนทำได้ในกุญแจ SSH ไผ่ ใช้กุญแจปลอดภัยกว่ารหัสผ่าน"
 class = "dim"
 bounds = [24, 504, 592, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "said"
 bounds = [24, 552, 592, 26]
-anchor = "left bottom"
+anchor = "left right bottom"

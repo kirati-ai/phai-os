@@ -643,7 +643,14 @@ fn main() {
     if a.iter().any(|v| v == "nohide") {
         phai_display::shell::set_dock_hides(false);
     }
-    if a.iter().any(|v| v == "maxwin") {
+    if a.iter().any(|v| v == "maxwin") && a.iter().any(|v| v.starts_with("server")) {
+        // จัดการเซิร์ฟเวอร์ maximized: its pages follow the window
+        let m = phai_display::shell::maximized(lw, lh);
+        if let Some(w) = scene.windows.first_mut() {
+            w.rect = m;
+        }
+        scene.toast = None;
+    } else if a.iter().any(|v| v == "maxwin") {
         let m = phai_display::shell::maximized(lw, lh);
         scene.windows = vec![WinView { title: "เกี่ยวกับเครื่องนี้", rect: m, pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false }];
         scene.toast = None;

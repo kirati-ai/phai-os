@@ -24,6 +24,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [476, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -32,6 +33,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 # the address devices dial: the office's outside name (the router sends the UDP port here)
 [[control]]
@@ -64,6 +66,7 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 182, 592, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -79,6 +82,7 @@ id = "remove"
 text = "ลบอุปกรณ์"
 image = "delete"
 bounds = [466, 196, 150, 34]
+anchor = "top right"
 on_click = "remove"
 
 [[control]]
@@ -86,6 +90,7 @@ kind = "list"
 id = "devices"
 text = "ยังไม่มีอุปกรณ์"
 bounds = [24, 236, 592, 196]
+anchor = "all"
 
 # a new device: whose it is, and its name (empty: the person's name and a number)
 [[control]]
@@ -93,12 +98,14 @@ kind = "edit"
 id = "user"
 text = "ชื่อผู้ใช้ของคนนั้น"
 bounds = [24, 444, 200, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "device"
 text = "ชื่ออุปกรณ์ (ว่างได้)"
 bounds = [232, 444, 216, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -106,6 +113,7 @@ id = "add"
 text = "เพิ่มอุปกรณ์"
 image = "add"
 bounds = [456, 444, 160, 38]
+anchor = "right bottom"
 on_click = "add"
 
 # the new device's file, shown once: copied into the device's VPN program (WireGuard's format)
@@ -114,6 +122,7 @@ kind = "label"
 id = "l_file"
 text = "ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว"
 bounds = [24, 494, 404, 26]
+anchor = "left bottom"
 bold = true
 
 [[control]]
@@ -122,6 +131,7 @@ id = "file"
 text = ""
 class = "readonly"
 bounds = [24, 524, 404, 154]
+anchor = "left bottom"
 
 # the same file as a QR code, for a phone's VPN program to scan (phai-qr), shown once with it
 [[control]]
@@ -129,6 +139,7 @@ kind = "picture"
 id = "qr"
 text = "QR ของไฟล์อุปกรณ์"
 bounds = [440, 494, 176, 176]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -144,5 +155,5 @@ text = "บันทึก"
 class = "primary"
 image = "ok"
 bounds = [466, 690, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "save"

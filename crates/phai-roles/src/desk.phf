@@ -24,6 +24,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [476, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -32,6 +33,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 # what technicians and agents put in their settings: this server's address and the port
 [[control]]
@@ -39,6 +41,7 @@ kind = "label"
 id = "l_where"
 text = "ที่อยู่ที่ตั้งในเครื่องลูกข่ายและเครื่องของช่าง"
 bounds = [24, 100, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -47,6 +50,7 @@ id = "address"
 text = "ที่อยู่ของเครื่องนี้ พอร์ต 5601"
 class = "latin"
 bounds = [24, 128, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -54,6 +58,7 @@ id = "address2"
 text = "เครื่องที่อยู่นอกออฟฟิศ: ตั้งเราเตอร์ให้ส่งพอร์ต 5601 มาที่เครื่องนี้"
 class = "dim"
 bounds = [24, 156, 592, 26]
+anchor = "left top right"
 
 # the shared secret: where it is, never the secret itself (docs/security.md: secrets never on a screen)
 [[control]]
@@ -61,6 +66,7 @@ kind = "label"
 id = "l_secret"
 text = "รหัสลับของศูนย์"
 bounds = [24, 198, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -68,6 +74,7 @@ kind = "label"
 id = "secret"
 text = "ยังไม่มี: สร้างให้เองเมื่อเปิดใช้"
 bounds = [24, 226, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -75,12 +82,14 @@ id = "secret2"
 text = "ใส่ค่าในไฟล์นี้ในตั้งค่าของเครื่องลูกข่ายและเครื่องของช่างทุกเครื่อง"
 class = "dim"
 bounds = [24, 254, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_now"
 text = "เชื่อมต่ออยู่ตอนนี้"
 bounds = [24, 290, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -88,6 +97,7 @@ kind = "label"
 id = "now"
 text = "-"
 bounds = [24, 318, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
@@ -95,6 +105,7 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 358, 592, 1]
+anchor = "left top right"
 
 # what this role does not do yet: the dashboard (PHP_Server/ in phai-desk) is the next step
 [[control]]
@@ -103,10 +114,11 @@ id = "next"
 text = "รายชื่อเครื่องและสิทธิ์ของช่าง (แดชบอร์ด) ยังไม่มีบนเครื่องนี้"
 class = "dim"
 bounds = [24, 370, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
 bounds = [24, 408, 592, 26]
-anchor = "left bottom"
+anchor = "left right bottom"

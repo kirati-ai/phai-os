@@ -15,6 +15,7 @@ id = "mine_title"
 text = "กุญแจของฉัน"
 class = "heading"
 bounds = [24, 16, 672, 34]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -22,6 +23,7 @@ id = "mine_note"
 text = "ใช้เข้าเครื่องอื่นทาง SSH โดยไม่ต้องพิมพ์รหัสผ่าน ส่งกุญแจสาธารณะให้เจ้าของเครื่องนั้น ส่วนกุญแจส่วนตัวอยู่ในเครื่องนี้เท่านั้น"
 class = "dim wrap"
 bounds = [24, 52, 672, 44]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -69,6 +71,7 @@ kind = "panel"
 id = "line1"
 class = "line"
 bounds = [24, 240, 672, 1]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -76,18 +79,21 @@ id = "allowed_title"
 text = "กุญแจที่เข้าเครื่องนี้ได้"
 class = "heading"
 bounds = [24, 254, 672, 34]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "allowed_note"
 class = "dim wrap"
 bounds = [24, 290, 672, 44]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
 id = "allowed"
 text = "ยังไม่มีกุญแจที่เข้าเครื่องนี้ได้"
 bounds = [24, 338, 672, 152]
+anchor = "all"
 
 [[control]]
 kind = "button"
@@ -96,6 +102,7 @@ text = "เพิ่มกุญแจ"
 image = "add"
 on_click = "add"
 bounds = [24, 502, 150, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -104,3 +111,4 @@ text = "เอาออก"
 image = "delete"
 on_click = "remove"
 bounds = [184, 502, 130, 38]
+anchor = "left bottom"

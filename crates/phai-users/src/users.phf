@@ -14,12 +14,14 @@ id = "title"
 text = "คนที่ใช้เครื่องนี้"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
 id = "list"
 text = "ยังไม่มีผู้ใช้"
 bounds = [24, 58, 592, 118]
+anchor = "all"
 
 # the chosen person reaches ฐานข้อมูลไผ่ through SSH (the group phai-sql-ssh, phai-os docs/sql.md ฐ4); shown only
 # where the group is (a Server whose database has ให้ต่อผ่าน SSH ได้ turned on once); owners always may
@@ -28,6 +30,7 @@ kind = "checkbox"
 id = "sql_ssh"
 text = "เข้าฐานข้อมูลผ่าน SSH ได้"
 bounds = [24, 184, 592, 28]
+anchor = "left right bottom"
 on_click = "sql_ssh"
 
 [[control]]
@@ -36,6 +39,7 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 218, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
@@ -43,36 +47,42 @@ id = "addtitle"
 text = "เพิ่มผู้ใช้"
 class = "heading"
 bounds = [24, 232, 592, 36]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_full"
 text = "ชื่อที่แสดง"
 bounds = [24, 284, 200, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "full"
 text = "ภาษาไทยได้ เช่น น้อย สมใจ"
 bounds = [230, 278, 386, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_login"
 text = "ชื่อเข้าใช้"
 bounds = [24, 330, 200, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "login"
 text = "อังกฤษตัวเล็ก ตัวเลข เช่น noi"
 bounds = [230, 324, 386, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_pw"
 text = "รหัสผ่าน"
 bounds = [24, 376, 200, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
@@ -80,12 +90,14 @@ id = "pw"
 text = ""
 class = "password"
 bounds = [230, 370, 386, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_pw2"
 text = "พิมพ์รหัสผ่านอีกครั้ง"
 bounds = [24, 422, 200, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
@@ -93,6 +105,7 @@ id = "pw2"
 text = ""
 class = "password"
 bounds = [230, 416, 386, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -108,5 +121,5 @@ text = "เพิ่มผู้ใช้"
 class = "primary"
 image = "add"
 bounds = [466, 482, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "add"

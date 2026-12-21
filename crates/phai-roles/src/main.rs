@@ -23,7 +23,7 @@
 //! programs start them as root after the owner's password: they write the roles' settings in
 //! /etc/phai.
 //!
-//! `phai-roles ROLE --picture OUT.png [--scale 2]` draws the window to a PNG (on Windows: an
+//! `phai-roles ROLE --picture OUT.png [--scale 2] [--size WxH]` draws the window to a PNG (on Windows: an
 //! example office); Phai SQL's other pages with `--page 2..5`; Phai VPN with a
 //! device just added for a person with `--add LOGIN` (its file and QR shown). `phai-roles sql --backup nightly`
 //! copies the databases (the night's job, no window).
@@ -235,7 +235,15 @@ fn show(prog: &mut dyn phai_ui::drawn::Program, title: &str, app_id: &str, pictu
         if let Some(s) = scale.and_then(|s| s.parse::<f32>().ok()) {
             phai_ui::drawn::set_scale(s);
         }
-        let pic = phai_ui::drawn::picture_scaled(prog, None);
+        // `--size WxH`: the window made that big (maximized), in the form's units
+        let size = std::env::args().skip_while(|a| a != "--size").nth(1).and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some([w.parse::<i32>().ok()?.clamp(100, 8000), h.parse::<i32>().ok()?.clamp(100, 8000)])
+        });
+        let pic = match size {
+            Some(sz) => phai_ui::drawn::picture_sized(prog, None, sz),
+            None => phai_ui::drawn::picture_scaled(prog, None),
+        };
         return phai_ui::drawn::save_png(&pic, std::path::Path::new(&out)).map_err(|e| format!("{out}: {e}"));
     }
     #[cfg(unix)]
@@ -244,5 +252,42 @@ fn show(prog: &mut dyn phai_ui::drawn::Program, title: &str, app_id: &str, pictu
     {
         let _ = (title, app_id);
         Err("the windows open on Phai Server; --picture draws one here".into())
+    }
+}
+
+/// Every role's window follows its size (the owner, 2026-12-21, of จัดการเซิร์ฟเวอร์ maximized: "ด้านในมันน่าจะขยายตาม"):
+/// at 1920 x 1080 its main list fills the width within the designed margins and takes the height added, what
+/// is below it keeps its distance to the bottom, and no control leaves the window or turns inside out.
+#[cfg(test)]
+mod follow_the_window {
+    use phai_surface::{Form, Kind, Rect};
+
+    fn forms() -> [&'static Form<'static>; 14] {
+        [&crate::cert_ui::FORM, &crate::cron_ui::FORM, &crate::desk_ui::FORM, &crate::dhcp_ui::FORM, &crate::dns_ui::FORM, &crate::fw_ui::FORM, &crate::mail_ui::FORM, &crate::net_ui::FORM, &crate::print_ui::FORM, &crate::sql_ui::FORM, &crate::ssh_ui::FORM, &crate::time_ui::FORM, &crate::vpn_ui::FORM, &crate::web_ui::FORM]
+    }
+
+    #[test]
+    fn every_role_window_stretches() {
+        for f in forms() {
+            let [fw, fh] = f.size;
+            let big = Rect::new(0, 0, 1920, 1080);
+            let (dw, dh) = (1920 - fw, 1080 - fh);
+            let at = f.layout(big);
+            for (c, r) in f.controls.iter().zip(&at) {
+                assert!(r.x >= 0 && r.y >= 0 && r.right() <= 1920 && r.bottom() <= 1080 && r.w >= 0 && r.h >= 0, "{}: {} {r:?}", f.name, c.id);
+                // what spans the window (a list, a line, a sentence) spans it still
+                if c.bounds[0] <= fw * 6 / 100 && c.bounds[0] + c.bounds[2] >= fw - fw * 6 / 100 {
+                    assert_eq!((r.x, r.right()), (c.bounds[0], c.bounds[0] + c.bounds[2] + dw), "{}: {} across", f.name, c.id);
+                }
+            }
+            // the main list (none in a window of settings alone) takes the height added; what is below it keeps
+            // its distance to the bottom
+            let Some(main) = f.controls.iter().position(|c| matches!(c.kind, Kind::List | Kind::Text) && c.bounds[2] * 10 >= fw * 6) else { continue };
+            assert_eq!(at[main].h, f.controls[main].bounds[3] + dh, "{}: {} taller", f.name, f.controls[main].id);
+            let below = f.controls[main].bounds[1] + f.controls[main].bounds[3];
+            for (c, r) in f.controls.iter().zip(&at).filter(|(c, _)| c.bounds[1] >= below - 2) {
+                assert_eq!(1080 - r.bottom(), fh - (c.bounds[1] + c.bounds[3]), "{}: {} keeps its distance to the bottom", f.name, c.id);
+            }
+        }
     }
 }

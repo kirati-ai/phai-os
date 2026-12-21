@@ -24,6 +24,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [556, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -32,6 +33,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 672, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -45,6 +47,7 @@ kind = "list"
 id = "sites"
 text = "ยังไม่มีเว็บ เพิ่มได้ข้างล่าง"
 bounds = [24, 126, 672, 170]
+anchor = "all"
 
 [[control]]
 kind = "button"
@@ -52,6 +55,7 @@ id = "open"
 text = "เปิดดู"
 image = "view"
 bounds = [24, 304, 130, 36]
+anchor = "left bottom"
 on_click = "open"
 
 # หยุด for a site that is on, เริ่ม for one that is stopped
@@ -61,6 +65,7 @@ id = "pause"
 text = "หยุด"
 image = "power"
 bounds = [162, 304, 130, 36]
+anchor = "left bottom"
 on_click = "pause"
 
 [[control]]
@@ -69,6 +74,7 @@ id = "remove"
 text = "ลบเว็บนี้"
 image = "delete"
 bounds = [300, 304, 150, 36]
+anchor = "left bottom"
 on_click = "remove"
 
 [[control]]
@@ -77,6 +83,7 @@ id = "today"
 text = ""
 class = "dim"
 bounds = [24, 350, 672, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
@@ -84,6 +91,7 @@ id = "top"
 text = ""
 class = "dim"
 bounds = [24, 376, 672, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
@@ -91,6 +99,7 @@ id = "last"
 text = ""
 class = "dim"
 bounds = [24, 402, 672, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "panel"
@@ -98,30 +107,35 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 438, 672, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_kind"
 text = "แบบ"
 bounds = [24, 458, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "kind"
 text = ""
 bounds = [140, 452, 260, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_name"
 text = "ชื่อ"
 bounds = [416, 458, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "name"
 text = "เช่น intranet"
 bounds = [500, 452, 196, 38]
+anchor = "left bottom"
 
 # what the site answers with: its folder's files, or a program it passes every request on to (ว2)
 [[control]]
@@ -129,24 +143,28 @@ kind = "label"
 id = "l_serve"
 text = "เนื้อหา"
 bounds = [24, 506, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "serve"
 text = ""
 bounds = [140, 500, 260, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_folder"
 text = "โฟลเดอร์"
 bounds = [24, 552, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "folder"
 text = "ว่างไว้: /srv/web/ชื่อของเว็บ"
 bounds = [140, 546, 556, 38]
+anchor = "left bottom"
 
 # ว4: every site answers over HTTPS; this sends one opened over HTTP to HTTPS too
 [[control]]
@@ -154,6 +172,7 @@ kind = "checkbox"
 id = "https_only"
 text = "HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https"
 bounds = [140, 594, 300, 28]
+anchor = "left bottom"
 
 # ว3: a folder site's .php files run by PHP (Phai ERP); a path that is no file goes to its index.php
 [[control]]
@@ -161,6 +180,7 @@ kind = "checkbox"
 id = "php"
 text = "PHP: เรียกไฟล์ .php ด้วย PHP"
 bounds = [450, 594, 246, 28]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -185,5 +205,5 @@ text = "บันทึก"
 class = "primary"
 image = "ok"
 bounds = [546, 634, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "save"

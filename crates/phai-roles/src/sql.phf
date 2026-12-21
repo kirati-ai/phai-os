@@ -28,6 +28,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [556, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -36,6 +37,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 672, 26]
+anchor = "left top right"
 
 # the office's machines may come in (phaid's service-on sql office=yes: 0.0.0.0:3306, TLS required); on only
 # while the role is
@@ -47,6 +49,7 @@ id = "page"
 items = ["ฐานข้อมูล", "ผู้ใช้", "สิทธิ์อ่าน", "สำรอง", "นำเข้า"]
 class = "segmented"
 bounds = [24, 92, 672, 36]
+anchor = "left top right"
 on_change = "page"
 
 # ---------------------------------------------------------------- page 1: the databases
@@ -65,6 +68,7 @@ id = "reach"
 text = ""
 class = "dim"
 bounds = [24, 168, 672, 26]
+anchor = "left top right"
 
 # the database through SSH, no port opened (phaid's service-on sql ssh=yes: sshd_config's block for the
 # owners and the group phai-sql-ssh, to 127.0.0.1:3306 only; 2026-12-15)
@@ -81,6 +85,7 @@ id = "keys"
 text = "กุญแจ SSH"
 image = "key"
 bounds = [536, 196, 160, 36]
+anchor = "top right"
 on_click = "keys"
 
 [[control]]
@@ -89,6 +94,7 @@ id = "ssh_how"
 text = ""
 class = "dim"
 bounds = [24, 230, 672, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -102,6 +108,7 @@ kind = "list"
 id = "dbs"
 text = "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า"
 bounds = [24, 290, 672, 292]
+anchor = "all"
 
 # ---------------------------------------------------------------- page 2: the users
 
@@ -110,6 +117,7 @@ kind = "list"
 id = "users"
 text = "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง"
 bounds = [24, 140, 672, 294]
+anchor = "all"
 
 [[control]]
 kind = "panel"
@@ -117,18 +125,21 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 444, 672, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_user"
 text = "ชื่อผู้ใช้"
 bounds = [24, 460, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "user"
 text = "เช่น erp"
 bounds = [140, 454, 200, 38]
+anchor = "left bottom"
 
 # where the user may log in from: this machine only (phai-sql's 'localhost') or the office's machines too ('%')
 [[control]]
@@ -136,30 +147,35 @@ kind = "label"
 id = "l_from"
 text = "เข้าจาก"
 bounds = [356, 460, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "from"
 text = ""
 bounds = [440, 454, 256, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_role"
 text = "บทบาท"
 bounds = [24, 506, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "role"
 text = ""
 bounds = [140, 500, 556, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_pass"
 text = "รหัสผ่าน"
 bounds = [24, 552, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
@@ -167,12 +183,14 @@ id = "pass"
 text = "อย่างน้อย 8 ตัว"
 class = "password"
 bounds = [140, 546, 250, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_again"
 text = "อีกครั้ง"
 bounds = [406, 552, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
@@ -180,6 +198,7 @@ id = "again"
 text = ""
 class = "password"
 bounds = [490, 546, 206, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -197,7 +216,7 @@ text = "บันทึก"
 class = "primary"
 image = "ok"
 bounds = [546, 596, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "save"
 
 # ---------------------------------------------------------------- page 3: the tables an AI or guest user reads
@@ -235,6 +254,7 @@ kind = "list"
 id = "tables"
 text = "เลือกผู้ใช้บทบาท AI หรือ ผู้อ่าน และฐานข้อมูล แล้วเลือกตารางที่ให้อ่าน (เจ้าของอ่านได้ทุกตารางอยู่แล้ว)"
 bounds = [24, 236, 672, 346]
+anchor = "all"
 
 [[control]]
 kind = "button"
@@ -252,7 +272,7 @@ text = "ให้อ่าน"
 class = "primary"
 image = "eye"
 bounds = [546, 596, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "grant"
 
 # ---------------------------------------------------------------- page 4: the copies
@@ -263,18 +283,21 @@ id = "l_nights"
 text = "สำรองทุกคืนตอนตีสอง เก็บ 7 คืนล่าสุด ไว้ที่ /var/backups/phai-sql"
 class = "dim"
 bounds = [24, 140, 672, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
 id = "nights"
 text = "ยังไม่มีสำรอง คืนนี้ตอนตีสองจะสำรองเอง หรือกด สำรองตอนนี้"
 bounds = [24, 170, 672, 262]
+anchor = "all"
 
 [[control]]
 kind = "label"
 id = "l_back_db"
 text = "ฐานข้อมูล"
 bounds = [24, 450, 110, 26]
+anchor = "left bottom"
 
 # the databases in the copy chosen above
 [[control]]
@@ -282,6 +305,7 @@ kind = "combo"
 id = "back_db"
 text = ""
 bounds = [140, 444, 556, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -289,6 +313,7 @@ id = "l_back_note"
 text = "คืนค่า: ฐานข้อมูลนั้นกลับเป็นของสำรองที่เลือก ของตอนนี้ถูกสำรองไว้ก่อนเสมอ"
 class = "dim"
 bounds = [24, 492, 672, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "button"
@@ -305,7 +330,7 @@ id = "restore"
 text = "คืนค่า"
 image = "restore"
 bounds = [546, 596, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "restore"
 
 # ---------------------------------------------------------------- page 5: a dump imported
@@ -316,24 +341,28 @@ id = "l_dumps"
 text = "ไฟล์ .sql และ .sql.gz ของ MySQL หรือ MariaDB ใน /srv /home /root /media /mnt"
 class = "dim"
 bounds = [24, 140, 672, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
 id = "dumps"
 text = "ไม่พบไฟล์ dump วางไฟล์ในโฟลเดอร์ที่แชร์ (/srv) แล้วกด ค้นอีกครั้ง"
 bounds = [24, 170, 672, 290]
+anchor = "all"
 
 [[control]]
 kind = "label"
 id = "l_into"
 text = "ลงฐานข้อมูล"
 bounds = [24, 484, 110, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "into"
 text = "ชื่อฐานข้อมูล เช่น shop"
 bounds = [140, 478, 556, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -341,6 +370,7 @@ id = "l_import_note"
 text = "นำเข้าทั้งไฟล์หรือไม่เข้าเลย ฐานข้อมูลที่มีอยู่แล้วถูกสำรองไว้ก่อน"
 class = "dim"
 bounds = [24, 526, 672, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "button"
@@ -358,7 +388,7 @@ text = "นำเข้า"
 class = "primary"
 image = "install"
 bounds = [546, 596, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "import"
 
 # ---------------------------------------------------------------- every page: what was done

@@ -16,6 +16,7 @@ id = "title"
 text = "งานที่เครื่องทำเองตามเวลา"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -23,12 +24,14 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_jobs"
 text = "งาน"
 bounds = [24, 96, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -36,6 +39,7 @@ kind = "list"
 id = "jobs"
 text = "ยังไม่มีงาน"
 bounds = [24, 126, 592, 220]
+anchor = "all"
 
 [[control]]
 kind = "label"
@@ -43,6 +47,7 @@ id = "remove_hint"
 text = "เลือกงานที่เพิ่มเองในรายการเพื่อลบ"
 class = "dim"
 bounds = [24, 363, 430, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -50,6 +55,7 @@ id = "remove"
 text = "ลบงานนี้"
 image = "delete"
 bounds = [466, 356, 150, 40]
+anchor = "right bottom"
 on_click = "remove"
 
 [[control]]
@@ -58,12 +64,14 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 412, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_new"
 text = "เพิ่มงาน"
 bounds = [24, 426, 592, 26]
+anchor = "left right bottom"
 bold = true
 
 [[control]]
@@ -71,41 +79,48 @@ kind = "label"
 id = "l_when"
 text = "เมื่อไร"
 bounds = [24, 470, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "when"
 bounds = [110, 464, 290, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "at"
 text = "02:00"
 bounds = [412, 464, 110, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_cmd"
 text = "คำสั่ง"
 bounds = [24, 516, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "command"
 text = "เช่น /root/backup-shop.sh"
 bounds = [110, 510, 506, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_what"
 text = "ใช้ทำอะไร"
 bounds = [24, 562, 80, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "what"
 text = "เช่น สำรองข้อมูลร้านทุกคืน"
 bounds = [110, 556, 506, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"

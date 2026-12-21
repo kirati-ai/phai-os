@@ -271,12 +271,14 @@ id = "office_none"
 text = "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้"
 class = "warning"
 bounds = [236, 66, 600, 24]
+anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "pin_card"
 class = "card flat"
 bounds = [236, 94, 600, 104]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -298,6 +300,7 @@ kind = "label"
 id = "pin_wrong"
 class = "warning right"
 bounds = [566, 158, 250, 26]
+anchor = "top right"
 
 [[control]]
 kind = "label"
@@ -306,6 +309,7 @@ text = "ยังไม่ได้เปิดรับเครื่องใ
 font_size = 15
 bold = true
 bounds = [260, 110, 560, 32]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -313,6 +317,7 @@ id = "pin_how"
 text = "กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น"
 class = "dim"
 bounds = [260, 150, 560, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -321,6 +326,7 @@ text = "เครื่องในออฟฟิศ"
 font_size = 11
 bold = true
 bounds = [236, 262, 600, 28]
+anchor = "left top right"
 
 [[control]]
 kind = "list"
@@ -328,6 +334,7 @@ id = "machines"
 class = "compact"
 text = "ยังไม่มีเครื่องเข้าร่วม"
 bounds = [236, 294, 600, 206]
+anchor = "all"
 
 # ประสิทธิภาพ: four cards, each its name, the value now, what it is made of, and the last minute
 # (a chart of phai-chart's, the program's data; its colour the card's in desktop.css)
@@ -336,6 +343,7 @@ kind = "panel"
 id = "cpu_card"
 class = "card flat"
 bounds = [236, 64, 293, 213]
+share = "0 0 1/2 1/2"
 
 [[control]]
 kind = "label"
@@ -345,6 +353,7 @@ class = "dim"
 font_size = 10
 bold = true
 bounds = [252, 76, 120, 22]
+share = "0 0 0 0"
 
 [[control]]
 kind = "label"
@@ -354,6 +363,7 @@ class = "right"
 font_size = 18
 bold = true
 bounds = [383, 74, 130, 30]
+share = "1/2 0 1/2 0"
 
 [[control]]
 kind = "label"
@@ -361,18 +371,21 @@ id = "cpu_sub"
 class = "dim"
 font_size = 9
 bounds = [252, 106, 261, 18]
+share = "0 0 1/2 0"
 
 [[control]]
 kind = "chart"
 id = "cpu_graph"
 text = "กำลังวัด…"
 bounds = [252, 126, 261, 139]
+share = "0 0 1/2 1/2"
 
 [[control]]
 kind = "panel"
 id = "mem_card"
 class = "card flat"
 bounds = [543, 64, 293, 213]
+share = "1/2 0 1 1/2"
 
 [[control]]
 kind = "label"
@@ -382,6 +395,7 @@ class = "dim"
 font_size = 10
 bold = true
 bounds = [559, 76, 120, 22]
+share = "1/2 0 1/2 0"
 
 [[control]]
 kind = "label"
@@ -391,6 +405,7 @@ class = "right"
 font_size = 18
 bold = true
 bounds = [690, 74, 130, 30]
+share = "1 0 1 0"
 
 [[control]]
 kind = "label"
@@ -398,18 +413,21 @@ id = "mem_sub"
 class = "dim"
 font_size = 9
 bounds = [559, 106, 261, 18]
+share = "1/2 0 1 0"
 
 [[control]]
 kind = "chart"
 id = "mem_graph"
 text = "กำลังวัด…"
 bounds = [559, 126, 261, 139]
+share = "1/2 0 1 1/2"
 
 [[control]]
 kind = "panel"
 id = "net_card"
 class = "card flat"
 bounds = [236, 291, 293, 213]
+share = "0 1/2 1/2 1"
 
 [[control]]
 kind = "label"
@@ -419,6 +437,7 @@ class = "dim"
 font_size = 10
 bold = true
 bounds = [252, 303, 120, 22]
+share = "0 1/2 0 1/2"
 
 [[control]]
 kind = "label"
@@ -428,6 +447,7 @@ class = "right"
 font_size = 18
 bold = true
 bounds = [383, 301, 130, 30]
+share = "1/2 1/2 1/2 1/2"
 
 [[control]]
 kind = "label"
@@ -435,18 +455,21 @@ id = "net_sub"
 class = "dim"
 font_size = 9
 bounds = [252, 333, 261, 18]
+share = "0 1/2 1/2 1/2"
 
 [[control]]
 kind = "chart"
 id = "net_graph"
 text = "กำลังวัด…"
 bounds = [252, 353, 261, 139]
+share = "0 1/2 1/2 1"
 
 [[control]]
 kind = "panel"
 id = "disk_card"
 class = "card flat"
 bounds = [543, 291, 293, 213]
+share = "1/2 1/2 1 1"
 
 [[control]]
 kind = "label"
@@ -456,6 +479,7 @@ class = "dim"
 font_size = 10
 bold = true
 bounds = [559, 303, 120, 22]
+share = "1/2 1/2 1/2 1/2"
 
 [[control]]
 kind = "label"
@@ -465,6 +489,7 @@ class = "right"
 font_size = 18
 bold = true
 bounds = [690, 301, 130, 30]
+share = "1 1/2 1 1/2"
 
 [[control]]
 kind = "label"
@@ -472,12 +497,14 @@ id = "disk_sub"
 class = "dim"
 font_size = 9
 bounds = [559, 333, 261, 18]
+share = "1/2 1/2 1 1/2"
 
 [[control]]
 kind = "chart"
 id = "disk_graph"
 text = "กำลังวัด…"
 bounds = [559, 353, 261, 139]
+share = "1/2 1/2 1 1"
 
 [[control]]
 kind = "label"
@@ -529,6 +556,7 @@ id = "bios_note"
 text = "เครื่องจะรอที่หน้า BIOS จนมีคนกดออกที่เครื่อง ระหว่างนั้นทุกบริการหยุด"
 class = "dim"
 bounds = [236, 246, 600, 22]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -721,6 +749,7 @@ id = "rename_title"
 text = "เปลี่ยนชื่อเครื่อง"
 class = "dim"
 bounds = [236, 196, 600, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "edit"
@@ -743,3 +772,4 @@ id = "rename_hint"
 text = "โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย"
 class = "dim"
 bounds = [236, 272, 600, 26]
+anchor = "left top right"

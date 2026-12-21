@@ -650,6 +650,30 @@ pub fn click(r: Rect, s: &ServerView, x: i32, y: i32) -> Option<SrvCtl> {
 mod tests {
     use super::*;
 
+    /// ประสิทธิภาพ follows the window (the owner, 2026-12-21, Server Manager maximized: "ด้านในมันน่าจะขยายตาม"): at
+    /// every size the four cards together fill the room right of the side bar within the designed margins,
+    /// each a half, the gaps kept; each graph stretches across its card and the value stays at its right.
+    #[test]
+    fn the_performance_cards_fill_the_window() {
+        let [fw, fh] = FORM.size;
+        for (w, h) in [(800, 600), (fw, fh), (1280, 800), (1920, 1080), (2560, 1440)] {
+            let area = Rect::new(0, 0, w, h);
+            let r = |id: &str| FORM.rect(area, id).unwrap();
+            let (cpu, mem, net, disk) = (r("cpu_card"), r("mem_card"), r("net_card"), r("disk_card"));
+            assert_eq!((cpu.x, net.x), (236, 236), "{w}: from the side bar");
+            assert_eq!((mem.right(), disk.right()), (w - 24, w - 24), "{w}: to the right margin");
+            assert_eq!((cpu.y, mem.y, net.bottom(), disk.bottom()), (64, 64, h - 36, h - 36), "{w}x{h}: top to bottom");
+            assert_eq!((mem.x - cpu.right(), net.y - cpu.bottom()), (14, 14), "{w}: the gaps");
+            assert!((cpu.w - mem.w).abs() <= 1 && (cpu.h - net.h).abs() <= 1, "{w}: halves {cpu:?} {mem:?}");
+            for (k, card) in [("cpu", cpu), ("mem", mem), ("net", net), ("disk", disk)] {
+                let (g, now, sub) = (r(&format!("{k}_graph")), r(&format!("{k}_now")), r(&format!("{k}_sub")));
+                assert_eq!((g.x, g.right(), g.bottom()), (card.x + 16, card.right() - 16, card.bottom() - 12), "{w}: {k}'s graph across its card");
+                assert_eq!((now.right(), sub.right()), (card.right() - 16, card.right() - 16), "{w}: {k}'s value at its right");
+                assert!(card.contains(r(&format!("{k}_title")).x, r(&format!("{k}_title")).y), "{w}: {k}'s name in its card");
+            }
+        }
+    }
+
     /// The form Studio wrote has a row for every page, in order, and a click on one shows it.
     #[test]
     fn the_form_s_rows_are_the_pages() {

@@ -15,6 +15,7 @@ id = "now"
 text = "--:--:--"
 class = "heading"
 bounds = [24, 16, 592, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -22,12 +23,14 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_servers"
 text = "ถามเวลาจาก"
 bounds = [24, 96, 592, 26]
+anchor = "left top right"
 bold = true
 
 [[control]]
@@ -35,6 +38,7 @@ kind = "list"
 id = "servers"
 text = "ไม่ได้ถามใคร ใช้นาฬิกาของเครื่องเอง"
 bounds = [24, 126, 592, 190]
+anchor = "all"
 
 [[control]]
 kind = "label"
@@ -42,6 +46,7 @@ id = "remove_hint"
 text = "เลือกเซิร์ฟเวอร์ในรายการเพื่อลบ"
 class = "dim"
 bounds = [24, 333, 430, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -49,6 +54,7 @@ id = "remove"
 text = "ลบออก"
 image = "delete"
 bounds = [466, 326, 150, 40]
+anchor = "right bottom"
 on_click = "remove"
 
 [[control]]
@@ -56,6 +62,7 @@ kind = "edit"
 id = "server"
 text = "เช่น time.navy.mi.th"
 bounds = [24, 380, 430, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"
@@ -63,6 +70,7 @@ id = "add"
 text = "เพิ่ม"
 image = "add"
 bounds = [466, 379, 150, 40]
+anchor = "right bottom"
 on_click = "add"
 
 [[control]]
@@ -71,21 +79,24 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 436, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "checkbox"
 id = "serve"
 text = "ให้เครื่องในออฟฟิศตั้งเวลาจากเครื่องนี้"
 bounds = [24, 454, 592, 28]
+anchor = "left right bottom"
 
 [[control]]
 kind = "checkbox"
 id = "find"
 text = "ถามเวลาจาก Phai Server เครื่องอื่นในวงแลนด้วย"
 bounds = [24, 490, 592, 28]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "said"
 bounds = [24, 548, 592, 26]
-anchor = "left bottom"
+anchor = "left right bottom"

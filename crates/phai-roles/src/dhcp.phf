@@ -25,6 +25,7 @@ text = "เปิดใช้"
 class = "primary"
 image = "power"
 bounds = [476, 16, 140, 36]
+anchor = "top right"
 on_click = "toggle"
 
 [[control]]
@@ -33,6 +34,7 @@ id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
+anchor = "left top right"
 
 [[control]]
 kind = "label"
@@ -46,6 +48,7 @@ kind = "list"
 id = "leases"
 text = "ยังไม่มีเครื่องมาขอที่อยู่"
 bounds = [24, 126, 592, 196]
+anchor = "all"
 
 [[control]]
 kind = "button"
@@ -53,6 +56,7 @@ id = "reserve"
 text = "จองที่อยู่นี้ให้เครื่องนี้"
 image = "pin"
 bounds = [24, 330, 250, 36]
+anchor = "left bottom"
 on_click = "reserve"
 
 [[control]]
@@ -61,6 +65,7 @@ id = "unreserve"
 text = "เลิกจอง"
 image = "delete"
 bounds = [284, 330, 140, 36]
+anchor = "left bottom"
 on_click = "unreserve"
 
 [[control]]
@@ -69,54 +74,63 @@ id = "divider"
 text = ""
 class = "line"
 bounds = [24, 380, 592, 1]
+anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_iface"
 text = "แจกทางการ์ดเครือข่าย"
 bounds = [24, 400, 180, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "iface"
 text = ""
 bounds = [210, 394, 200, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_from"
 text = "แจกตั้งแต่"
 bounds = [24, 446, 180, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "from"
 text = "192.168.1.100"
 bounds = [210, 440, 180, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_to"
 text = "ถึง"
 bounds = [400, 446, 36, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "to"
 text = "192.168.1.199"
 bounds = [436, 440, 180, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_lease"
 text = "เครื่องหนึ่งใช้ได้ (ชั่วโมง)"
 bounds = [24, 492, 180, 26]
+anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "lease"
 text = "8"
 bounds = [210, 486, 100, 38]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
@@ -132,5 +146,5 @@ text = "บันทึก"
 class = "primary"
 image = "ok"
 bounds = [466, 542, 150, 40]
-anchor = "left bottom"
+anchor = "right bottom"
 on_click = "save"
