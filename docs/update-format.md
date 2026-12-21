@@ -49,10 +49,10 @@ Versions compare as numbers, part by part (`0.1.10` is above `0.1.9`).
 
 - A machine trusts the public keys in `/etc/phai/update-keys/*.pub` (one hex key a file), put there
   by the CD. A signature by any other key is refused.
-- **The release key** (made 2026-12-15, the owner: "ทำกุญแจออกรุ่น"): its public half is
+- **The release key**: its public half is
   `server/keys/phai-release.pub`; a CD for people trusts it alone. Its secret is one file, `update-release.key`,
   kept on a USB stick and on one printed page (`phai-update paper KEY OUT.html`: a QR code and the 64 digits),
-  so there is nothing to remember (the owner: "กุญแจลับเยอะๆ จะลืมเอง"); it is never on the build computer, in a
+  so there is nothing to remember; it is never on the build computer, in a
   repository, an ISO or a chat. Updates for people are signed with it from the stick.
 - **The developer's key** (`server/keys/phai-dev.pub`, its secret in `%USERPROFILE%\.phai\update-dev.key`) is
   trusted only by a TEST CD (`PHAI_TEST_KEY=1`): iso-build.sh puts the keys into the overlay at each build.

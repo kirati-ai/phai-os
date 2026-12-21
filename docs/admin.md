@@ -2,7 +2,7 @@
 
 Phai's own specification (docs/blueprint.md 2.3, milestone ก5). The pages are plain HTML in Thai,
 answered by `phaid` itself: no PHP, one CSS file, and everything works with no JavaScript, so an old
-phone opens them. The look is the owner's (blueprint 2.6, 2026-12-02): water-drop glass on black and
+phone opens them. The look is Phai's (blueprint 2.6): water-drop glass on black and
 emerald. `/phai/glass.js` (WebGL, where the device has a GPU) only adds the moving light, the lens
 at the glass's edges and the rim that follows the phone's tilt; without it the CSS glass stays.
 The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/phai-http`
@@ -16,7 +16,7 @@ The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/ph
 | Name | `http://<hostname>.local/phai/`, from `phai-discover` (mDNS, RFC 6762) |
 | Firewall | `server/iso/overlay/etc/nftables.d/phai.nft` opens TCP 80 and UDP 5353 |
 | `/` | 303 to `/phai/` |
-| Who | **The office only** (decision 52, 2026-12-10): a page is answered only to an address of the office's own networks - loopback, IPv4's private networks (RFC 1918) and link-local (RFC 3927), IPv6's unique local (RFC 4193) and link-local - or of a network this machine is on (an office on public addresses, IPv6's global prefix), or of a network `/etc/phai/admin-from` adds (`ADDRESS/BITS` a line, `#` a comment; at most 256; a wrong line is said in `/var/log/phaid.log` when phaid starts). Any other address gets 403 and one Thai line; only the look's files (`style.css`, `glass.js`, the icons) are answered to it. Through Phai Web (`/phai/` on port 80 when the web role has it) the address is the one Phai Web writes in `X-Forwarded-For`, trusted only from this machine; one that cannot be read is no address |
+| Who | **The office only** (decision 52): a page is answered only to an address of the office's own networks - loopback, IPv4's private networks (RFC 1918) and link-local (RFC 3927), IPv6's unique local (RFC 4193) and link-local - or of a network this machine is on (an office on public addresses, IPv6's global prefix), or of a network `/etc/phai/admin-from` adds (`ADDRESS/BITS` a line, `#` a comment; at most 256; a wrong line is said in `/var/log/phaid.log` when phaid starts). Any other address gets 403 and one Thai line; only the look's files (`style.css`, `glass.js`, the icons) are answered to it. Through Phai Web (`/phai/` on port 80 when the web role has it) the address is the one Phai Web writes in `X-Forwarded-For`, trusted only from this machine; one that cannot be read is no address |
 
 ## 2. Pages
 
@@ -39,12 +39,12 @@ program's code gives the data and reads what was pressed (`button=<id>`), never 
 (`op=`, `do=...&sure=yes`, `pin=`) are still read. A button's words stay on one line from 280 px up: under 341 px the
 bar at the bottom shows its icons, its words in their tooltips; the header's two pills go on two rows.
 
-Words people read are Thai (CLAUDE.md). An error from the work behind a page (English, for the
+Words people read are Thai (the project rule). An error from the work behind a page (English, for the
 log) is written to `/var/log/phaid.log`; the page says in Thai what happened.
 
 ## 3. Signing in
 
-Decision 52 (2026-12-10), after the security audit's MEDIUM-06: as on Windows Server, an admin
+After the security audit's MEDIUM-06 (decision 52): as on Windows Server, an admin
 signs in with their own name and password; the PIN is the key of the machine's screen, kept for
 what has no account to sign in with.
 
@@ -134,7 +134,7 @@ their own vectors) checks it.
   against the directory and `/etc/shadow` (admins, others, turned off, five wrong in a minute), a
   new password through each.
 - On the VM: `server/tools/iso-test.sh` G5a-G5g (milestone ก5, docs/blueprint.md section 4).
-- With a real phone on the same LAN (the owner): `http://<name>.local/phai/` opens, and the QR on
+- With a real phone on the same LAN: `http://<name>.local/phai/` opens, and the QR on
   the screen installs.
 
 ## 6. The site: the pages as a PHS site (docs/decisions.md 2026-12-16)
