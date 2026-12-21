@@ -2324,9 +2324,10 @@ pub struct Setup {
     pub show: bool,
     /// ลองใช้ก่อน is offered (from the CD, the desktop not shown yet).
     pub try_first: bool,
-    /// 6 this machine (its language, name, time zone, Thai keyboard: first, as the owner asked
-    /// on 2026-12-08), 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is
-    /// already on a disk (the CD left in after installing).
+    /// In the owner's order (2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): 6 the
+    /// language (with the Thai keyboard and the time zone), 0 choose a disk, 4 the person (and the
+    /// machine's name), 1 installing, 2 done, 3 failed; 5 Phai is already on a disk (the CD left
+    /// in after installing; after the language), 7 cancelling asked from the disk page.
     pub page: u8,
     /// The disk Phai is already installed on, when the CD finds one.
     pub installed_on: Option<String>,
@@ -2362,13 +2363,13 @@ pub struct Setup {
     pub again: String,
     /// The machine's name (RFC 1123), as the office will see it: `\NAME` and NAME.local.
     pub machine: String,
-    /// The time zone chosen on the first card: an index into [`ZONES`].
+    /// The time zone chosen on the language page: an index into [`ZONES`].
     pub zone: usize,
-    /// The language chosen on the first card: 0 Thai, 1 English (the owner, 2026-12-08: "ภาษาอังกฤษ
+    /// The language chosen on the first page: 0 Thai, 1 English (the owner, 2026-12-08: "ภาษาอังกฤษ
     /// ต้องมีมาด้วยเลย เหมือนๆ กับ windows"). The installer speaks it at once; the installed machine
     /// keeps it as `language` in /etc/phai/desktop.conf.
     pub lang: u8,
-    /// The Thai keyboard chosen on the first card: 0 Kedmanee, 1 Pattachote (applied at once).
+    /// The Thai keyboard chosen on the first page: 0 Kedmanee, 1 Pattachote (applied at once).
     pub thai_layout: u8,
     pub field: usize,
     pub note: String,
@@ -2395,10 +2396,10 @@ pub const PERSON_FIELDS: [(&str, &str, &str, &str); 4] = [
     ("รหัสผ่านอีกครั้ง", "ให้ตรงกับช่องบน", "Password again", "The same as above"),
 ];
 
-/// The machine's name on the first card: `Setup::field_text`'s field number.
+/// The machine's name, the person page's last field: `Setup::field_text`'s field number.
 pub const MACHINE_FIELD: usize = 4;
 
-/// The time zones the first card offers: (tz database name, Thai, English). Thailand's first, its
+/// The time zones the language page offers: (tz database name, Thai, English). Thailand's first, its
 /// neighbours, then the places Thai offices most often work with; UTC last. tzdata is on both CDs.
 pub const ZONES: [(&str, &str, &str); 23] = [
     ("Asia/Bangkok", "ประเทศไทย", "Thailand"),
@@ -2465,7 +2466,7 @@ impl Setup {
         phai_install::answers::person_problem(&self.full_name, &self.login, &self.password, &self.again).map(|(field, th, en)| (field, self.say(th, en)))
     }
 
-    /// What is wrong with the first card (the machine's name), in the language chosen; None: ready.
+    /// What is wrong with the machine's name, in the language chosen; None: ready.
     pub fn machine_problem(&self) -> Option<&'static str> {
         phai_install::answers::machine_problem(&self.machine).map(|(th, en)| self.say(th, en))
     }
@@ -2487,21 +2488,26 @@ pub enum Ctl {
     Again,
     /// Phai is already installed: install again over it anyway.
     Reinstall,
-    /// From the disk to the person's page.
+    /// On to the next page: the language to the disk, the disk to the person.
     Next,
     /// ลองใช้ก่อน: try Phai from the CD before installing; the desktop comes.
     Try,
-    /// Back to the disk.
+    /// From the person back to the disk.
     Back,
+    /// ยกเลิกการติดตั้ง on the disk page: asks first (page 7); the language is never chosen again
+    /// without a new start (the owner, 2026-12-21).
+    Cancel,
+    /// Asked to cancel: keep installing (back to the disk).
+    Stay,
     /// A field of the person's page.
     Field(usize),
     /// The eye in a password field: both passwords shown or hidden.
     Eye,
-    /// The first card's language: 0 Thai, 1 English.
+    /// The first page's language: 0 Thai, 1 English.
     Lang(u8),
-    /// The first card's Thai keyboard: 0 Kedmanee, 1 Pattachote.
+    /// The first page's Thai keyboard: 0 Kedmanee, 1 Pattachote.
     Layout(u8),
-    /// The first card's time zone: the next one (true) or the one before.
+    /// The first page's time zone: the next one (true) or the one before.
     Zone(bool),
 }
 
@@ -3450,12 +3456,14 @@ mod tests {
     #[test]
     fn the_persons_page() {
         use crate::setup::controls as setup_controls;
-        let r = Rect::new(100, 100, SETUP_W, SETUP_H - 30);
+        // the window's inside as main.rs's `content` gives it (SETUP_W x SETUP_H, under its title)
+        let r = Rect::new(100, 100, SETUP_W, SETUP_H);
         let mut s = Setup { page: 4, ..Setup::default() };
         let ctl = setup_controls(r, &s);
-        // four fields, back, install, and the two passwords' eyes (found first: inside their fields)
-        assert_eq!(ctl.len(), 8);
-        let last = ctl.iter().find(|(_, k)| *k == Ctl::Field(3)).unwrap().0;
+        // five fields (the machine's name last), back, install, and the two passwords' eyes (found
+        // first: inside their fields)
+        assert_eq!(ctl.len(), 9);
+        let last = ctl.iter().find(|(_, k)| *k == Ctl::Field(MACHINE_FIELD)).unwrap().0;
         let back = ctl.iter().find(|(_, k)| *k == Ctl::Back).unwrap().0;
         assert!(last.bottom() + 8 <= back.y, "the last field above the buttons: {last:?} {back:?}");
         let eye = ctl.iter().find(|(_, k)| *k == Ctl::Eye).unwrap().0;
@@ -3481,16 +3489,17 @@ mod tests {
         let five = setup_controls(r, &Setup { page: 5, ..Setup::default() });
         assert_eq!(five.iter().map(|(_, k)| *k).collect::<Vec<_>>(), vec![Ctl::Reinstall, Ctl::Restart]);
         assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
-        // the disk page comes first: ลองใช้ก่อน (from the CD) and ถัดไป, nothing to go back to
+        // the disk page comes after the language: ยกเลิกการติดตั้ง and ถัดไป, never back to the language
         for try_first in [true, false] {
             let zero: Vec<Ctl> = setup_controls(r, &Setup { try_first, ..Setup::default() }).iter().map(|(_, k)| *k).collect();
-            assert!(zero.contains(&Ctl::Next) && !zero.contains(&Ctl::Back));
-            assert_eq!(zero.contains(&Ctl::Try), try_first, "ลองใช้ก่อน is on the first page");
+            assert!(zero.contains(&Ctl::Next) && zero.contains(&Ctl::Cancel) && !zero.contains(&Ctl::Back));
+            assert!(!zero.contains(&Ctl::Try), "ลองใช้ก่อน is on the first page, the language");
         }
     }
 
-    /// The first card (the owner, 2026-12-08): the language, the machine's name, the time zone and
-    /// the Thai keyboard, each in its row inside the window, none over another or the buttons.
+    /// The first page (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): the
+    /// language, the Thai keyboard and the time zone, each in its row inside the window, none over
+    /// another or the buttons; ลองใช้ก่อน from the CD, no way back.
     #[test]
     fn the_first_card() {
         use crate::setup::controls as setup_controls;
@@ -3499,8 +3508,11 @@ mod tests {
             let s = Setup { page: 6, try_first, machine: "phai-desktop".into(), ..Setup::default() };
             let ctl = setup_controls(r, &s);
             let kinds: Vec<Ctl> = ctl.iter().map(|(_, k)| *k).collect();
-            // after the disk: back to it, never ลองใช้ก่อน (that is on the first page)
-            let want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Field(MACHINE_FIELD), Ctl::Zone(false), Ctl::Zone(true), Ctl::Layout(0), Ctl::Layout(1), Ctl::Back, Ctl::Next];
+            let mut want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Layout(0), Ctl::Layout(1), Ctl::Zone(false), Ctl::Zone(true)];
+            if try_first {
+                want.push(Ctl::Try);
+            }
+            want.push(Ctl::Next);
             assert_eq!(kinds, want);
             assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
             // none overlaps another but the zone's arrows, which sit inside its box (no control)
@@ -3512,7 +3524,7 @@ mod tests {
             }
             // the rows above the buttons, the labels' column left of them
             let next = ctl.iter().find(|(_, k)| *k == Ctl::Next).unwrap().0;
-            assert!(ctl.iter().filter(|(_, k)| !matches!(k, Ctl::Back | Ctl::Next)).all(|(row, _)| row.bottom() + 8 <= next.y && row.x >= r.x + 160));
+            assert!(ctl.iter().filter(|(_, k)| !matches!(k, Ctl::Try | Ctl::Next)).all(|(row, _)| row.bottom() + 8 <= next.y && row.x >= r.x + 160));
             assert_eq!(s.machine_problem(), None);
         }
         let mut s = Setup { page: 6, ..Setup::default() };

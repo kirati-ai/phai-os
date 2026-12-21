@@ -5,11 +5,23 @@ use crate::boot_ui::FORM;
 use phai_surface::Live;
 
 /// The words of the form, in the language shown, and its sheet.
-fn base() -> Live {
+fn base(en: bool) -> Live {
     let mut l = Live::default();
-    crate::boot_ui::set_language(&mut l, &phai_surface::words::language());
+    crate::boot_ui::set_language(&mut l, if en { "en" } else { "th" });
     l.css = crate::boot_ui::sheet();
     l
+}
+
+/// The boot screen in English (`en`) or Thai: boot.phf's words from its .en.phs, and this file's own.
+/// phai-splash speaks English on the installer's CD, where no language has been chosen yet (the
+/// owner, 2026-12-21: "ตรงโหลด driver เอาเป็น ภาษาอังกฤษ"), and on a machine whose person chose it.
+pub fn speak(en: bool) {
+    phai_surface::words::set_language(if en { "en" } else { "" });
+}
+
+/// Whether the screen speaks English now.
+fn english() -> bool {
+    phai_surface::words::language() == "en"
 }
 
 /// The trouble page's controls, hidden on the boot screen.
@@ -21,7 +33,12 @@ const SCREEN: [&str; 8] = ["mark", "bar", "percent", "status", "step", "failed_1
 /// what is being done (Thai), `step` the step's own name, quieter; what did not start in amber, the
 /// last two and how many more (the boot goes on).
 pub fn screen(k: f32, phase: f32, status: &str, step: &str, failed: &[String]) -> Live {
-    let mut l = base();
+    screen_in(english(), k, phase, status, step, failed)
+}
+
+/// [`screen`] in English (`en`) or Thai.
+pub fn screen_in(en: bool, k: f32, phase: f32, status: &str, step: &str, failed: &[String]) -> Live {
+    let mut l = base(en);
     l.hidden.extend(TROUBLE.map(String::from));
     l.hidden.insert("trouble_log".into());
     let k = if k.is_finite() { k.clamp(0.0, 1.0) } else { 0.0 };
@@ -34,7 +51,7 @@ pub fn screen(k: f32, phase: f32, status: &str, step: &str, failed: &[String]) -
     } else {
         l.set_text("step", step);
     }
-    let shown: Vec<String> = failed.iter().rev().take(2).rev().cloned().chain((failed.len() > 2).then(|| format!("และอีก {} อย่าง", failed.len() - 2))).collect();
+    let shown: Vec<String> = failed.iter().rev().take(2).rev().cloned().chain((failed.len() > 2).then(|| if en { format!("and {} more", failed.len() - 2) } else { format!("และอีก {} อย่าง", failed.len() - 2) })).collect();
     for i in 0..3 {
         let id = format!("failed_{}", i + 1);
         match shown.get(i) {
@@ -50,13 +67,23 @@ pub fn screen(k: f32, phase: f32, status: &str, step: &str, failed: &[String]) -
 /// The trouble page: `title` what happened; `failed` the steps that did not start; `live`, from
 /// the CD (no recovery entry to start once: hold Shift).
 pub fn trouble(title: &str, failed: &[String], live: bool) -> Live {
-    let mut l = base();
+    trouble_in(english(), title, failed, live)
+}
+
+/// [`trouble`] in English (`en`) or Thai.
+pub fn trouble_in(en: bool, title: &str, failed: &[String], live: bool) -> Live {
+    let mut l = base(en);
     l.hidden.extend(SCREEN.map(String::from));
     l.set_text("trouble_title", title);
-    let what = if failed.is_empty() { "ไม่มีส่วนใดแจ้งว่าเริ่มไม่สำเร็จ รายละเอียดอยู่ในข้อความของระบบ".to_string() } else { format!("ที่เริ่มไม่สำเร็จ: {}", failed.join(", ")) };
+    let what = match (failed.is_empty(), en) {
+        (true, false) => "ไม่มีส่วนใดแจ้งว่าเริ่มไม่สำเร็จ รายละเอียดอยู่ในข้อความของระบบ".to_string(),
+        (true, true) => "Nothing said it did not start; the details are in the system's messages".to_string(),
+        (false, false) => format!("ที่เริ่มไม่สำเร็จ: {}", failed.join(", ")),
+        (false, true) => format!("Did not start: {}", failed.join(", ")),
+    };
     l.set_text("trouble_what", what);
     if live {
-        l.set_text("say_r", "เริ่มเครื่องใหม่ แล้วกด Shift ค้างไว้ เลือก recovery");
+        l.set_text("say_r", if en { "Restart, hold Shift and choose recovery" } else { "เริ่มเครื่องใหม่ แล้วกด Shift ค้างไว้ เลือก recovery" });
     }
     l
 }
@@ -98,6 +125,13 @@ mod tests {
         assert_eq!(t.text["trouble_what"], "ที่เริ่มไม่สำเร็จ: networking");
         assert!(t.text["say_r"].contains("Shift"));
         assert!(trouble("x", &[], false).text["trouble_what"].starts_with("ไม่มีส่วนใด"));
+        // in English (the installer's CD): the form's words and this file's own
+        let l = screen_in(true, 0.5, 0.0, "Loading drivers", "hwdrivers", &failed);
+        let t = trouble_in(true, "The desktop did not start", &["networking".into()], true);
+        assert_eq!(l.text["failed_3"], "and 2 more");
+        assert_eq!((t.text["trouble_what"].as_str(), t.text["say_r"].as_str()), ("Did not start: networking", "Restart, hold Shift and choose recovery"));
+        assert_eq!(t.designed(FORM.get("say_enter").unwrap()), "Try the desktop again", "the form's words from its .en.phs");
+        assert_eq!(trouble_in(false, "x", &[], true).designed(FORM.get("say_enter").unwrap()), FORM.get("say_enter").unwrap().text);
         // the card's words inside the card
         let area = Rect::new(0, 0, 1280, 800);
         let card = FORM.rect(area, "trouble").unwrap();

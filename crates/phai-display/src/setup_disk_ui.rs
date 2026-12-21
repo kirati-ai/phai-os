@@ -15,7 +15,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "face", text: "", bounds: [22, 20, 24, 24], anchor: 3, class: "success", image: "install", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "ติดตั้ง{edition}ลงเครื่องนี้", bounds: [56, 18, 480, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "line", text: "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", bounds: [56, 48, 480, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "note", text: "รหัสผ่านสองช่องไม่ตรงกัน", bounds: [56, 48, 480, 20], anchor: 3, class: "warning", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "note", text: "", bounds: [56, 48, 480, 20], anchor: 3, class: "warning", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "choose", text: "เลือกดิสก์", bounds: [24, 88, 300, 20], anchor: 3, class: "", image: "", font_size: 11, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "none", text: "ไม่พบดิสก์ที่ติดตั้งได้ (ต้องมีอย่างน้อย 2 GB และไม่ได้ใช้อยู่)", bounds: [24, 124, 512, 20], anchor: 3, class: "warning", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "disk0", text: "", bounds: [20, 116, 520, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -31,7 +31,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "disk3_icon", text: "", bounds: [34, 239, 16, 16], anchor: 3, class: "", image: "disk-16", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "disk3_name", text: "/dev/sda · 21.5 GB · VBOX HARDDISK", bounds: [60, 237, 466, 20], anchor: 3, class: "", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "agree", text: "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", bounds: [24, 262, 512, 30], anchor: 3, class: "warning", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "try_first", text: "ลองใช้ก่อน", bounds: [20, 306, 130, 34], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "cancel", text: "ยกเลิกการติดตั้ง", bounds: [20, 306, 170, 34], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "next", text: "ถัดไป", bounds: [396, 306, 144, 34], anchor: 12, class: "primary", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
@@ -43,6 +43,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("agree.Text", "Erase everything on the chosen disk: what is on it will be lost"),
+    ("cancel.Text", "Cancel installation"),
     ("choose.Text", "Choose a disk"),
     ("disk0_name.Text", "/dev/sda · 21.5 GB · VBOX HARDDISK"),
     ("disk1_name.Text", "/dev/sda · 21.5 GB · VBOX HARDDISK"),
@@ -52,9 +53,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("line.Text", "Everything comes from this disc: no internet needed, a few minutes"),
     ("next.Text", "Next"),
     ("none.Text", "No disk to install on (it needs 2 GB or more, not in use)"),
-    ("note.Text", "The two passwords are not the same"),
     ("title.Text", "Install {edition} on this computer"),
-    ("try_first.Text", "Try it first"),
 ];
 
 /// The form's words in `lang` (`en`); none when it has none in that language: its own then.

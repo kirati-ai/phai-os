@@ -1,5 +1,6 @@
 # The installer's end: installed (restart), already installed on a disk (restart, or install again over
-# it), or failed (what went wrong, try again). setup.rs shows the controls of the one it is.
+# it), failed (what went wrong, try again), or cancelling asked from the disk page (keep installing, or
+# restart: nothing written). setup.rs shows the controls of the one it is.
 # A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
 # ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
 # (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
@@ -27,6 +28,49 @@ id = "error"
 class = "danger"
 image = "error"
 bounds = [22, 20, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "ask"
+class = "warning"
+image = "restart"
+bounds = [22, 20, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "cancel_title"
+text = "ยกเลิกการติดตั้งไหม"
+font_size = 15
+bold = true
+bounds = [56, 18, 480, 28]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "cancel_line"
+text = "ยังไม่มีอะไรเขียนลงดิสก์"
+class = "dim"
+font_size = 10
+bounds = [56, 48, 480, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "cancel_restart"
+text = "เครื่องจะเริ่มใหม่"
+font_size = 11
+bounds = [28, 92, 504, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "cancel_later"
+text = "ถ้าจะเลือกภาษาใหม่หรือติดตั้งภายหลัง เปิดเครื่องจากแผ่นนี้อีกครั้ง"
+class = "dim"
+font_size = 10
+bounds = [28, 122, 504, 20]
 anchor = "left top"
 
 [[control]]
@@ -68,7 +112,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "failed_line"
-text = "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะเริ่มใหม่ตั้งแต่ต้น"
+text = "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะกลับไปหน้าเลือกดิสก์"
 class = "dim"
 font_size = 10
 bounds = [56, 48, 480, 20]
@@ -167,6 +211,13 @@ text = "เริ่มเครื่องใหม่"
 class = "primary"
 bounds = [396, 306, 144, 34]
 anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "stay"
+text = "ติดตั้งต่อ"
+bounds = [20, 306, 150, 34]
+anchor = "left bottom"
 
 [[control]]
 kind = "button"

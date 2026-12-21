@@ -140,6 +140,18 @@ fn the_boot_screens_progress() {
     assert_eq!(splash_words("phai-display"), "กำลังเปิดหน้าเข้าสู่ระบบ");
     assert_eq!(splash_fail_line("networking"), "fail\tเริ่ม networking ไม่สำเร็จ ข้ามไปก่อน\tnetworking\n");
     assert_eq!(splash_words("something-new"), "กำลังเริ่มระบบ");
+    // the installer's CD speaks English while the drivers load (no language chosen yet): every
+    // step Thai names has its English words, plain ASCII for any screen
+    assert_eq!(splash_words_en("hwdrivers"), "Loading drivers");
+    assert_eq!(splash_words_in("modloop", true), "Loading drivers");
+    assert_eq!(splash_words_in("modloop", false), "กำลังโหลดไดรเวอร์");
+    assert_eq!(splash_words_en("something-new"), "Starting the system");
+    for s in ["devfs", "hwdrivers", "localmount", "hwclock", "networking", "iwd", "bluetooth", "dbus", "crond", "alsa", "phai-display", "x"] {
+        assert!(splash_words_en(s).is_ascii() && !splash_words_en(s).is_empty(), "{s}");
+        assert!(!splash_words(s).is_ascii(), "{s}: Thai on an installed machine");
+    }
+    assert_eq!(splash_fail_words("net\tworking", true), "net working did not start; going on");
+    assert_eq!(splash_fail_words("networking", false), "เริ่ม networking ไม่สำเร็จ ข้ามไปก่อน");
     // a step about to run says where the bar goes to and how long it took last time
     assert_eq!(splash_step_line(&steps, 1, &last), "25\tกำลังโหลดไดรเวอร์\thwdrivers\t775\t3000\n");
     assert_eq!(splash_step_line(&steps, 3, &[]), "750\tกำลังเปิดหน้าเข้าสู่ระบบ\tphai-display\t1000\t2000\n");

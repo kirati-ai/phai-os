@@ -1,7 +1,9 @@
 //! The boot screen as phai-splash draws it (design C, the owner's choice), as PNG pictures, on any
 //! computer: the ground and look made the same way, at three moments of a boot.
 //!
-//!   cargo run --release -p phai-display --example boot -- OUT_DIR [W H] [scale=2]
+//!   cargo run --release -p phai-display --example boot -- OUT_DIR [W H] [scale=2] [en]
+//!
+//! `en`: in English, as phai-splash speaks on the installer's CD (no language chosen yet).
 use phai_display::canvas::Canvas;
 
 fn main() {
@@ -15,10 +17,13 @@ fn main() {
     let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
     eprintln!("ground and look ready in {} ms (what phai-splash waits before its first picture)", t.elapsed().as_millis());
     let mut c = Canvas::scaled(w, h, sc);
-    for (k, words) in [(0.06f32, "กำลังเตรียมเครื่อง"), (0.42, "กำลังเตรียมเครือข่าย"), (0.93, "กำลังเปิดหน้าเข้าสู่ระบบ")] {
+    let en = a.iter().any(|v| v == "en");
+    phai_display::boot::speak(en);
+    for k in [0.06f32, 0.42, 0.93] {
+        let words = phai_init::splash_words_in(["devfs", "networking", "phai-display"][(k * 2.5) as usize % 3], en);
         let t = std::time::Instant::now();
         c.copy_from(&ground);
-        phai_display::shell::boot_screen(&mut c, &mut look, k, 0.3, words, ["devfs", "networking", "phai-display"][(k * 2.5) as usize % 3], &if k > 0.4 { vec!["เริ่ม networking ไม่สำเร็จ ข้ามไปก่อน".to_string()] } else { vec![] });
+        phai_display::shell::boot_screen(&mut c, &mut look, k, 0.3, words, ["devfs", "networking", "phai-display"][(k * 2.5) as usize % 3], &if k > 0.4 { vec![phai_init::splash_fail_words("networking", en)] } else { vec![] });
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
         let out = format!("{dir}/boot-{}.png", (k * 100.0) as i32);
@@ -27,7 +32,7 @@ fn main() {
     }
     // the trouble page, as phai-splash shows it when the desktop does not come
     c.copy_from(&ground);
-    phai_display::shell::boot_trouble(&mut c, &mut look, "เข้าเดสก์ท็อปไม่สำเร็จ", &["networking".to_string(), "phai-display".to_string()], false);
+    phai_display::shell::boot_trouble(&mut c, &mut look, if en { "The desktop did not start" } else { "เข้าเดสก์ท็อปไม่สำเร็จ" }, &["networking".to_string(), "phai-display".to_string()], false);
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(format!("{dir}/boot-trouble.png"), phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
     // the disk's lock (ข3), as `phai-splash --unlock` shows it: typing, then a wrong try, then waiting,

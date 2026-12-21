@@ -953,6 +953,11 @@ mod desk {
         }
     }
 
+    /// Whether phai-splash spoke English (phai_splash::english: the installer's CD, or English chosen).
+    fn phai_splash_english() -> bool {
+        shell::live_cd() || Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).language == 1
+    }
+
     /// The boot screen as phai-splash last drew it (bar full), for the fade from it.
     fn boot_picture(w: usize, h: usize, pct: u16) -> Vec<u32> {
         let sc = pct as f32 / 100.0;
@@ -960,7 +965,11 @@ mod desk {
         let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
         let mut c = Canvas::scaled(w, h, sc);
         c.copy_from(&ground);
-        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", &[]);
+        // in phai-splash's language (English on the installer's CD), so the fade from it is seamless;
+        // the program's own language is set after
+        let en = phai_splash_english();
+        phai_display::boot::speak(en);
+        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words_in("phai-display", en), "phai-display", &[]);
         c.px
     }
 
@@ -5146,14 +5155,15 @@ mod desk {
         fn open_setup(&mut self) {
             if self.setup.page != 1 {
                 // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying)
-                // the disk first, then this machine's card, then the person (the owner, 2026-12-09:
-                // "ต้องเลือก disk ก่อน ถึงตั้งชื่อเครื่อง นะ", "หลังจากนั้น ก็ตั้งชื่อผู้ใช้งาน"; the card itself
-                // 2026-12-08), the language and keyboard as the CD has them now
+                // the language first, then the disk, then the person with the machine's name, then
+                // installing (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง";
+                // the machine's name after the disk, 2026-12-09), the language and keyboard as the
+                // CD has them now
                 self.setup = Setup {
                     disks: disks(),
                     try_first: self.bare(),
                     machine: if shell::server() { "phai-server" } else { "phai-desktop" }.into(),
-                    page: 0,
+                    page: 6,
                     field: 0,
                     lang: self.settings.language,
                     thai_layout: self.settings.thai_layout,
@@ -5163,11 +5173,8 @@ mod desk {
                     self.setup.chosen = Some(0);
                 }
                 // the CD left in after installing: Phai already on a disk (its root's label,
-                // read from the partition's own superblock)
-                if let Some(on) = installed_disk() {
-                    self.setup.installed_on = Some(on);
-                    self.setup.page = 5;
-                }
+                // read from the partition's own superblock), said after the language is chosen
+                self.setup.installed_on = installed_disk();
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + menubar_h()) / 2);
@@ -5186,45 +5193,22 @@ mod desk {
             }
             match ctl {
                 Ctl::Eye => {}
-                Ctl::Disk(i) => self.setup.chosen = Some(i),
-                Ctl::Agree => self.setup.agreed = !self.setup.agreed,
-                Ctl::Next if self.setup.page == 6 => match self.setup.machine_problem() {
-                    Some(why) => {
-                        self.setup.field = shell::MACHINE_FIELD;
-                        self.setup.note = why.into();
-                    }
-                    None => {
-                        self.setup.page = 4;
-                        self.setup.field = 0;
-                        self.setup.note.clear();
-                    }
-                },
-                Ctl::Next => {
-                    if self.setup.chosen.is_some() && self.setup.agreed {
-                        self.setup.page = 6;
-                        self.setup.field = shell::MACHINE_FIELD;
-                        self.setup.note.clear();
-                    }
+                // the pages' order and what moves between them (setup.rs `go`: the language once, the
+                // disk, the person; back from the disk asks to cancel)
+                Ctl::Disk(_) | Ctl::Agree | Ctl::Next | Ctl::Back | Ctl::Cancel | Ctl::Stay | Ctl::Lang(_) | Ctl::Zone(_) => {
+                    phai_display::setup::go(&mut self.setup, ctl);
                 }
-                Ctl::Back => {
-                    // the person's page back to this machine, this machine back to the disk
-                    self.setup.page = if self.setup.page == 4 { 6 } else { 0 };
-                    self.setup.field = if self.setup.page == 6 { shell::MACHINE_FIELD } else { 0 };
-                    self.setup.note.clear();
-                }
-                Ctl::Lang(l) => {
-                    self.setup.lang = l.min(1);
-                    self.setup.note.clear();
+                Ctl::Restart if phai_display::setup::go(&mut self.setup, ctl) == phai_display::setup::Went::Cancelled => {
+                    // cancelled: nothing was written; the machine starts again with the CD left in,
+                    // so the installer comes back at its language page
+                    eprintln!("phai-display: the install cancelled; restarting");
+                    let _ = std::process::Command::new("sh").args(["-c", "sync; reboot"]).spawn();
                 }
                 Ctl::Layout(l) => {
                     // at once, as in ตั้งค่า: what is typed from here on is in this layout
                     self.setup.thai_layout = l.min(1);
                     self.settings.thai_layout = l.min(1);
                     self.apply_layout(l.min(1));
-                }
-                Ctl::Zone(on) => {
-                    let n = shell::ZONES.len();
-                    self.setup.zone = if on { (self.setup.zone + 1) % n } else { (self.setup.zone + n - 1) % n };
                 }
                 Ctl::Try => {
                     if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
@@ -5233,7 +5217,13 @@ mod desk {
                     self.start_trying();
                 }
                 Ctl::Field(i) => self.setup.field = i,
-                Ctl::Again => self.open_setup(),
+                Ctl::Again => {
+                    // after a failed install: the disk again, in the language already chosen
+                    let (lang, zone, keys) = (self.setup.lang, self.setup.zone, self.setup.thai_layout);
+                    self.open_setup();
+                    (self.setup.lang, self.setup.zone, self.setup.thai_layout) = (lang, zone, keys);
+                    self.setup.page = if self.setup.installed_on.is_some() { 5 } else { 0 };
+                }
                 Ctl::Restart => {
                     // the CD out first, so the machine starts from its disk and not the installer
                     // again (found on the Server VM, 2026-12-03)
@@ -5244,16 +5234,15 @@ mod desk {
                     self.setup.page = 0;
                 }
                 Ctl::Start => {
-                    let (Some(i), true) = (self.setup.chosen, self.setup.agreed) else { return };
-                    if let Some(why) = self.setup.machine_problem() {
-                        self.setup.page = 6;
-                        self.setup.field = shell::MACHINE_FIELD;
+                    let (Some(i), true, 4) = (self.setup.chosen, self.setup.agreed, self.setup.page) else { return };
+                    if let Some((field, why)) = self.setup.person_problem() {
+                        self.setup.field = field;
                         self.setup.note = why.into();
                         self.full = true;
                         return;
                     }
-                    if let Some((field, why)) = self.setup.person_problem() {
-                        self.setup.field = field;
+                    if let Some(why) = self.setup.machine_problem() {
+                        self.setup.field = shell::MACHINE_FIELD;
                         self.setup.note = why.into();
                         self.full = true;
                         return;
@@ -8327,7 +8316,10 @@ mod desk {
                     (0, phai_input::KEY_UP) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| c.saturating_sub(1)).unwrap_or(0))),
                     (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
                     (0 | 6, phai_input::KEY_ENTER) => Some(Ctl::Next),
-                    (0, phai_input::KEY_ESC) => Some(Ctl::Back),
+                    // Esc on the disk page asks to cancel (never back to the language); asked, Esc stays
+                    (0, phai_input::KEY_ESC) => Some(Ctl::Cancel),
+                    (7, phai_input::KEY_ESC) => Some(Ctl::Stay),
+                    (7, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (5, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (3, phai_input::KEY_ENTER) => Some(Ctl::Again),

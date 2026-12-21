@@ -25,6 +25,10 @@ password.Text = At least 4 characters
 again_label.Text = Password again
 # ให้ตรงกับช่องบน
 again.Text = The same as above
+# ชื่อเครื่อง
+machine_label.Text = Computer name
+# ภาษาอังกฤษ ตัวเลข และ - เช่น office-1
+machine.Text = English letters, digits and -, e.g. office-1
 # ย้อนกลับ
 back.Text = Back
 # ติดตั้ง

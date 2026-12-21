@@ -1,9 +1,9 @@
-# This machine (the owner, 2026-12-08: first its language, name, time zone and Thai keyboard): two
-# segmented choices, the name typed, the zone stepped back and on.
+# The installer's first page (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): the
+# language first, with the Thai keyboard and the time zone that go with it; its title in both languages, as
+# nobody has chosen one yet. Chosen once: back from the disk does not come here (it cancels the install).
 # A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
 # ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
-# (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
-# Studio writes its _ui.rs.
+# (setup.rs sets it: Thai, or English from its .en.phs). Studio writes its _ui.rs.
 format = 1
 
 [form]
@@ -17,14 +17,14 @@ theme = "desktop.css"
 kind = "picture"
 id = "face"
 class = "success"
-image = "settings"
+image = "web"
 bounds = [22, 20, 24, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "title"
-text = "เครื่องนี้"
+text = "เลือกภาษา · Choose your language"
 font_size = 15
 bold = true
 bounds = [56, 18, 480, 28]
@@ -33,7 +33,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "line"
-text = "เครื่องอื่นในวงแลนเห็นเครื่องนี้เป็น \\\\{name} และ {name}.local"
+text = "ภาษาที่เครื่องนี้ใช้ แป้นพิมพ์ไทย และเขตเวลา"
 class = "dim"
 font_size = 10
 bounds = [56, 48, 480, 20]
@@ -42,7 +42,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "note"
-text = "ชื่อเครื่องเป็นภาษาอังกฤษ ตัวเลข และ - เท่านั้น"
+text = ""
 class = "warning"
 font_size = 10
 bounds = [56, 48, 480, 20]
@@ -51,7 +51,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "lang_label"
-text = "ภาษา"
+text = "ภาษา · Language"
 class = "dim secondary"
 font_size = 11
 bounds = [24, 98, 140, 20]
@@ -59,8 +59,8 @@ anchor = "left top"
 
 [[control]]
 kind = "label"
-id = "machine_label"
-text = "ชื่อเครื่อง"
+id = "keys_label"
+text = "แป้นพิมพ์ไทย"
 class = "dim secondary"
 font_size = 11
 bounds = [24, 142, 140, 20]
@@ -76,15 +76,6 @@ bounds = [24, 186, 140, 20]
 anchor = "left top"
 
 [[control]]
-kind = "label"
-id = "keys_label"
-text = "แป้นพิมพ์ไทย"
-class = "dim secondary"
-font_size = 11
-bounds = [24, 230, 140, 20]
-anchor = "left top"
-
-[[control]]
 kind = "combo"
 id = "lang"
 items = ["ไทย", "English"]
@@ -93,10 +84,11 @@ bounds = [170, 92, 240, 34]
 anchor = "left top"
 
 [[control]]
-kind = "edit"
-id = "machine"
-text = "ภาษาอังกฤษ ตัวเลข และ - เช่น office-1"
-bounds = [170, 136, 366, 34]
+kind = "combo"
+id = "keys"
+items = ["เกษมณี", "ปัตตะโชติ"]
+class = "segmented"
+bounds = [170, 136, 240, 34]
 anchor = "left top"
 
 [[control]]
@@ -140,18 +132,10 @@ bounds = [502, 180, 34, 34]
 anchor = "left top"
 
 [[control]]
-kind = "combo"
-id = "keys"
-items = ["เกษมณี", "ปัตตะโชติ"]
-class = "segmented"
-bounds = [170, 224, 240, 34]
-anchor = "left top"
-
-[[control]]
 kind = "button"
-id = "back"
-text = "ย้อนกลับ"
-bounds = [20, 306, 120, 34]
+id = "try_first"
+text = "ลองใช้ก่อน"
+bounds = [20, 306, 130, 34]
 anchor = "left bottom"
 
 [[control]]

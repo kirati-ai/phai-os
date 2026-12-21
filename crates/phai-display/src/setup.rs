@@ -1,11 +1,16 @@
-//! The installer window ติดตั้งไผ่ (ด7), its pages out of Phai Studio: setup_disk.phf (the disk),
-//! setup_machine.phf (this machine), setup_person.phf (who uses it), setup_progress.phf
-//! (installing) and setup_end.phf (installed, already installed, failed), each a form for Phai OS
+//! The installer window ติดตั้งไผ่ (ด7), its pages out of Phai Studio, in the owner's order (2026-12-21:
+//! "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): setup_machine.phf (the language, with the Thai
+//! keyboard and the time zone), setup_disk.phf (the disk), setup_person.phf (who uses it, and the
+//! machine's name), setup_progress.phf (installing) and setup_end.phf (installed, already installed,
+//! failed, or cancelling asked from the disk page), each a form for Phai OS
 //! in desktop.css's look, laid out and drawn by phai-surface (the owner, 2026-12-08: "ทุกอย่าง
 //! ต้องออกจาก phai studio ทั้งหมด"). They were drawn in shell.rs's code first (`draw_setup`,
 //! `setup_controls`, `setup_rows`).
 //!
-//! The installer speaks the language chosen on its machine page ([`Setup::lang`]), not the
+//! The language is chosen once: back from the disk page is ยกเลิกการติดตั้ง, which asks, then restarts
+//! the machine (the owner, 2026-12-21: "ถ้า back กลับ ถึงหน้าเลือกภาษา หมายถึงยกเลิกการติดตั้ง ต้อง boot ใหม่").
+//!
+//! The installer speaks the language chosen on its first page ([`Setup::lang`]), not the
 //! desktop's: each form's words from its `.en.phs` when English. Words in {braces} in a form are
 //! filled here (the edition, the machine's name, the disk, the percent). What the pages show comes
 //! from [`shell::Setup`], which main.rs keeps and changes; this file turns it into the page's form
@@ -135,44 +140,36 @@ pub fn live(s: &Setup) -> Live {
             if s.agreed {
                 live.checked.insert("agree".into());
             }
-            if !s.try_first {
-                live.hidden.insert("try_first".into());
-            }
             if !(s.chosen.is_some() && s.agreed) {
                 live.off.insert("next".into());
             }
         }
         6 => {
-            let m = if s.machine.is_empty() { "…" } else { s.machine.as_str() };
-            fill(f, &mut live, "line", &[("{name}", m)]);
+            // the title in both languages (the form's own), the rest in the one chosen
             line_or_note(&mut live, s);
             pick(f, &mut live, "lang", s.lang.min(1) as usize);
             pick(f, &mut live, "keys", s.thai_layout.min(1) as usize);
-            live.edits.insert("machine".into(), edit_of(s, MACHINE_FIELD));
-            live.focus = Some("machine".into());
-            live.checked.insert("machine_label".into());
             let (tz, th, en) = ZONES[s.zone.min(ZONES.len() - 1)];
             live.text.insert("zone_name".into(), if s.lang == 1 { en } else { th }.into());
             live.text.insert("zone_tz".into(), tz.into());
-            if s.machine_problem().is_some() {
-                live.off.insert("next".into());
+            if !s.try_first {
+                live.hidden.insert("try_first".into());
             }
         }
         4 => {
             line_or_note(&mut live, s);
-            let ids = ["name", "login", "password", "again"];
-            for (f, id) in ids.iter().enumerate() {
+            for (f, id) in PERSON_IDS.iter().enumerate() {
                 live.edits.insert((*id).into(), edit_of(s, f));
             }
             // the field typed in, and its label brighter (label.dim:checked)
-            let field = s.field.min(ids.len() - 1);
-            live.focus = Some(ids[field].into());
-            live.checked.insert(format!("{}_label", ids[field]));
+            let field = s.field.min(PERSON_IDS.len() - 1);
+            live.focus = Some(PERSON_IDS[field].into());
+            live.checked.insert(format!("{}_label", PERSON_IDS[field]));
             if s.show {
                 live.shown.insert("password".into());
                 live.shown.insert("again".into());
             }
-            if s.person_problem().is_some() {
+            if s.person_problem().is_some() || s.machine_problem().is_some() {
                 live.off.insert("start".into());
             }
         }
@@ -231,6 +228,7 @@ pub fn live(s: &Setup) -> Live {
             fill(f, &mut live, "already", &[("{edition}", edition(s))]);
             fill(f, &mut live, "already_on", &[("{disk}", s.installed_on.as_deref().unwrap_or(""))]);
         }
+        7 => only(f, &mut live, &["ask", "cancel_title", "cancel_line", "cancel_restart", "cancel_later", "stay", "restart"]),
         _ => {
             // what went wrong: its last five lines
             let last: Vec<&String> = s.error.iter().rev().take(5).rev().collect();
@@ -246,17 +244,66 @@ pub fn live(s: &Setup) -> Live {
     live
 }
 
-/// The ids of the person's page's fields, in `Setup::field`'s order.
-const PERSON_IDS: [&str; 4] = ["name", "login", "password", "again"];
+/// What a press did to the installer's pages ([`go`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Went {
+    /// Done here (a page changed, or a choice made), or nothing to do on this page.
+    Done,
+    /// Restart pressed when asked to cancel: main.rs restarts the machine (nothing was written).
+    Cancelled,
+    /// Not a page's move: main.rs does it (try, start, restart after installing, a field, the eye...).
+    Main,
+}
 
-/// The field the keyboard is in: the machine's name on its card, else one of the person's.
-fn field_of(s: &Setup) -> (usize, &'static str) {
-    if s.page == 6 {
-        (MACHINE_FIELD, "machine")
-    } else {
-        let f = s.field.min(PERSON_IDS.len() - 1);
-        (f, PERSON_IDS[f])
+/// The installer's pages in the owner's order (2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user ->
+/// ติดตั้ง"): the language (6), then Phai already installed (5) or the disk (0), then the person
+/// (4). The language is chosen once: back from the disk page is ยกเลิกการติดตั้ง, which asks first
+/// (7) and, confirmed, restarts the machine ("ถ้า back กลับ ถึงหน้าเลือกภาษา หมายถึงยกเลิกการติดตั้ง ต้อง boot
+/// ใหม่"); from the person back to the disk as always. Installing (1) and its end take none of these.
+pub fn go(s: &mut Setup, ctl: Ctl) -> Went {
+    let page = s.page;
+    match ctl {
+        Ctl::Lang(l) if page == 6 => {
+            s.lang = l.min(1);
+            s.note.clear();
+        }
+        Ctl::Zone(on) if page == 6 => {
+            let n = ZONES.len();
+            s.zone = if on { (s.zone + 1) % n } else { (s.zone + n - 1) % n };
+        }
+        Ctl::Next if page == 6 => {
+            s.page = if s.installed_on.is_some() { 5 } else { 0 };
+            s.note.clear();
+        }
+        Ctl::Disk(i) if page == 0 && i < s.disks.len() => s.chosen = Some(i),
+        Ctl::Agree if page == 0 => s.agreed = !s.agreed,
+        Ctl::Next if page == 0 && s.chosen.is_some() && s.agreed => {
+            s.page = 4;
+            s.field = 0;
+            s.note.clear();
+        }
+        Ctl::Cancel if page == 0 => s.page = 7,
+        Ctl::Back if page == 4 => {
+            s.page = 0;
+            s.field = 0;
+            s.note.clear();
+        }
+        Ctl::Stay if page == 7 => s.page = 0,
+        Ctl::Restart if page == 7 => return Went::Cancelled,
+        Ctl::Lang(_) | Ctl::Zone(_) | Ctl::Next | Ctl::Disk(_) | Ctl::Agree | Ctl::Cancel | Ctl::Back | Ctl::Stay => {}
+        _ => return Went::Main,
     }
+    Went::Done
+}
+
+/// The ids of the person's page's fields, in `Setup::field`'s order: the machine's name last
+/// ([`MACHINE_FIELD`]).
+const PERSON_IDS: [&str; 5] = ["name", "login", "password", "again", "machine"];
+
+/// The field the keyboard is in.
+fn field_of(s: &Setup) -> (usize, &'static str) {
+    let f = s.field.min(PERSON_IDS.len() - 1);
+    (f, PERSON_IDS[f])
 }
 
 /// Field `f`'s box as Studio's text box has it: its words, with the caret and the choice where
@@ -323,7 +370,7 @@ fn arrive(s: &mut Setup, f: usize) {
 /// caret, Ctrl+A, Home, End, Delete and the arrows as in every box; a letter the field does not
 /// take, or one past its most, changes nothing. True when the box took the key.
 pub fn type_key(p: &mut dyn Painter, r: Rect, s: &mut Setup, k: EditKey) -> bool {
-    if !matches!(s.page, 4 | 6) {
+    if s.page != 4 {
         return false;
     }
     let (f, id) = field_of(s);
@@ -351,7 +398,7 @@ pub fn type_key(p: &mut dyn Painter, r: Rect, s: &mut Setup, k: EditKey) -> bool
 /// A click in field `ctl`'s box at (x, y): the keyboard there and the caret where it landed
 /// (Studio's `Form::click_text`).
 pub fn click_field(p: &mut dyn Painter, r: Rect, s: &mut Setup, x: i32, y: i32) {
-    if !matches!(s.page, 4 | 6) {
+    if s.page != 4 {
         return;
     }
     let (f, id) = field_of(s);
@@ -382,24 +429,24 @@ pub fn edit_key(press: Option<Press>, ctrl: bool) -> Option<EditKey> {
     }
 }
 
-/// A key on the installer's machine card or person page, the window's inside `r`. The field's
+/// A key on the installer's language page or person page, the window's inside `r`. The field's
 /// own keys go to its box ([`type_key`]); Tab, ↑ ↓ and Enter go between the person's fields
-/// (each arrived in all chosen), Esc goes back to the disk; on the machine card ↑ ↓ step
-/// through the zones. What main.rs is to do after: a control pressed (the zone, start).
+/// (each arrived in all chosen), Esc goes back to the disk; on the language page ↑ ↓ step
+/// through the zones and ← → choose the language. What main.rs is to do after: a control
+/// pressed (the zone, the language, start).
 pub fn key(p: &mut dyn Painter, r: Rect, s: &mut Setup, press: Option<Press>, shift: bool, ctrl: bool) -> Option<Ctl> {
-    use phai_input::{KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_TAB, KEY_UP};
+    use phai_input::{KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_TAB, KEY_UP};
     if s.page == 6 {
-        s.field = MACHINE_FIELD;
+        return match press {
+            Some(Press::Key(k @ (KEY_UP | KEY_DOWN))) => Some(Ctl::Zone(k == KEY_DOWN)),
+            Some(Press::Key(KEY_LEFT)) => Some(Ctl::Lang(0)),
+            Some(Press::Key(KEY_RIGHT)) => Some(Ctl::Lang(1)),
+            _ => None,
+        };
     }
     if let Some(k) = edit_key(press, ctrl) {
         type_key(p, r, s, k);
         return None;
-    }
-    if s.page == 6 {
-        return match press {
-            Some(Press::Key(k @ (KEY_UP | KEY_DOWN))) => Some(Ctl::Zone(k == KEY_DOWN)),
-            _ => None,
-        };
     }
     if s.page != 4 {
         return None;
@@ -412,7 +459,9 @@ pub fn key(p: &mut dyn Painter, r: Rect, s: &mut Setup, press: Option<Press>, sh
         Some(Press::Key(KEY_UP)) if f > 0 => arrive(s, f - 1),
         Some(Press::Key(KEY_ENTER)) if f + 1 < n => arrive(s, f + 1),
         Some(Press::Key(KEY_ENTER)) => return Some(Ctl::Start),
-        Some(Press::Key(KEY_ESC)) => s.page = 0,
+        Some(Press::Key(KEY_ESC)) => {
+            go(s, Ctl::Back);
+        }
         _ => {}
     }
     None
@@ -441,20 +490,19 @@ pub fn controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
                 v.extend(one(&format!("disk{i}"), Ctl::Disk(i)));
             }
             v.extend(one("agree", Ctl::Agree));
-            v.extend(one("try_first", Ctl::Try));
+            v.extend(one("cancel", Ctl::Cancel));
             v.extend(one("next", Ctl::Next));
         }
         6 => {
             if let Some(b) = at("lang") {
                 v.extend(phai_surface::modern::segments(b, 2).into_iter().enumerate().map(|(k, s)| (back(s), Ctl::Lang(k as u8))));
             }
-            v.extend(one("machine", Ctl::Field(MACHINE_FIELD)));
-            v.extend(one("zone_back", Ctl::Zone(false)));
-            v.extend(one("zone_next", Ctl::Zone(true)));
             if let Some(b) = at("keys") {
                 v.extend(phai_surface::modern::segments(b, 2).into_iter().enumerate().map(|(k, s)| (back(s), Ctl::Layout(k as u8))));
             }
-            v.extend(one("back", Ctl::Back));
+            v.extend(one("zone_back", Ctl::Zone(false)));
+            v.extend(one("zone_next", Ctl::Zone(true)));
+            v.extend(one("try_first", Ctl::Try));
             v.extend(one("next", Ctl::Next));
         }
         4 => {
@@ -463,7 +511,7 @@ pub fn controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
                     v.push((back(phai_surface::eye_rect(b)), Ctl::Eye));
                 }
             }
-            for (i, id) in ["name", "login", "password", "again"].iter().enumerate() {
+            for (i, id) in PERSON_IDS.iter().enumerate() {
                 v.extend(one(id, Ctl::Field(i)));
             }
             v.extend(one("back", Ctl::Back));
@@ -475,6 +523,10 @@ pub fn controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
             v.extend(one("restart", Ctl::Restart));
         }
         3 => v.extend(one("again", Ctl::Again)),
+        7 => {
+            v.extend(one("stay", Ctl::Stay));
+            v.extend(one("restart", Ctl::Restart));
+        }
         _ => {}
     }
     v
@@ -505,44 +557,166 @@ mod tests {
         c.iter().find(|(_, x)| *x == k).map(|(b, _)| *b).unwrap_or_else(|| panic!("{k:?} in {c:?}"))
     }
 
-    /// Each page's controls stand where shell.rs had them (window content 560 x 360).
+    /// Each page's controls stand where the forms put them (window content 560 x 360).
     #[test]
     fn the_installer_s_pages_come_out_of_their_forms() {
         let r = Rect::new(360, 200, shell::SETUP_W, shell::SETUP_H);
         let next = Rect::new(r.right() - 164, r.bottom() - 54, 144, 34);
         let same = |a: Rect, b: Rect| (a.x, a.y, a.w, a.h) == (b.x, b.y, b.w, b.h);
-        // the disk: two disks, the warning, try first, next
-        let c = controls(r, &setup(0));
-        assert!(same(find(&c, Ctl::Disk(1)), Rect::new(r.x + 20, r.y + 116 + 38, r.w - 40, 34)));
-        assert!(same(find(&c, Ctl::Try), Rect::new(r.x + 20, r.bottom() - 54, 130, 34)));
-        assert!(same(find(&c, Ctl::Next), next));
-        assert!(!c.iter().any(|(_, k)| *k == Ctl::Disk(2)), "only the disks there are");
-        let mut s = setup(0);
-        s.try_first = false;
-        assert!(!controls(r, &s).iter().any(|(_, k)| *k == Ctl::Try), "not from the installed machine");
-        // this machine: the rows 44 apart from 92, the choices in their pills
-        let rows: Vec<Rect> = (0..4).map(|k| Rect::new(r.x + 170, r.y + 92 + k * 44, r.w - 194, 34)).collect();
+        // the language: three rows 44 apart from 92 (the language, the Thai keyboard, the zone),
+        // ลองใช้ก่อน from the CD, next; nothing to go back to
+        let rows: Vec<Rect> = (0..3).map(|k| Rect::new(r.x + 170, r.y + 92 + k * 44, r.w - 194, 34)).collect();
         let c = controls(r, &setup(6));
-        assert!(same(find(&c, Ctl::Field(MACHINE_FIELD)), rows[1]));
-        assert!(same(find(&c, Ctl::Zone(false)), Rect::new(rows[2].x, rows[2].y, 34, 34)));
-        assert!(same(find(&c, Ctl::Zone(true)), Rect::new(rows[2].right() - 34, rows[2].y, 34, 34)));
         let thai = find(&c, Ctl::Lang(0));
         assert!(same(thai, Rect::new(rows[0].x + 2, rows[0].y + 2, 118, 30)), "{thai:?}");
-        assert!(find(&c, Ctl::Layout(1)).x > find(&c, Ctl::Layout(0)).x);
-        // the person: the eyes first, in their fields
+        assert!(find(&c, Ctl::Lang(1)).x > thai.x);
+        assert!(rows[1].contains(find(&c, Ctl::Layout(1)).x, find(&c, Ctl::Layout(1)).y) && find(&c, Ctl::Layout(1)).x > find(&c, Ctl::Layout(0)).x);
+        assert!(same(find(&c, Ctl::Zone(false)), Rect::new(rows[2].x, rows[2].y, 34, 34)));
+        assert!(same(find(&c, Ctl::Zone(true)), Rect::new(rows[2].right() - 34, rows[2].y, 34, 34)));
+        assert!(same(find(&c, Ctl::Try), Rect::new(r.x + 20, r.bottom() - 54, 130, 34)));
+        assert!(same(find(&c, Ctl::Next), next));
+        assert!(!c.iter().any(|(_, k)| matches!(k, Ctl::Back | Ctl::Cancel | Ctl::Field(_))), "chosen once: no way back to it, no field");
+        let mut s = setup(6);
+        s.try_first = false;
+        assert!(!controls(r, &s).iter().any(|(_, k)| *k == Ctl::Try), "not from the installed machine");
+        // the disk: two disks, the warning, cancel, next
+        let c = controls(r, &setup(0));
+        assert!(same(find(&c, Ctl::Disk(1)), Rect::new(r.x + 20, r.y + 116 + 38, r.w - 40, 34)));
+        assert!(same(find(&c, Ctl::Cancel), Rect::new(r.x + 20, r.bottom() - 54, 170, 34)));
+        assert!(same(find(&c, Ctl::Next), next));
+        assert!(!c.iter().any(|(_, k)| matches!(k, Ctl::Disk(2) | Ctl::Try | Ctl::Back)), "only the disks there are; cancel, not back");
+        // the person: five rows 42 apart from 80, the machine's name last; the eyes first, in their fields
+        let rows: Vec<Rect> = (0..5).map(|k| Rect::new(r.x + 170, r.y + 80 + k * 42, r.w - 194, 34)).collect();
         let c = controls(r, &setup(4));
         assert_eq!((c[0].1, c[1].1), (Ctl::Eye, Ctl::Eye));
-        for i in 0..4 {
-            assert!(same(find(&c, Ctl::Field(i)), rows[i]));
+        for i in 0..5 {
+            assert!(same(find(&c, Ctl::Field(i)), rows[i]), "{i}");
         }
+        assert_eq!(MACHINE_FIELD, 4);
         assert!(rows[2].contains(c[0].0.x + 4, c[0].0.y + 4) && rows[3].contains(c[1].0.x + 4, c[1].0.y + 4));
-        assert!(same(find(&c, Ctl::Start), next));
+        assert!(same(find(&c, Ctl::Start), next) && same(find(&c, Ctl::Back), Rect::new(r.x + 20, r.bottom() - 54, 120, 34)));
+        assert!(rows[4].bottom() + 8 <= next.y, "the last field above the buttons");
         // the end's buttons
         assert!(same(find(&controls(r, &setup(2)), Ctl::Restart), next));
         let c = controls(r, &setup(5));
         assert!(same(find(&c, Ctl::Reinstall), Rect::new(r.x + 20, r.bottom() - 54, 150, 34)) && same(find(&c, Ctl::Restart), next));
         assert!(same(find(&controls(r, &setup(3)), Ctl::Again), next));
+        // asked to cancel: keep installing, or restart
+        let c = controls(r, &setup(7));
+        assert_eq!(c.iter().map(|(_, k)| *k).collect::<Vec<_>>(), [Ctl::Stay, Ctl::Restart]);
+        assert!(same(find(&c, Ctl::Stay), Rect::new(r.x + 20, r.bottom() - 54, 150, 34)) && same(find(&c, Ctl::Restart), next));
         assert!(controls(r, &setup(1)).is_empty(), "nothing to press while installing");
+    }
+
+    /// The owner's order (2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): the language
+    /// first, the disk, the person; the language chosen once (back from the disk asks to cancel, and
+    /// only a restart cancels: "ถ้า back กลับ ถึงหน้าเลือกภาษา หมายถึงยกเลิกการติดตั้ง ต้อง boot ใหม่");
+    /// nothing moves while installing.
+    #[test]
+    fn language_then_disk_then_person() {
+        let mut s = setup(6);
+        s.chosen = None;
+        // the language: English at once, the zone steps both ways around
+        assert_eq!(go(&mut s, Ctl::Lang(1)), Went::Done);
+        assert_eq!(s.lang, 1);
+        go(&mut s, Ctl::Zone(false));
+        assert_eq!(s.zone, ZONES.len() - 1);
+        go(&mut s, Ctl::Zone(true));
+        assert_eq!(s.zone, 0);
+        // nothing of the other pages here
+        for c in [Ctl::Disk(0), Ctl::Agree, Ctl::Back, Ctl::Cancel, Ctl::Stay] {
+            go(&mut s, c);
+        }
+        assert_eq!((s.page, s.chosen, s.agreed), (6, None, false));
+        assert_eq!(go(&mut s, Ctl::Next), Went::Done);
+        assert_eq!(s.page, 0, "then the disk");
+        // the disk: next only with a disk chosen and the warning ticked; a disk not there is not chosen
+        go(&mut s, Ctl::Next);
+        go(&mut s, Ctl::Disk(9));
+        assert_eq!((s.page, s.chosen), (0, None));
+        go(&mut s, Ctl::Disk(1));
+        go(&mut s, Ctl::Next);
+        assert_eq!(s.page, 0, "the warning not ticked");
+        go(&mut s, Ctl::Agree);
+        // the language cannot be changed from here
+        go(&mut s, Ctl::Lang(0));
+        assert_eq!(s.lang, 1);
+        // back from the disk: asks to cancel; keep installing returns to the disk as it was
+        go(&mut s, Ctl::Back);
+        assert_eq!(s.page, 0, "no Back on the disk page");
+        go(&mut s, Ctl::Cancel);
+        assert_eq!(s.page, 7, "asked first");
+        assert_eq!(go(&mut s, Ctl::Stay), Went::Done);
+        assert_eq!((s.page, s.chosen, s.agreed, s.lang), (0, Some(1), true, 1));
+        // asked, then Restart: cancelled (main.rs restarts; nothing written)
+        go(&mut s, Ctl::Cancel);
+        assert_eq!(go(&mut s, Ctl::Restart), Went::Cancelled);
+        assert_eq!(s.page, 7);
+        go(&mut s, Ctl::Stay);
+        // on to the person, and back to the disk as always
+        go(&mut s, Ctl::Next);
+        assert_eq!((s.page, s.field), (4, 0));
+        go(&mut s, Ctl::Cancel);
+        assert_eq!(s.page, 4, "cancel is the disk page's");
+        s.note = "x".into();
+        go(&mut s, Ctl::Back);
+        assert_eq!((s.page, s.note.as_str()), (0, ""));
+        // Esc on the person's page: back to the disk too
+        go(&mut s, Ctl::Next);
+        press(&mut s, &[k(phai_input::KEY_ESC)]);
+        assert_eq!(s.page, 0);
+        // Restart elsewhere (installed, already installed) and Start are main.rs's; while installing
+        // nothing moves
+        let mut s = setup(2);
+        assert_eq!(go(&mut s, Ctl::Restart), Went::Main);
+        let mut s = setup(1);
+        for c in [Ctl::Back, Ctl::Cancel, Ctl::Next, Ctl::Stay, Ctl::Lang(1)] {
+            go(&mut s, c);
+        }
+        assert_eq!((s.page, s.lang), (1, 0));
+        // Phai already on a disk: said after the language, in it
+        let mut s = setup(6);
+        s.installed_on = Some("/dev/sda".into());
+        go(&mut s, Ctl::Lang(1));
+        go(&mut s, Ctl::Next);
+        assert_eq!(s.page, 5);
+        assert!(live(&s).designed(form(&s).get("reinstall").unwrap()) == "Install again");
+    }
+
+    /// Each page speaks the language chosen on the first: every control's words English after English,
+    /// Thai after Thai; the first page's title in both until then and after.
+    #[test]
+    fn the_pages_speak_the_language_chosen() {
+        let thai = |t: &str| t.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+        for page in [6u8, 0, 4, 1, 2, 3, 5, 7] {
+            for lang in [0u8, 1] {
+                let mut s = setup(page);
+                s.lang = lang;
+                s.full_name = "Rung".into();
+                let l = live(&s);
+                let f = form(&s);
+                for c in f.controls.iter().filter(|c| !l.hidden.contains(c.id) && matches!(c.kind, phai_surface::Kind::Label | phai_surface::Kind::Button | phai_surface::Kind::Check)) {
+                    let words = l.text.get(c.id).cloned().unwrap_or_else(|| l.designed(c).to_string());
+                    // the language's own name stays in its own script; the first page's title and its
+                    // language label are in both
+                    let both = page == 6 && matches!(c.id, "title" | "lang_label");
+                    if both {
+                        assert!(thai(&words) && words.contains("anguage"), "{page} {}: {words}", c.id);
+                    } else if lang == 1 {
+                        assert!(!thai(&words), "page {page} {}: {words:?} in English", c.id);
+                    } else if !words.is_empty() && !words.chars().all(|c| c.is_ascii_punctuation() || c.is_ascii_digit() || c.is_whitespace()) && !matches!(c.id, "zone_tz" | "error0" | "error1" | "error2" | "error3" | "error4" | "disk0_name" | "disk1_name") {
+                        assert!(thai(&words), "page {page} {}: {words:?} in Thai", c.id);
+                    }
+                }
+            }
+        }
+        // the title of the first page is the same in both (nobody has chosen yet)
+        let (mut th, mut en) = (setup(6), setup(6));
+        en.lang = 1;
+        th.lang = 0;
+        let f = form(&th);
+        let (a, b) = (live(&th).designed(f.get("title").unwrap()).to_string(), live(&en).designed(f.get("title").unwrap()).to_string());
+        assert!(a.contains("เลือกภาษา") && a.contains("Choose your language") && b.contains("เลือกภาษา") && b.contains("Choose your language"), "{a} / {b}");
     }
 
     /// Presses `keys` on the installer at `s` (a window's inside 560 x 360), as main.rs does.
@@ -569,7 +743,8 @@ mod tests {
     /// caret is, the choice is the form's (drawn by phai-surface), and only a-z 0-9 - up to 63.
     #[test]
     fn the_machine_s_name_is_a_studio_text_box() {
-        let mut s = setup(6);
+        let mut s = setup(4);
+        s.field = MACHINE_FIELD;
         s.machine = "phai-server".into();
         press(&mut s, &[CTRL_A]);
         assert_eq!(live(&s).edits["machine"].selection(), Some((0, 11)), "all of it chosen, drawn by the form");
@@ -602,10 +777,21 @@ mod tests {
         // a name chosen all and typed over at its most: the new letter replaces all of it
         press(&mut s, &[CTRL_A, ch('b')]);
         assert_eq!(s.machine, "b");
-        // ↑ ↓ still step through the zones; nothing else leaves the card
-        let zone = press(&mut s, &[k(phai_input::KEY_DOWN), k(phai_input::KEY_UP), k(phai_input::KEY_TAB), k(phai_input::KEY_ESC)]);
-        assert_eq!(zone, [Ctl::Zone(true), Ctl::Zone(false)]);
-        assert_eq!((s.page, s.machine.as_str()), (6, "b"));
+        // the person's page's last field: Shift+Tab to the second password, Tab around to the name,
+        // ↑ from the name stays, Enter on it installs
+        press(&mut s, &[(Some(Press::Key(phai_input::KEY_TAB)), true, false)]);
+        assert_eq!(s.field, 3);
+        press(&mut s, &[k(phai_input::KEY_TAB), k(phai_input::KEY_TAB)]);
+        assert_eq!(s.field, 0, "around to the name");
+        press(&mut s, &[(Some(Press::Key(phai_input::KEY_TAB)), true, false)]);
+        assert_eq!(s.field, MACHINE_FIELD);
+        assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), [Ctl::Start]);
+        assert_eq!((s.page, s.machine.as_str()), (4, "b"));
+        // the language page takes no letters: ↑ ↓ step the zones, ← → choose the language
+        let mut s = setup(6);
+        let m = press(&mut s, &[ch('a'), k(phai_input::KEY_DOWN), k(phai_input::KEY_UP), k(phai_input::KEY_RIGHT), k(phai_input::KEY_LEFT), k(phai_input::KEY_TAB), k(phai_input::KEY_ESC)]);
+        assert_eq!(m, [Ctl::Zone(true), Ctl::Zone(false), Ctl::Lang(1), Ctl::Lang(0)]);
+        assert_eq!((s.page, s.machine.as_str()), (6, "office-1"));
     }
 
     /// The person's fields keep their rules, Tab, ↑ ↓ and Enter go between them as before (each
@@ -642,13 +828,16 @@ mod tests {
         assert_eq!((s.field, live(&s).edits["name"].selection()), (0, Some((0, "รุ่ง".len()))));
         press(&mut s, &[ch('ส')]);
         assert_eq!(s.full_name, "ส");
-        // ↓ ↓ to the password, Enter to the second, Enter there installs; ↑ at the top stays
+        // ↓ ↓ to the password, Enter to the second, to the machine's name, Enter there installs;
+        // ↑ at the top stays
         press(&mut s, &[k(phai_input::KEY_DOWN), k(phai_input::KEY_DOWN), ch('p'), ch('w')]);
         assert_eq!((s.field, s.password.as_str()), (2, "pw"));
         assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), []);
         assert_eq!(s.field, 3);
+        assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), []);
+        assert_eq!(s.field, MACHINE_FIELD);
         assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), [Ctl::Start]);
-        press(&mut s, &[k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP)]);
+        press(&mut s, &[k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP)]);
         assert_eq!(s.field, 0);
         // typing clears what was wrong
         s.note = "x".into();
@@ -710,18 +899,24 @@ mod tests {
         assert!(!l.off.contains("next") && l.checked.contains("disk1") && l.checked.contains("agree"));
         s.disks.clear();
         assert!(!live(&s).hidden.contains("none"), "no disk: says so");
-        // this machine: the name in the line, the zone in the language chosen, a bad name stops it
+        // the language: the zone in the language chosen, ลองใช้ก่อน only from the CD
         let mut s = setup(6);
         s.lang = 1;
         s.zone = 6;
         let l = live(&s);
-        assert!(l.text["line"].contains("\\\\office-1") && l.text["line"].contains("office-1.local") && l.text["line"].starts_with("Other"), "{}", l.text["line"]);
         assert_eq!((l.text["zone_name"].as_str(), l.text["zone_tz"].as_str()), ("Singapore", "Asia/Singapore"));
         assert_eq!(l.chosen_index("lang"), Some(1));
         assert_eq!(l.combos["keys"].items, ["Kedmanee", "Pattachote"], "the keyboards' names in English");
+        assert_eq!(l.combos["lang"].items, ["ไทย", "English"], "each language by its own name");
+        assert!(!l.off.contains("next") && !l.hidden.contains("try_first"));
+        s.try_first = false;
+        assert!(live(&s).hidden.contains("try_first"));
+        // the person: a bad machine's name stops it too
+        let mut s = setup(4);
+        (s.password, s.again) = ("ไผ่ไผ่".into(), "ไผ่ไผ่".into());
+        assert!(!live(&s).off.contains("start"));
         s.machine = "ไผ่".into();
-        let l = live(&s);
-        assert!(l.off.contains("next"));
+        assert!(live(&s).off.contains("start"));
         s.note = "Only English letters".into();
         let l = live(&s);
         assert!(l.hidden.contains("line") && l.text["note"] == "Only English letters");

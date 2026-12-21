@@ -1,5 +1,7 @@
 # Who uses this machine: their name, login name and password twice (in memory only until the install
-# starts), each with its label (the one typed in brighter), the passwords' eyes.
+# starts), and the machine's own name (filled with phai-desktop or phai-server), each with its label (the
+# one typed in brighter), the passwords' eyes. After the disk (the owner, 2026-12-21: "เลือกภาษา -->
+# เลือก disk -> สร้าง user -> ติดตั้ง"; the machine's name after the disk, 2026-12-09).
 # A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
 # ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
 # (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
@@ -54,14 +56,14 @@ id = "name_label"
 text = "ชื่อ"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 98, 140, 20]
+bounds = [24, 86, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "name"
 text = "ชื่อที่จะแสดง เขียนภาษาไทยได้"
-bounds = [170, 92, 366, 34]
+bounds = [170, 80, 366, 34]
 anchor = "left top"
 
 [[control]]
@@ -70,14 +72,14 @@ id = "login_label"
 text = "ชื่อเข้าระบบ"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 142, 140, 20]
+bounds = [24, 128, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "login"
 text = "ภาษาอังกฤษตัวเล็ก เช่น somchai"
-bounds = [170, 136, 366, 34]
+bounds = [170, 122, 366, 34]
 anchor = "left top"
 
 [[control]]
@@ -86,7 +88,7 @@ id = "password_label"
 text = "รหัสผ่าน"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 186, 140, 20]
+bounds = [24, 170, 140, 20]
 anchor = "left top"
 
 [[control]]
@@ -94,7 +96,7 @@ kind = "edit"
 id = "password"
 text = "อย่างน้อย 4 ตัว"
 class = "password"
-bounds = [170, 180, 366, 34]
+bounds = [170, 164, 366, 34]
 anchor = "left top"
 
 [[control]]
@@ -103,7 +105,7 @@ id = "again_label"
 text = "รหัสผ่านอีกครั้ง"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 230, 140, 20]
+bounds = [24, 212, 140, 20]
 anchor = "left top"
 
 [[control]]
@@ -111,7 +113,23 @@ kind = "edit"
 id = "again"
 text = "ให้ตรงกับช่องบน"
 class = "password"
-bounds = [170, 224, 366, 34]
+bounds = [170, 206, 366, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "machine_label"
+text = "ชื่อเครื่อง"
+class = "dim secondary"
+font_size = 11
+bounds = [24, 254, 140, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "machine"
+text = "ภาษาอังกฤษ ตัวเลข และ - เช่น office-1"
+bounds = [170, 248, 366, 34]
 anchor = "left top"
 
 [[control]]

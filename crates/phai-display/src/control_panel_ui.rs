@@ -581,6 +581,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lk_nopics.Text", "No PNG or JPEG pictures in the Pictures folder"),
     ("lk_shown.Text", "On screen"),
     ("lk_themes.Text", "Choose a theme"),
+    ("lk_tmode.Text", "Light\nDark\nBy the time"),
     ("lk_w_auto.Text", "Theme's"),
     ("lock.Text", "5 min"),
     ("logout.Text", "Sign out"),

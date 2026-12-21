@@ -3,6 +3,14 @@
 
 # ติดตั้งไผ่
 form.Title = Install Phai
+# ยกเลิกการติดตั้งไหม
+cancel_title.Text = Cancel the installation?
+# ยังไม่มีอะไรเขียนลงดิสก์
+cancel_line.Text = Nothing has been written to the disk
+# เครื่องจะเริ่มใหม่
+cancel_restart.Text = The computer will restart
+# ถ้าจะเลือกภาษาใหม่หรือติดตั้งภายหลัง เปิดเครื่องจากแผ่นนี้อีกครั้ง
+cancel_later.Text = To choose the language again or install later, start it from this disc again
 # ติดตั้งเสร็จแล้ว
 done.Text = Installed
 # {edition}ติดตั้งไว้แล้วในเครื่องนี้
@@ -11,8 +19,8 @@ already.Text = {edition} is already installed here
 failed.Text = The install did not finish
 # อยู่บนดิสก์ {disk}
 already_on.Text = On the disk {disk}
-# ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะเริ่มใหม่ตั้งแต่ต้น
-failed_line.Text = The disk cannot be used yet. Try again: the installer starts from the beginning
+# ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะกลับไปหน้าเลือกดิสก์
+failed_line.Text = The disk cannot be used yet. Try again: the installer goes back to choosing the disk
 # เอาแผ่นออก แล้วเริ่มเครื่องใหม่
 take_out.Text = Take the disc out and restart
 # เครื่องจะเปิดเข้า{edition}จากดิสก์ได้เลย
@@ -27,5 +35,7 @@ error0.Text = phai-install: mkfs.ext4 ended with exit status: 1
 reinstall.Text = Install again
 # เริ่มเครื่องใหม่
 restart.Text = Restart
+# ติดตั้งต่อ
+stay.Text = Keep installing
 # ลองอีกครั้ง
 again.Text = Try again

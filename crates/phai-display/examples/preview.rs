@@ -159,7 +159,8 @@ fn main() {
         lang: a.iter().any(|v| v == "en") as u8,
         thai_layout: 0,
         field: if page == Some(6) { phai_display::shell::MACHINE_FIELD } else { 3 },
-        note: if page == Some(6) { String::new() } else if a.iter().any(|v| v == "en") { "The two passwords are not the same".into() } else { "รหัสผ่านสองช่องไม่ตรงกัน".into() },
+        // the person's page shows what is wrong (`ok`: nothing)
+        note: if page != Some(4) || a.iter().any(|v| v == "ok") { String::new() } else if a.iter().any(|v| v == "en") { "The two passwords are not the same".into() } else { "รหัสผ่านสองช่องไม่ตรงกัน".into() },
         carets: [None; 5],
     };
     // `chosen`: each field's words all chosen (Ctrl+A), as the form draws a choice
@@ -298,7 +299,9 @@ fn main() {
     }
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
-        scene.windows = vec![WinView { title: if phai_display::shell::server() { "ติดตั้งเซิร์ฟเวอร์ไผ่" } else { "ติดตั้งเดสก์ท็อปไผ่" }, rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false }];
+        // the window's title in the installer's language, as main.rs names it
+        let title = if phai_display::shell::server() { setup.say("ติดตั้งเซิร์ฟเวอร์ไผ่", "Install Phai Server") } else { setup.say("ติดตั้งเดสก์ท็อปไผ่", "Install Phai Desktop") };
+        scene.windows = vec![WinView { title, rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false }];
         scene.tasks = vec![phai_display::shell::Task { title: if phai_display::shell::server() { "ติดตั้งเซิร์ฟเวอร์ไผ่" } else { "ติดตั้งเดสก์ท็อปไผ่" }, active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("setup").unwrap()), minimized: false }];
         scene.app = if phai_display::shell::server() { "ติดตั้งเซิร์ฟเวอร์ไผ่" } else { "ติดตั้งเดสก์ท็อปไผ่" };
         scene.toast = None;

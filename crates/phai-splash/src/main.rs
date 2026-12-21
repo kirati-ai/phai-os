@@ -109,7 +109,7 @@ fn down(kind: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn run() -> Result<(), String> {
     use phai_display::canvas::Canvas;
-    use phai_splash::{parse, Bar, Msg};
+    use phai_splash::{failed_words, parse, trouble_title, words as said_in, Bar, Msg};
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     use std::time::{Duration, Instant};
@@ -164,7 +164,12 @@ fn run() -> Result<(), String> {
     // read and written, so it never reads as closed; never waiting
     let mut fifo = std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(phai_init::SPLASH_FIFO).ok();
     let mut bar = Bar::default();
-    let mut words = String::from("กำลังเริ่มระบบ");
+    // the installer's CD in English while the drivers load (no language chosen yet: the owner,
+    // 2026-12-21, "ตรงโหลด driver เอาเป็น ภาษาอังกฤษ"); an installed machine in its person's language
+    let en = phai_splash::english(phai_display::shell::live_cd(), phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).language);
+    // boot.phf's own words (its .en.phs) and the trouble page's
+    phai_display::boot::speak(en);
+    let mut words = phai_init::splash_words_in("", en).to_string();
     let mut step = String::new();
     // what did not start (amber under the status), and the trouble page when the desktop does
     // not come (the owner: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?")
@@ -193,14 +198,14 @@ fn run() -> Result<(), String> {
             match parse(&line) {
                 Some(Msg::Progress(k, t, s)) => {
                     bar.aim(k);
-                    if !t.is_empty() {
+                    if let Some(t) = said_in(&t, &s, en) {
                         words = t;
                     }
                     step = s;
                 }
                 Some(Msg::Step(k, t, s, to, secs)) => {
                     bar.run(k, to, secs);
-                    if !t.is_empty() {
+                    if let Some(t) = said_in(&t, &s, en) {
                         words = t;
                     }
                     step = s;
@@ -211,7 +216,7 @@ fn run() -> Result<(), String> {
                 }
                 Some(Msg::Quit) => quit = true,
                 Some(Msg::Failed(say, s)) => {
-                    failed.push(say);
+                    failed.push(failed_words(&say, &s, en));
                     failed_steps.push(s);
                 }
                 None => {}
@@ -223,9 +228,9 @@ fn run() -> Result<(), String> {
         // the desktop did not come: 20 s after the boot's end, or 3 minutes in all
         if trouble.is_none() && !quit {
             if done_at.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
-                trouble = Some("เข้าเดสก์ท็อปไม่สำเร็จ");
+                trouble = Some(trouble_title(false, en));
             } else if done_at.is_none() && begun.elapsed() > Duration::from_secs(180) {
-                trouble = Some("เริ่มระบบนานผิดปกติ");
+                trouble = Some(trouble_title(true, en));
             }
             if trouble.is_some() {
                 eprintln!("phai-splash: {} (failed: {failed_steps:?}); the trouble page", trouble.unwrap_or(""));

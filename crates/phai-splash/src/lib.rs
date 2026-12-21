@@ -123,6 +123,42 @@ impl Bar {
     }
 }
 
+/// Whether the boot screen speaks English: on the installer's CD (`live`), where no language has been
+/// chosen yet and Thai cannot be assumed (the owner, 2026-12-21: "ตรงโหลด driver เอาเป็น ภาษาอังกฤษ"), or on a
+/// machine whose person chose English (`language` 1 in /etc/phai/desktop.conf); else Thai.
+pub fn english(live: bool, language: u8) -> bool {
+    live || language == 1
+}
+
+/// What the screen says for a line from phai-init: its own words `said` (Thai), or in English the
+/// words for its step's name (phai-init's [`phai_init::splash_words_en`]). Nothing said: None.
+pub fn words(said: &str, step: &str, english: bool) -> Option<String> {
+    if said.is_empty() && step.is_empty() {
+        return None;
+    }
+    Some(if english { phai_init::splash_words_en(step).to_string() } else if said.is_empty() { phai_init::splash_words(step).to_string() } else { said.to_string() })
+}
+
+/// What the screen says of a step that did not start, as phai-init said it (`said`) or in English.
+pub fn failed_words(said: &str, step: &str, english: bool) -> String {
+    if english {
+        phai_init::splash_fail_words(step, true)
+    } else {
+        said.to_string()
+    }
+}
+
+/// The trouble page's title: the desktop did not come after the boot (`late` false), or the boot
+/// itself took too long.
+pub fn trouble_title(late: bool, english: bool) -> &'static str {
+    match (late, english) {
+        (false, false) => "เข้าเดสก์ท็อปไม่สำเร็จ",
+        (false, true) => "The desktop did not start",
+        (true, false) => "เริ่มระบบนานผิดปกติ",
+        (true, true) => "Starting is taking too long",
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -150,6 +186,22 @@ mod tests {
         for bad in ["", "abc", "12", "-3\tx", "\t"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
+    }
+
+    /// The installer's CD speaks English while the drivers load (no language chosen yet); an installed
+    /// machine its person's language, Thai unless English was chosen.
+    #[test]
+    fn the_cd_boots_in_english() {
+        assert!(english(true, 0) && english(true, 1) && english(false, 1) && !english(false, 0));
+        let Some(Msg::Step(_, said, step, _, _)) = parse(&phai_init::splash_step_line(&["hwdrivers".to_string()], 0, &[])) else { panic!("not a step") };
+        assert_eq!(words(&said, &step, true).as_deref(), Some("Loading drivers"));
+        assert_eq!(words(&said, &step, false).as_deref(), Some("กำลังโหลดไดรเวอร์"));
+        assert_eq!(words("", "", true), None, "nothing said: the words stay");
+        let Some(Msg::Failed(said, step)) = parse(&phai_init::splash_fail_line("networking")) else { panic!("not a fail") };
+        assert_eq!(failed_words(&said, &step, true), "networking did not start; going on");
+        assert_eq!(failed_words(&said, &step, false), said);
+        assert_eq!(trouble_title(false, true), "The desktop did not start");
+        assert_eq!(trouble_title(true, false), "เริ่มระบบนานผิดปกติ");
     }
 
     #[test]

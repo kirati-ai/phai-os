@@ -395,6 +395,45 @@ pub fn splash_words(step: &str) -> &'static str {
     }
 }
 
+/// The same in English: what the boot screen says on the installer's CD, where no language has been
+/// chosen yet and Thai cannot be assumed (the owner, 2026-12-21: "ตรงโหลด driver เอาเป็น ภาษาอังกฤษ"), and
+/// on a machine whose person chose English. Console words, so plain ASCII.
+pub fn splash_words_en(step: &str) -> &'static str {
+    match step {
+        "devfs" | "dmesg" | "mdev" | "sysctl" | "hostname" => "Preparing the computer",
+        "hwdrivers" | "modules" | "modloop" => "Loading drivers",
+        "fsck" | "root" | "swap" | "localmount" | "bootmisc" | "seedrng" => "Preparing the disks",
+        "hwclock" | "phai-ntp" | "chronyd" => "Setting the clock",
+        "networking" | "phai-dhcp" | "phai-fw" => "Preparing the network",
+        "iwd" | "phai-wifi" => "Preparing Wi-Fi",
+        "phai-bluetooth" | "bluetooth" => "Preparing Bluetooth",
+        "dbus" | "syslog" | "crond" | "phai-cron" | "acpid" | "local" => "Starting services",
+        "alsa" | "pipewire" | "sound" => "Preparing sound",
+        "phai-display" => "Opening the screen",
+        _ => "Starting the system",
+    }
+}
+
+/// [`splash_words`] or [`splash_words_en`].
+pub fn splash_words_in(step: &str, english: bool) -> &'static str {
+    if english {
+        splash_words_en(step)
+    } else {
+        splash_words(step)
+    }
+}
+
+/// What the boot screen says of a step that did not start (the words of [`splash_fail_line`]), in
+/// Thai or English.
+pub fn splash_fail_words(step: &str, english: bool) -> String {
+    let step = step.trim().replace(['\n', '\t'], " ");
+    if english {
+        format!("{step} did not start; going on")
+    } else {
+        format!("เริ่ม {step} ไม่สำเร็จ ข้ามไปก่อน")
+    }
+}
+
 /// The times of the last boot, from [`BOOT_TIMES`]'s text.
 pub fn parse_boot_times(text: &str) -> Vec<(String, f64)> {
     text.lines()
@@ -431,7 +470,7 @@ pub const FAILED: &str = "/run/phai-init/failed";
 /// แล้วทำยังไง?"): said in Thai, the boot going on without it.
 pub fn splash_fail_line(step: &str) -> String {
     let step = step.trim().replace(['\n', '\t'], " ");
-    format!("fail\tเริ่ม {step} ไม่สำเร็จ ข้ามไปก่อน\t{step}\n")
+    format!("fail\t{}\t{step}\n", splash_fail_words(&step, false))
 }
 
 /// A line for the boot screen's pipe: how far, what it is doing in Thai, and the step's own name

@@ -1,5 +1,7 @@
-# The installer's first page (the owner, 2026-12-09: "ต้องเลือก disk ก่อน"): the disks to install on, as
-# water buttons (the one chosen lit: desktop.css's button:checked), the warning to tick, ลองใช้ก่อน, ถัดไป.
+# The installer's disk page, after the language (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง
+# user -> ติดตั้ง"): the disks to install on, as water buttons (the one chosen lit: desktop.css's
+# button:checked), the warning to tick, ยกเลิกการติดตั้ง (asks first, then restarts: "ถ้า back กลับ ถึงหน้า
+# เลือกภาษา หมายถึงยกเลิกการติดตั้ง ต้อง boot ใหม่"), ถัดไป.
 # A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
 # ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
 # (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
@@ -42,7 +44,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "note"
-text = "รหัสผ่านสองช่องไม่ตรงกัน"
+text = ""
 class = "warning"
 font_size = 10
 bounds = [56, 48, 480, 20]
@@ -160,9 +162,9 @@ anchor = "left top"
 
 [[control]]
 kind = "button"
-id = "try_first"
-text = "ลองใช้ก่อน"
-bounds = [20, 306, 130, 34]
+id = "cancel"
+text = "ยกเลิกการติดตั้ง"
+bounds = [20, 306, 170, 34]
 anchor = "left bottom"
 
 [[control]]
