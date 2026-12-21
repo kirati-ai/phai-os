@@ -389,3 +389,13 @@ fn the_wire_reads_back() {
     assert_eq!(civil(20_443), (2025, 12, 21));
     assert_eq!(civil(-1), (1969, 12, 31));
 }
+
+/// รีโมทไผ่'s agent starts at sign-in (phai-desk a997fbd): the root's file share lets in, only when it is on the
+/// disk, never from the live CD; nothing else is started in its place.
+#[test]
+fn the_agent_starts_at_sign_in_from_its_one_file() {
+    assert_eq!(agent_at_sign_in(false, |p| p == "/usr/bin/phai-desk-agent"), Some("/usr/bin/phai-desk-agent"));
+    assert_eq!(agent_at_sign_in(true, |_| true), None, "not on the live CD");
+    assert_eq!(agent_at_sign_in(false, |_| false), None, "not installed: nothing started");
+    assert_eq!(agent_at_sign_in(false, |p| p == "/home/x/phai-desk-agent"), None, "only the file share lets in");
+}

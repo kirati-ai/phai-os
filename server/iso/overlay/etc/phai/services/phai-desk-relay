@@ -4,7 +4,12 @@
 # It runs as phai-desk from the start (5601 needs no capability). Its limits are an office's: 2000 connections in all
 # (a waiting agent holds one), 300 sessions, 256 from one address; the secret is read from its file, never the
 # command line (`ps` shows that to everyone). Port 5601 is open only while this service is linked (`on phai-desk-relay`).
+# Each Phai OS machine that joins signs with its own key (phai-desk a997fbd): the relay keeps them in --machines-file
+# (the first key owns its ID; a removed machine is refused for good), so the shared secret is only for Windows agents
+# from before. --status-file holds a few `key = value` lines on how it is doing, no ID, key or address. Both folders
+# are phai-desk's alone (0700), made again at every start (/run is new each boot).
 before = /usr/local/bin/phai-fw refresh phai-desk-relay
+before = mkdir -p /var/lib/phai-desk-relay /run/phai-desk-relay && chown phai-desk:phai-desk /var/lib/phai-desk-relay /run/phai-desk-relay && chmod 0700 /var/lib/phai-desk-relay /run/phai-desk-relay
 user = phai-desk
-run = /usr/local/bin/phai-desk-relay --secret-file /etc/phai/desk/agent-secret --port 5601 --max-connections 2000 --max-sessions 300 --max-per-address 256
+run = /usr/local/bin/phai-desk-relay --secret-file /etc/phai/desk/agent-secret --machines-file /var/lib/phai-desk-relay/machines --status-file /run/phai-desk-relay/status --port 5601 --max-connections 2000 --max-sessions 300 --max-per-address 256
 after = phaid

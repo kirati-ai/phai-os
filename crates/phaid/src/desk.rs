@@ -130,10 +130,54 @@ pub(crate) fn talk(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Resul
         // mDNS looks for the new name when the address changes too
         if let Some(now) = kept_now(kept, &to.to_string(), &said) {
             let _ = crate::link::write_atomic(&desk.link.join("office"), &now.to_text(), false);
+            // รีโมทไผ่'s relay follows the Server to its new address
+            if let Err(e) = relay_settings(&desk.etc, now.address.as_deref()) {
+                eprintln!("phaid: {}: {e}", RELAY_SETTINGS);
+            }
         }
         return Ok((link, same, v));
     }
     Err(Away::Gone(last))
+}
+
+/// รีโมทไผ่'s settings for the whole machine (phai-desk's linux/agent registry.rs: root's file, the agent only reads
+/// it), under `etc`: the office's relay (ศูนย์รีโมทไผ่, phai-desk-relay on the Server, port 5601) is the Server this
+/// machine joined, so its agent waits there under its ID with its own key.
+pub const RELAY_SETTINGS: &str = "phai-desk/settings.json";
+/// The key as it stands in the JSON text (each backslash escaped): `Software\Monrak\PhaiDesk` once read.
+const DESK_KEY: &str = "Software\\\\Monrak\\\\PhaiDesk";
+
+/// The file's text for the Server at `address` (`IP:PORT` as kept, or a bare host): the host alone and the relay's port.
+pub fn relay_text(address: &str) -> Option<String> {
+    let host = match address.parse::<std::net::SocketAddr>() {
+        Ok(a) => a.ip().to_string(),
+        Err(_) => address.rsplit_once(':').filter(|(h, p)| !h.contains(':') && p.parse::<u16>().is_ok()).map_or(address, |(h, _)| h).to_string(),
+    };
+    // only what a host name or an address holds: nothing that could close the JSON string
+    let fine = !host.is_empty() && host.len() <= 253 && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    fine.then(|| format!("{{ \"{DESK_KEY}\": {{ \"Setup:RelayHost\": \"{host}\", \"Setup:RelayPort\": \"{}\" }} }}\n", crate::desk_centre::PORT))
+}
+
+/// Writes the relay's settings for the Server at `address` (joined, or found at a new address), or with `None`
+/// (the office left) takes away a file this wrote; a file the keeper wrote otherwise is left as it is.
+pub fn relay_settings(etc: &Path, address: Option<&str>) -> std::io::Result<()> {
+    let file = etc.join(RELAY_SETTINGS);
+    let ours = |t: &str| t.starts_with(&format!("{{ \"{DESK_KEY}\": {{ \"Setup:RelayHost\": ")) && t.lines().count() == 1;
+    let now = std::fs::read_to_string(&file).ok();
+    if now.as_deref().is_some_and(|t| !ours(t)) {
+        return Ok(());
+    }
+    match address.and_then(relay_text) {
+        Some(text) if now.as_deref() != Some(text.as_str()) => {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            crate::link::write_atomic(&file, &text, false)
+        }
+        Some(_) => Ok(()),
+        None if address.is_none() && now.is_some() => std::fs::remove_file(&file),
+        None => Ok(()),
+    }
 }
 
 /// What to keep of the office after the Server answered at `at` saying it is `said`: `None` when
@@ -530,6 +574,9 @@ pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
     if locked != shadow {
         write(desk, "shadow", &locked, 0o640)?;
     }
+    if let Err(e) = relay_settings(&desk.etc, None) {
+        eprintln!("phaid: {RELAY_SETTINGS}: {e}");
+    }
     match std::fs::remove_file(desk.link.join("office")) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -603,6 +650,34 @@ mod tests {
 
     fn rng(b: &mut [u8]) {
         crate::link::urandom(b)
+    }
+
+    /// รีโมทไผ่'s relay is the Server joined (phai-desk's `Setup:RelayHost`): written on joining, moved with the
+    /// Server, taken away on leaving; a file the keeper wrote is never touched; an address that is not one writes nothing.
+    #[test]
+    fn the_relay_is_the_server_joined() {
+        let etc = std::env::temp_dir().join(format!("phaid-relay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&etc);
+        let file = etc.join(RELAY_SETTINGS);
+        relay_settings(&etc, Some("192.168.50.1:7419")).unwrap();
+        let t = std::fs::read_to_string(&file).unwrap();
+        let v = phai_json::parse(&t).unwrap();
+        let o = v.get("Software\\Monrak\\PhaiDesk").expect("the key phai-desk reads");
+        assert_eq!(o.get("Setup:RelayHost").and_then(phai_json::Value::as_str), Some("192.168.50.1"));
+        assert_eq!(o.get("Setup:RelayPort").and_then(phai_json::Value::as_str), Some("5601"));
+        relay_settings(&etc, Some("[fe80::1]:7419")).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"fe80::1\""), "moved, IPv6 too");
+        assert_eq!(relay_text("office.local"), Some(format!("{{ \"{DESK_KEY}\": {{ \"Setup:RelayHost\": \"office.local\", \"Setup:RelayPort\": \"5601\" }} }}\n")));
+        assert_eq!(relay_text("evil\", \"x"), None, "nothing that closes the string");
+        assert_eq!(relay_text(""), None);
+        relay_settings(&etc, None).unwrap();
+        assert!(!file.exists(), "left: taken away");
+        // the keeper's own file stays, whatever happens
+        std::fs::write(&file, "{ \"Software\\\\Monrak\\\\PhaiDesk\": { \"Setup:Language\": \"en\" } }\n").unwrap();
+        relay_settings(&etc, Some("192.168.50.1:7419")).unwrap();
+        relay_settings(&etc, None).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("Setup:Language"));
+        let _ = std::fs::remove_dir_all(&etc);
     }
 
     /// A Server renamed (set-hostname) is kept by its new name, with the address it answered at;

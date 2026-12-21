@@ -403,6 +403,12 @@ pub fn join(dir: &Path, address: &str, pin: &str, name: Option<&str>, rng: Rng) 
     })?;
     let kept = Kept { address: Some(to.to_string()), ..kept };
     write_atomic(&dir.join("office"), &kept.to_text(), false).map_err(|e| fault(format!("{DIR}/office: {e}")))?;
+    // รีโมทไผ่'s relay is this Server (the machine's own link folder only: never from a test's)
+    if dir == Path::new(DIR) {
+        if let Err(e) = crate::desk::relay_settings(Path::new("/etc"), kept.address.as_deref()) {
+            eprintln!("phaid: /etc/{}: {e}", crate::desk::RELAY_SETTINGS);
+        }
+    }
     // the channel works: one request and its answer
     link.send(b"ping").map_err(|e| fault(format!("{e:?}")))?;
     let pong = link.recv().map_err(|e| fault(format!("{e:?}")))?;

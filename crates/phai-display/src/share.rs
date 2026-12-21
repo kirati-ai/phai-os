@@ -32,6 +32,15 @@ pub const LOG_FILE: &str = "/var/log/phai-share.log";
 pub const LOG_MAX: u64 = 1 << 20;
 /// The agent's file as the system installs it (root's): the only program let in.
 pub const AGENTS: &[&str] = &["/usr/bin/phai-desk-agent"];
+/// The agent phai-display starts at sign-in, as the person: the first of [`AGENTS`] that is on the disk, never on
+/// the live CD (nobody's machine to help there, and the CD's person has no password). `None`: nothing to start.
+pub fn agent_at_sign_in(live: bool, on_disk: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if live {
+        return None;
+    }
+    AGENTS.iter().copied().find(|a| on_disk(a))
+}
+
 /// Frames a second: what is sent without asking, and the most.
 pub const FPS_DEFAULT: u32 = 10;
 pub const FPS_MAX: u32 = 30;

@@ -2535,6 +2535,18 @@ mod desk {
                     Err(e) => eprintln!("phai-display: session: {prog}: {e}"),
                 }
             }
+            // รีโมทไผ่'s agent, as the person (phai-desk a997fbd): this machine's ID and password beside Connect; it
+            // shares the screen only while the person has ให้คนอื่นเข้ามาช่วยเครื่องนี้ได้ on, and is ended with the
+            // person's other programs at sign-out. Only the exact file share.rs lets in (root's /usr/bin)
+            if let Some(agent) = phai_display::share::agent_at_sign_in(self.live, |p| std::path::Path::new(p).is_file()) {
+                match self.command(agent).stdin(std::process::Stdio::null()).spawn() {
+                    Ok(c) => {
+                        eprintln!("phai-display: session: {agent} ({})", c.id());
+                        self.children.push(c);
+                    }
+                    Err(e) => eprintln!("phai-display: session: {agent}: {e}"),
+                }
+            }
         }
 
         /// Something that runs as root: the owner's password first, in Phai's own window. With no

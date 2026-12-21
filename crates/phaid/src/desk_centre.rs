@@ -143,6 +143,13 @@ mod tests {
         assert!(n("--max-connections") + 4 * n("--max-sessions") + 64 <= 4096);
         assert!(n("--max-per-address") <= 256);
         assert!(s.before.iter().any(|b| b == "/usr/local/bin/phai-fw refresh phai-desk-relay"));
+        // each Phai OS machine's own key (phai-desk a997fbd) and the relay's status, in folders of phai-desk's alone
+        assert_eq!(arg("--machines-file"), Some("/var/lib/phai-desk-relay/machines"));
+        assert_eq!(arg("--status-file"), Some("/run/phai-desk-relay/status"));
+        let made = s.before.iter().find(|b| b.contains("/run/phai-desk-relay")).expect("the folders made before it starts");
+        assert!(made.contains("mkdir -p /var/lib/phai-desk-relay /run/phai-desk-relay"));
+        assert!(made.contains("chown phai-desk:phai-desk /var/lib/phai-desk-relay /run/phai-desk-relay"));
+        assert!(made.contains("chmod 0700 /var/lib/phai-desk-relay /run/phai-desk-relay"));
         assert!(crate::services::ROLES.contains(&("desk", "phai-desk-relay")));
         // the program the service runs is the one whose absence keeps the role out of เพิ่มบริการ
         assert_eq!(crate::services::program_of("desk"), Some(w[0]));
