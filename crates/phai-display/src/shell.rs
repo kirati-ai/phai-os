@@ -1060,6 +1060,13 @@ pub fn part_of(content: Rect, framed: bool, x: i32, y: i32) -> Option<Part> {
     Some(Part::Content)
 }
 
+/// What a press on the installer from the CD may reach (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close
+/// หน้าต่างออก", "คือจะทำอะไรไม่ได้เลย"): its page alone; no lights to close, shrink or enlarge it, no title
+/// to drag it by, no grip to size it. It is left only by its own ยกเลิกการติดตั้ง (or ลองใช้ก่อน).
+pub fn locked_part(p: Part) -> Option<Part> {
+    (p == Part::Content).then_some(Part::Content)
+}
+
 /// The part of a window frame at (x, y).
 pub fn part(content: Rect, x: i32, y: i32) -> Option<Part> {
     let f = frame(content);
@@ -2311,7 +2318,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
         let f = frame(win.rect);
         let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
-        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear };
+        // the installer from the CD is locked: no lights (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก")
+        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: s.live && win.setup.is_some() };
         let css = window_sheet();
         phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), title_h(), &fr, css.as_deref());
         match win.pic {
@@ -3323,6 +3331,27 @@ pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The installer from the CD is locked (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"):
+    /// a press on its lights, its title or its grip reaches nothing; its page still takes presses.
+    #[test]
+    fn the_locked_installer_takes_presses_on_its_page_alone() {
+        let c = Rect::new(200, 150, 560, 360);
+        let f = frame(c);
+        let mut seen = std::collections::BTreeSet::new();
+        for y in (f.y - 3..f.bottom() + 3).step_by(2) {
+            for x in (f.x - 3..f.right() + 3).step_by(2) {
+                if let Some(p) = part_of(c, true, x, y) {
+                    seen.insert(format!("{p:?}"));
+                    assert_eq!(locked_part(p), (p == Part::Content).then_some(Part::Content), "{p:?} at {x},{y}");
+                }
+            }
+        }
+        // every part was met, so each was checked
+        for p in ["Close", "Maximize", "Minimize", "Title", "Grip", "Content"] {
+            assert!(seen.contains(p), "{p} not met");
+        }
+    }
 
     /// A picture made at the screen's own pixels for its place (a film's frame at 150 %) is copied
     /// pixel for pixel, not scaled again; one of another size is still scaled into its place.

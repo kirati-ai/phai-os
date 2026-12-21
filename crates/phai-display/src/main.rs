@@ -2258,6 +2258,12 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
+            // installing from the CD: nothing opens but the installer (the owner, 2026-12-21: "คือจะทำอะไรไม่ได้เลย");
+            // ลองใช้ก่อน turns this off before the desktop's programs are offered
+            if self.bare() {
+                eprintln!("phai-display: {cmd}: not while installing");
+                return;
+            }
             // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
             let installed = phai_display::installed::find(cmd);
             let file = installed.as_ref().map_or(cmd, |p| p.file());
@@ -6255,6 +6261,9 @@ mod desk {
         }
 
         fn minimize(&mut self, i: usize) {
+            if self.locked(i) {
+                return;
+            }
             // it fades where it stands, or pours into its dock tile when the genie is chosen
             let tile = self.dock_tile(i).filter(|_| self.settings.genie);
             self.ghost(i, tile);
@@ -6323,6 +6332,9 @@ mod desk {
         }
 
         fn toggle_max(&mut self, i: usize) {
+            if self.locked(i) {
+                return;
+            }
             let key = (self.wins[i].client, self.wins[i].toplevel);
             // full screen: back from it first (maximize while full screen is the way out of it)
             if self.wins[i].full {
@@ -6359,7 +6371,17 @@ mod desk {
             self.full = true;
         }
 
+        /// The installer from the CD (installing, not trying Phai): closed, made small or large by
+        /// nothing, Alt+F4 included; left only by its own ยกเลิกการติดตั้ง or ลองใช้ก่อน (the owner,
+        /// 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก").
+        fn locked(&self, i: usize) -> bool {
+            self.bare() && self.wins.get(i).is_some_and(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN))
+        }
+
         fn close(&mut self, i: usize) {
+            if self.locked(i) {
+                return;
+            }
             let w = &self.wins[i];
             if w.client == ABOUT {
                 if w.toplevel == SETUP_WIN && self.setup.page == 1 {
@@ -6369,10 +6391,6 @@ mod desk {
                 if w.toplevel == SUDO_WIN {
                     self.sudo_close();
                     return;
-                }
-                // the installer closed on the CD: trying Phai, the desktop comes
-                if w.toplevel == SETUP_WIN && self.bare() {
-                    self.start_trying();
                 }
                 let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                 self.ghost(i, tile);
@@ -6761,6 +6779,10 @@ mod desk {
                 for &i in self.shown().iter().rev() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), x, y) {
+                            // the installer is locked: its page alone (no lights, title or grip)
+                            if self.locked(i) {
+                                return shell::locked_part(p).map_or(Hit::Desktop, |p| Hit::Win(i, p));
+                            }
                             return Hit::Win(i, p);
                         }
                     }
@@ -7643,7 +7665,8 @@ mod desk {
             }
             // the right button on Phai's own parts: its menu (on a program's own content, the
             // program has the right button, as below)
-            if code == phai_input::BTN_RIGHT {
+            // installing from the CD: no menus (the owner, 2026-12-21: "คือจะทำอะไรไม่ได้เลย")
+            if code == phai_input::BTN_RIGHT && !self.bare() {
                 let hit = self.hit(x, y);
                 let rows = self.ctx_rows(&hit);
                 if !rows.is_empty() {
