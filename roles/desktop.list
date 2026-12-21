@@ -16,12 +16,6 @@ apk libreoffice-impress
 apk libreoffice-lang-th
 apk libreoffice-gtk
 
-# รีโมทไผ่ · Phai Desk, the technician's side (docs/decisions.md 2026-12-19; built by desktop/tools/iso-build.sh)
-/usr/local/bin/phai-desk
-/usr/share/applications/phai-desk.desktop
-/usr/share/icons/hicolor/256x256/apps/phai-desk.png
-/usr/share/licenses/phai-desk
-
 # graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound
 firmware linux-firmware-i915
 firmware linux-firmware-xe

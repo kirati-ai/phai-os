@@ -123,6 +123,7 @@ apk dbus-openrc
 /usr/share/licenses/phai-phs
 /usr/share/licenses/phai-dbstudio
 /usr/share/licenses/phai-studio
+/usr/share/licenses/phai-desk
 apk font-noto
 apk font-noto-thai
 
@@ -149,6 +150,10 @@ apk firefox-esr
 /usr/local/bin/phai-sql-server
 /usr/local/bin/phs
 /usr/local/share/phs
+# รีโมทไผ่ · Phai Desk, the technician's side, on both (docs/decisions.md 2026-12-21; built by server/tools/family.sh)
+/usr/local/bin/phai-desk
+/usr/share/applications/phai-desk.desktop
+/usr/share/icons/hicolor/256x256/apps/phai-desk.png
 # the outside crates both take, and the cargo that gives them when there is no network (server/tools/cargo-offline.sh)
 /usr/local/share/phai-crates
 /usr/local/bin/cargo

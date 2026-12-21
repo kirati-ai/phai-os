@@ -81,8 +81,7 @@ for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts etc/firefox usr/s
 	mkdir -p "$(dirname "$server/iso/overlay/$p")"
 	cp -R "$root/desktop/iso/overlay/$p" "$server/iso/overlay/$p"
 done
-# รีโมทไผ่ is the Desktop's alone (roles/desktop.list): no entry in the menu for a program this disc has not
-rm -f "$server/iso/overlay/usr/share/applications/phai-desk.desktop"
+# รีโมทไผ่'s console is on this disc too since 2026-12-21 (family.sh puts it and its menu entry in, below)
 fonts="$server/iso/overlay/usr/share/fonts"
 rm -rf "$fonts"
 mkdir -p "$fonts"
@@ -107,6 +106,14 @@ fi
 # Phai's own programs from their own repositories, the same on both editions
 overlay="$server/iso/overlay"
 . "$server/tools/family.sh"
+# ศูนย์รีโมทไผ่ · Phai Desk Centre (docs/decisions.md 2026-12-21): Phai Desk's relay from phai-desk's relay-rs (its own Cargo
+# project, read as family.sh reads the rest), the Server's role `desk`, run by phaid as the user phai-desk
+# (etc/phai/services/phai-desk-relay); its licence is phai-desk's, put beside it by family.sh
+checked phai-desk-relay "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/relay-rs/Cargo.toml"
+musl_build "$desk/relay-rs/Cargo.toml" "$root/target/phai-desk-relay" --bin phai-desk-relay || die "phai-desk-relay was not built"
+cp "$root/target/phai-desk-relay/$arch-unknown-linux-musl/release/phai-desk-relay" "$overlay/usr/local/bin/phai-desk-relay"
+chmod 0755 "$overlay/usr/local/bin/phai-desk-relay"
+stamp phai-desk-relay
 # เบราว์เซอร์ไผ่ · Phai Browser (decision 50: in the Server's dock) waits for its Linux build (the owner, 2026-12-17:
 # "ทำ phai จะรันได้ 2 os แต่ยังไม่ใช่ตอนนี้ รอ phai studio แก้อยู่"); until then a CD takes one only when asked:
 #   PHAI_BROWSER_BIN=FILE    phai-browser's Linux program, built by phai-browser's own tools (PHAI_BROWSER: its folder)

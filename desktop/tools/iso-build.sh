@@ -92,19 +92,7 @@ test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
 overlay="$desktop/iso/overlay"
 . "$root/server/tools/family.sh"
-# รีโมทไผ่ · Phai Desk (PHAI_DESK: its folder), the technician's side: sees and controls another computer by its ID and
-# password, connects out only when Connect is pressed, listens on nothing. The Desktop's alone (docs/decisions.md
-# 2026-12-19). Built here, as Phai DB Studio is, so it has today's look; the names are its linux/pack/build.sh's
-desk=${PHAI_DESK:-$root/../phai-desk}
-checked phai-desk "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/linux/Cargo.toml"
-musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" --bin phai-desk || die "phai-desk was not built"
-cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk" "$overlay/usr/local/bin/phai-desk"
-cp "$desk/linux/pack/phai-desk.desktop" "$overlay/usr/share/applications/phai-desk.desktop"
-cp "$desk/linux/pack/phai-desk.png" "$icons/phai-desk.png"
-rm -rf "$overlay/usr/share/licenses/phai-desk"
-mkdir -p "$overlay/usr/share/licenses/phai-desk"
-cp "$desk/LICENSE" "$desk/NOTICE" "$overlay/usr/share/licenses/phai-desk/"
-stamp phai-desk
+# รีโมทไผ่ · Phai Desk's console is family.sh's now, on both editions (docs/decisions.md 2026-12-21)
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git

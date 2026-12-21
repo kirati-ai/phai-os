@@ -1,0 +1,11 @@
+#!/bin/sh
+# Every night (/etc/periodic/daily): ศูนย์รีโมทไผ่'s log kept small. The relay writes a line for each agent that
+# comes and goes (addresses and support IDs cut short, never a secret), and phai-init appends it to
+# /var/log/phai-desk-relay.log for as long as the machine runs: past 8 MiB, its last 1 MiB is kept. phai-init opens
+# the log to append, so the running relay goes on writing at the new end. Nothing when the log is not there.
+log=/var/log/phai-desk-relay.log
+[ -f "$log" ] && [ ! -L "$log" ] || exit 0
+size=$(wc -c < "$log")
+[ "$size" -gt 8388608 ] || exit 0
+tail -c 1048576 "$log" > "$log.keep" && cat "$log.keep" > "$log"
+rm -f "$log.keep"

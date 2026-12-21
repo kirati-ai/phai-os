@@ -1,7 +1,8 @@
 # Phai's own programs from their own repositories, the same on both editions' CDs (the owner, 2026-12-19: "ใน
 # desktop จะต้องมี studio และ sql ติดไปด้วยเลย", "ใน server จะต้องมี studio, sql, phs ไปด้วยเลย", "phs ลงทั้งคู่เลย"):
 # ฐานข้อมูลไผ่ (phai-sql-server), ภาษาไผ่ (phs, with the source new sites are built on), สตูดิโอฐานข้อมูลไผ่
-# (phai-dbstudio) and สตูดิโอไผ่ (phai-studio, the released package). Rust itself, which Studio and phs build with, is
+# (phai-dbstudio), สตูดิโอไผ่ (phai-studio, the released package) and รีโมทไผ่'s console (phai-desk; 2026-12-21: "ใส่ให้เลยทั้ง
+# server และ desktop"). Rust itself, which Studio and phs build with, is
 # Alpine's package (roles/common.list).
 #
 # Read (`.`) by server/tools/iso-build.sh and desktop/tools/iso-build.sh, which set first:
@@ -135,6 +136,19 @@ rm -f "$overlay/opt/phai-studio/phai-studio.desktop"
 printf '%s\n' '#!/bin/sh' '# Phai Studio launcher, written by install.sh' "exec '/opt/phai-studio/phai-studio' \"\$@\"" > "$overlay/usr/local/bin/phai-studio"
 stamp phai-studio
 licence phai-studio "$studio"
+
+# รีโมทไผ่ · Phai Desk (PHAI_DESK: its folder), the technician's side: sees and controls another computer by its ID and
+# password, connects out only when Connect is pressed, listens on nothing. On both editions (docs/decisions.md 2026-12-21:
+# "ใส่ให้เลยทั้ง server และ desktop"; the Desktop's alone from 2026-12-19). Built here, as Phai DB Studio is, so it has
+# today's look; the names are its linux/pack/build.sh's. The Server's relay (ศูนย์รีโมทไผ่) is server/tools/iso-build.sh's.
+desk=${PHAI_DESK:-$root/../phai-desk}
+checked phai-desk "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/linux/Cargo.toml"
+musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" --bin phai-desk || die "phai-desk was not built"
+cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk" "$overlay/usr/local/bin/phai-desk"
+cp "$desk/linux/pack/phai-desk.desktop" "$overlay/usr/share/applications/phai-desk.desktop"
+cp "$desk/linux/pack/phai-desk.png" "$icons/phai-desk.png"
+licence phai-desk "$desk"
+stamp phai-desk
 
 # the outside crates Studio's and PHS's libraries take, so a new program or site builds with no network, and the
 # cargo that gives them (until 2026-12-19 the CDs had the libraries alone: neither built anything without the net)

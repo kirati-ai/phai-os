@@ -14,6 +14,9 @@
 /usr/local/bin/phai-dns
 /usr/local/bin/phai-web
 /etc/periodic/daily/phai-sql
+# ศูนย์รีโมทไผ่ · Phai Desk Centre: Phai Desk's relay and its log kept small (built by server/tools/iso-build.sh)
+/usr/local/bin/phai-desk-relay
+/etc/periodic/daily/phai-desk-relay
 /usr/local/bin/phai-smb
 /usr/local/bin/phai-mail-server
 # ทางเข้าออฟฟิศ (the gate): on the CD since its role, not on the installed disk until 2026-12-13 (the test had failed)
