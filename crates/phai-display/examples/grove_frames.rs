@@ -1,6 +1,6 @@
 //! The bamboo grove in the wind, frame by frame, as raw pictures for a moving background elsewhere
 //! (phai-os.monrak.net's welcome): `cargo run --release --example grove_frames -- W H FPS SECONDS OUT [THEME]`.
-//! THEME is one of Phai OS's themes by id (grove, morning, ocean, sunset, royal, graphite: look::PRESETS),
+//! THEME is one of Phai OS's themes by id (the twelve of look::PRESETS: grove, morning, ocean, sky, sunset, dawn, royal, queen, graphite, mist, lotus, bloom),
 //! the grove recoloured as the desktop does it; left out, the grove's own green.
 //! OUT gets W*H*4 bytes per frame (B, G, R, A from the screen's 0xAARRGGBB), one after another.
 //! The same grove and wind as Phai Desktop's login curtain (bamboo.rs), with nothing drawn over it.

@@ -1971,7 +1971,7 @@ mod tests {
         assert_eq!((search("เกษมณี", false), search("ถอน", false), search("จอ", false), search("", false)), (Some(6), Some(4), Some(1), None));
     }
 
-    /// ปรับแต่ง: the page shows its main part (the six themes with their pictures, the rows), a row
+    /// ปรับแต่ง: the page shows its main part (the six colour families with their pictures, the rows), a row
     /// opens พื้นหลัง or สี and ‹ ปรับแต่ง comes back, each part only its own controls, every one
     /// inside the window; a theme clicked is the look drawn and is marked; nothing is written (tried
     /// on only).
@@ -2000,6 +2000,8 @@ mod tests {
         assert_eq!(l.images.get("lk_t0").map(|i| (i.w, i.h)), Some(p::TILE));
         assert!(l.images.contains_key("lk_preview"));
         assert!(l.checked.contains("lk_t0") && !l.checked.contains("lk_t2"), "ป่าไผ่ chosen");
+        // light, dark or by the time beside the themes, on the main part only
+        assert_eq!(l.chosen_index("lk_tmode"), Some(1));
         // พื้นหลัง and back
         let b = FORM.rect(r, "lk_go_bg").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
@@ -2024,11 +2026,12 @@ mod tests {
         // a theme on the main part: the look, marked, its accent its own again
         p::open();
         refresh(&mut l, &v);
-        let b = FORM.rect(r, "lk_t2").unwrap();
+        // (the second of the six families: blue)
+        let b = FORM.rect(r, "lk_t1").unwrap();
         click(r, &mut l, b.x + 5, b.y + 5);
         assert_eq!(p::look().theme, "ocean");
         assert_eq!(p::look().accent, None);
-        assert!(l.checked.contains("lk_t2") && !l.checked.contains("lk_t0"));
+        assert!(l.checked.contains("lk_t1") && !l.checked.contains("lk_t0"));
         assert_eq!(p::look().wallpaper, Wallpaper::Grove);
         // another page: none of ปรับแต่ง's
         refresh(&mut l, &View { page: 1, ..View::default() });

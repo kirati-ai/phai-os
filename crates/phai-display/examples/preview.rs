@@ -27,7 +27,8 @@ fn main() {
     if let Some(lang) = a.iter().find_map(|v| v.strip_prefix("lang=")) {
         phai_surface::words::set_language(lang);
     }
-    // `theme=ID` (grove, morning, ocean, sunset, royal, graphite): a ready theme of แผงควบคุม ›
+    // `theme=ID` (one of the twelve: grove, morning, ocean, sky, sunset, dawn, royal, queen, graphite, mist,
+    // lotus, bloom): a ready theme of แผงควบคุม ›
     // ปรับแต่ง; `plain`: its plain colour for a wallpaper; `light` / `dark`: that mode
     if let Some(id) = a.iter().find_map(|v| v.strip_prefix("theme=")) {
         let mut l = phai_surface::look::Look::default().choose(id);

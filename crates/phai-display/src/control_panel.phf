@@ -958,7 +958,8 @@ on_change = "windows_anim"
 class = "segmented"
 bounds = [666, 452, 300, 34]
 
-# ปรับแต่ง: the preview of the look, the themes (each a button with its picture, personalize.rs gives it)
+# ปรับแต่ง: the preview of the look, the six colour families (each a button with its picture and the
+# name of its light or dark theme, personalize.rs gives them)
 [[control]]
 kind = "picture"
 id = "lk_preview"
@@ -976,7 +977,16 @@ kind = "label"
 id = "lk_themes"
 text = "เลือกธีม"
 class = "section"
-bounds = [530, 60, 436, 22]
+bounds = [530, 60, 200, 22]
+
+# light, dark or by the time, beside the themes: six colours, each light and dark (twelve themes)
+[[control]]
+kind = "combo"
+id = "lk_tmode"
+items = ["สว่าง", "มืด", "ตามเวลา"]
+class = "segmented"
+on_change = "look_pick"
+bounds = [736, 52, 230, 30]
 
 [[control]]
 kind = "button"
