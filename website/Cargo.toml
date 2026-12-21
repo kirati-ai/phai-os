@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "MIT"
+license = "GPL-2.0-or-later"
 
 [package.metadata.phs]
 title = "ระบบปฏิบัติการไผ่ · Phai OS"

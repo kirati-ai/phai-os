@@ -5,7 +5,7 @@
 -------
 แผ่นนี้ (และระบบที่ติดตั้งจากแผ่นนี้) มีโปรแกรมที่อยู่ภายใต้ GNU General Public License รุ่น 2 (GPL-2.0) และใบอนุญาตอื่น
 ที่ให้สิทธิ์ได้รับซอร์สโค้ด ได้แก่
-  1. ระบบปฏิบัติการไผ่ (Phai OS) เอง: โปรแกรม Rust ของไผ่ใน /usr/local/bin ที่มาจากที่เก็บ phai-os อยู่ภายใต้ GPL-2.0-only
+  1. ระบบปฏิบัติการไผ่ (Phai OS) เอง: โปรแกรม Rust ของไผ่ใน /usr/local/bin ที่มาจากที่เก็บ phai-os อยู่ภายใต้ GPL-2.0-or-later
      (ไฟล์ LICENSE และ NOTICE ในโฟลเดอร์เดียวกับไฟล์นี้)
   2. แพ็กเกจของ Alpine Linux 3.24 บนแผ่น (เช่น เคอร์เนล Linux, BusyBox, musl และอื่น ๆ) แต่ละแพ็กเกจมีใบอนุญาตของมันเอง
      ชื่อและรุ่นของทุกแพ็กเกจอยู่ในโฟลเดอร์ /apks/x86_64 ของแผ่น (ชื่อไฟล์คือ ชื่อ-รุ่น.apk) และบนเครื่องที่ติดตั้งแล้วดูได้ด้วย
@@ -27,7 +27,7 @@ English
 -------
 This disc (and a system installed from it) carries programs under the GNU General Public License version 2 (GPL-2.0)
 and other licences that give a right to the source code:
-  1. Phai OS itself: Phai's Rust programs in /usr/local/bin built from the phai-os repository are under GPL-2.0-only
+  1. Phai OS itself: Phai's Rust programs in /usr/local/bin built from the phai-os repository are under GPL-2.0-or-later
      (LICENSE and NOTICE in the same folder as this file).
   2. Alpine Linux 3.24's packages on the disc (the Linux kernel, BusyBox, musl and others), each under its own licence.
      Every package's name and version is in the disc's /apks/x86_64 folder (each file is NAME-VERSION.apk); on an

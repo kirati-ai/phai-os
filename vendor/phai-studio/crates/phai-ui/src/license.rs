@@ -8,10 +8,11 @@
 //! ไทย: ใบอนุญาตฉบับเดียวของทุกโปรแกรมไผ่ หน้า About ของทุกโปรแกรมอ่านจากที่นี่ แสดง NAME และ COPYRIGHT
 //! และปุ่ม "ใบอนุญาต · Licence" เรียก open() เปิดข้อความเต็ม
 //!
-//! One exception: Phai OS is under GPL-2.0-only (the owner, 2026-12-21), and the crates it compiles in are the Phai
-//! License 1.1 or GPL-2.0-only. A program says which licence it is under by its Cargo.toml's `license` and shows
-//! it through [`of`]: `phai_ui::license::of(env!("CARGO_PKG_LICENSE"))` gives [`PHAI`] for a Phai project
-//! (`license-file`, so the variable is empty) and [`GPL2`] for `license = "GPL-2.0-only"`; its [`License::name`]
+//! One exception: Phai OS is under the GNU GPL version 2 or any later version (GPL-2.0-or-later, the owner,
+//! 2026-12-21), and the crates it compiles in are the Phai License 1.1 or GPL-2.0-or-later. A program says which
+//! licence it is under by its Cargo.toml's `license` and shows it through [`of`]:
+//! `phai_ui::license::of(env!("CARGO_PKG_LICENSE"))` gives [`PHAI`] for a Phai project (`license-file`, so the
+//! variable is empty), [`GPL2_PLUS`] for `license = "GPL-2.0-or-later"` and [`GPL2`] for `"GPL-2.0-only"`; its [`License::name`]
 //! goes on the About page and [`License::open`] shows its whole text. [`NAME`], [`TEXT`] and [`open`] stay the Phai
 //! License's, for the programs that use them.
 //!
@@ -62,14 +63,27 @@ pub const GPL2: License = License {
     file_name: "GPL-2.0-only.txt",
 };
 
+/// The GNU General Public License version 2 or (at the receiver's choice) any later version: Phai OS from
+/// 2026-12-21. The same FSF text as [`GPL2`] (its section 9 is the "any later version" door); only the name and the
+/// SPDX words differ.
+pub const GPL2_PLUS: License = License {
+    name: "GNU GPL รุ่น 2 หรือใหม่กว่า · GNU General Public License v2 or later (GPL-2.0-or-later)",
+    spdx: "GPL-2.0-or-later",
+    text: include_str!("../GPL-2.0-only.txt"),
+    file_name: "GPL-2.0.txt",
+};
+
 /// The licence a program is under, from its Cargo.toml's `license` (pass `env!("CARGO_PKG_LICENSE")`): GPL-2.0
-/// when the words are `GPL-2.0-only` (or the older `GPL-2.0`), the Phai License for anything else - the Phai
-/// projects' `license-file` (empty words), and a dual `LicenseRef-Phai-1.1 OR GPL-2.0-only`, whose first choice is
+/// when the words are `GPL-2.0-only` (or the older `GPL-2.0`), GPL-2.0-or-later for `GPL-2.0-or-later` (or the older
+/// `GPL-2.0+`), the Phai License for anything else - the Phai
+/// projects' `license-file` (empty words), and a dual `LicenseRef-Phai-1.1 OR GPL-2.0-or-later`, whose first choice is
 /// shown. Spaces and case do not matter; unknown words fall to the Phai License, never to nothing.
 pub fn of(cargo_license: &str) -> &'static License {
     let w = cargo_license.trim().to_ascii_uppercase();
     if w == "GPL-2.0-ONLY" || w == "GPL-2.0" {
         &GPL2
+    } else if w == "GPL-2.0-OR-LATER" || w == "GPL-2.0+" {
+        &GPL2_PLUS
     } else {
         &PHAI
     }
@@ -154,6 +168,12 @@ mod tests {
         assert_eq!(of("GPL-2.0-only"), &GPL2);
         assert_eq!(of(" gpl-2.0-only "), &GPL2, "case and spaces");
         assert_eq!(of("GPL-2.0"), &GPL2, "the older SPDX word");
+        assert_eq!(of("GPL-2.0-or-later"), &GPL2_PLUS, "Phai OS from 2026-12-21");
+        assert_eq!(of(" gpl-2.0-OR-later "), &GPL2_PLUS, "case and spaces");
+        assert_eq!(of("GPL-2.0+"), &GPL2_PLUS, "the older SPDX word for it");
+        assert_eq!(of("LicenseRef-Phai-1.1 OR GPL-2.0-or-later"), &PHAI, "a dual crate shows its first choice");
+        assert_eq!(GPL2_PLUS.text, GPL2.text, "one text: version 2's own section 9 lets a later version be chosen");
+        assert!(GPL2_PLUS.name.starts_with("GNU GPL") && GPL2_PLUS.name.contains("GPL-2.0-or-later"));
         assert_eq!(of("LicenseRef-Phai-1.1 OR GPL-2.0-only"), &PHAI, "a dual crate shows its first choice");
         assert_eq!(of("GPL-3.0-only"), &PHAI, "words it does not know: the Phai License, never nothing");
         assert_eq!(of("MIT"), &PHAI);
@@ -168,7 +188,10 @@ mod tests {
         let bytes = std::fs::read(&p).unwrap();
         assert_eq!(&bytes[3..], GPL2.text.as_bytes());
         assert!(p.ends_with("GPL-2.0-only.txt"));
-        assert_ne!(PHAI.file(), Some(p), "each its own file");
+        assert_ne!(PHAI.file(), Some(p.clone()), "each its own file");
+        let q = GPL2_PLUS.file().expect("the temporary folder takes it");
+        assert_eq!(&std::fs::read(&q).unwrap()[3..], GPL2_PLUS.text.as_bytes());
+        assert_ne!(q, p, "its own file name");
     }
 
     #[test]

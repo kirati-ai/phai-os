@@ -227,7 +227,7 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
 }
 
 /// English a page may hold: names and units (docs/admin.md 5), languages among the names, and the licence's
-/// own name (GNU GPL รุ่น 2 · GPL-2.0-only, Thai first, on the thanks page).
+/// own name (GNU GPL รุ่น 2 หรือใหม่กว่า · GPL-2.0-or-later, Thai first, on the thanks page).
 const ALLOWED: [&str; 17] = ["GNU", "GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
 
 fn thai_only(html: &str, data: &[&str]) {
@@ -239,7 +239,7 @@ fn thai_only(html: &str, data: &[&str]) {
 #[test]
 fn every_page_is_thai() {
     let a = admin(false);
-    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl", "(root)", "rung"];
+    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "GPL-2.0-or-later", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl", "(root)", "rung"];
     let s = sign_in(&a);
     for (method, path, body) in [
         ("GET", "/phai/", ""),

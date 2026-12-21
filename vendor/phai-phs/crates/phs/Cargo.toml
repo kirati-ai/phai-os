@@ -1,10 +1,10 @@
-# Copied from phai-phs@607e35d crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@dd87105 crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs"
 version = "0.3.2"
 edition = "2021"
 publish = false
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "ภาษาไผ่ · PHS: what a site's pages run on - escaping by place, pages sent a piece at a time, requests and replies, the server on Phai's own HTTP"
 

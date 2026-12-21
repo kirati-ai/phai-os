@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
-pub use phai_theme::look::{accent_of, hsl, tile, Fit, Look, Mode, Palette, Preset, Tint, Wallpaper, ACCENTS, PLAINS, PRESETS, WINDOWS};
+pub use phai_theme::look::{accent_of, families, hsl, tile, variant, Fit, Look, Mode, Palette, Preset, Tint, Wallpaper, ACCENTS, FAMILY_NAMES, PLAINS, PRESETS, WINDOWS};
 use phai_theme::Color;
 
 use crate::{Rgb, Theme};

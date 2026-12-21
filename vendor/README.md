@@ -41,7 +41,8 @@ excludes `vendor`, so nothing here is ever taken for a member of Phai OS's works
 
 ## Licences
 
-These crates are under "Phai License 1.1 or GPL-2.0-only" at the receiver's choice (each repository's NOTICE);
+Phai Studio's and Phai SQL's crates here are under "Phai License 1.1 or GPL-2.0-or-later" at the receiver's choice, PHS's
+under GPL-2.0-or-later with the PHS Runtime Exception (`phai-phs/LICENSES/PHS-runtime-exception.txt`; each repository's NOTICE);
 inside Phai OS they are taken under Phai OS's own licence (`LICENSE`, `NOTICE`). The crates from crates.io
 keep their own licences (`CRATES-IO.txt`: MIT, Apache-2.0, BSD and the like); they are not copied here: cargo
 fetches them from crates.io (about 360 MB unpacked, the `windows` crate alone 115 MB, too much to carry in git).

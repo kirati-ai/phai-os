@@ -1,10 +1,10 @@
-# Copied from phai-phs@607e35d crates/phs-form by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@dd87105 crates/phs-form by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs-form"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "ภาษาไผ่ · PHS: เว็บฟอร์มไผ่ - a form Phai Studio designs (.phf, platform = \"phs\") as a page of a site: plain HTML, a button posts back and calls the form's method, a table bound to the site's database shown a page at a time"
 

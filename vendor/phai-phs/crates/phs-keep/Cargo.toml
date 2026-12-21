@@ -1,4 +1,4 @@
-# Copied from phai-phs@607e35d crates/phs-keep by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@dd87105 crates/phs-keep by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs-keep"
 description = "Children and pipes kept while a program is replaced by its newer self in the same process (phs serve upgrade)"
@@ -6,6 +6,6 @@ version = "0.3.2"
 edition = "2021"
 publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 
 [dependencies]

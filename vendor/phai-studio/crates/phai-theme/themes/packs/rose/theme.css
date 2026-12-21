@@ -1,7 +1,19 @@
-/* Rose (กุหลาบ) - A deep rose pink.
+/* Rose (กุหลาบ) - A deep rose pink; a night lotus on dark.
    A theme pack of Phai's gallery: the standard theme (phai:light, with its dark and high-contrast
    modes) and only what this pack changes. */
 @import "phai:light";
 :root {
   --brand: #c2185b;
+}
+:root.dark {
+  --accent: #f06a9b;
+  --surface: #2a1a21;
+  --raised: #3a2830;
+  --border: #5a434d;
+  --rule: #45323a;
+  --hover: #34222a;
+  --canvas: #22151b;
+  --bar: #26171e;
+  --disabled-bg: #321f27;
+  --disabled-border: #402c35;
 }

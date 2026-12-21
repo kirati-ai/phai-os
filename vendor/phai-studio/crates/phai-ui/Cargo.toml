@@ -1,10 +1,10 @@
-# Copied from phai-studio@e80bdff crates/phai-ui by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@18d38cd crates/phai-ui by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-ui"
 version = "0.2.29"
 edition = "2021"
 publish = false
-license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-or-later"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Win32 windows the Windows 11 way, themed with CSS, Thai and English built in"
 

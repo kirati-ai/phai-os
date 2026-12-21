@@ -9,7 +9,7 @@ version = "1.0.0"
 edition = "2021"
 publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }

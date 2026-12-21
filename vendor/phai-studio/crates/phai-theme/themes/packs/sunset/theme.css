@@ -3,5 +3,17 @@
    modes) and only what this pack changes. */
 @import "phai:light";
 :root {
-  --brand: #c8561a;
+  --brand: #b84d15;
+}
+:root.dark {
+  --accent: #f08c52;
+  --surface: #261d18;
+  --raised: #352a24;
+  --border: #54463e;
+  --rule: #40342d;
+  --hover: #30251f;
+  --canvas: #1f1713;
+  --bar: #221a15;
+  --disabled-bg: #2e2520;
+  --disabled-border: #3c312b;
 }

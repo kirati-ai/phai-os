@@ -1,0 +1,65 @@
+ข้อยกเว้นตัวรันของภาษาไผ่ · PHS Runtime Exception, version 1.0 (2026-12-21)
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
+
+== ภาษาไทย ==
+
+ภาษาไผ่ (PHS) อยู่ภายใต้ GNU General Public License version 2 หรือรุ่นใหม่กว่า (ผู้รับเลือกได้) (GPL-2.0-or-later, ไฟล์ LICENSE)
+ข้อนี้เป็นสิทธิ์เพิ่มเติม (additional permission) ที่เจ้าของลิขสิทธิ์ให้ไว้นอกเหนือจาก GPL-2.0:
+"ของที่คุณสร้างด้วย PHS เป็นของคุณ"
+
+1. คำที่ใช้
+   - "ตัวรัน" คือ crate ที่เว็บซึ่ง PHS สร้างนำไป link: phs, phs-db, phs-form, phs-js, phs-keep และ
+     phai-alloc (โฟลเดอร์ crates/ ของที่เก็บนี้) รวมทั้ง crate ของครอบครัวไผ่ที่ crate เหล่านั้นดึงเข้ามา
+     ซึ่งเจ้าของลิขสิทธิ์คนเดียวกันถือ: ของ Phai OS (phai-http, phai-tls, phai-crypto, phai-sys, phai-beneath,
+     phai-box, phai-secret, phai-ssh), ของ Phai SQL (phai-sql) และของ Phai Studio (phai-gzip, phai-data,
+     phai-surface, phai-theme, phai-icon, phai-chart, phai-image, phai-av1, phai-hevc, phai-javascript, phai-3d)
+     เท่าที่ตัวรันใช้
+   - "งานของคุณ" คือหน้าเว็บที่คุณเขียน (.phs, .rs ของหน้า, layout, ส่วน, ไฟล์ใน public/, โค้ด Rust ของเว็บ)
+     ทั้งที่เขียนเองและที่ได้จากการแปลง (phs convert) และโค้ดที่ PHS สร้างจากมัน (phs build, phs-compile)
+   - "โปรแกรมของเว็บ" คือโปรแกรมที่ได้จากการ compile งานของคุณรวมกับตัวรัน (รวม .phsa ที่ phs pack ทำ)
+
+2. สิทธิ์เพิ่มเติม: คุณแจกจ่าย ขาย หรือให้ใช้งานของคุณและโปรแกรมของเว็บ ภายใต้เงื่อนไขใดก็ได้ที่คุณเลือก
+   (ปิดซอร์สก็ได้) แม้ว่าโปรแกรมนั้นมีตัวรันอยู่ข้างใน โดยไม่ต้องทำตามเงื่อนไขของ GPL-2.0 สำหรับงานของคุณ
+   และสำหรับตัวรันที่อยู่ในโปรแกรมนั้นตามที่ PHS ใส่ไว้ (ไม่ได้แก้)
+
+3. สิ่งที่ข้อนี้ไม่ครอบคลุม: การเปลี่ยนตัว PHS เอง (ตัว compile phs-compile, เครื่องมือ phs, ตัวแปลง,
+   ซอร์สของตัวรัน) ยังเป็น GPL-2.0-or-later ถ้าคุณแก้ตัวรันแล้วแจกโปรแกรมของเว็บที่มีตัวรันที่แก้นั้น
+   ส่วนที่แก้ต้องเป็นไปตาม GPL-2.0 (เปิดซอร์สของตัวรันที่แก้) ส่วนงานของคุณยังเป็นของคุณ
+
+4. ถ้าคุณแก้ PHS และแจกฉบับที่แก้ คุณจะคงข้อยกเว้นนี้ไว้กับฉบับของคุณหรือเอาออกก็ได้
+
+5. ข้อนี้ไม่ให้สิทธิ์ในชื่อ "ไผ่ / Phai", "ภาษาไผ่ / PHS" และเครื่องหมายไผ่ (ดู NOTICE)
+
+== English ==
+
+PHS (ภาษาไผ่, Phai Hypertext Server) is under the GNU General Public License version 2 or (at your option) any later version
+(GPL-2.0-or-later, the file LICENSE). This is an additional permission the copyright holder grants beyond
+the GPL-2.0: what you make with PHS is yours.
+
+1. Words used here
+   - "The Runtime" is the crates a site made by PHS links: phs, phs-db, phs-form, phs-js, phs-keep and
+     phai-alloc (crates/ in this repository), together with the Phai Family crates they bring in whose
+     copyright the same holder owns: Phai OS's (phai-http, phai-tls, phai-crypto, phai-sys, phai-beneath,
+     phai-box, phai-secret, phai-ssh), Phai SQL's (phai-sql) and Phai Studio's (phai-gzip, phai-data,
+     phai-surface, phai-theme, phai-icon, phai-chart, phai-image, phai-av1, phai-hevc, phai-javascript,
+     phai-3d), as far as the Runtime uses them.
+   - "Your Work" is the pages you write (.phs, a page's .rs, layouts, parts, the files of public/, a site's
+     Rust code), written by you or obtained by converting (phs convert), and the code PHS generates from
+     them (phs build, phs-compile).
+   - "A Site Program" is the program made by compiling Your Work together with the Runtime (a .phsa made
+     by phs pack included).
+
+2. Additional permission: you may distribute, sell or license Your Work and a Site Program under any
+   terms you choose (closed source too), even though the program contains the Runtime, without meeting
+   the terms of the GPL-2.0 for Your Work, nor for the Runtime inside that program as PHS put it there
+   (unchanged).
+
+3. What this does not cover: changes to PHS itself (the compiler phs-compile, the phs tool, the
+   converters, the Runtime's source) stay GPL-2.0-or-later. If you change the Runtime and give out a Site
+   Program carrying the changed Runtime, the changed Runtime is under the GPL-2.0 (its source given as
+   the GPL-2.0 asks); Your Work stays yours.
+
+4. If you change PHS and give out the changed version, you may keep this exception for your version or
+   remove it.
+
+5. This grants no right to the names "ไผ่ / Phai", "ภาษาไผ่ / PHS" or the Phai mark (see NOTICE).

@@ -374,4 +374,4 @@ cargo run --release --example ask -- "CREATE TABLE t(x); INSERT INTO t VALUES(1)
   <sub>Phai (ไผ่) · Monrak Net · ใบอนุญาตไผ่ 1.1 · Phai License 1.1, as every Phai project: see <a href="LICENSE">LICENSE</a>; releases up to 0.1.0 preview 2 came under MIT, those of 2026-12-17 under the Phai License 1.0 (<a href="NOTICE">NOTICE</a>)</sub>
 </p>
 
-<!-- vendor: copied from phai-sql@d973bd4 by tools/vendor-sync.sh; never edit here: change phai-sql and run it again. -->
+<!-- vendor: copied from phai-sql@fe7b2f6 by tools/vendor-sync.sh; never edit here: change phai-sql and run it again. -->

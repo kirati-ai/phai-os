@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 
 [package.metadata.phs]
 title = "ภาพรวม · Phai Server"

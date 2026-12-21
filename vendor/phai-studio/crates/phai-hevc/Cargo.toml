@@ -1,4 +1,4 @@
-# Copied from phai-studio@e80bdff crates/phai-hevc by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@18d38cd crates/phai-hevc by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-hevc"
 description = "H.265 / HEVC decoded from ITU-T H.265 (V11, 01/2026) and nothing else: the parameter sets, slice headers, CABAC, intra prediction, the transforms and scaling lists, PCM, transform skip and lossless, deblocking and SAO, tiles, wavefronts and dependent slices, Main, Main 10, Main Still Picture and the 4:0:0/4:2:2/4:4:4 range extensions' intra tools; each picture checked by its decoded picture hash SEI. Written for phai-image's HEIC; phai-video's H.265 (inter prediction) grows from it."
@@ -6,6 +6,6 @@ version = "0.2.29"
 edition = "2021"
 publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-or-later"
 
 [dependencies]

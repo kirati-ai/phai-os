@@ -12,18 +12,25 @@
 
 use crate::{color_css, Color};
 
-/// A ready theme: its name, its hue (the glass, the grove and the windows take it), its accent and
-/// whether it is light. Graphite is grey (little of its hue), opaque and plain: the lightest work
-/// for an old machine.
+/// A ready theme: its name, its colour family, the pack its colours come from, its hue (the glass,
+/// the grove and the windows take it), its accent and whether it is light. Graphite and mist are
+/// grey (little of their hue), opaque and plain: the lightest work for an old machine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preset {
     pub id: &'static str,
     pub th: &'static str,
     pub en: &'static str,
+    /// Its colour family: the id of the family's dark theme (`grove`, `ocean`...), what a person's
+    /// file keeps, so the same choice is light by day and dark by night.
+    pub family: &'static str,
+    /// The theme pack (pack.rs) whose colours it wears, in its own mode: program windows that
+    /// import `phai:<pack>` look the same as the desktop.
+    pub pack: &'static str,
     /// The hue of its glass and grove, in degrees (the bamboo's own green is 150).
     pub hue: f32,
     /// How much of the hue its greys hold (1 as Look 2; graphite a little).
     pub sat: f32,
+    /// Its accent: the pack's `--accent` in the theme's mode, read from the pack's sheet.
     pub accent: Color,
     pub light: bool,
     /// How see-through its glass is, 0 (opaque) to 100 (Look 2's own).
@@ -32,16 +39,72 @@ pub struct Preset {
     pub plain: Option<Color>,
 }
 
-/// The first six (the owner chose them from the sketch, 2026-12-12: "ทำตามร่างเลย"); the first is
-/// Look 2, what Phai OS looked like before there was a choice.
-pub const PRESETS: [Preset; 6] = [
-    Preset { id: "grove", th: "ป่าไผ่", en: "Bamboo Grove", hue: 150.0, sat: 1.0, accent: Color::rgb(0x34, 0xd3, 0x99), light: false, glass: 100, plain: None },
-    Preset { id: "morning", th: "ป่าไผ่ยามเช้า", en: "Bamboo Morning", hue: 150.0, sat: 1.0, accent: Color::rgb(0x0f, 0x8a, 0x5f), light: true, glass: 100, plain: None },
-    Preset { id: "ocean", th: "มหาสมุทร", en: "Ocean", hue: 214.0, sat: 1.0, accent: Color::rgb(0x38, 0xbd, 0xf8), light: false, glass: 100, plain: None },
-    Preset { id: "sunset", th: "อาทิตย์ตก", en: "Sunset", hue: 24.0, sat: 1.0, accent: Color::rgb(0xfb, 0x92, 0x3c), light: false, glass: 100, plain: None },
-    Preset { id: "royal", th: "ราชา", en: "Royal", hue: 272.0, sat: 1.0, accent: Color::rgb(0xc0, 0x84, 0xfc), light: false, glass: 100, plain: None },
-    Preset { id: "graphite", th: "แกรไฟต์", en: "Graphite", hue: 214.0, sat: 0.14, accent: Color::rgb(0x94, 0xa3, 0xb8), light: false, glass: 0, plain: Some(Color::rgb(0x2a, 0x2e, 0x33)) },
+/// One theme as written below, before its accent is read from its pack.
+struct Row {
+    id: &'static str,
+    th: &'static str,
+    en: &'static str,
+    family: &'static str,
+    pack: &'static str,
+    hue: f32,
+    sat: f32,
+    light: bool,
+    glass: u8,
+    plain: Option<Color>,
+}
+
+const fn row(id: &'static str, th: &'static str, en: &'static str, family: &'static str, pack: &'static str, hue: f32, sat: f32, light: bool, glass: u8, plain: Option<Color>) -> Row {
+    Row { id, th, en, family, pack, hue, sat, light, glass, plain }
+}
+
+/// The twelve: six colour families, each dark and light (the owner, 2026-12-21: "12 themes, 6
+/// colours x light and dark"); the dark one's id is the family's. The first is Look 2, what Phai OS
+/// looked like before there was a choice. Green's light one wears the standard theme (`light`),
+/// since the grove pack is dark only.
+const ROWS: [Row; 12] = [
+    row("grove", "ป่าไผ่", "Bamboo Grove", "grove", "grove", 150.0, 1.0, false, 100, None),
+    row("morning", "ป่าไผ่ยามเช้า", "Bamboo Morning", "grove", "light", 150.0, 1.0, true, 100, None),
+    row("ocean", "มหาสมุทร", "Ocean", "ocean", "ocean", 214.0, 1.0, false, 100, None),
+    row("sky", "ท้องฟ้า", "Sky", "ocean", "ocean", 214.0, 1.0, true, 100, None),
+    row("sunset", "อาทิตย์ตก", "Sunset", "sunset", "sunset", 24.0, 1.0, false, 100, None),
+    row("dawn", "รุ่งอรุณ", "Dawn", "sunset", "sunset", 24.0, 1.0, true, 100, None),
+    row("royal", "ราชา", "Royal", "royal", "royal", 272.0, 1.0, false, 100, None),
+    row("queen", "ราชินี", "Queen", "royal", "royal", 272.0, 1.0, true, 100, None),
+    row("graphite", "แกรไฟต์", "Graphite", "graphite", "graphite", 214.0, 0.14, false, 0, Some(Color::rgb(0x2a, 0x2e, 0x33))),
+    row("mist", "หมอก", "Mist", "graphite", "graphite", 214.0, 0.14, true, 0, Some(Color::rgb(0xe4, 0xe7, 0xeb))),
+    row("lotus", "บัวราตรี", "Night Lotus", "lotus", "rose", 336.0, 1.0, false, 100, None),
+    row("bloom", "บัวบาน", "Lotus Bloom", "lotus", "rose", 336.0, 1.0, true, 100, None),
 ];
+
+/// The six families' names, in [`families`]' order: what a family's tile says above its two.
+pub const FAMILY_NAMES: [(&str, &str, &str); 6] = [("grove", "เขียว", "Green"), ("ocean", "น้ำเงิน", "Blue"), ("sunset", "ส้ม", "Orange"), ("royal", "ม่วง", "Purple"), ("graphite", "เทา", "Grey"), ("lotus", "ชมพู", "Pink")];
+
+/// Ids that were themes once and are kept working in a person's file (none yet besides the twelve;
+/// `rose`, the pack's name, means the pink family).
+const OLD_IDS: &[(&str, &str)] = &[("rose", "lotus"), ("green", "grove"), ("blue", "ocean"), ("orange", "sunset"), ("purple", "royal"), ("grey", "graphite"), ("gray", "graphite"), ("pink", "lotus")];
+
+/// The twelve ready themes, each with its accent read once from its pack (one source of truth:
+/// the pack's sheet; a pack that cannot be read keeps Look 2's emerald, and a test says it never is).
+pub static PRESETS: std::sync::LazyLock<[Preset; 12]> = std::sync::LazyLock::new(|| {
+    ROWS.each_ref().map(|r| Preset { id: r.id, th: r.th, en: r.en, family: r.family, pack: r.pack, hue: r.hue, sat: r.sat, accent: pack_accent(r.pack, r.light).unwrap_or(Color::rgb(0x10, 0xb9, 0x81)), light: r.light, glass: r.glass, plain: r.plain })
+});
+
+/// A pack's `--accent` in its light or dark mode.
+pub fn pack_accent(pack: &str, light: bool) -> Option<Color> {
+    let t = crate::pack::find(pack)?.theme().ok()?.in_mode(if light { "light" } else { "dark" });
+    t.var_color("--accent").map(|c| Color { a: 255, ..c })
+}
+
+/// The six families, each as its dark theme (the id a person's file keeps), in order.
+pub fn families() -> impl Iterator<Item = &'static Preset> {
+    PRESETS.iter().filter(|p| p.id == p.family)
+}
+
+/// The theme of family `family` (a family's id, or any theme of it) that is light or dark.
+pub fn variant(family: &str, light: bool) -> &'static Preset {
+    let f = preset(family).family;
+    PRESETS.iter().find(|p| p.family == f && p.light == light).unwrap_or(&PRESETS[0])
+}
 
 /// The accents offered beside the theme's own (แผงควบคุม › ปรับแต่ง › สี), in order.
 pub const ACCENTS: [Color; 7] = [
@@ -138,10 +201,11 @@ pub const DAY: (u8, u8) = (6, 18);
 
 impl Look {
     /// A ready theme as it comes: its mode, its accent, its glass, its wallpaper (choosing one sets
-    /// them all, as a theme does; a person's picture is kept to choose again).
+    /// them all, as a theme does; a person's picture is kept to choose again). The look keeps the
+    /// theme's family, so Auto turns it light by day and dark by night.
     pub fn of(p: &Preset) -> Look {
         Look {
-            theme: p.id.to_string(),
+            theme: p.family.to_string(),
             mode: if p.light { Mode::Light } else { Mode::Dark },
             accent: None,
             accent_from_picture: false,
@@ -156,19 +220,35 @@ impl Look {
     }
 
     /// This look with ready theme `id` chosen: its accent, glass and wallpaper; the picture and how it
-    /// is laid kept, to choose again. Light stays light and dark dark (the owner's Dell, 2026-12-19: a
-    /// colour chosen on a light desktop turned it dark, as if it had no light look); only the bamboo's
-    /// two, which are one colour by night and by morning, each bring their own.
+    /// is laid kept, to choose again. A family's id (`ocean`, its dark one's) keeps the mode: light stays
+    /// light and dark dark (the owner's Dell, 2026-12-19: a colour chosen on a light desktop turned it
+    /// dark, as if it had no light look); a light theme's own id (`sky`) makes it light. Auto stays Auto.
     pub fn choose(&self, id: &str) -> Look {
         let p = preset(id);
-        let twins = PRESETS.iter().filter(|q| q.hue == p.hue && q.sat == p.sat).count() > 1;
-        let mode = if twins { Look::of(p).mode } else { self.mode };
-        Look { mode, picture: self.picture.clone(), fit: self.fit, wind: self.wind, ..Look::of(p) }
+        let mode = match self.mode {
+            Mode::Auto => Mode::Auto,
+            m if p.id == p.family => m,
+            _ => Mode::Light,
+        };
+        let q = variant(p.family, mode == Mode::Light || (mode == Mode::Auto && p.light));
+        Look { mode, picture: self.picture.clone(), fit: self.fit, wind: self.wind, ..Look::of(q) }
     }
 
-    /// The ready theme it starts from.
+    /// The ready theme it starts from: its family's dark one (the id its file keeps).
     pub fn preset(&self) -> &'static Preset {
         preset(&self.theme)
+    }
+
+    /// The ready theme worn at `hour`: the family's light one by a light look, its dark one by a dark.
+    pub fn preset_at(&self, hour: u8) -> &'static Preset {
+        variant(&self.theme, self.is_light(hour))
+    }
+
+    /// The theme pack worn at `hour` and its mode (`("ocean", "light")`): a program window that
+    /// imports `phai:<pack>` in that mode wears the desktop's colours.
+    pub fn pack_at(&self, hour: u8) -> (&'static str, &'static str) {
+        let p = self.preset_at(hour);
+        (p.pack, if p.light { "light" } else { "dark" })
     }
 
     /// From `key = value` lines; anything unknown or unreadable keeps the theme's own (a file
@@ -184,7 +264,7 @@ impl Look {
             let Some((k, v)) = l.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
             if k == "theme" {
-                theme = preset(v).id.to_string();
+                theme = v.to_string();
             } else {
                 pairs.push((k, v));
             }
@@ -215,7 +295,7 @@ impl Look {
     pub fn to_text(&self) -> String {
         let mut t = format!(
             "# Phai OS: this person's look, written by แผงควบคุม › ปรับแต่ง\ntheme = {}\nmode = {}\nwallpaper = {}\nfit = {}\nwind = {}\nglass = {}\n",
-            self.preset().id,
+            self.preset().family,
             match self.mode { Mode::Auto => "auto", Mode::Light => "light", Mode::Dark => "dark" },
             match self.wallpaper { Wallpaper::Grove => "grove", Wallpaper::Picture => "picture", Wallpaper::Plain => "plain" },
             match self.fit { Fit::Fill => "fill", Fit::Fit => "fit", Fit::Stretch => "stretch", Fit::Center => "center" },
@@ -252,7 +332,7 @@ impl Look {
     /// Its colours at `hour`; `picture_accent`: the picture's own colour, when the accent is taken
     /// from it ([`accent_of`]).
     pub fn palette(&self, hour: u8, picture_accent: Option<Color>) -> Palette {
-        let p = self.preset();
+        let p = self.preset_at(hour);
         let light = self.is_light(hour);
         let from_picture = (self.accent_from_picture && self.wallpaper == Wallpaper::Picture).then_some(picture_accent).flatten();
         let accent = from_picture.or(self.accent).unwrap_or(p.accent);
@@ -265,8 +345,10 @@ impl Look {
     }
 }
 
-/// The ready theme named `id`; the first when none is.
+/// The ready theme named `id` (one of the twelve, or a name kept from before: [`OLD_IDS`]); the first
+/// when none is.
 pub fn preset(id: &str) -> &'static Preset {
+    let id = OLD_IDS.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new);
     PRESETS.iter().find(|p| p.id == id).unwrap_or(&PRESETS[0])
 }
 
@@ -644,7 +726,8 @@ mod tests {
         assert!(near(p.text, (232, 255, 243)), "{:?}", p.text);
         assert!(near(p.muted, (176, 221, 199)), "{:?}", p.muted);
         assert!(near(p.glass, (20, 49, 34)) && p.glass.a == 140, "{:?}", p.glass);
-        assert_eq!(p.accent, Color::rgb(0x34, 0xd3, 0x99));
+        // its accent the grove pack's (Phai Glass's emerald), as program windows wear it
+        assert_eq!(p.accent, Color::rgb(0x10, 0xb9, 0x81));
         assert!(!p.tint().is_none());
         // a theme's own dark wallpaper is not laid under its light look (graphite)
         for id in ["graphite", "grove"] {
@@ -701,10 +784,59 @@ mod tests {
                 assert_eq!(Look { mode, ..Look::default() }.choose(id).mode, mode, "{id}");
             }
         }
-        assert_eq!((m.choose("ocean").mode, m.choose("ocean").choose("grove").mode), (Mode::Light, Mode::Dark));
+        // a family keeps the mode (the bamboo's too); a light theme's own id makes it light; Auto stays
+        assert_eq!((m.choose("ocean").mode, m.choose("ocean").choose("grove").mode), (Mode::Light, Mode::Light));
+        assert_eq!((l.choose("sky").mode, l.choose("sky").theme.as_str()), (Mode::Light, "ocean"));
+        assert_eq!(Look { mode: Mode::Auto, ..Look::default() }.choose("bloom").mode, Mode::Auto);
         // graphite's glass is opaque
         let p = g.palette(12, None);
         assert_eq!((p.glass.a, p.glass_clear.a), (255, 255));
+    }
+
+    /// Twelve themes: six colour families, each dark and light, each wearing its pack's colours.
+    #[test]
+    fn twelve_themes_six_families_each_light_and_dark() {
+        assert_eq!(PRESETS.len(), 12);
+        let fams: Vec<&str> = families().map(|p| p.id).collect();
+        assert_eq!(fams, ["grove", "ocean", "sunset", "royal", "graphite", "lotus"]);
+        assert_eq!(FAMILY_NAMES.map(|f| f.0), ["grove", "ocean", "sunset", "royal", "graphite", "lotus"]);
+        for f in &fams {
+            let (d, l) = (variant(f, false), variant(f, true));
+            assert!(!d.light && l.light && d.family == *f && l.family == *f && d.id != l.id, "{f}");
+            assert_eq!((d.hue, d.sat), (l.hue, l.sat), "{f}: one hue by night and by day");
+        }
+        let mut ids: Vec<&str> = PRESETS.iter().map(|p| p.id).collect();
+        let mut names: Vec<&str> = PRESETS.iter().map(|p| p.th).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!((ids.len(), names.len()), (12, 12));
+        for p in PRESETS.iter() {
+            // the accent is the pack's own, read from its sheet: never the fallback by a pack missing
+            let pack = crate::pack::find(p.pack).unwrap_or_else(|| panic!("{}: no pack {}", p.id, p.pack));
+            let want = pack.theme().unwrap().in_mode(if p.light { "light" } else { "dark" }).var_color("--accent").unwrap();
+            assert_eq!(p.accent, Color { a: 255, ..want }, "{}", p.id);
+            assert!(!p.th.is_empty() && !p.en.is_empty());
+        }
+        // ids a file may hold from before, and the families' plain names
+        for (old, fam) in [("morning", "grove"), ("rose", "lotus"), ("pink", "lotus"), ("graphite", "graphite"), ("sky", "ocean")] {
+            assert_eq!(Look::parse(&format!("theme = {old}")).theme, fam, "{old}");
+        }
+        // a file of before: morning, light
+        let old = Look::parse("theme = morning\nmode = light\n");
+        assert_eq!((old.theme.as_str(), old.mode, old.preset_at(3).id), ("grove", Mode::Light, "morning"));
+        // a light theme's id with a mode written after it: the mode wins
+        assert_eq!(Look::parse("theme = sky\nmode = dark").preset_at(12).id, "ocean");
+        // Auto: the family's light one by day, its dark one by night; the pack and its mode with it
+        let a = Look { mode: Mode::Auto, ..Look::default().choose("royal") };
+        assert_eq!((a.preset_at(12).id, a.preset_at(22).id), ("queen", "royal"));
+        assert_eq!((a.pack_at(12), a.pack_at(22)), (("royal", "light"), ("royal", "dark")));
+        assert_eq!(Look::default().pack_at(12), ("grove", "dark"));
+        assert_eq!(Look { mode: Mode::Light, ..Look::default() }.pack_at(12), ("light", "light"));
+        // by day the light accent, by night the dark: the palette follows
+        assert_eq!(a.palette(12, None).light, true);
+        assert_ne!(a.palette(12, None).accent, a.palette(22, None).accent);
     }
 
     #[test]
@@ -716,7 +848,7 @@ mod tests {
 
     #[test]
     fn words_and_accent_stay_readable_in_every_theme_and_mode() {
-        for p in &PRESETS {
+        for p in PRESETS.iter() {
             for mode in [Mode::Light, Mode::Dark] {
                 for accent in std::iter::once(None).chain(ACCENTS.iter().copied().map(Some)) {
                     for window in std::iter::once(None).chain(WINDOWS.iter().copied().map(Some)) {
@@ -734,7 +866,7 @@ mod tests {
 
     #[test]
     fn the_variables_read_as_a_sheet() {
-        for p in &PRESETS {
+        for p in PRESETS.iter() {
             let vars = Look::of(p).vars(12, None);
             let css = format!(":root {{ {} }}\nbutton {{ background: var(--glass); color: var(--text); border-color: var(--rim); }}", vars.iter().map(|(k, v)| format!("{k}: {v};")).collect::<String>());
             let t = crate::Theme::parse(&css).unwrap_or_else(|e| panic!("{}: {e:?}", p.id));

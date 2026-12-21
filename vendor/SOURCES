@@ -1,21 +1,21 @@
 # What vendor/ holds and where it came from: repository commit crate licence (tools/vendor-sync.sh writes it).
 # Inside Phai OS every crate here is taken under Phai OS's own licence (LICENSE, NOTICE).
-phai-studio e80bdff crates/phai-av1 LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-chart LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-counter LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-data LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-gpu LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-gzip LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-hevc LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-icon LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-image LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-surface LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-theme LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-ui LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-studio e80bdff crates/phai-webview LicenseRef-Phai-1.1 OR GPL-2.0-only
-phai-phs 607e35d crates/phai-alloc GPL-2.0-only
-phai-phs 607e35d crates/phs GPL-2.0-only
-phai-phs 607e35d crates/phs-db GPL-2.0-only
-phai-phs 607e35d crates/phs-form GPL-2.0-only
-phai-phs 607e35d crates/phs-keep GPL-2.0-only
-phai-sql d973bd4 . LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio 18d38cd crates/phai-av1 LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-chart LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-counter LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-data LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-gpu LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-gzip LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-hevc LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-icon LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-image LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-surface LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-theme LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-ui LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-studio 18d38cd crates/phai-webview LicenseRef-Phai-1.1 OR GPL-2.0-or-later
+phai-phs dd87105 crates/phai-alloc GPL-2.0-or-later
+phai-phs dd87105 crates/phs GPL-2.0-or-later
+phai-phs dd87105 crates/phs-db GPL-2.0-or-later
+phai-phs dd87105 crates/phs-form GPL-2.0-or-later
+phai-phs dd87105 crates/phs-keep GPL-2.0-or-later
+phai-sql fe7b2f6 . LicenseRef-Phai-1.1 OR GPL-2.0-or-later

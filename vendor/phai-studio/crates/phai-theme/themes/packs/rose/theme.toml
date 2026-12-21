@@ -1,8 +1,8 @@
 # A theme pack: theme.css and what it is (docs/theme-plan.md 6)
 name = "Rose"
 name_th = "กุหลาบ"
-about = "A deep rose pink."
-about_th = "สีชมพูกุหลาบเข้ม"
+about = "A deep rose pink; a night lotus on dark."
+about_th = "สีชมพูกุหลาบเข้ม บนพื้นมืดเป็นบัวราตรี"
 author = "Phai"
 version = "1.0"
 licence = "MIT"

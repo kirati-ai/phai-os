@@ -2,7 +2,7 @@
 //! PHS สร้างใน 0.44 มิลลิวินาที · วัดอย่างไร", in English on an English page - with the real time
 //! this page took and a link to how it is measured.
 //!
-//! It is PHS's default, not a licence term: PHS is under GPL-2.0-only with the PHS Runtime
+//! It is PHS's default, not a licence term: PHS is under GPL-2.0-or-later with the PHS Runtime
 //! Exception (LICENSE, LICENSES/PHS-runtime-exception.txt), which adds no such condition. A new
 //! site carries it; a site may switch it off in its own settings, the site's `Cargo.toml`:
 //!

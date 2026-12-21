@@ -321,6 +321,24 @@ mod tests {
         assert!(find("nothing").is_none());
     }
 
+    /// The packs Phai OS's twelve themes wear (look.rs), each in its light and its dark mode: words
+    /// read at 4.5:1 at least (WCAG AA) on the window, on boxes and on the accent; words of the
+    /// accent's colour on the window too; the accent itself seen at 3:1.
+    #[test]
+    fn the_twelve_themes_packs_read_in_light_and_dark() {
+        use crate::standard::contrast;
+        for p in crate::look::PRESETS.iter() {
+            let mode = if p.light { "light" } else { "dark" };
+            let t = find(p.pack).unwrap().theme().unwrap().in_mode(mode);
+            let c = |a: &str, b: &str| contrast(t.var_color(a).unwrap_or_else(|| panic!("{} {a}", p.id)), t.var_color(b).unwrap_or_else(|| panic!("{} {b}", p.id)));
+            for (a, b, least) in [("--text", "--surface", 4.5), ("--text", "--raised", 4.5), ("--muted", "--surface", 4.5), ("--on-accent", "--accent", 4.5), ("--accent-text", "--surface", 4.5), ("--accent", "--surface", 3.0)] {
+                assert!(c(a, b) >= least, "{} ({} {mode}): {a} on {b} {:.2}", p.id, p.pack, c(a, b));
+            }
+            // the mode is the theme's: a dark one's window dark, a light one's light
+            assert_eq!(t.var_color("--surface").unwrap().is_dark(), !p.light, "{}", p.id);
+        }
+    }
+
     #[test]
     fn a_pack_is_a_folder_written_and_read_back() {
         let dir = std::env::temp_dir().join(format!("phai-pack-{}", std::process::id()));

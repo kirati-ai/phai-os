@@ -38,9 +38,11 @@ phs=${PHAI_PHS:-$garden/phai-phs}
 sql=${PHAI_SQL:-$garden/phai-sql}
 
 studio_crates="phai-av1 phai-chart phai-counter phai-data phai-gpu phai-gzip phai-hevc phai-icon phai-image phai-surface phai-theme phai-ui phai-webview"
-# Files beside the crates that a crate's code takes in (include_str!) from outside its own folder.
-studio_extra="crates/phai-3d/src/scene.wgsl"
+# Files beside the crates that a crate's code takes in from outside its own folder (include_str!, and phai-ui's #[path] mod of phai-web's events.rs).
+studio_extra="crates/phai-3d/src/scene.wgsl crates/phai-web/src/events.rs"
 phs_crates="phai-alloc phs phs-db phs-form phs-keep"
+# PHS's runtime exception, which Phai OS's NOTICE names for the crates above.
+phs_extra="LICENSES/PHS-runtime-exception.txt"
 # phai-sql is its repository's root: the crate is these (its tests, examples, docs and site stay at home).
 sql_paths="Cargo.toml src LICENSE LICENSES NOTICE README.md"
 
@@ -118,7 +120,7 @@ sync() {
 	} > "$out/SOURCES"
 	: > "$out/TREES"
 	for p in $(studio_paths); do echo "phai-studio $p $(git -C "$studio" rev-parse "HEAD:$p")" >> "$out/TREES"; done
-	for c in $phs_crates; do echo "phai-phs crates/$c $(git -C "$phs" rev-parse "HEAD:crates/$c")" >> "$out/TREES"; done
+	for p in $(phs_paths); do echo "phai-phs $p $(git -C "$phs" rev-parse "HEAD:$p")" >> "$out/TREES"; done
 	for p in $sql_paths; do echo "phai-sql $p $(git -C "$sql" rev-parse "HEAD:$p")" >> "$out/TREES"; done
 
 	archive "$studio" "$out/phai-studio" $(studio_paths)
@@ -128,9 +130,7 @@ sync() {
 	done
 	note "$out/phai-studio" phai-studio "$sc"
 
-	paths=""
-	for c in $phs_crates; do paths="$paths crates/$c"; done
-	archive "$phs" "$out/phai-phs" $paths
+	archive "$phs" "$out/phai-phs" $(phs_paths)
 	for c in $phs_crates; do
 		standalone "$phs/Cargo.toml" "$out/phai-phs/crates/$c/Cargo.toml" "../../../.." "phai-phs@$pc crates/$c"
 		echo "phai-phs $pc crates/$c $(lic "$out/phai-phs/crates/$c/Cargo.toml")" >> "$out/SOURCES"
@@ -150,6 +150,11 @@ sync() {
 studio_paths() {
 	for c in $studio_crates; do echo "crates/$c"; done
 	for p in $studio_extra; do echo "$p"; done
+}
+
+phs_paths() {
+	for c in $phs_crates; do echo "crates/$c"; done
+	for p in $phs_extra; do echo "$p"; done
 }
 
 need_mothers() {
@@ -172,7 +177,8 @@ lic() {
 paths_inside() {
 	(
 		cd "$root"
-		{ git ls-files '*Cargo.toml' | grep -v '^server/iso/overlay/\|^desktop/iso/overlay/'; find vendor -name Cargo.toml; } |
+		# website/ is the project's web site (PHS, paths to the owner's machine), not a part of Phai OS that a fork builds.
+		{ git ls-files '*Cargo.toml' | grep -v '^server/iso/overlay/\|^desktop/iso/overlay/\|^website/'; find vendor -name Cargo.toml; } |
 			sort -u > "${TMPDIR:-/tmp}/phai-vendor-manifests.$$"
 		awk '
 			FNR == NR { d = $0; sub(/\/?Cargo\.toml$/, "", d); crate[d] = 1; next }
@@ -235,7 +241,7 @@ fi
 if [ "$check" != 0 ]; then
 	paths_inside || status=1
 	# Changes not committed in what is copied: vendor/ follows HEAD, so say so (not an error).
-	for d in "$(git -C "$studio" status --porcelain -- $(studio_paths))" "$(cd "$phs" && git status --porcelain -- $(for c in $phs_crates; do echo crates/$c; done))" "$(git -C "$sql" status --porcelain -- $sql_paths)"; do
+	for d in "$(git -C "$studio" status --porcelain -- $(studio_paths))" "$(git -C "$phs" status --porcelain -- $(phs_paths))" "$(git -C "$sql" status --porcelain -- $sql_paths)"; do
 		[ -z "$d" ] || echo "vendor-sync: note: not committed at the mother, so not in vendor/: $(echo "$d" | head -3 | tr '\n' ' ')" >&2
 	done
 	[ "$status" = 0 ] && echo "vendor-sync: vendor/ is in step with phai-studio, phai-phs and phai-sql"
