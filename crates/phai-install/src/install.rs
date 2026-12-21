@@ -448,6 +448,10 @@ pub enum Step {
 /// (the machine's owners).
 pub const USER_GROUPS: [&str; 5] = ["audio", "video", "netdev", "cdrom", "wheel"];
 
+/// Root's password field on the installed disk: no password ever matches it (shadow(5)), so no
+/// one logs in as root by a password, on the console or by SSH; a key given for root still works.
+pub const ROOT_PASSWORD_FIELD: &str = "*";
+
 /// /etc/shadow with `user`'s password field set to `hash` (shadow(5): name:password:...), the
 /// rest of every line kept; None when there is no such user.
 pub fn shadow_with(text: &str, user: &str, hash: &str) -> Option<String> {
@@ -754,6 +758,11 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         // the Desktop starts programs as this person (phai-display)
         s.push(("", Step::Write("/etc/phai/desktop-user".into(), format!("{}\n", u.name))));
     }
+    // root logs in by no password: Alpine's /etc/shadow leaves root's field empty, which let anyone
+    // at the keyboard in as root on a text console (Ctrl+Alt+F2) with no password (the owner,
+    // 2026-12-21: "ติดตั้งเลย"). "*" matches no password (shadow(5)); a key given for root
+    // (`ssh_key`) still works, as "*" is not "!" (locked)
+    s.push(("", Step::Password("root".into(), ROOT_PASSWORD_FIELD.into())));
     s.extend([
         ("Naming the machine and setting its time zone", Step::Write("/etc/hostname".into(), format!("{}\n", a.hostname))),
         ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
@@ -1153,7 +1162,29 @@ erase = yes
         // the power button: phai-display decides while it runs (its own rule, not BusyBox's poweroff)
         assert!(copy.contains(&"/etc/acpi/PWRF/00000080".to_string()));
         assert!(Edition::Server.copies().iter().any(|c| c == "/etc/acpi/PWRF/00000080"));
-        assert!(!s.iter().any(|(_, x)| matches!(x, Step::Password(..))), "no user given: no account");
+        assert!(!s.iter().any(|(_, x)| matches!(x, Step::Password(u, _) if u != "root")), "no user given: no account");
+        assert!(s.iter().any(|(_, x)| *x == Step::Password("root".into(), "*".into())), "root takes no password, even with no person given");
+    }
+
+    /// Root takes no password on an installed disk, on both editions, with or without a person and
+    /// a key: Alpine's empty field let anyone at the keyboard in as root (2026-12-21). After the
+    /// copy (which brings /etc/shadow), and the field is "*", not "!", so a key for root still works.
+    #[test]
+    fn root_takes_no_password() {
+        for ed in [Edition::Server, Edition::Desktop] {
+            for text in ["disk = /dev/sda\nerase = yes\n", "disk = /dev/sda\nerase = yes\nssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc root@x\nuser = somchai\n"] {
+                let a = answers::parse(text).unwrap();
+                let s = steps_for(Arch::X86_64, ed, &a, "0.1.0", &["alpine-base".to_string()], 1);
+                let at = |f: &dyn Fn(&Step) -> bool| s.iter().position(|(_, x)| f(x)).unwrap();
+                let root = at(&|x| *x == Step::Password("root".into(), "*".into()));
+                let copy = at(&|x| matches!(x, Step::Copy(_)));
+                assert!(copy < root, "{ed:?}: root's field set after the files are in");
+            }
+        }
+        let shadow = "root::20000:0:::::\nbin:!::0:::::\n";
+        assert_eq!(shadow_with(shadow, "root", ROOT_PASSWORD_FIELD).unwrap(), "root:*:20000:0:::::\nbin:!::0:::::\n");
+        assert_ne!(ROOT_PASSWORD_FIELD, "");
+        assert!(!ROOT_PASSWORD_FIELD.starts_with('!'), "a key for root must still work");
     }
 
     /// The person's account: made after Phai's files are in (so /etc/skel is), in its groups,
