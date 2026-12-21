@@ -45,13 +45,18 @@ fn down(kind: &str) -> Result<(), String> {
     let begun = Instant::now();
     let card = phai_drm::card::find(Duration::ZERO).ok_or("no screen (no /dev/dri/card*)")?;
     let (w, h) = phai_drm::card::open_size(&card).map_err(|e| format!("{card}: {e}"))?;
-    let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
+    let settings = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default());
+    let chosen = settings.scale;
     let pct = phai_display::shell::start_scale(phai_display::shell::live_cd(), chosen, w as u32, h as u32, 0);
     let sc = pct as f32 / 100.0;
     let ground = phai_display::boot_ground(w, h);
     let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
     let mut canvas = Canvas::scaled(w, h, sc);
-    let mut words = phai_init::down_words(kind).to_string();
+    // in the language the person chose (the installer's page on the CD, or the machine's): phai-init's
+    // words over the pipe are Thai, so in English its own are kept (the owner, 2026-12-21)
+    let en = phai_splash::english_down(phai_display::shell::live_cd(), settings.language, std::fs::read_to_string(phai_init::INSTALLER_LANGUAGE).ok().as_deref());
+    phai_display::boot::speak(en);
+    let mut words = phai_init::down_words_in(kind, en).to_string();
     let mut step = String::new();
     let mut bar = Bar::default();
     let draw = |canvas: &mut Canvas, look: &mut phai_display::shell::Look, k: f32, t: f32, words: &str, step: &str| {
@@ -91,7 +96,7 @@ fn down(kind: &str) -> Result<(), String> {
             let line: String = pending.drain(..=i).collect();
             if let Some(Msg::Progress(k, t, s)) = parse(&line) {
                 bar.aim(k);
-                if !t.is_empty() {
+                if !t.is_empty() && !en {
                     words = t;
                 }
                 step = s;

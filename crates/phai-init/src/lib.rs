@@ -369,6 +369,29 @@ pub fn down_words(how: &str) -> &'static str {
     }
 }
 
+/// The same in English: the shutdown screen of a machine whose person chose English, and of the
+/// installer's CD after English was chosen on its language page ([`INSTALLER_LANGUAGE`]). Console words.
+pub fn down_words_en(how: &str) -> &'static str {
+    match how {
+        "reboot" => "Restarting",
+        _ => "Shutting down",
+    }
+}
+
+/// [`down_words`] or [`down_words_en`].
+pub fn down_words_in(how: &str, english: bool) -> &'static str {
+    if english {
+        down_words_en(how)
+    } else {
+        down_words(how)
+    }
+}
+
+/// The language chosen on the installer's language page on the CD (`en` or `th`), written by phai-display
+/// as it is chosen, so the restart after ยกเลิกการติดตั้ง speaks it (the owner, 2026-12-21: what the person sees
+/// after choosing English is English). In /run: gone at the next boot, where the CD asks again.
+pub const INSTALLER_LANGUAGE: &str = "/run/phai-installer-language";
+
 /// What [`SPLASH_PID`] holds: the splash's pid, its screen's size and its scale in percent.
 pub fn parse_splash_pid(text: &str) -> Option<(u32, usize, usize, u16)> {
     let mut f = text.split_whitespace().map(|v| v.parse::<u64>().ok());

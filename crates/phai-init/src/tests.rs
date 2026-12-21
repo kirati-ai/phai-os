@@ -178,6 +178,10 @@ fn the_shutdown_screen_words() {
     assert_eq!(down_words("poweroff"), "กำลังปิดเครื่อง");
     assert_eq!(down_words("halt"), "กำลังปิดเครื่อง");
     assert_eq!(down_words("reboot"), "กำลังเริ่มเครื่องใหม่");
+    // in English when English was chosen; plain ASCII for the console
+    assert_eq!((down_words_in("reboot", true), down_words_in("poweroff", true), down_words_in("halt", true)), ("Restarting", "Shutting down", "Shutting down"));
+    assert_eq!(down_words_in("reboot", false), down_words("reboot"));
+    assert!(down_words_en("reboot").is_ascii() && down_words_en("poweroff").is_ascii());
     // its line is the boot screen's, so phai-splash reads both the same way
     assert_eq!(splash_line(0.5, down_words("reboot"), "phaid"), "500\tกำลังเริ่มเครื่องใหม่\tphaid\n");
     assert!(SPLASH_DOWN.starts_with("/run/phai-init/") && SPLASH_READY.starts_with("/run/phai-init/") && SPLASH_SHOWN.starts_with("/run/phai-init/"));

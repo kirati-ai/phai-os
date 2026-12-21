@@ -147,6 +147,13 @@ pub fn maximized(w: i32, h: i32) -> Rect {
     maximized_in(w, h, dock_hides())
 }
 
+/// Where the installer from the CD stands while installing (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close
+/// หน้าต่างออก"): the whole screen `w` x `h` under the menu bar, no frame; its page drawn in the middle (setup.rs).
+pub fn installing_area(w: i32, h: i32) -> Rect {
+    let top = menubar_h().min(h.max(0));
+    Rect::new(0, top, w.max(0), (h - top).max(0))
+}
+
 /// [`maximized`] with the dock hiding for it (`to_bottom`: down to the screen's bottom) or not (down
 /// to the dock's top).
 pub fn maximized_in(w: i32, h: i32, to_bottom: bool) -> Rect {
@@ -2315,13 +2322,16 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
             continue;
         }
+        // the installer from the CD is locked and fills the screen under the menu bar, no frame: no lights,
+        // title or rim (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"; main.rs's `content`
+        // gives it the whole screen, its page in the middle: setup.rs, Studio's Live::centred)
+        let whole = s.live && win.setup.is_some();
         // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
-        let f = frame(win.rect);
+        let f = if whole { win.rect } else { frame(win.rect) };
         let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
-        // the installer from the CD is locked: no lights (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก")
-        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: s.live && win.setup.is_some() };
+        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: whole, whole };
         let css = window_sheet();
-        phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), title_h(), &fr, css.as_deref());
+        phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), if whole { 0 } else { title_h() }, &fr, css.as_deref());
         match win.pic {
             Some((px, pw, src, bsrc)) => {
                 c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);

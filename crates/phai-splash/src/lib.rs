@@ -130,6 +130,17 @@ pub fn english(live: bool, language: u8) -> bool {
     live || language == 1
 }
 
+/// Whether the shutdown screen speaks English: as the person chose on the installer's language page on the
+/// CD (`chosen`, phai-init's [`phai_init::INSTALLER_LANGUAGE`]: `en` or `th`), so a restart after English
+/// was chosen is English and after Thai is Thai (the owner, 2026-12-21); nothing chosen: as [`english`].
+pub fn english_down(live: bool, language: u8, chosen: Option<&str>) -> bool {
+    match chosen.map(str::trim) {
+        Some("en") => true,
+        Some("th") => false,
+        _ => english(live, language),
+    }
+}
+
 /// What the screen says for a line from phai-init: its own words `said` (Thai), or in English the
 /// words for its step's name (phai-init's [`phai_init::splash_words_en`]). Nothing said: None.
 pub fn words(said: &str, step: &str, english: bool) -> Option<String> {
@@ -186,6 +197,18 @@ mod tests {
         for bad in ["", "abc", "12", "-3\tx", "\t"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
+    }
+
+    /// The restart after ยกเลิกการติดตั้ง speaks the language chosen on the CD's language page.
+    #[test]
+    fn the_restart_speaks_the_language_chosen() {
+        // the CD: English chosen, Thai chosen, nothing chosen yet (English, as its boot)
+        assert!(english_down(true, 0, Some("en\n")));
+        assert!(!english_down(true, 0, Some("th")));
+        assert!(english_down(true, 0, None));
+        // an installed machine: its person's language; a stray word in the file changes nothing
+        assert!(!english_down(false, 0, None) && english_down(false, 1, None));
+        assert!(!english_down(false, 0, Some("xx")) && english_down(true, 0, Some("")));
     }
 
     /// The installer's CD speaks English while the drivers load (no language chosen yet); an installed

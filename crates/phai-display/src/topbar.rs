@@ -39,9 +39,19 @@ pub struct Status {
     pub drives: usize,
 }
 
-/// The clock's words: `อา. 6 ธ.ค.  14:05`.
+/// The clock's words in the language the desktop shows: `อา. 6 ธ.ค.  14:05`, or `Sun 6 Dec  14:05` in
+/// English (the owner, 2026-12-21: after English is chosen, the menu bar is English too).
 pub fn clock(w: &When) -> String {
-    w.clock()
+    clock_in(w, phai_surface::words::language() == "en")
+}
+
+/// [`clock`] in English (`en`) or Thai.
+pub fn clock_in(w: &When, en: bool) -> String {
+    if en {
+        w.clock_en()
+    } else {
+        w.clock()
+    }
 }
 
 /// The open windows as tabs: the program's name and icon when Phai knows it (ไฟล์ไผ่, a tab being short: the whole
@@ -80,13 +90,18 @@ pub fn tab_of(name: &str) -> Option<usize> {
 /// The form's state for `s`: the words of the clock, battery and sound, their icons by level,
 /// the language, what is lit, faint, warning, hidden, and the windows.
 pub fn live(s: &Status) -> Live {
+    live_in(s, &phai_surface::words::language())
+}
+
+/// [`live`] in the language `lang` (`en`; empty or `th`: Thai).
+pub fn live_in(s: &Status, lang: &str) -> Live {
     let mut live = Live { css: crate::topbar_ui::sheet(), ..Live::default() };
-    // in the language the desktop shows (desktop.conf's `language`; topbar.en.phs, Phai Studio):
-    // the bar's words in it (ไผ่ is Phai), the program's own put in them below
-    crate::topbar_ui::set_language(&mut live, &phai_surface::words::language());
+    // in the language the desktop shows (desktop.conf's `language`, or the one chosen on the installer's
+    // first page; topbar.en.phs, Phai Studio): the bar's words in it (ไผ่ is Phai), the program's own put in them below
+    crate::topbar_ui::set_language(&mut live, lang);
     let own = FORM.get(ID).map(|c| c.text.to_string()).unwrap_or_default();
     let mut text = live.words.and_then(|t| phai_surface::words::find(t, "bar.Text")).filter(|t| !t.is_empty()).map_or(own, str::to_string);
-    text = menu::set_bar_words(&text, "start", edition(phai_surface::words::language() == "en"));
+    text = menu::set_bar_words(&text, "start", edition(lang == "en"));
     text = menu::set_bar_words(&text, "clock", &s.clock);
     text = menu::set_bar_icon(&text, "lang", if s.thai { "lang-th-16" } else { "lang-en-16" });
     let mut bar = Bar { text_k: shell::text_k(), ..Bar::default() };
@@ -262,6 +277,24 @@ mod tests {
         assert_eq!(t(&l, "lang").icon, "lang-en-16");
         assert!(l.bars[ID].under.contains(&"lang".to_string()));
         assert_eq!((t(&l, "battery").icon.as_str(), t(&l, "battery").words.as_str()), ("battery-charge-16", "50% ชาร์จ"));
+    }
+
+    /// The installer's bar after English is chosen on its first page (the owner, 2026-12-21): the edition's
+    /// name and the clock in English, nothing Thai left in what it shows; Thai as before when Thai is chosen.
+    #[test]
+    fn the_installer_s_bar_speaks_the_language_chosen() {
+        let w = phai_surface::when::When::from_unix_in(1_797_000_000, 7 * 3600);
+        let thai = |t: &str| t.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+        for (lang, en) in [("en", true), ("", false), ("th", false)] {
+            let mut s = Status { installing: true, thai: true, clock: clock_in(&w, en), ..Status::default() };
+            s.battery = Some(phai_sys::Battery { percent: 80, charging: false, plugged: false });
+            let l = live_in(&s, lang);
+            let shown: Vec<String> = menu::bar_titles(&l.text[ID]).into_iter().filter(|t| !l.bars[ID].hidden.contains(&t.name)).map(|t| t.words).collect();
+            assert!(shown.iter().any(|t| t.contains(edition(en))), "{lang}: {shown:?}");
+            assert!(shown.iter().any(|t| *t == clock_in(&w, en)), "{lang}: {shown:?}");
+            assert_eq!(shown.iter().any(|t| thai(t)), !en, "{lang}: {shown:?}");
+        }
+        assert!(clock_in(&w, true).is_ascii() && !clock_in(&w, false).is_ascii());
     }
 
     /// ไผ่'s place: at the bar's left, the Phai menu hangs from it.

@@ -36,7 +36,9 @@ pub fn form(s: &Setup) -> &'static Form<'static> {
 /// The page's form in the installer's language, with its sheet.
 fn blank(s: &Setup) -> Live {
     let lang = if s.lang == 1 { "en" } else { "th" };
-    let mut live = Live::default();
+    // at its designed size in the middle when the window is larger (the installer filling the screen on
+    // the CD: main.rs's `content`, shell::installing_area); the same as before in a window its own size
+    let mut live = Live { centred: true, ..Live::default() };
     match s.page {
         0 => {
             live.css = crate::setup_disk_ui::sheet();
@@ -555,6 +557,30 @@ mod tests {
 
     fn find(c: &[(Rect, Ctl)], k: Ctl) -> Rect {
         c.iter().find(|(_, x)| *x == k).map(|(b, _)| *b).unwrap_or_else(|| panic!("{k:?} in {c:?}"))
+    }
+
+    /// The installer filling the screen on the CD (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"):
+    /// on every page its controls stand where they stand in a window of the form's own size in the middle
+    /// of the screen, at 1024 x 768, 1920 x 1080 and a screen smaller than the form.
+    #[test]
+    fn the_installer_filling_the_screen_keeps_its_page_in_the_middle() {
+        for (w, h) in [(1024, 768), (1920, 1080), (1280, 800)] {
+            let screen = shell::installing_area(w, h);
+            assert_eq!((screen.x, screen.y, screen.w, screen.h), (0, shell::menubar_h(), w, h - shell::menubar_h()));
+            let mid = Rect::new((w - shell::SETUP_W) / 2, screen.y + (screen.h - shell::SETUP_H) / 2, shell::SETUP_W, shell::SETUP_H);
+            for page in [6, 0, 4, 1, 2, 3, 5, 7] {
+                let s = setup(page);
+                let a: Vec<_> = controls(screen, &s).into_iter().map(|(b, k)| ((b.x, b.y, b.w, b.h), k)).collect();
+                let b: Vec<_> = controls(mid, &s).into_iter().map(|(b, k)| ((b.x, b.y, b.w, b.h), k)).collect();
+                assert_eq!(a, b, "page {page} at {w}x{h}");
+            }
+        }
+        // a screen smaller than the form: still laid out inside it, nothing negative
+        let small = shell::installing_area(500, 300);
+        for (b, k) in controls(small, &setup(6)) {
+            assert!(b.w >= 0 && b.h >= 0 && b.x >= 0, "{k:?} {b:?}");
+        }
+        assert_eq!(shell::installing_area(0, 0).h, 0);
     }
 
     /// Each page's controls stand where the forms put them (window content 560 x 360).

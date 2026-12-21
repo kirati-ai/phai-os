@@ -5322,6 +5322,23 @@ mod desk {
             self.full = true;
         }
 
+        /// The language chosen on the installer's first page spoken by the whole screen at once, not only
+        /// by the installer (the owner, 2026-12-21: after English is chosen, everything seen is English): the
+        /// menu bar's words and clock, ปิดเครื่อง's questions; on the CD also the restart's screen after
+        /// ยกเลิกการติดตั้ง (phai-splash --down reads phai_init::INSTALLER_LANGUAGE). Written to the system when
+        /// it is installed, as before.
+        fn speak_installer(&mut self) {
+            self.settings.language = self.setup.lang.min(1);
+            phai_surface::words::set_language(if self.settings.language == 1 { "en" } else { "" });
+            if self.live {
+                let said = if self.settings.language == 1 { "en\n" } else { "th\n" };
+                if let Err(e) = std::fs::write(phai_init::INSTALLER_LANGUAGE, said) {
+                    eprintln!("phai-display: {}: {e}", phai_init::INSTALLER_LANGUAGE);
+                }
+            }
+            self.full = true;
+        }
+
         /// A click on the installer's control.
         fn setup_click(&mut self, ctl: Ctl) {
             if ctl == Ctl::Eye {
@@ -5335,6 +5352,9 @@ mod desk {
                 // disk, the person; back from the disk asks to cancel)
                 Ctl::Disk(_) | Ctl::Agree | Ctl::Next | Ctl::Back | Ctl::Cancel | Ctl::Stay | Ctl::Lang(_) | Ctl::Zone(_) => {
                     phai_display::setup::go(&mut self.setup, ctl);
+                    if matches!(ctl, Ctl::Lang(_)) {
+                        self.speak_installer();
+                    }
                 }
                 Ctl::Restart if phai_display::setup::go(&mut self.setup, ctl) == phai_display::setup::Went::Cancelled => {
                     // cancelled: nothing was written; the machine starts again with the CD left in,
@@ -5349,10 +5369,12 @@ mod desk {
                     self.apply_layout(l.min(1));
                 }
                 Ctl::Try => {
+                    // trying first: the installer is locked while installing, so `close` refused it before
+                    // (ลองใช้ก่อน left it on the screen over the desktop)
+                    self.start_trying();
                     if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                         self.close(i);
                     }
-                    self.start_trying();
                 }
                 Ctl::Field(i) => self.setup.field = i,
                 Ctl::Again => {
@@ -5569,6 +5591,11 @@ mod desk {
 
         /// The window's content on the screen and its picture's part, if it has a picture.
         fn content(&self, w: &Win) -> Option<(Rect, Rect)> {
+            // the installer from the CD while installing: the whole screen under the menu bar, no frame (the
+            // owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"); its page in the middle (setup.rs)
+            if w.client == ABOUT && w.toplevel == SETUP_WIN && self.bare() {
+                return Some((shell::installing_area(self.w(), self.h()), Rect::default()));
+            }
             if w.client == ABOUT {
                 let (cw, ch) = match w.toplevel {
                     SETUP_WIN => (SETUP_W, SETUP_H),
