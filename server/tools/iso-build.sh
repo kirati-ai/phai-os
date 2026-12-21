@@ -7,6 +7,15 @@
 #   PHAI_TEST_KEY=1 server/tools/iso-build.sh  # a test CD: this computer's key may
 #                                              # log in as root (server/tools/iso-test.sh)
 #   ARCH=aarch64 server/tools/iso-build.sh     # for 64-bit ARM boards (milestone ก9; UEFI only)
+#   PHAI_STAGE=preview server/tools/iso-build.sh
+#                                              # a stage's CD: phai-server-1.0.0-preview-x86_64.iso
+#                                              # (preview, alpha, beta, rc; docs/decisions.md 2026-12-21)
+#   PHAI_OFFLINE=1 server/tools/iso-build.sh   # with no network: Alpine's packages from the last CD's
+#                                              # apks/ kept on the build machine (/var/cache/phai-iso/
+#                                              # apks-server), the build machine started with its network
+#                                              # closed (qemu-build.sh), so nothing can be fetched
+#   PHAI_GPU=1 server/tools/iso-build.sh       # phai-display with the graphics card on a CD for people:
+#                                              # not GPL-2.0-fit yet (NOTICE), so off unless a TEST CD
 #
 # The build machine is QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
 # 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
@@ -87,9 +96,13 @@ rm -rf "$server/iso/overlay/usr/share/sounds/phai"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$server/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"
 # phai-display with the graphics card on x86_64 (the login page's grove; the owner, 2026-12-11),
 # linked against Alpine's musl to load Mesa's Vulkan; ARM's stays static, drawn by the processor
-if [ "$arch" = x86_64 ]; then
+# A CD for people leaves the card's feature off (NOTICE, "Not yet fit for GPL-2.0": wgpu's naga takes
+# codespan-reporting and spirv, Apache-2.0 only): phai-display then draws with the processor alone
+if [ "$arch" = x86_64 ] && { [ -n "$test_build" ] || [ "${PHAI_GPU:-}" = 1 ]; }; then
 	display=$(sh "$root/desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
 	cp "$display" "$server/iso/overlay/usr/local/bin/phai-display"
+else
+	echo ">>> phai-display draws with the processor (no gpu feature: GPL-2.0, NOTICE)"
 fi
 # Phai's own programs from their own repositories, the same on both editions
 overlay="$server/iso/overlay"
@@ -119,6 +132,21 @@ mkdir -p "$server/iso/overlay/etc/phai/update-keys"
 cp "$root/server/keys/phai-release.pub" "$server/iso/overlay/etc/phai/update-keys/phai-release.pub"
 [ "${PHAI_TEST_KEY:-}" = 1 ] && cp "$root/server/keys/phai-dev.pub" "$server/iso/overlay/etc/phai/update-keys/phai-dev.pub"
 printf '%s\n' "$version" > "$server/iso/VERSION"
+# the stage (docs/decisions.md 2026-12-21: Preview before Alpha), beside VERSION
+stage=${PHAI_STAGE:-}
+case "$stage" in "" | preview | alpha | beta | rc) ;; *) die "PHAI_STAGE is preview, alpha, beta or rc" ;; esac
+rm -f "$server/iso/STAGE"
+[ -n "$stage" ] && printf '%s\n' "$stage" > "$server/iso/STAGE"
+# Phai OS's licence (GPL-2.0-only), its NOTICE, the written offer for the source (GPL-2.0 section 3) and the commit the
+# CD is built from, made fresh each build
+lic="$server/iso/overlay/usr/share/licenses/phai-os"
+rm -rf "$lic"
+mkdir -p "$lic"
+cp "$root/LICENSE" "$root/NOTICE" "$lic/"
+cp "$root/docs/source-offer.txt" "$lic/SOURCE-OFFER.txt"
+commit=$(git -C "$root" rev-parse HEAD)
+[ -z "$(git -C "$root" status --porcelain --untracked-files=no -- crates server desktop assets Cargo.toml)" ] || commit="$commit (with changes not yet committed)"
+printf '%s\n' "$commit" > "$lic/SOURCE-COMMIT"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
 
@@ -126,7 +154,7 @@ started=
 if [ "$BUILD_VM" = qemu ]; then
 	if ! $SSH true 2> /dev/null; then
 		echo ">>> Starting $VM"
-		sh "$root/desktop/tools/qemu-build.sh" start
+		PHAI_BUILD_OFFLINE=${PHAI_OFFLINE:-} sh "$root/desktop/tools/qemu-build.sh" start
 		started=1
 	fi
 elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
@@ -148,14 +176,16 @@ tar -C "$server" --exclude=iso/out -cf - iso | $SSH 'tar -C /root/phai-server -x
 
 mkdir -p "$server/out"
 start=$(date +%s)
-$SSH "ARCH=$arch sh /root/phai-server/iso/build-iso.sh" 2>&1 | tee "$server/out/build.log"
+offline_env=
+[ "${PHAI_OFFLINE:-}" = 1 ] && offline_env="PHAI_APKS=/var/cache/phai-iso/apks-server PHAI_APORTS=/var/cache/phai-iso/aports"
+$SSH "$offline_env ARCH=$arch sh /root/phai-server/iso/build-iso.sh" 2>&1 | tee "$server/out/build.log"
 [ "$(tail -n 1 "$server/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see server/out/build.log"
 took=$(( $(date +%s) - start ))
 
-name="phai-server-$version-$arch"
+name="phai-server-$version${stage:+-$stage}-$arch"
 dest="$server/out/$name${test_build:+-test}.iso"
 scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
-rm -f "$server/iso/test-key.pub"
+rm -f "$server/iso/test-key.pub" "$server/iso/STAGE"
 
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"

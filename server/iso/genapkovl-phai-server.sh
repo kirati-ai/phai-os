@@ -59,13 +59,24 @@ chown -R root:root "$tmp"
 
 # Phai's name, in os-release format. Not /etc/os-release: on Alpine that file
 # belongs to the alpine-release package, and an update would write over it.
+# The release's stage (build-iso.sh's STAGE; docs/decisions.md 2026-12-21: Preview before Alpha): its own
+# line, read by phai-sys and copied by phai-install; VERSION_ID stays numbers alone (phai-update compares them)
+shown_stage= stage_line=
+case "${PHAI_STAGE:-}" in
+preview) shown_stage=" Preview" ;;
+alpha) shown_stage=" Alpha" ;;
+beta) shown_stage=" Beta" ;;
+rc) shown_stage=" RC" ;;
+esac
+[ -z "${PHAI_STAGE:-}" ] || stage_line="PHAI_STAGE=$PHAI_STAGE"
 makefile root:root 0644 "$tmp"/etc/phai-release <<EOF
 NAME="Phai Server"
 ID=phai
 ID_LIKE=alpine
 VERSION_ID=$PHAI_VERSION
-VERSION="$PHAI_VERSION"
-PRETTY_NAME="Phai Server $PHAI_VERSION"
+VERSION="$PHAI_VERSION$shown_stage"
+PRETTY_NAME="Phai Server $PHAI_VERSION$shown_stage"
+${stage_line}
 VARIANT="Server"
 VARIANT_ID=server
 HOME_URL="https://monrak.net/"
@@ -126,6 +137,22 @@ rc_add mdev sysinit
 rc_add hwdrivers sysinit
 rc_add modloop sysinit
 
+# Nobody logs in with an empty password on the live CD (docs/security.md): Alpine's /etc/shadow leaves root's
+# field empty, so a text console (Ctrl+Alt+F2) let anyone in as root. Before any getty starts (phai-init starts
+# them after the runlevels), every empty field becomes `*`: no password matches it, a key still could. The live
+# CD's text console then has no root login; the installer and the graphical setup run as services, not logins
+mkdir -p "$tmp"/etc/init.d
+makefile root:root 0755 "$tmp"/etc/init.d/phai-live-lock <<'LOCK'
+#!/sbin/openrc-run
+description="No account on the live CD logs in with an empty password"
+start() {
+	ebegin "Locking accounts with an empty password"
+	sed -i -E 's/^([^:]+)::/\1:*:/' /etc/shadow
+	eend $?
+}
+LOCK
+rc_add phai-live-lock boot
+
 rc_add hwclock boot
 rc_add modules boot
 rc_add sysctl boot
@@ -145,7 +172,9 @@ rc_add phai-bluetooth default  # keyboards, mice, headphones; nothing to do with
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-update default  # installs signed updates (docs/update-format.md 8)
 rc_add phai-cron default  # Phai's cron, in crond's place since 2026-12-09; BusyBox crond stays as the way back
-rc_add phai-ssh default  # Phai's SSH (ร6), on since 2026-12-09; openssh stays on the CD one release as the way back
+# Phai's SSH (ร6) only on a TEST CD: its certificate is not whole (docs/security.md), so a CD for people listens on no
+# SSH port; the admin turns it on (rc-update add phai-ssh default) when they want it. openssh stays as the way back
+if [ -s "$PHAI_SRC"/test-key.pub ]; then rc_add phai-ssh default; fi
 rc_add phaid default
 rc_add phai-display default
 rc_add local default

@@ -2718,7 +2718,7 @@ mod desk {
                     }
                 },
                 8 => {
-                    lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version())));
+                    lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version_shown())));
                     lines.push(match &self.update {
                         Some(n) => format!("มีรุ่นใหม่ {} ดูว่ามีอะไรใหม่แล้วติดตั้งได้ในศูนย์โปรแกรม", n.version),
                         None => "มีรุ่นใหม่เมื่อไรจะแจ้ง ติดตั้งหรือไม่ เลือกเองได้".into(),
@@ -2772,7 +2772,7 @@ mod desk {
                 net,
                 update: match &self.update {
                     Some(n) => format!("{} {}", if phai_surface::words::language() == "en" { "New version" } else { "มีรุ่นใหม่" }, n.version),
-                    None => phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version())),
+                    None => phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version_shown())),
                 },
                 lines,
                 size: (self.w() as u16, self.h() as u16),
@@ -5421,7 +5421,7 @@ mod desk {
             let ms = if self.frames > 0 { self.draw_ms / self.frames as f64 } else { 0.0 };
             self.about = vec![
                 "เกี่ยวกับเครื่องนี้".into(),
-                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, shell::version()),
+                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, shell::version_shown()),
                 format!("Linux {} · จอ {}x{} · ใช้หน่วยความจำ {used} MiB", kernel.trim(), self.w(), self.h()),
                 format!("วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ · เฉลี่ย {ms:.1} ms ต่อภาพ"),
                 "ฟอนต์ Noto Sans Thai และ IBM Plex Sans Thai (OFL)".into(),

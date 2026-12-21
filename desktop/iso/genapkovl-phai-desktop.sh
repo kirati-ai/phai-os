@@ -53,13 +53,24 @@ mkdir -p "$tmp"/root
 cp -R "$tmp"/etc/skel/.config "$tmp"/root/
 
 # Phai's name (desktop/docs/plan.md ด7); /etc/os-release stays Alpine's
+# The release's stage (build-iso.sh's STAGE; docs/decisions.md 2026-12-21: Preview before Alpha): its own
+# line, read by phai-sys and copied by phai-install; VERSION_ID stays numbers alone (phai-update compares them)
+shown_stage= stage_line=
+case "${PHAI_STAGE:-}" in
+preview) shown_stage=" Preview" ;;
+alpha) shown_stage=" Alpha" ;;
+beta) shown_stage=" Beta" ;;
+rc) shown_stage=" RC" ;;
+esac
+[ -z "${PHAI_STAGE:-}" ] || stage_line="PHAI_STAGE=$PHAI_STAGE"
 makefile root:root 0644 "$tmp"/etc/phai-release <<EOF
 NAME="Phai Desktop"
 ID=phai
 ID_LIKE=alpine
 VERSION_ID=$PHAI_VERSION
-VERSION="$PHAI_VERSION"
-PRETTY_NAME="Phai Desktop $PHAI_VERSION"
+VERSION="$PHAI_VERSION$shown_stage"
+PRETTY_NAME="Phai Desktop $PHAI_VERSION$shown_stage"
+${stage_line}
 VARIANT="Desktop"
 VARIANT_ID=desktop
 HOME_URL="https://monrak.net/"
@@ -160,6 +171,22 @@ rc_add dmesg sysinit
 rc_add mdev sysinit
 rc_add hwdrivers sysinit
 rc_add modloop sysinit
+
+# Nobody logs in with an empty password on the live CD (docs/security.md): Alpine's /etc/shadow leaves root's
+# field empty, so a text console (Ctrl+Alt+F2) let anyone in as root. Before any getty starts (phai-init starts
+# them after the runlevels), every empty field becomes `*`: no password matches it, a key still could. The live
+# CD's text console then has no root login; the installer and the graphical setup run as services, not logins
+mkdir -p "$tmp"/etc/init.d
+makefile root:root 0755 "$tmp"/etc/init.d/phai-live-lock <<'LOCK'
+#!/sbin/openrc-run
+description="No account on the live CD logs in with an empty password"
+start() {
+	ebegin "Locking accounts with an empty password"
+	sed -i -E 's/^([^:]+)::/\1:*:/' /etc/shadow
+	eend $?
+}
+LOCK
+rc_add phai-live-lock boot
 
 rc_add hwclock boot
 rc_add modules boot

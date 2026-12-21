@@ -37,7 +37,9 @@ checked() { # NAME DIR DIRTY_VALUE [CARGO_TOML]: sets repo_ver and repo_commit, 
 	[ -n "$repo_ver" ] || repo_ver=$(sed -n '/^\[package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$manifest" | head -1)
 	[ -n "$repo_ver" ] || die "no version in $manifest"
 	repo_commit=$(git -C "$dir" rev-parse --short=12 HEAD) || die "$name at $dir is not a git repository"
-	if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+	# examples/ is never built onto a CD (each program is built by --bin or -p alone): a change there is not the CD's
+	# (phai-phs's examples/raan-phai/Cargo.lock, another session's, stopped the Preview build on 2026-12-21)
+	if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no -- . ':(exclude)examples')" ]; then
 		[ "$dirty_ok" = 1 ] && [ -n "$test_build" ] || die "$name has uncommitted changes: a CD carries only what is committed (PHAI_$(echo "$name" | tr 'a-z-' 'A-Z_' | sed 's/^PHAI_//')_DIRTY=1 with a TEST build to try them)"
 		repo_commit="$repo_commit+changes"
 	fi
@@ -46,6 +48,14 @@ checked() { # NAME DIR DIRTY_VALUE [CARGO_TOML]: sets repo_ver and repo_commit, 
 }
 stamp() { # NAME: the version file, once the program is in the overlay
 	printf '%s %s %s\n' "$1" "$repo_ver" "$repo_commit" > "$versions/$1.version"
+}
+licence() { # NAME DIR: the program's LICENSE and NOTICE beside it on the CD (/usr/share/licenses/NAME), as its licence asks
+	rm -rf "$overlay/usr/share/licenses/$1"
+	mkdir -p "$overlay/usr/share/licenses/$1"
+	for f in LICENSE NOTICE; do
+		[ -f "$2/$f" ] && cp "$2/$f" "$overlay/usr/share/licenses/$1/"
+	done
+	[ -f "$overlay/usr/share/licenses/$1/LICENSE" ] || die "$1 has no LICENSE at $2"
 }
 unpacked() { # FILE.tar.gz DIR: its one folder's contents as DIR, whole or not at all
 	rm -rf "$2.part" "$2"
@@ -66,6 +76,7 @@ else
 	musl_build "$sql/Cargo.toml" "$root/target/phai-sql" --bin phai-sql-server || die "phai-sql-server was not built"
 	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$overlay/usr/local/bin/phai-sql-server"
 	stamp phai-sql
+	licence phai-sql "$sql"
 fi
 
 # ภาษาไผ่ · PHS (docs/decisions.md 2026-12-16): every PHS site on the CD is built by this same phs. Its source, with
@@ -75,6 +86,7 @@ checked phai-phs "$phs_dir" "${PHAI_PHS_DIRTY:-}"
 musl_build "$phs_dir/Cargo.toml" "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
 cp "$root/target/phai-phs/$arch-unknown-linux-musl/release/phs" "$overlay/usr/local/bin/phs"
 stamp phai-phs
+licence phai-phs "$phs_dir"
 rm -f "$versions/phs.version"
 phs_package="$phs_dir/out/package/phs-$repo_ver-linux-$arch.tar.gz"
 [ -f "$phs_package" ] || die "no $phs_package (phai-phs's tools/package.sh makes it): phs new needs its src/"
@@ -93,6 +105,7 @@ musl_build "$dbs/Cargo.toml" "$root/target/phai-dbstudio" --bin phai-dbstudio ||
 cp "$root/target/phai-dbstudio/$arch-unknown-linux-musl/release/phai-dbstudio" "$overlay/usr/local/bin/phai-dbstudio"
 cp "${PHAI_SQL:-$root/../phai-sql}/docs/brand/phai-dbstudio-icon.png" "$icons/phai-dbstudio.png"
 stamp phai-dbstudio
+licence phai-dbstudio "$dbs"
 
 # สตูดิโอไผ่ · Phai Studio (PHAI_STUDIO: its folder): the released package of the version its Cargo.toml says, laid out
 # as its install.sh lays it for root, so a newer package's install.sh goes over it in place
@@ -121,6 +134,7 @@ sed -e 's|^Exec=.*|Exec=/usr/local/bin/phai-studio %F|' "$overlay/opt/phai-studi
 rm -f "$overlay/opt/phai-studio/phai-studio.desktop"
 printf '%s\n' '#!/bin/sh' '# Phai Studio launcher, written by install.sh' "exec '/opt/phai-studio/phai-studio' \"\$@\"" > "$overlay/usr/local/bin/phai-studio"
 stamp phai-studio
+licence phai-studio "$studio"
 
 # the outside crates Studio's and PHS's libraries take, so a new program or site builds with no network, and the
 # cargo that gives them (until 2026-12-19 the CDs had the libraries alone: neither built anything without the net)

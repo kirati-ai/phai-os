@@ -351,6 +351,18 @@ impl Machine {
     }
 }
 
+/// The release's stage as people read it, Thai first, from /etc/phai-release's `PHAI_STAGE` (docs/decisions.md
+/// 2026-12-21: Preview before Alpha): "รุ่นทดลอง · Preview", or None for a release with no stage.
+pub fn stage_words(phai_release: Option<&str>) -> Option<&'static str> {
+    match phai_release.and_then(|t| parse_assignments(t).remove("PHAI_STAGE")).as_deref().map(str::trim) {
+        Some("preview") => Some("รุ่นทดลอง · Preview"),
+        Some("alpha") => Some("รุ่นอัลฟา · Alpha"),
+        Some("beta") => Some("รุ่นเบตา · Beta"),
+        Some("rc") => Some("รุ่นก่อนออกจริง · RC"),
+        _ => None,
+    }
+}
+
 /// An edition's name as people read it, Thai first (the owner, 2026-12-10: "ให้ขึ้นชื่อไทยก่อน
 /// และค่อยภาษาอังกฤษ"): "Phai Server 0.1.1" is "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.1". Any other name stays.
 pub fn thai_first(name: &str) -> String {
@@ -365,6 +377,15 @@ pub fn thai_first(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stage_in_thai_first() {
+        assert_eq!(stage_words(Some("NAME=\"Phai Desktop\"\nPHAI_STAGE=preview\n")), Some("รุ่นทดลอง · Preview"));
+        assert_eq!(stage_words(Some("PHAI_STAGE=\"rc\"\n")), Some("รุ่นก่อนออกจริง · RC"));
+        assert_eq!(stage_words(Some("PHAI_STAGE=nightly\n")), None);
+        assert_eq!(stage_words(Some("VERSION_ID=1.0.0\n")), None);
+        assert_eq!(stage_words(None), None);
+    }
 
     #[test]
     fn batteries_from_power_supply() {

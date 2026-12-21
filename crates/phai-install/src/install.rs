@@ -208,14 +208,42 @@ impl Edition {
     /// every program reads to know the machine's role (VARIANT_ID), written by the installer for the
     /// role chosen, no longer copied from the CD.
     pub fn release(self, version: &str) -> String {
+        self.release_at(version, &stage_of(&std::fs::read_to_string("/etc/phai-release").unwrap_or_default()))
+    }
+
+    /// [`Self::release`] with the release's stage (`preview`, `alpha`, `beta`, `rc`; empty for none): its
+    /// own `PHAI_STAGE` line and in VERSION and PRETTY_NAME, while VERSION_ID stays numbers alone
+    /// (phai-update compares them; docs/decisions.md 2026-12-21: Preview before Alpha).
+    pub fn release_at(self, version: &str, stage: &str) -> String {
         let (name, variant) = match self {
             Edition::Server => ("Phai Server", "Server"),
             Edition::Desktop => ("Phai Desktop", "Desktop"),
         };
-        format!("NAME=\"{name}\"\nID=phai\nID_LIKE=alpine\nVERSION_ID={version}\nVERSION=\"{version}\"\nPRETTY_NAME=\"{name} {version}\"\nVARIANT=\"{variant}\"\nVARIANT_ID={}\nHOME_URL=\"https://monrak.net/\"\nANSI_COLOR=\"0;32\"\n", self.id())
+        let shown = match stage {
+            "preview" => " Preview",
+            "alpha" => " Alpha",
+            "beta" => " Beta",
+            "rc" => " RC",
+            _ => "",
+        };
+        let line = if shown.is_empty() { String::new() } else { format!("PHAI_STAGE={stage}\n") };
+        format!("NAME=\"{name}\"\nID=phai\nID_LIKE=alpine\nVERSION_ID={version}\nVERSION=\"{version}{shown}\"\nPRETTY_NAME=\"{name} {version}{shown}\"\n{line}VARIANT=\"{variant}\"\nVARIANT_ID={}\nHOME_URL=\"https://monrak.net/\"\nANSI_COLOR=\"0;32\"\n", self.id())
     }
 }
 
+
+/// The stage the running CD's /etc/phai-release names (`PHAI_STAGE`), only one of the four known; else empty.
+pub fn stage_of(release: &str) -> String {
+    let v = release.lines().find_map(|l| l.trim().strip_prefix("PHAI_STAGE=")).unwrap_or("").trim().trim_matches('"');
+    if ["preview", "alpha", "beta", "rc"].contains(&v) { v.to_string() } else { String::new() }
+}
+
+/// Is `svc` of [`runlevels`] linked on this install? Phai's SSH only when a key was given for root (the
+/// answers' `ssh_key`, or a TEST CD's): its certificate is not whole (docs/security.md), so a machine for
+/// people listens on no SSH port until its admin turns it on (`rc-update add phai-ssh default`).
+pub fn linked(svc: &str, ssh_key_given: bool) -> bool {
+    svc != "phai-ssh" || ssh_key_given
+}
 
 /// The device of partition `n` of `disk`: `/dev/sda` + 1 = `/dev/sda1`; a name ending in a digit
 /// takes a `p` (`/dev/nvme0n1p1`, `/dev/mmcblk0p1`), as the kernel names them.
@@ -385,7 +413,8 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("phai-update", "default"),
         // Phai's cron in BusyBox crond's place since 2026-12-09 (crond stays as the way back)
         ("phai-cron", "default"),
-        // Phai's SSH (ร6) in sshd's place since 2026-12-09: linked where its script is (the
+        // Phai's SSH (ร6) in sshd's place since 2026-12-09, linked only when a key was given ([`linked`]);
+        // where its script is (the
         // Server; a Desktop test CD)
         ("phai-ssh", "default"),
         ("phaid", "default"),
@@ -1085,6 +1114,20 @@ mod tests {
         assert!(person.contains(" firefox-esr") && person.contains(" libreoffice-writer "), "{person}");
         let server = apk_of(Edition::Server);
         assert!(server.contains(" firefox-esr ") && server.contains(" font-noto-thai") && !server.contains("libreoffice"), "{server}");
+    }
+
+    #[test]
+    fn ssh_only_with_a_key_and_the_stage_kept() {
+        assert!(!linked("phai-ssh", false) && linked("phai-ssh", true), "no key: no SSH server on the disk");
+        assert!(linked("phaid", false) && linked("phai-fw", false));
+        assert_eq!(stage_of("NAME=\"Phai Desktop\"\nPHAI_STAGE=preview\n"), "preview");
+        assert_eq!(stage_of("PHAI_STAGE=\"rc\"\n"), "rc");
+        assert_eq!(stage_of("PHAI_STAGE=../x\n"), "", "only a known stage");
+        assert_eq!(stage_of("VERSION_ID=1.0.0\n"), "");
+        let r = Edition::Desktop.release_at("1.0.0", "preview");
+        assert!(r.contains("VERSION_ID=1.0.0\n") && r.contains("VERSION=\"1.0.0 Preview\"\n") && r.contains("PRETTY_NAME=\"Phai Desktop 1.0.0 Preview\"\n") && r.contains("PHAI_STAGE=preview\n"), "{r}");
+        let plain = Edition::Server.release_at("1.0.0", "");
+        assert!(!plain.contains("PHAI_STAGE") && plain.contains("PRETTY_NAME=\"Phai Server 1.0.0\"\n"), "{plain}");
     }
 
     #[test]

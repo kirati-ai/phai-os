@@ -9,6 +9,8 @@
 #   desktop/tools/qemu-build.sh start    the machine, waited for on SSH (port 2227)
 #   desktop/tools/qemu-build.sh stop     powered off (ssh poweroff, else QEMU's monitor quits it)
 #   desktop/tools/qemu-build.sh status   running or not
+#   PHAI_BUILD_OFFLINE=1 ... start       with its network closed (QEMU's restrict=on): only SSH from this
+#                                        computer reaches it, nothing it asks for goes out (a build with no download)
 #
 # The disk: $PHAI_BUILD_DISK, default ~/qemu/phai-build.qcow2 (outside every repository).
 # It is 20 GB since 2026-12-09: the Desktop's firmware (2042743) needed more than the 10 GB
@@ -55,7 +57,7 @@ case "${1:-status}" in
 		"$Q/qemu-system-x86_64.exe" -name "Phai build" -accel whpx,kernel-irqchip=off -accel tcg \
 			-machine q35 -smp 6 -m 4096 -display none \
 			-device ahci,id=ahci -drive "if=none,id=d0,format=qcow2,file=$(win "$disk")" -device ide-hd,drive=d0,bus=ahci.0 \
-			-nic "user,model=e1000,hostfwd=tcp:127.0.0.1:$PORT-:22" \
+			-nic "user,model=e1000${PHAI_BUILD_OFFLINE:+,restrict=on},hostfwd=tcp:127.0.0.1:$PORT-:22" \
 			-monitor "tcp:127.0.0.1:$MONITOR,server,nowait" > "$(dirname "$disk")/phai-build.log" 2>&1 &
 		t=$(date +%s)
 		until up; do

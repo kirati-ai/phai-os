@@ -103,7 +103,7 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     live.text.insert("os_th".into(), format!("ระบบปฏิบัติการไผ่ · {th}"));
     // the English name as large as the Thai, the edition and its version on a line of their own
     live.text.insert("os_en".into(), "Phai Operating System".into());
-    live.text.insert("os_ver".into(), format!("{en} v. {}", shell::version()));
+    live.text.insert("os_ver".into(), format!("{en} v. {}", shell::version_shown()));
     live.text.insert("who".into(), l.who.clone());
     live.menu = l.power_menu.clone();
     live.text.insert("asks".into(), l.asks());

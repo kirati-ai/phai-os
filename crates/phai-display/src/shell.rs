@@ -127,6 +127,15 @@ pub fn version() -> String {
     release.map(|r| phai_sys::parse_release(Some(&r), "").version).filter(|v| !v.is_empty()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
 }
 
+/// The version as people read it: [`version`] and the release's stage, Thai first ("1.0.0 รุ่นทดลอง · Preview").
+pub fn version_shown() -> String {
+    let release = std::fs::read_to_string("/etc/phai-release").ok();
+    match phai_sys::stage_words(release.as_deref()) {
+        Some(w) => format!("{} {w}", version()),
+        None => version(),
+    }
+}
+
 /// Where a maximized window's content goes on a `w` x `h` screen: the whole width, from under the
 /// menu bar and its own title bar down to the top of the dock (the owner, 2026-12-06: a maximized
 /// window "ไม่เต็มหน้าจอ", then "ด้านล่างมันต้องถึงแค่ ด้านบน ของ กลุ่ม icon").

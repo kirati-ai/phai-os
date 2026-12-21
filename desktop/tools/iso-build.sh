@@ -10,6 +10,7 @@
 #   desktop/tools/iso-build.sh
 #   PHAI_TEST_KEY=1 desktop/tools/iso-build.sh  # a test CD: an SSH server, and this computer's
 #                                               # key may log in as root (never for people)
+#   PHAI_STAGE=preview, PHAI_OFFLINE=1, PHAI_GPU=1: as server/tools/iso-build.sh says
 set -eu
 
 desktop=$(cd "$(dirname "$0")/.." && pwd)
@@ -77,8 +78,14 @@ rm -rf "$desktop/iso/overlay/usr/share/sounds/phai"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$desktop/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"
 # phai-display with the graphics card (the login page's grove; the owner, 2026-12-11), linked
 # against Alpine's musl to load Mesa's Vulkan
-display=$(sh "$desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
-cp "$display" "$desktop/iso/overlay/usr/local/bin/phai-display"
+# A CD for people leaves the card's feature off (NOTICE, "Not yet fit for GPL-2.0": wgpu's naga takes
+# codespan-reporting and spirv, Apache-2.0 only): phai-display then draws with the processor alone
+if [ "${PHAI_TEST_KEY:-}" = 1 ] || [ "${PHAI_GPU:-}" = 1 ]; then
+	display=$(sh "$desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
+	cp "$display" "$desktop/iso/overlay/usr/local/bin/phai-display"
+else
+	echo ">>> phai-display draws with the processor (no gpu feature: GPL-2.0, NOTICE)"
+fi
 # Phai's own programs from their own repositories, the same on both editions
 arch=x86_64
 test_build=
@@ -107,6 +114,21 @@ mkdir -p "$desktop/iso/overlay/etc/phai/update-keys"
 cp "$root/server/keys/phai-release.pub" "$desktop/iso/overlay/etc/phai/update-keys/phai-release.pub"
 [ "${PHAI_TEST_KEY:-}" = 1 ] && cp "$root/server/keys/phai-dev.pub" "$desktop/iso/overlay/etc/phai/update-keys/phai-dev.pub"
 printf '%s\n' "$version" > "$desktop/iso/VERSION"
+# the stage (docs/decisions.md 2026-12-21: Preview before Alpha), beside VERSION
+stage=${PHAI_STAGE:-}
+case "$stage" in "" | preview | alpha | beta | rc) ;; *) die "PHAI_STAGE is preview, alpha, beta or rc" ;; esac
+rm -f "$desktop/iso/STAGE"
+[ -n "$stage" ] && printf '%s\n' "$stage" > "$desktop/iso/STAGE"
+# Phai OS's licence (GPL-2.0-only), its NOTICE, the written offer for the source (GPL-2.0 section 3) and the commit the
+# CD is built from, made fresh each build
+lic="$desktop/iso/overlay/usr/share/licenses/phai-os"
+rm -rf "$lic"
+mkdir -p "$lic"
+cp "$root/LICENSE" "$root/NOTICE" "$lic/"
+cp "$root/docs/source-offer.txt" "$lic/SOURCE-OFFER.txt"
+commit=$(git -C "$root" rev-parse HEAD)
+[ -z "$(git -C "$root" status --porcelain --untracked-files=no -- crates server desktop assets Cargo.toml)" ] || commit="$commit (with changes not yet committed)"
+printf '%s\n' "$commit" > "$lic/SOURCE-COMMIT"
 rm -f "$desktop/iso/test-key.pub"
 if [ "${PHAI_TEST_KEY:-}" = 1 ]; then
 	echo ">>> A TEST CD: SSH with this computer's key"
@@ -118,7 +140,7 @@ started=
 if [ "$BUILD_VM" = qemu ]; then
 	if ! $SSH true 2> /dev/null; then
 		echo ">>> Starting $VM"
-		sh "$desktop/tools/qemu-build.sh" start
+		PHAI_BUILD_OFFLINE=${PHAI_OFFLINE:-} sh "$desktop/tools/qemu-build.sh" start
 		started=1
 	fi
 elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
@@ -141,11 +163,13 @@ $SSH 'cat > /root/phai-desktop/iso/build-iso.sh' < "$root/server/iso/build-iso.s
 
 mkdir -p "$desktop/out"
 start=$(date +%s)
-$SSH "EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 | tee "$desktop/out/build.log"
+offline_env=
+[ "${PHAI_OFFLINE:-}" = 1 ] && offline_env="PHAI_APKS=/var/cache/phai-iso/apks-desktop PHAI_APORTS=/var/cache/phai-iso/aports"
+$SSH "$offline_env EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 | tee "$desktop/out/build.log"
 [ "$(tail -n 1 "$desktop/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see desktop/out/build.log"
 took=$(( $(date +%s) - start ))
 
-name="phai-desktop-$version-x86_64"
+name="phai-desktop-$version${stage:+-$stage}-x86_64"
 # a TEST disc has a name of its own, as the Server's has: it never takes the place of the one for people
 test_name=${test_build:+-test}
 scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name$test_name.iso"
@@ -157,4 +181,5 @@ if [ -n "$started" ]; then
 		$SSH poweroff || true
 	fi
 fi
+rm -f "$desktop/iso/STAGE"
 echo ">>> Done: $desktop/out/$name$test_name.iso ($(du -h "$desktop/out/$name$test_name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"

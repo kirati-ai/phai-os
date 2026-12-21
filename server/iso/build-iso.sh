@@ -110,6 +110,8 @@ if ! id "$BUILD_USER" > /dev/null 2>&1; then
 	adduser -D "$BUILD_USER"
 fi
 addgroup "$BUILD_USER" abuild 2> /dev/null || true
+# the build user takes the kept packages by hard link (apk fetch --link), so they are its own
+[ -z "$offline" ] || chown -R "$BUILD_USER" "$PHAI_APKS"
 home=$(getent passwd "$BUILD_USER" | cut -d: -f6)
 
 # The CD's package list is signed with this key, and the key goes on the CD

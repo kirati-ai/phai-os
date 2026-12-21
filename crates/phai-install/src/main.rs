@@ -341,7 +341,7 @@ fn install_disk(file: &str) -> ExitCode {
                 }
                 r
             }
-            Step::Services => services(),
+            Step::Services => services(a.ssh_key.is_some()),
             Step::MbrCode => mbr_code(&a.disk),
             Step::Mkfs(fs, dev, label) => mkfs(*fs, dev, label),
             Step::Mkswap(dev, uuid) => mkswap(dev, uuid),
@@ -369,11 +369,15 @@ fn install_disk(file: &str) -> ExitCode {
 
 /// The installed system's runlevels: what `install::runlevels` lists and nothing else.
 #[cfg(unix)]
-fn services() -> Result<(), String> {
-    use phai_install::install::{runlevels, TARGET};
+fn services(ssh_key_given: bool) -> Result<(), String> {
+    use phai_install::install::{linked, runlevels, TARGET};
     let base = format!("{TARGET}/etc/runlevels");
     let _ = std::fs::remove_dir_all(&base);
     for (svc, level) in runlevels() {
+        if !linked(svc, ssh_key_given) {
+            println!("  ({svc}: off until the admin turns it on)");
+            continue;
+        }
         if !std::path::Path::new(&format!("{TARGET}/etc/init.d/{svc}")).exists() {
             println!("  (no service {svc}: left out)");
             continue;
@@ -386,7 +390,7 @@ fn services() -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn services() -> Result<(), String> {
+fn services(_ssh_key_given: bool) -> Result<(), String> {
     Err("installing runs on Linux".into())
 }
 
