@@ -41,6 +41,19 @@ pub const EVENTS: [Event; 11] = [
     Event { id: "battery-low", thai: "แบตเตอรี่ใกล้หมด", skippable: false },
 ];
 
+/// The longest the shutdown sound may be: the machine waits for it before the screen goes dark.
+pub const SHUTDOWN_MAX_SECONDS: f64 = 2.0;
+
+/// Drafts of the shutdown sound for the owner to choose by ear (the owner, 2026-12-21: "น่าจะมีเสียงตอนปิดเครื่อง
+/// ด้วย", then "เอาเสียงตอนปิดเครื่องมาให้เลือกหน่อย"): the id [`render`] takes, its letter, what it is. The one
+/// chosen becomes the event `shutdown`; until then none is on the CD (`phai-sound drafts DIR` writes them).
+pub const SHUTDOWN_DRAFTS: [(&str, &str, &str); 4] = [
+    ("shutdown-1", "ก", "the sign-in sound going down: wind, chord, strong bass, bamboo C6 G5 E5 C5 falling (1.8 s)"),
+    ("shutdown-2", "ข", "wind fading out over a soft low C, one quiet bamboo G4 (1.9 s)"),
+    ("shutdown-3", "ค", "two bamboo knocks descending G5 to C5 over a light bass (1.2 s)"),
+    ("shutdown-4", "ง", "a short sign-in chord resolving down, G to C, with a last bamboo E5 (2.0 s)"),
+];
+
 /// The sound named `id`, if there is one (anything else, a path or a typo, is none).
 pub fn event(id: &str) -> Option<Event> {
     EVENTS.iter().copied().find(|e| e.id == id)
@@ -229,6 +242,19 @@ fn signin(n: &mut Noise) -> Take {
     t
 }
 
+/// ปิดเครื่อง ง: the sign-in sound's chord, short, then resolving down (G to C) on the strong bass, a last
+/// bamboo note over it.
+fn resolve(n: &mut Noise) -> Take {
+    let mut t = Take::new(2.0);
+    t.put(0.0, &wind(1.9, n), 0.18, 0.5);
+    t.put(0.05, &pad(&[hz("G3"), hz("D4"), hz("B4")], 0.95), 0.35, 0.5);
+    t.put(0.05, &bass(hz("G2"), 0.95), BASS * 0.8, 0.5);
+    t.put(0.8, &pad(&[hz("C4"), hz("G4"), hz("E5")], 1.15), 0.4, 0.5);
+    t.put(0.8, &bass(hz("C2"), 1.15), BASS, 0.5);
+    t.put(0.9, &bamboo(hz("E5"), 1.05), 0.6, 0.5);
+    t
+}
+
 fn take(id: &str, n: &mut Noise) -> Option<Take> {
     let r = |total, notes, chord, breeze, chord_gain, low, low_gain| Recipe { total, notes, chord, breeze, chord_gain, low, low_gain };
     let t = match id {
@@ -242,6 +268,11 @@ fn take(id: &str, n: &mut Noise) -> Option<Take> {
         "error" => grove(&r(1.3, &[(0.04, "D5", 0.45), (0.3, "A4", 0.55)], &["D3", "A3"], 0.05, 0.35, Some("D2"), 0.3), n),
         "plug" => grove(&r(0.75, &[(0.02, "C5", 0.4), (0.14, "G5", 0.6)], &[], 0.0, 0.4, None, 0.0), n),
         "unplug" => grove(&r(0.75, &[(0.02, "G5", 0.6), (0.14, "C5", 0.4)], &[], 0.0, 0.4, None, 0.0), n),
+        // ปิดเครื่อง, the drafts (SHUTDOWN_DRAFTS)
+        "shutdown-2" => grove(&r(1.9, &[(0.5, "G4", 0.5)], &["C4"], 0.4, 0.2, Some("C2"), 0.8), n),
+        "shutdown-3" => grove(&r(1.2, &[(0.05, "G5", 0.4), (0.35, "C5", 0.6)], &[], 0.05, 0.3, Some("C2"), 0.4), n),
+        "shutdown-4" => resolve(n),
+        "shutdown-1" => grove(&r(1.8, &[(0.08, "C6", 0.55), (0.36, "G5", 0.45), (0.64, "E5", 0.55), (0.92, "C5", 0.5)], &["C4", "G4"], 0.2, 0.35, Some("C2"), 1.0), n),
         "battery-low" => grove(&r(1.6, &[(0.04, "G5", 0.5), (0.36, "E5", 0.5), (0.68, "C5", 0.5)], &["C4"], 0.04, 0.2, Some("C2"), 0.6), n),
         _ => return None,
     };
@@ -350,6 +381,11 @@ pub fn render(id: &str) -> Option<Vec<f32>> {
 
 /// The sound as a WAV file: RIFF, PCM 16-bit, 48 kHz, stereo.
 pub fn wav(frames: &[f32]) -> Vec<u8> {
+    wav_at(frames, RATE)
+}
+
+/// The sound as a WAV file at `rate` (stereo, 16-bit): for drafts heard on another computer (44.1 kHz).
+pub fn wav_at(frames: &[f32], rate: u32) -> Vec<u8> {
     let data = frames.len() * 2;
     let mut b = Vec::with_capacity(44 + data);
     b.extend_from_slice(b"RIFF");
@@ -358,8 +394,8 @@ pub fn wav(frames: &[f32]) -> Vec<u8> {
     b.extend_from_slice(&16u32.to_le_bytes());
     b.extend_from_slice(&1u16.to_le_bytes()); // PCM
     b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&RATE.to_le_bytes());
-    b.extend_from_slice(&(RATE * 4).to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 4).to_le_bytes());
     b.extend_from_slice(&4u16.to_le_bytes());
     b.extend_from_slice(&16u16.to_le_bytes());
     b.extend_from_slice(b"data");
@@ -419,7 +455,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_as_long_as_its_recipe_equally_loud_and_never_above_minus_6_db() {
-        let lengths = [3.6, 2.8, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6];
+        let lengths = [3.6, 2.8, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6, 1.8];
         for (e, secs) in EVENTS.iter().zip(lengths) {
             let x = render(e.id).unwrap();
             assert_eq!(x.len(), len(secs) * 2, "{}", e.id);
@@ -432,6 +468,28 @@ mod tests {
             // it starts at once and ends in silence
             assert!(x[x.len() - 2].abs() < 1e-3 && x[x.len() - 1].abs() < 1e-3, "{}", e.id);
         }
+    }
+
+    /// Every shutdown draft: made the same every time from its recipe, no longer than the machine waits
+    /// for it, as loud as the other sounds and never above -6 dB, each different.
+    #[test]
+    fn the_shutdown_drafts_are_short_equal_and_the_same_every_time() {
+        let mut all = vec![];
+        for (id, _, _) in SHUTDOWN_DRAFTS {
+            let x = render(id).unwrap();
+            assert_eq!(render(id).unwrap(), x, "{id}");
+            let secs = x.len() as f64 / 2.0 / RATE as f64;
+            assert!(secs <= SHUTDOWN_MAX_SECONDS, "{id}: {secs} s");
+            assert!(x.iter().fold(0.0f32, |m, v| m.max(v.abs())) <= 0.5 + 1e-6, "{id}");
+            let r = db(rms(&x));
+            assert!(r <= -22.9 && r > -27.0, "{id}: {r:.1} dB RMS");
+            assert!(!all.contains(&x), "{id} is another's");
+            all.push(x);
+        }
+        // not on the CD until one is chosen
+        assert!(EVENTS.iter().all(|e| !e.id.starts_with("shutdown")));
+        let w = wav_at(&all[0], 44100);
+        assert_eq!(u32::from_le_bytes([w[24], w[25], w[26], w[27]]), 44100);
     }
 
     #[test]

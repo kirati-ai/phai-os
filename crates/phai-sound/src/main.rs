@@ -1,9 +1,12 @@
 //! `phai-sound`: Phai OS's system sounds (chime.rs).
 //!
 //!   phai-sound make DIR     write every sound as DIR/ID.wav (the CD's build, on the build computer)
+//!   phai-sound drafts DIR   the shutdown sound's drafts (chime::SHUTDOWN_DRAFTS) as DIR/ก.wav..., and the sign-in
+//!                           sound as DIR/startup.wav, at 44.1 kHz, for the owner to choose by ear
 //!   phai-sound play ID      play one, as the person whose session it is (phai-display runs it)
 //!   phai-sound off | on     the person's own switch (ตั้งค่า > เสียง > เสียงของระบบ)
 //!   phai-sound state        "on" or "off"
+//!   phai-sound shutdown off | on | state   the shutdown sound's own switch (on unless turned off)
 //!   phai-sound list         the sounds' ids and Thai names
 //!
 //! What if, for `play`:
@@ -36,12 +39,25 @@ fn main() -> ExitCode {
             Some(dir) => make(Path::new(dir)),
             None => Err("usage: phai-sound make DIR".into()),
         },
+        Some("drafts") => match arg(1) {
+            Some(dir) => drafts(Path::new(dir)),
+            None => Err("usage: phai-sound drafts DIR".into()),
+        },
         Some("play") => match arg(1).and_then(chime::event) {
             Some(e) => play(e),
             None => Err(format!("no such sound: {} (phai-sound list)", arg(1).unwrap_or(""))),
         },
         Some("off") => set(false),
         Some("on") => set(true),
+        Some("shutdown") => match arg(1) {
+            Some("off") => set_in(shutdown_file(), false),
+            Some("on") => set_in(shutdown_file(), true),
+            Some("state") => {
+                println!("{}", if shutdown_on() { "on" } else { "off" });
+                Ok(())
+            }
+            _ => Err("usage: phai-sound shutdown on | off | state".into()),
+        },
         Some("state") => {
             println!("{}", if on() { "on" } else { "off" });
             Ok(())
@@ -74,6 +90,19 @@ fn make(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn drafts(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let list = chime::SHUTDOWN_DRAFTS.iter().map(|(id, letter, _)| (*id, letter.to_string())).chain([("login", "startup".to_string())]);
+    for (id, name) in list {
+        let x = chime::render(id).ok_or("no recipe")?;
+        let y = phai_sound::mix::Rate::new(chime::RATE, 44100).run(&x);
+        let p = dir.join(format!("{name}.wav"));
+        std::fs::write(&p, chime::wav_at(&y, 44100)).map_err(|err| format!("{}: {err}", p.display()))?;
+        println!("{} {:.2} s ({id})", p.display(), y.len() as f64 / 2.0 / 44100.0);
+    }
+    Ok(())
+}
+
 /// The person's switch: `~/.config/phai/sounds` holds "off" while their system sounds are off.
 fn switch_file() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/phai/sounds"))
@@ -84,8 +113,22 @@ fn on() -> bool {
     switch_file().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim() != "off").unwrap_or(true)
 }
 
+/// The shutdown sound's own switch (เสียงตอนปิดเครื่อง): `~/.config/phai/sounds-shutdown` holds "off" while it is
+/// off; on by default. System sounds off silence it too.
+fn shutdown_file() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| Path::new(&h).join(".config/phai/sounds-shutdown"))
+}
+
+fn shutdown_on() -> bool {
+    shutdown_file().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.trim() != "off").unwrap_or(true)
+}
+
 fn set(on: bool) -> Result<(), String> {
-    let p = switch_file().ok_or("no HOME")?;
+    set_in(switch_file(), on)
+}
+
+fn set_in(file: Option<PathBuf>, on: bool) -> Result<(), String> {
+    let p = file.ok_or("no HOME")?;
     if on {
         match std::fs::remove_file(&p) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", p.display())),
@@ -113,7 +156,7 @@ fn play(e: chime::Event) -> Result<(), String> {
         std::thread::sleep(Duration::from_secs(10));
         std::process::exit(0);
     });
-    if !on() {
+    if !on() || (e.id == "shutdown" && !shutdown_on()) {
         return Ok(());
     }
     // a notice right after another sound is skipped: a burst is one sound
