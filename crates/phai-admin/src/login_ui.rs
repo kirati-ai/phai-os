@@ -10,7 +10,7 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Login",
     title: "เข้าสู่ระบบ",
-    size: [420, 420],
+    size: [420, 676],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "เข้าสู่ระบบ", bounds: [16, 12, 388, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "done", text: "", bounds: [16, 52, 388, 24], anchor: 3, class: "success start-hidden", image: "yes", font_size: 0, bold: false, on_click: "" },
@@ -28,6 +28,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "note", text: "สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้", bounds: [16, 364, 388, 20], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "forgot", text: "ลืมรหัสผ่าน", bounds: [16, 388, 180, 28], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "forgot" },
         Control { kind: Kind::Button, id: "by_password", text: "ใช้รหัสผ่าน", bounds: [208, 388, 196, 28], anchor: 3, class: "flat start-hidden", image: "", font_size: 0, bold: false, on_click: "by_password" },
+        Control { kind: Kind::Button, id: "cert", text: "ดาวน์โหลดใบรับรองของเครื่องนี้", bounds: [16, 428, 388, 28], anchor: 3, class: "link", image: "key", font_size: 0, bold: false, on_click: "cert" },
+        Control { kind: Kind::Label, id: "cert_print", text: "", bounds: [16, 460, 388, 84], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "cert_how", text: "", bounds: [16, 548, 388, 112], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -74,6 +77,9 @@ pub trait LoginEvents {
     fn by_password(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn cert(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -82,6 +88,7 @@ pub fn clicked<E: LoginEvents + ?Sized>(events: &mut E, c: &Control) {
         "sign_in" => events.sign_in(c),
         "forgot" => events.forgot(c),
         "by_password" => events.by_password(c),
+        "cert" => events.cert(c),
         _ => {}
     }
 }

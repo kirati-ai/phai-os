@@ -26,6 +26,9 @@ struct Fake {
     /// What the site was asked, and what it answers (None: no site).
     site_asked: Mutex<Vec<SiteAsk>>,
     site_says: Mutex<Option<Response>>,
+    /// HTTPS beside HTTP (phaid: unless /etc/phai/no-https), and the authority's certificate.
+    https: bool,
+    ca: Option<Vec<u8>>,
 }
 
 /// The owner's second step in the tests (RFC 6238's own secret).
@@ -40,6 +43,12 @@ impl Fake {
 }
 
 impl Work for Fake {
+    fn https(&self) -> bool {
+        self.https
+    }
+    fn ca(&self) -> Option<Vec<u8>> {
+        self.ca.clone()
+    }
     fn status(&self) -> Result<Status, String> {
         Ok(Status {
             machine: phai_sys::Machine {
@@ -862,7 +871,7 @@ fn the_status_page_warns() {
     s.machine.memory.total_kib = 1000;
     s.machine.memory.in_use_kib = 950;
     s.machine.load = [0.1, 5.0, 1.0];
-    let t = status::body(&s, "x<y");
+    let t = status::body(&s, "http://x<y/phai/", None);
     assert!(t.contains("id=\"warn\"") && !t.contains("id=\"fine\""), "{t}");
     assert!(t.contains("หน่วยความจำใกล้เต็ม<br>เครื่องทำงานหนักมาตลอด 5 นาที"), "{t}");
     assert!(t.contains("รันจากแผ่น ยังไม่ได้ติดตั้ง") && t.contains("http://x&lt;y/phai/"), "the Host escaped: {t}");
@@ -971,4 +980,72 @@ fn the_sites_door() {
     for (n, v) in GUARDS {
         assert_eq!(r.header(n), Some(v), "{n}");
     }
+}
+
+/// The owner, 2026-12-21: the status page's QR and the address under it are https:// where the
+/// machine has HTTPS (HTTP only sends people on), the name as asked without HTTP's port, a Host that
+/// is no name never repeated; HTTP stays on the CD and where HTTPS is off.
+#[test]
+fn the_status_page_gives_https() {
+    let ca = b"\x30\x03\x02\x01\x07".to_vec();
+    let a = Admin::new(Fake { https: true, ca: Some(ca.clone()), ..Fake::new(true) }, PIN.into());
+    let mut r = request("GET", "/phai/", None, "");
+    r.headers[0].1 = "192.168.0.108:80".into();
+    let page = text(&a.handle_over(&r, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
+    assert!(page.contains("https://192.168.0.108/phai/") && !page.contains("http://192.168.0.108"), "{page}");
+    // the QR says the same (its picture is the address's modules, so compare with one made from it)
+    let mut q = request("GET", "/phai/qr.svg", None, "");
+    q.headers[0].1 = "192.168.0.108".into();
+    let svg = text(&a.handle_over(&q, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
+    assert_eq!(svg, phai_qr::encode(b"https://192.168.0.108/phai/", phai_qr::Level::M).unwrap().to_svg(4));
+    // a Host that is no name: the machine's own
+    q.headers[0].1 = "evil.example/x@y".into();
+    let svg = text(&a.handle_over(&q, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
+    assert_eq!(svg, phai_qr::encode(b"https://phai/phai/", phai_qr::Level::M).unwrap().to_svg(4));
+    // HTTPS off, or the CD: http:// as asked
+    for fake in [Fake { https: false, ..Fake::new(true) }, Fake { https: true, ..Fake::new(false) }] {
+        let a = Admin::new(fake, PIN.into());
+        let page = text(&a.handle_over(&request("GET", "/phai/", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::HttpOnly));
+        assert!(page.contains("http://phai.local/phai/") && !page.contains("https://phai.local"), "{page}");
+    }
+}
+
+/// ดาวน์โหลดใบรับรองของเครื่องนี้ (the owner, 2026-12-21) on the status page and the sign-in page:
+/// the authority's public certificate alone, its fingerprint beside the button, short steps for
+/// each kind of device; no session needed, nothing typed is read, none of it where there is no
+/// authority, and only to the office (as every page but the look's files).
+#[test]
+fn this_machines_certificate_from_both_pages() {
+    let ca = b"\x30\x03\x02\x01\x07".to_vec();
+    let a = Admin::new(Fake { https: true, ca: Some(ca.clone()), ..Fake::new(true) }, PIN.into());
+    let fp = ca::fingerprint(&ca);
+    for path in ["/phai/", "/phai/login"] {
+        let page = text(&a.handle_over(&request("GET", path, None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
+        assert!(page.contains("value=\"cert\"") && page.contains("ดาวน์โหลดใบรับรองของเครื่องนี้"), "{path}: {page}");
+        assert!(page.contains(&fp[..23]) && page.contains(&fp[72..]), "the fingerprint, 8 pairs a line: {path}");
+        for kind in ["Windows:", "Android:", "iPhone:", "เดสก์ท็อปไผ่:", "จัดการเซิร์ฟเวอร์ › ใบรับรองไผ่"] {
+            assert!(page.contains(kind), "{path} {kind}");
+        }
+    }
+    let got = |path: &str, body: &str| a.handle_over(&request("POST", path, None, body), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https);
+    for (path, body) in [("/phai/thanks", "button=cert"), ("/phai/login", "way=password&login=rung&password=wrong&button=cert"), ("/phai/login", "way=pin&pin=000000&button=cert")] {
+        let r = got(path, body);
+        assert_eq!((r.status, r.header("content-type")), (200, Some("application/x-x509-ca-cert")), "{path} {body}");
+        assert_eq!(r.header("content-disposition"), Some("attachment; filename=\"phai-ca.crt\""));
+        assert_eq!(r.body, ca, "the certificate's bytes alone");
+        assert!(r.header("set-cookie").is_none(), "no session begun: {path}");
+    }
+    // nothing typed was tried: no PIN pause, no password logged as wrong
+    assert_eq!(a.work().pauses.load(Ordering::SeqCst), 0);
+    assert!(a.work().logged.lock().unwrap().iter().all(|l| !l.contains("rung") && !l.contains("PIN")), "{:?}", a.work().logged.lock().unwrap());
+    // ขอบคุณ still goes on to the thanks page
+    assert_eq!(got("/phai/thanks", "button=thanks").status, 303);
+    // outside the office: refused, as the pages are
+    let far = a.handle_over(&request("POST", "/phai/thanks", None, "button=cert"), NOW, "8.8.8.8".parse().unwrap(), Over::Https);
+    assert_eq!(far.status, 403);
+    // no authority yet: no button, no fingerprint, and the POST finds nothing
+    let none = admin(true);
+    let page = text(&none.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
+    assert!(!page.contains("value=\"cert\"") && !page.contains("ลายนิ้วมือ"), "{page}");
+    assert_eq!(none.handle_over(&request("POST", "/phai/thanks", None, "button=cert"), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https).status, 404);
 }

@@ -166,6 +166,11 @@ pub trait Work: Send + Sync {
     fn ca(&self) -> Option<Vec<u8>> {
         None
     }
+    /// Whether the pages are served over HTTPS too (phaid: unless /etc/phai/no-https): the status
+    /// page's address and its QR are then https:// (the owner, 2026-12-21).
+    fn https(&self) -> bool {
+        false
+    }
     /// The authority's revocation list (DER), for /phai/ca.crl (บร4).
     fn crl(&self) -> Option<Vec<u8>> {
         None
@@ -867,6 +872,28 @@ impl<W: Work> Admin<W> {
         self.work.status().map(|s| s.machine.hostname).ok().filter(|h| good_hostname(h)).unwrap_or_else(|| host.split(':').next().unwrap_or("").trim_end_matches(".local").to_string())
     }
 
+    /// ดาวน์โหลดใบรับรองของเครื่องนี้ (status page, sign-in page): the authority's public certificate
+    /// (DER), the same bytes as /phai/phai-ca.crt; never a key (Work::ca gives a certificate only).
+    fn this_machine_ca(&self) -> Response {
+        match self.work.ca() {
+            Some(der) => Response::new(200).with("Content-Type", ca::THIS_MACHINE.0).with("Content-Disposition", &format!("attachment; filename=\"{}\"", ca::THIS_MACHINE.1)).with("Cache-Control", "no-store").body(der),
+            None => Response::new(404),
+        }
+    }
+
+    /// The address of `path` on this machine as people should open it: HTTPS on an installed machine
+    /// that has it (the owner, 2026-12-21: the status page's QR and the line under it said http://, and
+    /// HTTP only sends people on), the name as asked and checked as [`https_location`] does, without
+    /// HTTP's port; HTTP on the CD (a phone installs from it before anything trusts the machine) and
+    /// where HTTPS is off.
+    fn here(&self, host: &str, on_cd: bool, path: &str) -> String {
+        if !on_cd && self.work.https() {
+            https_location(Some(host), &self.machine_name(host), path)
+        } else {
+            format!("http://{host}{path}")
+        }
+    }
+
     /// The answer to one request that came [`Over`] HTTP or HTTPS (docs/admin.md, decision 52,
     /// after ว4): on an installed machine a page asked over HTTP is sent to the same page over
     /// HTTPS (301 for a page, 308 for a form, which keeps its method), except the authority's
@@ -993,18 +1020,20 @@ impl<W: Work> Admin<W> {
                 Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),
                 Err(_) => Response::new(404),
             },
-            ("/phai/qr.svg", true, _) => match phai_qr::encode(format!("http://{host}/phai/").as_bytes(), phai_qr::Level::M) {
+            ("/phai/qr.svg", true, _) => match phai_qr::encode(self.here(&host, on_cd, "/phai/").as_bytes(), phai_qr::Level::M) {
                 Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),
                 Err(_) => Response::new(404),
             },
             ("/phai/", true, _) => match self.work.status() {
-                Ok(s) => html(&format!("สถานะ {}", s.machine.hostname), "/phai/", status::body(&s, &host), Some(30)),
+                Ok(s) => html(&format!("สถานะ {}", s.machine.hostname), "/phai/", status::body(&s, &self.here(&host, on_cd, "/phai/"), self.work.ca().as_deref()), Some(30)),
                 Err(e) => {
                     self.work.log(&format!("phaid: status for the page: {e}"));
                     Response::html(500, page("สถานะ", "/phai/", &who, &done_body("อ่านสถานะเครื่องไม่ได้"), Some(30)))
                 }
             },
             // the status page's ขอบคุณ (a form's button) posts here: the page is a GET
+            // ดาวน์โหลดใบรับรองของเครื่องนี้ on the status page: the authority's public certificate alone
+            ("/phai/thanks", false, "POST") if status::cert_pressed(&String::from_utf8_lossy(&req.body)) => self.this_machine_ca(),
             ("/phai/thanks", false, "POST") => Response::see_other("/phai/thanks"),
             ("/phai/thanks", true, _) => html("ขอบคุณ", "", thanks::body(&thanks::parse_apk_list(&self.work.packages()), &phai_sys::clean::phai_programs_here()), None),
             ("/phai/login", true, _) => {
@@ -1015,17 +1044,20 @@ impl<W: Work> Admin<W> {
                 } else if enrolling {
                     Response::see_other("/phai/two-step")
                 } else if coding && !req.query.split('&').any(|p| p == "pin" || p == "again") {
-                    html("เข้าสู่ระบบ", "/phai/login", login::body(login::Way::Code, None, ""), None)
+                    html("เข้าสู่ระบบ", "/phai/login", login::body(self.work.ca().as_deref(), login::Way::Code, None, ""), None)
                 } else {
                     let with_pin = req.query.split('&').any(|p| p == "pin" || p.starts_with("pin="));
                     let way = if with_pin || on_cd { login::Way::Pin { on_cd } } else { login::Way::Password };
-                    html("เข้าสู่ระบบ", "/phai/login", login::body(way, None, ""), None)
+                    html("เข้าสู่ระบบ", "/phai/login", login::body(self.work.ca().as_deref(), way, None, ""), None)
                 }
             }
             ("/phai/login", false, "POST") => {
                 let form = req.form();
-                if let login::Asked::Page(way) = login::asked(&form, &String::from_utf8_lossy(&req.body), on_cd) {
-                    return html("เข้าสู่ระบบ", "/phai/login", login::body(way, None, ""), None);
+                match login::asked(&form, &String::from_utf8_lossy(&req.body), on_cd) {
+                    login::Asked::Page(way) => return html("เข้าสู่ระบบ", "/phai/login", login::body(self.work.ca().as_deref(), way, None, ""), None),
+                    // the certificate before anything typed is read: no PIN or password tried, none counted
+                    login::Asked::Cert => return self.this_machine_ca(),
+                    login::Asked::SignIn => {}
                 }
                 let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 let cookie = |token: &str| format!("{COOKIE}={token}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict");
@@ -1033,15 +1065,15 @@ impl<W: Work> Admin<W> {
                 if let Some(pin) = raw("pin").or_else(|| on_cd.then(String::new)) {
                     return match self.try_pin(pin.trim(), now) {
                         Ok(token) => Response::see_other(if on_cd { "/phai/" } else { "/phai/recover" }).with("Set-Cookie", &cookie(&token)),
-                        Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Pin { on_cd }, Some((false, &why)), ""), None)),
+                        Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Pin { on_cd }, Some((false, &why)), ""), None)),
                     };
                 }
                 // the second step: the code of the phone, in the session the password began
                 if let (Some(typed), Some(r @ Role::Code { .. }), Some(token)) = (raw("code"), role.clone(), req.cookie(COOKIE)) {
                     return match self.try_code(&token, r, &typed, now) {
                         Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
-                        Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), ""), None)),
-                        Err((false, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Code, Some((false, &why)), ""), None)),
+                        Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Password, Some((false, &why)), ""), None)),
+                        Err((false, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Code, Some((false, &why)), ""), None)),
                     };
                 }
                 let login = raw("login").unwrap_or_default().trim().to_string();
@@ -1054,7 +1086,7 @@ impl<W: Work> Admin<W> {
                         let (token, to) = self.after_password(login, now);
                         Response::see_other(to).with("Set-Cookie", &cookie(&token))
                     }
-                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), &login), None)),
+                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Password, Some((false, &why)), &login), None)),
                 }
             }
             ("/phai/two-step", true, _) => match &role {
@@ -1081,7 +1113,7 @@ impl<W: Work> Admin<W> {
                         };
                         match self.try_code(&token, r, &typed, now) {
                             Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
-                            Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), ""), None)),
+                            Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Password, Some((false, &why)), ""), None)),
                             Err((false, why)) => Response::html(403, page("ตั้งรหัส 6 หลัก", "", &who, &two_step::body(&secret, "/phai/two-step.svg", Some(&why)), None)),
                         }
                     }
@@ -1146,7 +1178,7 @@ impl<W: Work> Admin<W> {
                             self.end(&t);
                         }
                         let who = Who { signed_in: false, recovering: false, on_cd, name: String::new() };
-                        let body = login::body(login::Way::Password, Some((true, &format!("ตั้งรหัสผ่านแล้ว เข้าสู่ระบบด้วยชื่อ {login} และรหัสผ่านใหม่"))), &login);
+                        let body = login::body(self.work.ca().as_deref(), login::Way::Password, Some((true, &format!("ตั้งรหัสผ่านแล้ว เข้าสู่ระบบด้วยชื่อ {login} และรหัสผ่านใหม่"))), &login);
                         Response::html(200, page("เข้าสู่ระบบ", "/phai/login", &who, &body, None)).with("Set-Cookie", &format!("{COOKIE}=; Path=/phai/; Max-Age=0; HttpOnly; SameSite=Strict"))
                     }
                     Err(why) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover::body(&self.work.admins(), Some((false, &why)), &form), None),

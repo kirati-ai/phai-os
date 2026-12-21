@@ -21,17 +21,51 @@ pub fn fingerprint(der: &[u8]) -> String {
     phai_crypto::Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
 }
 
+/// The fingerprint as a page shows it: 8 pairs a line (a phone's 375 px holds it, and it is read
+/// and compared a line at a time).
+pub fn print_lines(der: &[u8]) -> String {
+    let pairs: Vec<String> = fingerprint(der).split(':').map(String::from).collect();
+    pairs.chunks(8).map(|c| c.join(":")).collect::<Vec<_>>().join("\n")
+}
+
+/// How each kind of device trusts the file of [`THIS_MACHINE`], in short (the steps in full are on
+/// /phai/ca). A server that is not this one can offer a certificate of its own, so the last line
+/// sends people to the machine's own screen to compare the fingerprint first.
+pub const STEPS: &str = "Windows: เปิดไฟล์ › ติดตั้งใบรับรอง › เครื่องนี้ › Trusted Root Certification Authorities\n\
+Android: การตั้งค่า › ความปลอดภัย › ติดตั้งใบรับรอง › ใบรับรอง CA\n\
+iPhone: การตั้งค่า › ดาวน์โหลดโปรไฟล์แล้ว › ติดตั้ง แล้วเปิดใบนี้ใน ทั่วไป › เกี่ยวกับ › การตั้งค่าความเชื่อถือใบรับรอง\n\
+เดสก์ท็อปไผ่: เข้าร่วมออฟฟิศแล้วได้ใบนี้เอง ไม่ต้องดาวน์โหลด\n\
+ก่อนติดตั้ง เทียบลายนิ้วมือกับจอของเครื่องนี้: จัดการเซิร์ฟเวอร์ › ใบรับรองไผ่";
+
+/// The file the button ดาวน์โหลดใบรับรองของเครื่องนี้ gives (the owner, 2026-12-21): the
+/// authority's public certificate alone (DER, as /phai/phai-ca.crt; Windows, Android and iPhone
+/// all take a `.crt` of this type), never its key: its content type, its name and its bytes.
+pub const THIS_MACHINE: (&str, &str) = ("application/x-x509-ca-cert", "phai-ca.crt");
+
+/// Fills a page's ใบรับรองของเครื่องนี้ (the controls `cert`, `cert_print`, `cert_how`, on the
+/// status page and the sign-in page): hidden where the machine has no authority yet.
+pub fn fill(live: &mut phai_surface::Live, der: Option<&[u8]>) {
+    match der {
+        Some(d) => {
+            live.set_text("cert_print", format!("ลายนิ้วมือ SHA-256:\n{}", print_lines(d)));
+            live.set_text("cert_how", STEPS);
+        }
+        None => {
+            for id in ["cert", "cert_print", "cert_how"] {
+                live.hidden.insert(id.into());
+            }
+        }
+    }
+}
+
 /// The page's body: the fingerprint, the address as asked (`host`), and what was wrong, if anything.
 pub fn body(der: Option<&[u8]>, moving: bool, host: &str, said: Option<&str>) -> String {
     let mut live = FORM.live();
     match der {
-        // 8 pairs a line: a phone's 375 px holds it, and it is read and compared a line at a time
         Some(d) => {
-            let pairs: Vec<String> = fingerprint(d).split(':').map(String::from).collect();
-            let lines: Vec<String> = pairs.chunks(8).map(|c| c.join(":")).collect();
             // บร5ข: while the office moves, the page gives the new authority, and says so
             let moving = if moving { "ออฟฟิศกำลังเปลี่ยนเป็นใบรับรองกลางใบใหม่ ลงใบนี้ไว้ เครื่องที่ลงใบเดิมแล้วให้ลงใบนี้เพิ่ม\n" } else { "" };
-            live.set_text("print", format!("{moving}ลายนิ้วมือ SHA-256 ของใบนี้ (เทียบกับที่เครื่องแสดงก่อนติดตั้ง):\n{}", lines.join("\n")));
+            live.set_text("print", format!("{moving}ลายนิ้วมือ SHA-256 ของใบนี้ (เทียบกับที่เครื่องแสดงก่อนติดตั้ง):\n{}", print_lines(d)));
         }
         None => {
             for id in ["windows", "apple", "android"] {

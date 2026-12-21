@@ -76,6 +76,9 @@ main button:active{transform:scale(.97)}
 main button.danger{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));color:#ff8a8a;border-color:rgba(255,160,160,.30)}
 main button.flat{background:none;box-shadow:none;border-color:rgba(255,255,255,.14);padding:.25em .9em;font-size:.9em}
 main button.flat:hover{background:rgba(255,255,255,.08)}
+main button.link{display:flex;align-items:center;gap:.35em;margin:1em auto .3em;background:none;box-shadow:none;border:0;padding:.2em .4em;color:var(--accent,#3dff97);text-decoration:underline;text-underline-offset:3px;font-size:1em;white-space:nowrap}
+main button.link:hover{color:#b7ffd8}
+#cert_print{font-family:ui-monospace,Consolas,monospace;font-size:.82em;line-height:1.35;margin:.1em 0 .6em}#cert_how{font-size:.85em;line-height:1.5;margin:0 0 .8em}
 main button.tiny{padding:.1em .35em;margin:0 .5em 0 .1em;border:none}main button.tiny .i{margin:0}
 main button,td.one{white-space:nowrap}td.acts{white-space:nowrap;text-align:right}
 @media (max-width:340px){nav a{padding:8px 10px}nav a span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}

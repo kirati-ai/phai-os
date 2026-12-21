@@ -33,6 +33,9 @@ pub struct Seen {
     pub other: Option<String>,
     pub taken: usize,
     pub machines: usize,
+    /// The SHA-256 of the authority the admin pages give people (the new one while the office moves
+    /// to it, as phaid's Work::ca), shown so it can be compared with the pages' before it is trusted.
+    pub print: Option<[u8; 32]>,
 }
 
 /// The move between authorities, as phaid's files say (crates/phaid/src/ca_move.rs).
@@ -89,6 +92,7 @@ impl Seen {
             (None, Some(o)) => (Phase::Moved, Some(ca_name(&o))),
             _ => (Phase::One, None),
         };
+        let given = std::fs::read(format!("{DIR}/ca-next.der")).or_else(|_| std::fs::read(format!("{DIR}/ca.der"))).ok();
         let lines = |f: &str| std::fs::read_to_string(f).unwrap_or_default().lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).count();
         Seen {
             issued: std::fs::read_to_string(format!("{DIR}/issued")).unwrap_or_default(),
@@ -99,6 +103,7 @@ impl Seen {
             other,
             taken: lines(&format!("{DIR}/ca-next-taken")),
             machines: lines("/etc/phai/link/machines"),
+            print: given.map(|d| phai_crypto::Sha256::digest(&d)),
         }
     }
 
@@ -115,7 +120,7 @@ impl Seen {
             format!("a7\t{}\tby hand\tnas.office.home.arpa,192.168.1.20", now + 300 * DAY),
         ]
         .join("\n");
-        Seen { issued, revoked: format!("e5\t{}\tleft the office\n", now - DAY), ca: Some(("Phai Server CA phai-server".into(), now + 3600 * DAY)), now, machines: 5, ..Seen::default() }
+        Seen { issued, revoked: format!("e5\t{}\tleft the office\n", now - DAY), ca: Some(("Phai Server CA phai-server".into(), now + 3600 * DAY)), now, machines: 5, print: Some(phai_crypto::Sha256::digest(b"example")), ..Seen::default() }
     }
 }
 
@@ -255,6 +260,15 @@ pub fn ca_words(s: &Seen) -> (String, Option<String>) {
     }
 }
 
+/// The fingerprint as the admin pages write it (pairs of hex digits, a colon between), 16 pairs a
+/// line here; nothing where there is no authority.
+pub fn print_words(s: &Seen) -> String {
+    let Some(h) = s.print else { return String::new() };
+    let pairs: Vec<String> = h.iter().map(|b| format!("{b:02X}")).collect();
+    let lines: Vec<String> = pairs.chunks(16).map(|c| c.join(":")).collect();
+    format!("ลายนิ้วมือ SHA-256 ของใบที่หน้าเว็บแจก (เทียบก่อนติดตั้ง):\n{}", lines.join("\n"))
+}
+
 /// Where the move stands, in words, and the line's kind (a warning while the authority nears its end).
 pub fn move_words(s: &Seen) -> String {
     let other = s.other.as_deref().unwrap_or("");
@@ -300,6 +314,7 @@ impl Cert {
     fn show(&mut self) {
         let (line, warn) = ca_words(&self.seen);
         self.live.set_text("state", line);
+        self.live.set_text("print", print_words(&self.seen));
         // the warning takes the move's place only before a move has begun
         match warn.filter(|_| self.seen.phase == Phase::One) {
             Some(w) => {
@@ -569,6 +584,12 @@ mod tests {
         assert!(ca_words(&s).1.unwrap().contains("200 วัน"));
         s.ca = None;
         assert!(ca_words(&s).0.contains("ยังไม่มี"));
+        // the fingerprint as the admin pages write it, 16 pairs a line (the pages: 8), so the two compare
+        let p = print_words(&Seen::example(NOW));
+        let h = phai_crypto::Sha256::digest(b"example");
+        let all: Vec<String> = h.iter().map(|b| format!("{b:02X}")).collect();
+        assert!(p.contains(&all[..16].join(":")) && p.contains(&all[16..].join(":")) && p.lines().count() == 3, "{p}");
+        assert_eq!(print_words(&Seen { print: None, ..Seen::example(NOW) }), "");
     }
 
     /// บร5ข: the move's button says the next step, asks once more, and a press elsewhere takes the

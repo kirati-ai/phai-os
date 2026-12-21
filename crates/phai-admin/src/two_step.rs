@@ -9,11 +9,18 @@ use phai_surface::html;
 
 /// The `otpauth://` address an authenticator app reads (Key Uri Format): the machine and the person as its label,
 /// the secret in base32, SHA-1, 6 digits, 30 s. Names are percent-encoded whole (Thai, spaces, `:`).
+/// The issuer is the program's Thai name, then the machine (the owner, 2026-12-21: "เซิร์ฟเวอร์ไผ่ · NAME", not
+/// "Phai Server phai-server"); the login stays the account's name. Only the label changes: an app that took the
+/// older label keeps working, since its secret is the same and a code is checked by the secret alone.
+/// The program's Thai name, first in the issuer.
+pub const ISSUER: &str = "เซิร์ฟเวอร์ไผ่";
+
 pub fn uri(machine: &str, login: &str, secret: &[u8]) -> String {
     fn enc(s: &str) -> String {
         s.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_') { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
     }
-    let issuer = format!("Phai Server {machine}");
+    let machine = machine.trim();
+    let issuer = if machine.is_empty() { ISSUER.to_string() } else { format!("{ISSUER} · {machine}") };
     format!("otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA1&digits=6&period=30", enc(&issuer), enc(login), phai_crypto::otp::base32(secret), enc(&issuer))
 }
 
@@ -43,7 +50,16 @@ mod tests {
     fn the_page_and_its_address() {
         let secret: Vec<u8> = (1..=20).collect();
         let u = uri("ไผ่-01", "somchai k", &secret);
-        assert!(u.starts_with("otpauth://totp/Phai%20Server%20%E0%B9%84"), "{u}");
+        // เซิร์ฟเวอร์ไผ่ · ไผ่-01, each byte of the Thai and the middle dot percent-encoded, as is the space
+        let issuer = "%E0%B9%80%E0%B8%8B%E0%B8%B4%E0%B8%A3%E0%B9%8C%E0%B8%9F%E0%B9%80%E0%B8%A7%E0%B8%AD%E0%B8%A3%E0%B9%8C%E0%B9%84%E0%B8%9C%E0%B9%88%20%C2%B7%20%E0%B9%84%E0%B8%9C%E0%B9%88-01";
+        assert!(u.starts_with(&format!("otpauth://totp/{issuer}:somchai%20k?")), "{u}");
+        assert!(u.ends_with(&format!("&issuer={issuer}&algorithm=SHA1&digits=6&period=30")), "{u}");
+        assert!(!u.contains("Phai%20Server") && u.is_ascii(), "{u}");
+        // no machine name: the program's name alone, no dangling dot
+        let bare = uri(" ", "a", &secret);
+        assert!(bare.contains("issuer=%E0%B9%80") && !bare.contains("%C2%B7"), "{bare}");
+        // the secret, and so every code, is the label's alone to change: the same secret in both
+        assert!(bare.contains(&format!("secret={}&", phai_crypto::otp::base32(&secret))));
         assert!(u.contains(":somchai%20k?secret=") && u.contains("&digits=6&period=30"), "{u}");
         assert!(u.contains(&format!("secret={}&", phai_crypto::otp::base32(&secret))));
         let p = body(&secret, "/phai/two-step.svg", Some("รหัสไม่ถูก <ลอง>"));

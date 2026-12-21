@@ -7,7 +7,7 @@ format = 1
 [form]
 name = "Login"
 title = "เข้าสู่ระบบ"
-size = [420, 420]
+size = [420, 676]
 platform = "phai"
 
 [[control]]
@@ -130,3 +130,29 @@ class = "flat"
 bounds = [208, 388, 196, 28]
 on_click = "by_password"
 visible = false
+
+# ใบรับรองของเครื่องนี้ (the owner, 2026-12-21): the machine's own authority (its public certificate, never a key),
+# its SHA-256 fingerprint to compare with the machine's own screen (จัดการเซิร์ฟเวอร์ › ใบรับรองไผ่), and short
+# steps a kind of device; the words of both come from ca.rs (one text for this page and the other).
+[[control]]
+kind = "button"
+id = "cert"
+text = "ดาวน์โหลดใบรับรองของเครื่องนี้"
+class = "link"
+image = "key"
+bounds = [16, 428, 388, 28]
+on_click = "cert"
+
+[[control]]
+kind = "label"
+id = "cert_print"
+text = ""
+class = "dim"
+bounds = [16, 460, 388, 84]
+
+[[control]]
+kind = "label"
+id = "cert_how"
+text = ""
+class = "dim"
+bounds = [16, 548, 388, 112]

@@ -27,6 +27,9 @@ pub enum Asked {
     Page(Way),
     /// Sign in with what was sent.
     SignIn,
+    /// ดาวน์โหลดใบรับรองของเครื่องนี้: the machine's authority, nothing signed in, nothing tried
+    /// (what was typed in the boxes is not read).
+    Cert,
 }
 
 fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
@@ -70,14 +73,17 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
 }
 
 /// The page's body: signing in `way`, with `said` (done, or what was wrong) on top and the name
-/// typed before kept.
-pub fn body(way: Way, said: Option<(bool, &str)>, login: &str) -> String {
+/// typed before kept; the machine's authority (`ca`, its DER) under the form: the button that
+/// downloads it, its fingerprint and the short steps (ca.rs), none where there is none.
+pub fn body(ca: Option<&[u8]>, way: Way, said: Option<(bool, &str)>, login: &str) -> String {
+    let mut live = live(way, said, login);
+    crate::ca::fill(&mut live, ca);
     let step = match way {
         Way::Pin { .. } => "pin",
         Way::Code => "code",
         Way::Password => "password",
     };
-    html::page_with_icons(&FORM, &live(way, said, login), "/phai/login", &[("way", step)], |n| crate::icons::icon(n, 20))
+    html::page_with_icons(&FORM, &live, "/phai/login", &[("way", step)], |n| crate::icons::icon(n, 20))
 }
 
 struct Step {
@@ -94,6 +100,9 @@ impl LoginEvents for Step {
     }
     fn by_password(&mut self, _sender: &Control) {
         self.then = Asked::Page(Way::Password);
+    }
+    fn cert(&mut self, _sender: &Control) {
+        self.then = Asked::Cert;
     }
 }
 
@@ -129,26 +138,31 @@ mod tests {
 
     #[test]
     fn both_ways_and_their_buttons() {
-        let p = body(Way::Password, Some((false, "รหัสผ่านไม่ถูก <ลอง>")), "somchai\"x");
+        let p = body(None, Way::Password, Some((false, "รหัสผ่านไม่ถูก <ลอง>")), "somchai\"x");
         assert!(p.contains("name=\"login\"") && p.contains("value=\"somchai&quot;x\"") && p.contains("autocomplete=\"username\""));
         assert!(p.contains("type=\"password\" name=\"password\"") && p.contains("autocomplete=\"current-password\""));
         assert!(p.contains("รหัสผ่านไม่ถูก &lt;ลอง&gt;") && p.contains("<svg"), "the warning with its icon");
         assert!(!p.contains("name=\"pin\"") && !p.contains("<script"));
-        let pin = body(Way::Pin { on_cd: false }, None, "");
+        let pin = body(None, Way::Pin { on_cd: false }, None, "");
         assert!(pin.contains("name=\"pin\"") && pin.contains("inputmode=\"numeric\"") && pin.contains("ลืมรหัสผ่าน: ใช้ PIN"));
         assert!(!pin.contains("name=\"password\"") && pin.contains("value=\"by_password\""));
-        let cd = body(Way::Pin { on_cd: true }, None, "");
+        let cd = body(None, Way::Pin { on_cd: true }, None, "");
         assert!(cd.contains("ติดตั้งเครื่องนี้ด้วย PIN") && !cd.contains("value=\"by_password\""), "on the CD the PIN is the only way");
-        assert!(body(Way::Password, Some((true, "ตั้งรหัสผ่านแล้ว")), "a").contains("class=\"phai-label success\""));
+        assert!(body(None, Way::Password, Some((true, "ตั้งรหัสผ่านแล้ว")), "a").contains("class=\"phai-label success\""));
         assert_eq!(ask("way=password&button=forgot", false), Asked::Page(Way::Pin { on_cd: false }));
         assert_eq!(ask("way=pin&button=by_password", false), Asked::Page(Way::Password));
         assert_eq!(ask("way=password&login=a&password=b&button=sign_in", false), Asked::SignIn);
         assert_eq!(ask("login=a&password=b", false), Asked::SignIn, "the page before");
         // a crafted request presses only what its way shows
         assert_eq!(ask("way=password&button=by_password", false), Asked::Page(Way::Password));
+        // the certificate's button, whatever was typed and whichever way the page was at
+        assert_eq!(ask("way=password&login=rung&password=x&button=cert", false), Asked::Cert);
+        assert_eq!(ask("way=pin&pin=123456&button=cert", false), Asked::Cert);
+        assert_eq!(ask("way=pin&button=cert", true), Asked::Cert);
+        assert_eq!(ask("way=code&code=1&button=cert", false), Asked::Cert);
         assert_eq!(ask("way=pin&button=forgot", true), Asked::Page(Way::Pin { on_cd: true }));
         // the second step: the code alone, a way back to the password, no PIN
-        let c = body(Way::Code, None, "");
+        let c = body(None, Way::Code, None, "");
         assert!(c.contains("name=\"code\"") && c.contains("autocomplete=\"one-time-code\"") && c.contains("value=\"code\""));
         assert!(!c.contains("name=\"password\"") && !c.contains("name=\"pin\"") && c.contains("title=\"เริ่มใหม่ด้วยชื่อและรหัสผ่าน\">") && c.contains(">เริ่มใหม่</button>"), "{c}");
         assert_eq!(ask("way=code&code=123456&button=sign_in", false), Asked::SignIn);

@@ -1,13 +1,13 @@
 # สถานะ (the status page, /phai/) of Phai Server's admin pages: a form for Phai OS, designed in Phai
 # Studio, answered as plain HTML by phaid (phai_surface::html). Anyone in the office opens it; it
 # refreshes itself every 30 seconds. The machine's facts are a list turned off whose rows have a
-# cell each (a table); the QR is a picture by the address phaid gives (/phai/qr.svg).
+# cell each (a table); the QR is a picture by the address phaid gives (/phai/qr.svg), HTTPS where the machine has it.
 format = 1
 
 [form]
 name = "Status"
 title = "สถานะ"
-size = [420, 600]
+size = [420, 836]
 platform = "phai"
 
 [[control]]
@@ -61,16 +61,42 @@ text = ""
 class = "dim center"
 bounds = [16, 538, 388, 18]
 
+# ใบรับรองของเครื่องนี้ (the owner, 2026-12-21): the machine's own authority (its public certificate, never a key),
+# its SHA-256 fingerprint to compare with the machine's own screen (จัดการเซิร์ฟเวอร์ › ใบรับรองไผ่), and short
+# steps a kind of device; the words of both come from ca.rs (one text for this page and the other).
+[[control]]
+kind = "button"
+id = "cert"
+text = "ดาวน์โหลดใบรับรองของเครื่องนี้"
+class = "link"
+image = "key"
+bounds = [16, 566, 388, 28]
+on_click = "cert"
+
+[[control]]
+kind = "label"
+id = "cert_print"
+text = ""
+class = "dim center"
+bounds = [16, 598, 388, 84]
+
+[[control]]
+kind = "label"
+id = "cert_how"
+text = ""
+class = "dim"
+bounds = [16, 686, 388, 112]
+
 [[control]]
 kind = "label"
 id = "note"
 text = "หน้านี้ปรับเองทุก 30 วินาที"
 class = "dim"
-bounds = [16, 566, 260, 20]
+bounds = [16, 802, 260, 20]
 
 [[control]]
 kind = "button"
 id = "thanks"
 text = "ขอบคุณ"
 class = "flat"
-bounds = [290, 566, 114, 28]
+bounds = [290, 802, 114, 28]

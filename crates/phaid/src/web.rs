@@ -66,6 +66,9 @@ fn installed_on() -> Option<String> {
 }
 
 impl Work for Machine {
+    fn https(&self) -> bool {
+        !Path::new("/etc/phai/no-https").exists()
+    }
     fn crl(&self) -> Option<Vec<u8>> {
         crate::https::crl().ok()
     }

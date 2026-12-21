@@ -8,7 +8,7 @@ format = 1
 [form]
 name = "Cert"
 title = "ใบรับรองไผ่ · Phai Certificates"
-size = [640, 780]
+size = [640, 828]
 platform = "phai"
 
 [[control]]
@@ -26,13 +26,23 @@ text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
 
+# the authority's SHA-256 fingerprint on this machine's own screen, 16 pairs a line: what people compare with the
+# one the admin pages show beside ดาวน์โหลดใบรับรองของเครื่องนี้ before they trust it (a server that is not this
+# one can offer a certificate of its own; the owner, 2026-12-21)
+[[control]]
+kind = "label"
+id = "print"
+text = ""
+class = "dim"
+bounds = [24, 86, 592, 46]
+
 # a year or less left: what to do (hidden until then; in the place of the move's line)
 [[control]]
 kind = "label"
 id = "warn"
 text = ""
 class = "danger wrap"
-bounds = [24, 88, 404, 48]
+bounds = [24, 136, 404, 48]
 visible = false
 
 # moving the office to a new authority (บร5ข): where it stands, and the next step's button
@@ -42,21 +52,21 @@ kind = "label"
 id = "moving"
 text = "เปลี่ยน CA ได้ 3 ขั้น โดยออฟฟิศทำงานต่อได้ตลอด"
 class = "dim wrap"
-bounds = [24, 88, 404, 48]
+bounds = [24, 136, 404, 48]
 
 [[control]]
 kind = "button"
 id = "ca_step"
 text = "เตรียม CA ใหม่"
 image = "update"
-bounds = [440, 94, 176, 34]
+bounds = [440, 142, 176, 34]
 on_click = "ca_step"
 
 [[control]]
 kind = "label"
 id = "l_list"
 text = "ใบที่ออกแล้ว"
-bounds = [24, 144, 300, 26]
+bounds = [24, 192, 300, 26]
 bold = true
 
 # the chosen certificate revoked (ยืนยันเพิกถอน after a first press)
@@ -65,38 +75,38 @@ kind = "button"
 id = "revoke"
 text = "เพิกถอน"
 image = "delete"
-bounds = [456, 140, 160, 34]
+bounds = [456, 188, 160, 34]
 on_click = "revoke"
 
 [[control]]
 kind = "edit"
 id = "search"
 text = "ค้นหาชื่อเครื่อง หรือบริการ"
-bounds = [24, 182, 360, 38]
+bounds = [24, 230, 360, 38]
 
 [[control]]
 kind = "checkbox"
 id = "near"
 text = "เฉพาะที่ใกล้หมด"
-bounds = [400, 188, 216, 28]
+bounds = [400, 236, 216, 28]
 
 [[control]]
 kind = "list"
 id = "certs"
 text = "ยังไม่มีใบที่ออก"
-bounds = [24, 228, 592, 230]
+bounds = [24, 276, 592, 230]
 
 [[control]]
 kind = "panel"
 id = "line1"
 class = "line"
-bounds = [24, 472, 592, 1]
+bounds = [24, 520, 592, 1]
 
 [[control]]
 kind = "label"
 id = "l_hand"
 text = "ออกใบให้อุปกรณ์อื่น (เราเตอร์ NAS กล้อง)"
-bounds = [24, 484, 420, 26]
+bounds = [24, 532, 420, 26]
 bold = true
 
 [[control]]
@@ -105,7 +115,7 @@ id = "issue"
 text = "ออกใบ"
 class = "primary"
 image = "add"
-bounds = [456, 480, 160, 34]
+bounds = [456, 528, 160, 34]
 on_click = "issue"
 
 # the request pasted, as the device's own page gives it
@@ -113,7 +123,7 @@ on_click = "issue"
 kind = "textarea"
 id = "csr"
 text = "วางคำขอใบรับรอง (CSR) ที่ขึ้นต้นด้วย -----BEGIN CERTIFICATE REQUEST-----"
-bounds = [24, 520, 592, 96]
+bounds = [24, 568, 592, 96]
 
 # the certificate made, then the authority, to give the device
 [[control]]
@@ -121,10 +131,10 @@ kind = "textarea"
 id = "out"
 text = ""
 class = "readonly"
-bounds = [24, 624, 592, 96]
+bounds = [24, 672, 592, 96]
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 728, 592, 40]
+bounds = [24, 776, 592, 40]
