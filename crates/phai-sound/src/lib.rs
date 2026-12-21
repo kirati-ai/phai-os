@@ -42,6 +42,8 @@ pub trait Sink: Send {
     /// The rate it plays at (frames a second).
     fn rate(&self) -> u32;
     /// Stereo frames, interleaved, -1 to 1: waits until the device has taken them.
+    /// Never while held: a held device takes nothing, and the thread that waits here is the one
+    /// that would let it go on.
     fn write(&mut self, frames: &[f32]) -> Result<(), String>;
     /// Held (paused) or going on.
     fn pause(&mut self, held: bool);
