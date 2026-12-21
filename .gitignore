@@ -91,3 +91,7 @@ CLAUDE.md
 /desktop/iso/STAGE
 /server/iso/overlay/usr/share/licenses/
 /desktop/iso/overlay/usr/share/licenses/
+
+# review pictures and build logs stay on this computer, never in the repository
+/out/
+/website/shots/
