@@ -20,8 +20,8 @@ use phai_surface::{Control, Form, List, Live, Painter, Rect, Row};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
-pub const PROGRAMS: [(&str, &str, &str); 44] = [
-    ("phai-display", "หน้าจอและหน้าต่าง", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
+pub const PROGRAMS: [(&str, &str, &str); 45] = [
+    ("phai-display", "หน้าจอไผ่ · Phai Display", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
     ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
     ("phai-view", "ดูรูปไผ่ · Phai Photos", "PNG และ JPEG อ่านเองจากสเปก"),
@@ -36,15 +36,17 @@ pub const PROGRAMS: [(&str, &str, &str); 44] = [
     ("phai-studio", "สตูดิโอไผ่ · Phai Studio", "ออกแบบและสร้างโปรแกรม"),
     ("phai-dbstudio", "สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio", "ออกแบบและดูฐานข้อมูล"),
     ("phai-desk", "รีโมทไผ่ · Phai Desk", "ดูและควบคุมเครื่องอื่นด้วย ID"),
-    ("phai-win", "โปรแกรม Windows", "ติดตั้งและถอนโปรแกรมของ Windows"),
-    ("phai-roles", "บริการของเซิร์ฟเวอร์", "หน้าต่างจัดการของแต่ละบริการ"),
-    ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
-    ("phai-smb", "แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ"),
+    // on no CD yet (roles/common.list): named for when it comes
+    ("phai-browser", "เบราว์เซอร์ไผ่ · Phai Browser", "ดูเว็บ"),
+    ("phai-win", "โปรแกรม Windows ไผ่ · Phai Windows Apps", "ติดตั้งและถอนโปรแกรมของ Windows"),
+    ("phai-roles", "บริการเซิร์ฟเวอร์ไผ่ · Phai Server Roles", "หน้าต่างจัดการของแต่ละบริการ"),
+    ("phaid", "ตัวดูแลเครื่องไผ่ · Phai Daemon", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
+    ("phai-smb", "แชร์ไฟล์ไผ่ · Phai File Sharing", "โฟลเดอร์กลางของออฟฟิศ"),
     ("phai-print", "งานพิมพ์ไผ่ · Phai Print", "เครื่องพิมพ์"),
     ("phai-web", "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "เว็บไซต์ของออฟฟิศ"),
     ("phs", "ภาษาไผ่ · PHS", "รันเว็บที่เขียนด้วยภาษาไผ่"),
     // server/tools/cargo-offline.sh: Rust's cargo with the crates kept on the machine (roles/common.list)
-    ("cargo", "cargo ของ Rust", "สร้างโปรแกรมและเว็บได้โดยไม่ต้องมีเน็ต"),
+    ("cargo", "cargo ของ Rust · Rust's cargo", "สร้างโปรแกรมและเว็บได้โดยไม่ต้องมีเน็ต"),
     ("phai-sql-server", "ฐานข้อมูลไผ่ · Phai SQL", "เก็บข้อมูลของโปรแกรม"),
     ("phai-mail-server", "จดหมายไผ่ · Phai Mail", "กล่องเมลของออฟฟิศ"),
     ("phai-desk-relay", "ศูนย์รีโมทไผ่ · Phai Desk Centre", "ช่างดูแลเครื่องในออฟฟิศด้วยเลข ID"),
@@ -53,29 +55,73 @@ pub const PROGRAMS: [(&str, &str, &str); 44] = [
     ("phai-vpn", "ทางเข้าออฟฟิศ · Phai VPN", "เข้าออฟฟิศจากข้างนอก"),
     ("phai-fw", "ไฟร์วอลล์ไผ่ · Phai Firewall", "กันคนนอกเข้าเครื่อง"),
     ("phai-ssh", "รีโมทคำสั่งไผ่ · Phai SSH", "เข้าใช้จากเครื่องอื่น"),
-    ("phai-wifi", "Wi-Fi", "ต่อเครือข่ายไร้สาย"),
-    ("phai-bluetooth", "บลูทูธ", "คีย์บอร์ด เมาส์ และหูฟัง"),
-    ("phai-sound", "เสียงของระบบ", "เสียงตอนเข้าสู่ระบบและแจ้งเตือน"),
+    ("phai-wifi", "ไวไฟไผ่ · Phai Wi-Fi", "ต่อเครือข่ายไร้สาย"),
+    ("phai-bluetooth", "บลูทูธไผ่ · Phai Bluetooth", "คีย์บอร์ด เมาส์ และหูฟัง"),
+    ("phai-sound", "เสียงของระบบไผ่ · Phai Sounds", "เสียงตอนเข้าสู่ระบบและแจ้งเตือน"),
     ("phai-ntp", "นาฬิกาไผ่ · Phai Clock", "ตั้งเวลาให้ตรง"),
     ("phai-update", "ตัวติดตั้งอัปเดตไผ่ · Phai Update", "ตรวจลายเซ็น สำรองข้อมูล แล้วติดตั้งรุ่นใหม่"),
     ("phai-cron", "ตั้งเวลาไผ่ · Phai Schedule", "ทำงานตามเวลาที่ตั้ง"),
-    ("phai-init", "ตัวเริ่มระบบ", "เปิดเครื่องและดูแลบริการ"),
-    ("phai-rc", "คำสั่งคุมบริการ", "เปิด ปิด และดูบริการ"),
-    ("phai-initramfs", "ชุดเริ่มเครื่อง", "สร้างส่วนที่ใช้ตอนเปิดเครื่อง"),
-    ("phai-splash", "หน้าจอตอนเปิดเครื่อง", "บอกขั้นที่กำลังทำ"),
-    ("phai-luks", "เข้ารหัสดิสก์", "กันคนอ่านดิสก์เมื่อเครื่องหาย"),
-    ("phai-install", "ตัวติดตั้ง", "ลงระบบจากแผ่นลงดิสก์"),
-    ("phai", "คำสั่งไผ่", "สถานะ สำรอง กู้คืน อัปเดต"),
+    ("phai-init", "ตัวเริ่มระบบไผ่ · Phai Init", "เปิดเครื่องและดูแลบริการ"),
+    ("phai-rc", "คำสั่งคุมบริการไผ่ · Phai Services", "เปิด ปิด และดูบริการ"),
+    ("phai-initramfs", "ชุดเริ่มเครื่องไผ่ · Phai Initramfs", "สร้างส่วนที่ใช้ตอนเปิดเครื่อง"),
+    ("phai-splash", "หน้าจอเปิดเครื่องไผ่ · Phai Splash", "บอกขั้นที่กำลังทำ"),
+    ("phai-luks", "เข้ารหัสดิสก์ไผ่ · Phai Disk Encryption", "กันคนอ่านดิสก์เมื่อเครื่องหาย"),
+    ("phai-install", "ตัวติดตั้งไผ่ · Phai Setup", "ลงระบบจากแผ่นลงดิสก์"),
+    ("phai", "คำสั่งไผ่ · Phai Command", "สถานะ สำรอง กู้คืน อัปเดต"),
 ];
 
-/// Phai's programs in `dir`: PROGRAMS' that are there, in their order, then any other `phai*` file of
-/// it by its own name (a newer update's). (file, name, what it is, size)
-pub fn ours(dir: &Path) -> Vec<(String, String, String, u64)> {
-    let size = |f: &str| std::fs::metadata(dir.join(f)).ok().filter(|m| m.is_file()).map(|m| m.len());
-    let mut v: Vec<_> = PROGRAMS.iter().filter_map(|(f, th, what)| Some((f.to_string(), th.to_string(), what.to_string(), size(f)?))).collect();
-    let mut more: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().take(4096).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("phai") && !PROGRAMS.iter().any(|p| p.0 == n)).collect();
+/// What the roles install (phai-install's lists, the same files): a program's files are found in them.
+const LISTS: [&str; 3] = [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")];
+
+/// Files a program has that its name does not say: (program, paths).
+const MORE_FILES: [(&str, &[&str]); 2] = [("phai-sound", &["/usr/share/sounds/phai"]), ("cargo", &["/usr/local/share/phai-crates", "/usr/share/phai"])];
+
+/// Every path the roles install for the program `file`: its own (the file, folder, desktop entry, icon,
+/// licences: a last part named as the program, before any `.`), not under /etc (settings are the machine's),
+/// and those [`MORE_FILES`] names. `phai`, the command, is its file alone (/usr/share/phai is cargo's).
+pub fn files_of(file: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for l in LISTS.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| l.starts_with('/') && !l.starts_with("/etc/")) {
+        let last = l.rsplit('/').next().unwrap_or("");
+        let stem = last.split('.').next().unwrap_or("");
+        let own = if file == "phai" { l == "/usr/local/bin/phai" } else { stem == file };
+        if own && !v.iter().any(|p| p == l) {
+            v.push(l.to_string());
+        }
+    }
+    for (p, more) in MORE_FILES {
+        if p == file {
+            v.extend(more.iter().map(|m| m.to_string()));
+        }
+    }
+    let bin = format!("/usr/local/bin/{file}");
+    if !v.contains(&bin) {
+        v.push(bin);
+    }
+    v
+}
+
+/// The bytes of a file or of everything under a folder (links not followed).
+fn bytes(p: &Path) -> u64 {
+    match p.symlink_metadata() {
+        Ok(m) if m.is_dir() => size_of(p),
+        Ok(m) if m.is_file() => m.len(),
+        _ => 0,
+    }
+}
+
+/// Phai's programs on the machine under `root` (`/` on the machine): PROGRAMS' whose file is in
+/// /usr/local/bin, in their order, then any other `phai*` file there by its own name (a newer update's).
+/// (file, name, what it is, size): the size of all its installed files (Phai Studio's /opt/phai-studio too).
+pub fn ours(root: &Path) -> Vec<(String, String, String, u64)> {
+    let dir = root.join("usr/local/bin");
+    let at = |p: &str| root.join(p.trim_start_matches('/'));
+    let here = |f: &str| std::fs::metadata(dir.join(f)).is_ok_and(|m| m.is_file());
+    let size = |f: &str| files_of(f).iter().map(|p| bytes(&at(p))).sum::<u64>();
+    let mut v: Vec<_> = PROGRAMS.iter().filter(|(f, _, _)| here(f)).map(|(f, th, what)| (f.to_string(), th.to_string(), what.to_string(), size(f))).collect();
+    let mut more: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().take(4096).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("phai") && !PROGRAMS.iter().any(|p| p.0 == n) && here(n)).collect();
     more.sort();
-    v.extend(more.into_iter().filter_map(|n| size(&n).map(|s| (n.clone(), n, "โปรแกรมของไผ่".into(), s))));
+    v.extend(more.into_iter().map(|n| (n.clone(), n.clone(), "โปรแกรมของไผ่".into(), size(&n))));
     v
 }
 
@@ -129,6 +175,9 @@ pub fn size_words(b: u64) -> String {
     let mb = b as f64 / 1_048_576.0;
     if mb >= 1024.0 {
         format!("{:.1} GB", mb / 1024.0)
+    } else if b > 0 && b < 1_048_576 {
+        // a small program is never "0 MB"
+        format!("{} KB", b.div_ceil(1024))
     } else {
         format!("{mb:.0} MB")
     }
@@ -192,7 +241,7 @@ impl Center {
         }
         if page == 0 {
             let alpine = std::fs::read_to_string("/lib/apk/db/installed").map(|t| t.lines().filter(|l| l.starts_with("P:")).count()).unwrap_or(0);
-            let mut here = ours(Path::new("/usr/local/bin"));
+            let mut here = ours(Path::new("/"));
             if here.is_empty() && !cfg!(unix) {
                 // the picture drawn on Windows: all of them
                 here = PROGRAMS.iter().map(|(f, th, what)| (f.to_string(), th.to_string(), what.to_string(), 0)).collect();
@@ -207,10 +256,19 @@ impl Center {
     /// โปรแกรมในเครื่อง: the system, each of Phai's programs by its name and its file's, then how many
     /// of Alpine's packages are under them.
     pub fn set_ours(&mut self, here: Vec<(String, String, String, u64)>, alpine: usize) {
+        self.set_ours_in(here, alpine, Path::new("/"));
+    }
+
+    /// The same, each program's own icon read from the machine under `root` (crate::icons).
+    pub fn set_ours_in(&mut self, here: Vec<(String, String, String, u64)>, alpine: usize, root: &Path) {
         let mut rows = vec![Row::new("system", self.system.0.as_str()).more(format!("โปรแกรมของไผ่ {} ตัว", here.len())).icon("ok")];
         rows.extend(here.iter().map(|(file, th, what, size)| {
-            let size = if *size == 0 { String::new() } else { format!(" · {:.1} MB", *size as f64 / 1_048_576.0) };
-            Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}")).icon("window")
+            let size = if *size == 0 { String::new() } else { format!(" · {}", size_words(*size)) };
+            let row = Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}"));
+            match crate::icons::of(file, root) {
+                Some((w, h, rgba)) => row.picture(w, h, rgba),
+                None => row.icon("window"),
+            }
         }));
         if alpine > 0 {
             rows.push(Row::new("alpine", "ซอฟต์แวร์ของ Alpine").more(format!("{alpine} แพ็กเกจ ซอฟต์แวร์ฟรีที่อยู่ใต้โปรแกรมของไผ่")).icon("install"));
@@ -538,19 +596,42 @@ mod tests {
                 assert!(PROGRAMS.iter().any(|k| k.0 == p), "{p} has no name in the software centre");
             }
         }
-        let dir = std::env::temp_dir().join(format!("phai-center-ours-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("phai-folder")).unwrap();
-        for f in ["phai-wifi", "phai-files", "phai-newer", "wine"] {
-            std::fs::write(dir.join(f), [0u8; 10]).unwrap();
+        // every name Thai then English, every program an icon of its own in the family's set
+        for (f, th, _) in PROGRAMS {
+            assert!(th.contains(" · "), "{f}: {th} has no English name");
+            assert!(crate::icons::OF.iter().any(|(p, _)| *p == f), "{f} has no icon");
         }
-        let v = ours(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(v.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["phai-files", "phai-wifi", "phai-newer"]);
+        for (f, name) in crate::icons::OF {
+            assert!(crate::icons::family(name).is_some_and(|(w, h, px)| w * h * 4 == px.len() && px.chunks(4).any(|p| p[3] > 200)), "{f}: {name} not drawn");
+        }
+        let root = std::env::temp_dir().join(format!("phai-center-ours-{}", std::process::id()));
+        let bin = root.join("usr/local/bin");
+        std::fs::create_dir_all(bin.join("phai-folder")).unwrap();
+        for f in ["phai-wifi", "phai-files", "phai-newer", "wine", "phai-studio"] {
+            std::fs::write(bin.join(f), [0u8; 10]).unwrap();
+        }
+        // Phai Studio lives in /opt/phai-studio (its file in bin is a small starter): its size is all of it
+        std::fs::create_dir_all(root.join("opt/phai-studio/lib")).unwrap();
+        std::fs::write(root.join("opt/phai-studio/lib/studio"), vec![0u8; 3 * 1_048_576]).unwrap();
+        std::fs::create_dir_all(root.join("usr/share/icons/hicolor/256x256/apps")).unwrap();
+        let png = phai_image::png::encode(&phai_icon::draw::Image { width: 2, height: 2, rgba: vec![200; 16] });
+        let png_len = png.len() as u64;
+        std::fs::write(root.join("usr/share/icons/hicolor/256x256/apps/phai-studio.png"), png).unwrap();
+        let v = ours(&root);
+        assert_eq!(v.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["phai-files", "phai-studio", "phai-wifi", "phai-newer"]);
+        assert!(v.iter().all(|x| x.3 > 0), "no installed program is 0: {v:?}");
+        assert_eq!(v[1].3, 3 * 1_048_576 + 10 + png_len, "the starter, /opt/phai-studio and its icon");
+        assert!(files_of("phai-studio").contains(&"/opt/phai-studio".to_string()));
+        assert!(files_of("phs").contains(&"/usr/local/share/phs".to_string()));
+        assert_eq!(files_of("phai"), ["/usr/local/bin/phai"]);
+        assert!(files_of("phai-sound").contains(&"/usr/share/sounds/phai".to_string()));
         let mut c = Center::new("PRETTY_NAME=\"Phai Server 1.0.0\"\n");
-        c.set_ours(v, 420);
+        c.set_ours_in(v, 420, &root);
+        let _ = std::fs::remove_dir_all(&root);
         let rows = &c.live().lists["ours"].rows;
-        assert_eq!(rows.len(), 5);
-        assert!(rows[0].more.contains("3 ตัว") && rows[1].more.starts_with("phai-files · ") && rows[4].more.starts_with("420 "));
+        assert_eq!(rows.len(), 6);
+        assert!(rows[0].more.contains("4 ตัว") && rows[1].more.starts_with("phai-files · ") && rows[5].more.starts_with("420 "));
+        assert!(rows[2].more.ends_with("· 3 MB") && rows[1].more.ends_with("· 1 KB"), "{:?}", rows[2].more);
         assert!(!c.live().hidden.contains("ours"));
         c.show(1);
         assert!(c.live().hidden.contains("ours"));

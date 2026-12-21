@@ -6,6 +6,7 @@
 
 mod center;
 mod center_ui;
+mod icons;
 mod updates;
 
 fn main() {
