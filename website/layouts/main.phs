@@ -8,7 +8,7 @@
 <title><?= title ?></title>
 <meta name="description" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ทุกส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี" | "Phai OS: a Thai-first operating system, every part of its own written in Rust from the specifications. Works offline, keeps your data on your machine, free." ?>">
 <meta property="og:title" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS" | "Phai OS" ?>">
-<meta property="og:image" content="<?= BUILD.asset("/shots/server-overview.webp") ?>">
+<meta property="og:image" content="<?= BUILD.asset("/shots/server-overview-grove.webp") ?>">
 <link rel="icon" href="<?= BUILD.asset("/logo.svg") ?>">
 <link rel="preload" href="<?= BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ?>" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="<?= BUILD.asset("/site.css") ?>">

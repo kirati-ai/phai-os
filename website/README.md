@@ -9,8 +9,13 @@ here, commit, then copy it out.
   `sh tools/copy-out.sh` (or `tar --exclude=./target --exclude=./data --exclude=./html --exclude=./wasm/target --exclude=./shots -cf - . | tar -xf - -C D:/DesktopServer/www/phai-os`)
 - The themes (`public/themes.css`, `public/themes.js`) are written by `sh tools/themes.sh` from Phai Studio's phai-theme
   (Phai OS's twelve looks and their theme packs): never by hand. Run it again after a theme changes in Studio.
-- The grove's moving clips (`public/shots/grove-ID.webp`, about 4 MB each) are not in git: `sh tools/grove-themes.sh`
-  draws them with phai-display's own code; the served copy has them. Themes without a clip of their own wear the
-  green one turned to their hue (`--grove-turn` in themes.css).
+- Every screenshot is drawn in each of the twelve looks by Phai OS's own code wearing that look (no filter on a green
+  picture): `public/shots/SHOT-LOOK.webp`, written by `sh tools/shots.sh` (phai-display's preview, and each program's
+  own `--picture` with `PHAI_LOOK`); a page names it `<img data-shot="SHOT" src="/shots/SHOT-grove.webp">` and v2.js
+  swaps it for the look worn (lazy pictures are fetched only in that look). Run it again after a theme or a screen
+  changes. `console-qr.webp` stays one picture: the text console is the same in every look.
+- The grove's moving clips (`public/shots/grove-ID.webp`, about 4 MB each, one per look) are not in git:
+  `sh tools/grove-themes.sh` draws them with phai-display's own code (piped to the encoder, nothing large on the
+  disk); the served copy has them.
 - Putting the site on the server (`sh tools/deploy.sh`) is the owner's word, every time.
 - Nothing secret lives here: the signing key and the SSH key that deploy.sh names stay in the owner's home folder.

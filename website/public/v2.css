@@ -370,13 +370,7 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 [data-theme="light"] .dark2 .dots button[aria-current="true"] { background: var(--ink); }
 [data-theme="light"] .welcome .grove::after { background: radial-gradient(ellipse 70% 55% at 50% 32%, rgb(255 255 255 / .7), rgb(255 255 255 / .3) 60%, transparent), linear-gradient(rgb(255 255 255 / .3), rgb(255 255 255 / 0) 30%, rgb(255 255 255 / 0) 65%, var(--light)); }
 
-/* Phai OS's screens in the theme worn: the same turn of hue about the grey axis, then saturation, that Phai OS's
-   look::Tint gives the grove (CSS hue-rotate and saturate are that very matrix); green (150°) to the theme's hue:
-   --shot, from themes.css */
-img[src*="/shots/"] { filter: var(--shot, none); transition: filter .6s ease; }
-.welcome .grove img { filter: none; }
-/* a theme with no grove clip of its own wears the green one (dark or light) turned to its hue */
-.welcome .grove[data-turned] img { filter: var(--grove-turn, none); }
+/* Phai OS's screens in the theme worn: each drawn in each of the twelve looks (tools/shots.sh), swapped by v2.js; no filter */
 
 /* pictures only: a picture's caption and its words are read out, and shown in its window once clicked */
 .slide figcaption, .rail .card p { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

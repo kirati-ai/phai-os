@@ -15,7 +15,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\">\n<meta property=\"og:title\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\">\n<meta property=\"og:image\" content=\"")?;
-    phs_put!(out, ( BUILD.asset("/shots/server-overview.webp") ))?;
+    phs_put!(out, ( BUILD.asset("/shots/server-overview-grove.webp") ))?;
     out.text("\">\n<link rel=\"icon\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
@@ -74,7 +74,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</dt><dd data-count=\"67\">67</dd></div>\n        <div><dt>")?;
     phs_put!(out, (req.tr("บรรทัด Rust", "Lines of Rust")))?;
     out.text("</dt><dd><span data-count=\"268\">268</span><small>k</small></dd></div>\n      </dl>\n    </div>\n    <figure class=\"hero-shot\">\n      <div class=\"window tilt\">\n        <img src=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/shots/server-overview.webp") ))?;
+    phs_put_url!(out, ( BUILD.asset("/shots/server-overview-grove.webp") ))?;
     out.text("\" width=\"1280\" height=\"800\" alt=\"")?;
     phs_put!(out, (req.tr("จัดการเซิร์ฟเวอร์ บน Phai Server: ภาพรวมของเครื่อง", "Server Manager on Phai Server: the machine's overview")))?;
     out.text("\" fetchpriority=\"high\">\n      </div>\n      <span class=\"float f1\"><b>Rust</b> ")?;
@@ -106,7 +106,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</h3>\n        <p>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์แสดงผล Wayland เขียนจากมาตรฐาน คุยกับการ์ดจอผ่าน DRM/KMS โดยตรง คีย์บอร์ดเกษมณีและปัตตะโชติ เมาส์และทัชผ่าน evdev ตัวอักษรคมที่พิกเซลจริงของจอ ทั้ง 100% และ 200%", "A Wayland display server written from the protocol, talking to the graphics card through DRM/KMS directly; Kedmanee and Pattachote keyboards, mouse and touch through evdev; text sharp at the screen's own pixels, at 100 % and 200 %.")))?;
     out.text("</p>\n        <img src=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/shots/desktop-programs.webp") ))?;
+    phs_put_url!(out, ( BUILD.asset("/shots/desktop-programs-grove.webp") ))?;
     out.text("\" width=\"1280\" height=\"800\" loading=\"lazy\" alt=\"")?;
     phs_put!(out, (req.tr("รายการโปรแกรมบน Phai Desktop", "The program list on Phai Desktop")))?;
     out.text("\">\n        <code>phai-wayland · phai-display · phai-drm · phai-input</code>\n      </article>\n      <article class=\"tile\">\n        <h3>")?;
@@ -218,7 +218,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" alt=\"\" width=\"34\" height=\"34\"><div><h3>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่", "Phai Server")))?;
     out.text("</h3><small>PHAI SERVER</small></div></div>\n        <img class=\"ed-shot\" src=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/shots/server-roles.webp") ))?;
+    phs_put_url!(out, ( BUILD.asset("/shots/server-roles-grove.webp") ))?;
     out.text("\" width=\"1280\" height=\"800\" loading=\"lazy\" alt=\"")?;
     phs_put!(out, (req.tr("เพิ่มบริการ ในจัดการเซิร์ฟเวอร์", "Add a service, in Server Manager")))?;
     out.text("\">\n        <ul class=\"ticks\">\n          <li>")?;
@@ -234,7 +234,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" alt=\"\" width=\"34\" height=\"34\"><div><h3>")?;
     phs_put!(out, (req.tr("เดสก์ท็อปไผ่", "Phai Desktop")))?;
     out.text("</h3><small>PHAI DESKTOP</small></div></div>\n        <img class=\"ed-shot\" src=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/shots/calc.webp") ))?;
+    phs_put_url!(out, ( BUILD.asset("/shots/calc-grove.webp") ))?;
     out.text("\" width=\"580\" height=\"340\" loading=\"lazy\" alt=\"")?;
     phs_put!(out, (req.tr("เครื่องคิดเลขของ Phai Desktop", "Phai Desktop's calculator")))?;
     out.text("\">\n        <ul class=\"ticks\">\n          <li>")?;

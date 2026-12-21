@@ -2,7 +2,8 @@
 //! (phai-os.monrak.net's welcome): `cargo run --release --example grove_frames -- W H FPS SECONDS OUT [THEME]`.
 //! THEME is one of Phai OS's themes by id (the twelve of look::PRESETS: grove, morning, ocean, sky, sunset, dawn, royal, queen, graphite, mist, lotus, bloom),
 //! the grove recoloured as the desktop does it; left out, the grove's own green.
-//! OUT gets W*H*4 bytes per frame (B, G, R, A from the screen's 0xAARRGGBB), one after another.
+//! OUT gets W*H*4 bytes per frame (B, G, R, A from the screen's 0xAARRGGBB), one after another; OUT `-` is
+//! standard output.
 //! The same grove and wind as Phai Desktop's login curtain (bamboo.rs), with nothing drawn over it.
 
 use phai_display::bamboo::{Grove, Wind};
@@ -40,10 +41,16 @@ fn main() {
         },
     };
     let mut grove = Grove::new_tinted(w, h, 0x5EED, tint);
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&a[5]).unwrap_or_else(|e| {
-        eprintln!("grove_frames: {}: {e}", a[5]);
-        std::process::exit(1)
-    }));
+    // OUT `-`: the frames to standard output, for an encoder reading them as they come (no 1.6 GB file on the disk)
+    let file: Box<dyn Write> = if a[5] == "-" {
+        Box::new(std::io::stdout().lock())
+    } else {
+        Box::new(std::fs::File::create(&a[5]).unwrap_or_else(|e| {
+            eprintln!("grove_frames: {}: {e}", a[5]);
+            std::process::exit(1)
+        }))
+    };
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
     let began = std::time::Instant::now();
     for i in 0..frames {
         let px = grove.frame(Wind { t: 20.0 + i as f32 / fps, strength: 1.0, seed: 7 });

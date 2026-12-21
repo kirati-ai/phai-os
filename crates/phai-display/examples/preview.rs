@@ -578,6 +578,33 @@ fn main() {
         scene.live = false;
         scene.pointer = (lw / 2, lh / 2);
     }
+    // `program=PNG,APP,TITLE`: a program's own window in front, as it draws itself (its `--picture`, e.g.
+    // `phai-center --picture`), framed and placed in the middle as the desktop opens it; APP is its id in the
+    // program list (the dock's tile), TITLE its window's title. With `PHAI_LOOK` set, the program wears the same look.
+    let program: Option<(Vec<u32>, usize, usize, String, String)> = a.iter().find_map(|v| v.strip_prefix("program=")).map(|v| {
+        let mut parts = v.splitn(3, ',');
+        let (path, app, title) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("program={path}: {e}"));
+        let im = phai_image::png::decode(&bytes).unwrap_or_else(|e| panic!("program={path}: {e:?}"));
+        let px = im.rgba.chunks_exact(4).map(|p| 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+        (px, im.width, im.height, app, title)
+    });
+    if let Some((px, pw, ph, app, title)) = &program {
+        let (ww, wh) = ((*pw as f32 / sc).round() as i32, (*ph as f32 / sc).round() as i32);
+        let rect = Rect::new((lw - ww) / 2, ((lh - wh + 28) / 2).max(phai_display::shell::menubar_h() + 8), ww, wh);
+        let whole = Rect::new(0, 0, *pw as i32, *ph as i32);
+        scene.windows = vec![WinView { title, rect, pic: Some((px, *pw, whole, whole)), active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false }];
+        let owner = match phai_display::shell::app_index(app) {
+            Some(i) => phai_display::shell::Owner::App(i),
+            None => phai_display::shell::owner(app, title),
+        };
+        scene.tasks = vec![phai_display::shell::Task { title, active: true, owner, minimized: false }];
+        scene.app = title;
+        scene.toast = None;
+        scene.hover = None;
+        scene.live = false;
+        scene.pointer = (rect.x + rect.w * 2 / 3, rect.y + rect.h / 2);
+    }
     // `quick`: การตั้งค่าด่วน open, as on a laptop (`quick-vm`: as in a VM: no backlight, no radios)
     let qv = if a.iter().any(|v| v == "quick-vm") {
         phai_display::quick::Quick { wifi: None, thai: true, layout: "เกษมณี".into(), volume: Some((40, false)), ..Default::default() }

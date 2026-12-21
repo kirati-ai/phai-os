@@ -55,17 +55,10 @@ fn main() {
         let grad = if p.light { format!("{}, {} 50%, {}", hex(green), hex(green.mix(WHITE, 0.15)), hex(green.mix(BLACK, 0.2))) } else { format!("{}, {} 45%, {}", hex(hi.mix(WHITE, 0.45)), hex(hi), hex(hi.mix(WHITE, 0.75))) };
         let dot = if p.light { format!("radial-gradient(circle at 35% 30%, #fff, {} 50%, {})", hex(green.mix(WHITE, 0.8)), hex(green)) } else { format!("radial-gradient(circle at 35% 30%, {}, {} 55%, {})", hex(hi.mix(WHITE, 0.5)), hex(green), hex(deep)) };
         let welcome = if p.light { light.mix(green, 0.06) } else { deep };
-        // the grove and the screens turned to the theme's hue, as phai-display's Tint turns it (CSS's hue-rotate is
-        // the same turn about the grey axis); the bamboo's own green is 150
-        let turn = (p.hue - 150.0).round();
-        let filter = match (turn == 0.0, p.sat < 1.0) {
-            (true, false) => "none".to_string(),
-            (true, true) => format!("saturate({})", p.sat),
-            (false, false) => format!("hue-rotate({turn}deg)"),
-            (false, true) => format!("hue-rotate({turn}deg) saturate({})", p.sat),
-        };
+        // no filter turns the pictures any more: every screenshot and the grove are drawn in each look by Phai OS's
+        // own code (tools/shots.sh, tools/grove-themes.sh), and the page wears the look's own (v2.js setShots)
         css += &format!(
-            ":root[data-look=\"{id}\"] {{\n    --green: {g}; --green-hi: {h}; --link: {l}; --hi-rgb: {hr}; --acc-rgb: {ar};\n    --white: {w}; --light: {li}; --dark2: {d2}; --field: {f}; --ink: {i}; --gray: {gr}; --gray-dark: {gd}; --welcome: {we};\n    --deep: {dp}; --deep-rgb: {dr}; --veil-rgb: {vr}; --grad: {grad};\n    --dot: {dot};\n    --shot: {filter}; --grove-turn: {filter}; color-scheme: {mode};\n}}\n",
+            ":root[data-look=\"{id}\"] {{\n    --green: {g}; --green-hi: {h}; --link: {l}; --hi-rgb: {hr}; --acc-rgb: {ar};\n    --white: {w}; --light: {li}; --dark2: {d2}; --field: {f}; --ink: {i}; --gray: {gr}; --gray-dark: {gd}; --welcome: {we};\n    --deep: {dp}; --deep-rgb: {dr}; --veil-rgb: {vr}; --grad: {grad};\n    --dot: {dot};\n    color-scheme: {mode};\n}}\n",
             id = p.id,
             g = hex(green),
             h = hex(hi),

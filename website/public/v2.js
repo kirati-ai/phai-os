@@ -65,6 +65,20 @@
         }
     };
     let setGrove = () => {};
+    // every screenshot in the look worn (tools/shots.sh draws each screen in each of the twelve):
+    // <img data-shot="server-overview" src="/shots/server-overview-grove.webp?v=..."> becomes -ocean.webp and so on,
+    // the same width and height (no jump); a lazy picture is still fetched only when it comes near, so only the
+    // look worn is ever fetched; a look not in the list keeps what the page has
+    const setShots = (id) => {
+        if (!P.themes.some((t) => t.id === id)) return;
+        for (const im of all('img[data-shot]')) {
+            const name = im.dataset.shot;
+            if (!/^[a-z0-9-]+$/.test(name)) continue;
+            const src = im.getAttribute('src') || '';
+            const next = src.replace(/\/shots\/[a-z0-9-]+\.webp/, `/shots/${name}-${id}.webp`);
+            if (next !== src) im.setAttribute('src', next);
+        }
+    };
     // wear what is kept now (after a choice here, in another tab, or the hour or the machine's mode turning)
     const wear = () => {
         const n = now();
@@ -73,7 +87,7 @@
         root.dataset.theme = n.light ? 'light' : 'dark';
         showTheme();
         if (!changed) return;
-        place(); setGrove(n.id);
+        place(); setGrove(n.id); setShots(n.id);
         const t = $('#thai-in'); if (t) t.dispatchEvent(new Event('input'));
     };
     const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not kept: still worn */ } };
@@ -145,12 +159,11 @@
                 setTimeout(() => { old.remove(); next.style.position = ''; }, 950);
             }).catch(() => {});
         };
-        // a theme with a clip of its own wears it; the others wear the green one of their lightness, turned to their
-        // hue by CSS (data-turned: --grove-turn, the same turn as Phai OS's)
+        // each of the twelve looks has a clip of its own (tools/grove-themes.sh); one the page does not carry wears
+        // the green one of its lightness
         setGrove = (theme) => {
             const t = P.themes.find((x) => x.id === theme);
             const id = groveBox.dataset[theme] ? theme : t && t.light ? 'morning' : 'grove';
-            if (id === theme) delete groveBox.dataset.turned; else groveBox.dataset.turned = '';
             if (id === want) return;
             want = id;
             const [stillSrc, play] = srcs(id);
@@ -169,6 +182,7 @@
             if (moving && moving.complete && moving.naturalWidth) show(on ? play : stillSrc);
         }).observe(groveBox);
     }
+    setShots(look());
 
     // the gallery: a slide every 5 s while it is on screen; dots go to one; pause stops it
     const gal = $('[data-gallery]');
