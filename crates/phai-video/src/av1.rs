@@ -58,7 +58,7 @@ mod tests {
     /// says), and a broken packet is phai-video's error, not a panic.
     #[test]
     fn decodes_through_phai_av1() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../phai-studio/crates/phai-av1/tests/av1");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/phai-studio/crates/phai-av1/tests/av1");
         let bytes = std::fs::read(dir.join("av1-1-b8-01-size-16x16.ivf")).unwrap();
         let want = std::fs::read_to_string(dir.join("av1-1-b8-01-size-16x16.ivf.md5")).unwrap().lines().count();
         let c = crate::open(&bytes).unwrap();

@@ -1,0 +1,21 @@
+# What vendor/ holds and where it came from: repository commit crate licence (tools/vendor-sync.sh writes it).
+# Inside Phai OS every crate here is taken under GPL-2.0-only.
+phai-studio e80bdff crates/phai-av1 LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-chart LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-counter LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-data LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-gpu LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-gzip LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-hevc LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-icon LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-image LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-surface LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-theme LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-ui LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-studio e80bdff crates/phai-webview LicenseRef-Phai-1.1 OR GPL-2.0-only
+phai-phs 6e2727b crates/phai-alloc GPL-2.0-only
+phai-phs 6e2727b crates/phs GPL-2.0-only
+phai-phs 6e2727b crates/phs-db GPL-2.0-only
+phai-phs 6e2727b crates/phs-form GPL-2.0-only
+phai-phs 6e2727b crates/phs-keep GPL-2.0-only
+phai-sql d973bd4 . LicenseRef-Phai-1.1 OR GPL-2.0-only

@@ -17,11 +17,11 @@ phai-json = { path = "../phai-json" }
 # the installer's checks and words, the same as the screen's installer
 phai-install = { path = "../phai-install" }
 # Phai's icon drawing, Phai Studio's since 2026-12-04
-phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
+phai-icon = { path = "../../vendor/phai-studio/crates/phai-icon" }
 # The icons' PNG (Phai Studio's, beside its reader).
-phai-image = { path = "../../../phai-studio/crates/phai-image" }
+phai-image = { path = "../../vendor/phai-studio/crates/phai-image" }
 # pages designed in Phai Studio (power.phf), written as plain HTML by phai_surface::html
-phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-surface = { path = "../../vendor/phai-studio/crates/phai-surface" }
 
 [dev-dependencies]
 phai-directory = { path = "../phai-directory" }

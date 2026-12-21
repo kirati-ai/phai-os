@@ -1,0 +1,15 @@
+/* Paper (กระดาษ) - Brown ink on warm paper.
+   A theme pack of Phai's gallery: the standard theme (phai:light, with its dark and high-contrast
+   modes) and only what this pack changes. */
+@import "phai:light";
+:root {
+  --brand: #8a5a2b;
+  --surface: #fbf8f2;
+  --raised: #ffffff;
+  --border: #c9c6c2;
+  --rule: #dddad5;
+  --hover: #f1ede4;
+  --canvas: #f1ede4;
+  --disabled-bg: #f1eee8;
+  --disabled-border: #e2dfda;
+}

@@ -15,9 +15,9 @@ title = "ภาพรวม · Phai Server"
 base = "/phai/dash"
 
 [dependencies]
-phs = { path = "../../../../phai-phs/crates/phs" }
+phs = { path = "../../../vendor/phai-phs/crates/phs" }
 # the site's pages made from forms Phai Studio designs (เว็บฟอร์มไผ่)
-phs-form = { path = "../../../../phai-phs/crates/phs-form" }
+phs-form = { path = "../../../vendor/phai-phs/crates/phs-form" }
 # how phaid is asked (frames, replies, the status data) and the machine's time zone
 phai-ipc = { path = "../../../crates/phai-ipc" }
 phai-json = { path = "../../../crates/phai-json" }

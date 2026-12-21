@@ -1,0 +1,7 @@
+/* Royal (ราชา) - A violet for what matters; a soft violet on dark.
+   A theme pack of Phai's gallery: the standard theme (phai:light, with its dark and high-contrast
+   modes) and only what this pack changes. */
+@import "phai:light";
+:root {
+  --brand: #6b3fc8;
+}

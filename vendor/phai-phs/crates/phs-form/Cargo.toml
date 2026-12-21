@@ -1,0 +1,27 @@
+# Copied from phai-phs@6e2727b crates/phs-form by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phs-form"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-2.0-only"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "ภาษาไผ่ · PHS: เว็บฟอร์มไผ่ - a form Phai Studio designs (.phf, platform = \"phs\") as a page of a site: plain HTML, a button posts back and calls the form's method, a table bound to the site's database shown a page at a time"
+
+[dependencies]
+phs = { path = "../phs" }
+# the form and its plain HTML (phai_surface::html, made for Phai Server's admin pages)
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+# a table bound in the form, read from the site's database
+phs-db = { path = "../phs-db" }
+
+# A workspace of its own: phai-surface and phs-db need Phai Studio beside phai-phs; the rest of
+# phai-phs builds without them (the root Cargo.toml's exclude)
+[workspace]
+
+[profile.dev.package.phai-crypto]
+opt-level = 3
+
+[dev-dependencies]
+# a POST made by hand in the tests
+phai-http = { path = "../../../../crates/phai-http" }

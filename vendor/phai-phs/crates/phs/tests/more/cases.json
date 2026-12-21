@@ -1,0 +1,2613 @@
+{
+    "cases": [
+        {
+            "f": "addcslashes",
+            "args": [
+                "foo[bar]\n\t\u0001é",
+                "A..Z"
+            ],
+            "r": "foo[bar]\n\t\u0001é"
+        },
+        {
+            "f": "addcslashes",
+            "args": [
+                "zoo['.']\n\t\u0001",
+                {
+                    "__hex": "002e2e1f21407f2e2eff7a27"
+                }
+            ],
+            "r": "\\zoo[\\'.\\']\\n\\t\\001"
+        },
+        {
+            "f": "addslashes",
+            "args": [
+                "O'Re\"il\\ly\u0000x"
+            ],
+            "r": "O\\'Re\\\"il\\\\ly\\0x"
+        },
+        {
+            "f": "stripslashes",
+            "args": [
+                "O\\'Re\\\\il\\0x\\"
+            ],
+            "r": "O'Re\\il\u0000x"
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "a",
+                "b"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "b",
+                "a"
+            ],
+            "r": 1
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "abc",
+                "abc"
+            ],
+            "r": 0
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "ab",
+                "abc"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "ก",
+                "a"
+            ],
+            "r": 1
+        },
+        {
+            "f": "strcasecmp",
+            "args": [
+                "HELLO",
+                "hello"
+            ],
+            "r": 0
+        },
+        {
+            "f": "strcasecmp",
+            "args": [
+                "a",
+                "B"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strcasecmp",
+            "args": [
+                "a",
+                "D"
+            ],
+            "r": -3
+        },
+        {
+            "f": "strcasecmp",
+            "args": [
+                "abc",
+                "ab"
+            ],
+            "r": 1
+        },
+        {
+            "f": "strcasecmp",
+            "args": [
+                "ab",
+                "abcd"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strncasecmp",
+            "args": [
+                "ab",
+                "abcd",
+                4
+            ],
+            "r": -1
+        },
+        {
+            "f": "strncmp",
+            "args": [
+                "ab",
+                "abcd",
+                4
+            ],
+            "r": -1
+        },
+        {
+            "f": "strcmp",
+            "args": [
+                "a",
+                "d"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strncmp",
+            "args": [
+                "abcd",
+                "abcf",
+                3
+            ],
+            "r": 0
+        },
+        {
+            "f": "strncasecmp",
+            "args": [
+                "ABcd",
+                "abCF",
+                4
+            ],
+            "r": -2
+        },
+        {
+            "f": "strnatcmp",
+            "args": [
+                "img12",
+                "img10"
+            ],
+            "r": 1
+        },
+        {
+            "f": "strnatcmp",
+            "args": [
+                "img2",
+                "img10"
+            ],
+            "r": -1
+        },
+        {
+            "f": "strnatcasecmp",
+            "args": [
+                "IMG2",
+                "img10"
+            ],
+            "r": -1
+        },
+        {
+            "f": "ord",
+            "args": [
+                "A"
+            ],
+            "r": 65
+        },
+        {
+            "f": "ord",
+            "args": [
+                "ก"
+            ],
+            "r": 224
+        },
+        {
+            "f": "ord",
+            "args": [
+                ""
+            ],
+            "r": 0
+        },
+        {
+            "f": "chr",
+            "args": [
+                65
+            ],
+            "r": "A"
+        },
+        {
+            "f": "chr",
+            "args": [
+                321
+            ],
+            "r": "A"
+        },
+        {
+            "f": "chr",
+            "args": [
+                -1
+            ],
+            "r": {
+                "__hex": "ff"
+            }
+        },
+        {
+            "f": "bin2hex",
+            "args": [
+                {
+                    "__hex": "616263ff"
+                }
+            ],
+            "r": "616263ff"
+        },
+        {
+            "f": "hex2bin",
+            "args": [
+                "616263ff"
+            ],
+            "r": {
+                "__hex": "616263ff"
+            }
+        },
+        {
+            "f": "hex2bin",
+            "args": [
+                "6162z3"
+            ],
+            "r": false
+        },
+        {
+            "f": "hex2bin",
+            "args": [
+                "abc"
+            ],
+            "r": false
+        },
+        {
+            "f": "base64_encode",
+            "args": [
+                "ภาษาไผ่"
+            ],
+            "r": "4Lig4Liy4Lip4Liy4LmE4Lic4LmI"
+        },
+        {
+            "f": "base64_encode",
+            "args": [
+                {
+                    "__hex": "00fffe"
+                }
+            ],
+            "r": "AP\/+"
+        },
+        {
+            "f": "base64_encode",
+            "args": [
+                ""
+            ],
+            "r": ""
+        },
+        {
+            "f": "base64_encode",
+            "args": [
+                "ab"
+            ],
+            "r": "YWI="
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "4Lig4Liy4Lip4Liy4LmE4Lic4LmI"
+            ],
+            "r": "ภาษาไผ่"
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YWJj ZA=="
+            ],
+            "r": "abcd"
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YW*Jj",
+                true
+            ],
+            "r": false
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YW*Jj"
+            ],
+            "r": "abc"
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YQ="
+            ],
+            "r": "a"
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YQ=",
+                true
+            ],
+            "r": false
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "YQ==",
+                true
+            ],
+            "r": "a"
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "Y",
+                true
+            ],
+            "r": false
+        },
+        {
+            "f": "base64_decode",
+            "args": [
+                "AP\/+"
+            ],
+            "r": {
+                "__hex": "00fffe"
+            }
+        },
+        {
+            "f": "chunk_split",
+            "args": [
+                "abcdefg",
+                3
+            ],
+            "r": "abc\r\ndef\r\ng\r\n"
+        },
+        {
+            "f": "chunk_split",
+            "args": [
+                "abcdefg",
+                3,
+                "|"
+            ],
+            "r": "abc|def|g|"
+        },
+        {
+            "f": "chunk_split",
+            "args": [
+                "abc",
+                0
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "chunk_split(): Argument #2 ($length) must be greater than 0"
+            }
+        },
+        {
+            "f": "str_split",
+            "args": [
+                "abcde",
+                2
+            ],
+            "r": [
+                "ab",
+                "cd",
+                "e"
+            ]
+        },
+        {
+            "f": "str_split",
+            "args": [
+                ""
+            ],
+            "r": []
+        },
+        {
+            "f": "str_split",
+            "args": [
+                "abc",
+                0
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "str_split(): Argument #2 ($length) must be greater than 0"
+            }
+        },
+        {
+            "f": "mb_str_split",
+            "args": [
+                "ภาษาไทย",
+                2
+            ],
+            "r": [
+                "ภา",
+                "ษา",
+                "ไท",
+                "ย"
+            ]
+        },
+        {
+            "f": "mb_str_split",
+            "args": [
+                ""
+            ],
+            "r": []
+        },
+        {
+            "f": "ucwords",
+            "args": [
+                "hello world-foo bar_baz"
+            ],
+            "r": "Hello World-foo Bar_baz"
+        },
+        {
+            "f": "ucwords",
+            "args": [
+                "hello world-foo",
+                "-"
+            ],
+            "r": "Hello world-Foo"
+        },
+        {
+            "f": "lcfirst",
+            "args": [
+                "Hello"
+            ],
+            "r": "hello"
+        },
+        {
+            "f": "substr_replace",
+            "args": [
+                "Hello World",
+                "PHP",
+                6,
+                5
+            ],
+            "r": "Hello PHP"
+        },
+        {
+            "f": "substr_replace",
+            "args": [
+                "Hello",
+                "X",
+                -2
+            ],
+            "r": "HelX"
+        },
+        {
+            "f": "substr_replace",
+            "args": [
+                "Hello",
+                "X",
+                1,
+                -2
+            ],
+            "r": "HXlo"
+        },
+        {
+            "f": "substr_replace",
+            "args": [
+                "Hello",
+                "X",
+                10
+            ],
+            "r": "HelloX"
+        },
+        {
+            "f": "substr_replace",
+            "args": [
+                "Hello",
+                "X",
+                1,
+                0
+            ],
+            "r": "HXello"
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "a,b,\"c,d\",\"e \"\"q\"\" f\",,g"
+            ],
+            "r": [
+                "a",
+                "b",
+                "c,d",
+                "e \"q\" f",
+                "",
+                "g"
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                ""
+            ],
+            "r": [
+                null
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "a;b;\"c;d\"",
+                ";"
+            ],
+            "r": [
+                "a",
+                "b",
+                "c;d"
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "a,\"b\\\"c\",d"
+            ],
+            "r": [
+                "a",
+                "b\\\"c",
+                "d"
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "x, \"y\" ,z"
+            ],
+            "r": [
+                "x",
+                "y ",
+                "z"
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "a,b\n"
+            ],
+            "r": [
+                "a",
+                "b"
+            ]
+        },
+        {
+            "f": "str_getcsv",
+            "args": [
+                "a,"
+            ],
+            "r": [
+                "a",
+                ""
+            ]
+        },
+        {
+            "f": "vsprintf",
+            "args": [
+                "%04d-%02d %s",
+                [
+                    2026,
+                    5,
+                    "ok"
+                ]
+            ],
+            "r": "2026-05 ok"
+        },
+        {
+            "f": "rawurldecode",
+            "args": [
+                "a%20b+c%E0%B8%81%zz"
+            ],
+            "r": "a b+cก%zz"
+        },
+        {
+            "f": "urldecode",
+            "args": [
+                "a%20b+c"
+            ],
+            "r": "a b c"
+        },
+        {
+            "f": "mb_strcut",
+            "args": [
+                "กขค",
+                1,
+                4
+            ],
+            "r": "ก"
+        },
+        {
+            "f": "mb_strcut",
+            "args": [
+                "abcกขค",
+                2,
+                5
+            ],
+            "r": "cก"
+        },
+        {
+            "f": "mb_strcut",
+            "args": [
+                "กขค",
+                -4
+            ],
+            "r": "ขค"
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "กข a",
+                "UTF-16BE",
+                "UTF-8"
+            ],
+            "r": "\u000e\u0001\u000e\u0002\u0000 \u0000a"
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "กข a",
+                "TIS-620",
+                "UTF-8"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, \"TIS-620\" given"
+            }
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                {
+                    "__hex": "a1a22061"
+                },
+                "UTF-8",
+                "TIS-620"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding \"TIS-620\""
+            }
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "\u000e\u0001\u0000a",
+                "UTF-8",
+                "UTF-16BE"
+            ],
+            "r": "กa"
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "é",
+                "ISO-8859-1",
+                "UTF-8"
+            ],
+            "r": {
+                "__hex": "e9"
+            }
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "ก",
+                "CP874",
+                "UTF-8"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, \"CP874\" given"
+            }
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "ก",
+                "Windows-874",
+                "UTF-8"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, \"Windows-874\" given"
+            }
+        },
+        {
+            "f": "iconv",
+            "args": [
+                "UTF-8",
+                "TIS-620",
+                "กข a"
+            ],
+            "r": {
+                "__hex": "a1a22061"
+            }
+        },
+        {
+            "f": "iconv",
+            "args": [
+                "TIS-620",
+                "UTF-8",
+                {
+                    "__hex": "a1a2"
+                }
+            ],
+            "r": "กข"
+        },
+        {
+            "f": "iconv",
+            "args": [
+                "UTF-8",
+                "ASCII\/\/IGNORE",
+                "aกb"
+            ],
+            "r": "ab"
+        },
+        {
+            "f": "mb_convert_encoding",
+            "args": [
+                "x",
+                "NOPE"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "mb_convert_encoding(): Argument #2 ($to_encoding) must be a valid encoding, \"NOPE\" given"
+            }
+        },
+        {
+            "f": "mb_convert_case",
+            "args": [
+                "hello WORLD ไทย",
+                2
+            ],
+            "r": "Hello World ไทย"
+        },
+        {
+            "f": "mb_convert_case",
+            "args": [
+                "abc",
+                0
+            ],
+            "r": "ABC"
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                "0123"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                "12a"
+            ],
+            "r": false
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                ""
+            ],
+            "r": false
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                5
+            ],
+            "r": false
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                48
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_digit",
+            "args": [
+                300
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_alpha",
+            "args": [
+                "abC"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_alnum",
+            "args": [
+                "ab1"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_space",
+            "args": [
+                " \n\t"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_xdigit",
+            "args": [
+                "ff0A"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_upper",
+            "args": [
+                "AB"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_lower",
+            "args": [
+                "ab"
+            ],
+            "r": true
+        },
+        {
+            "f": "ctype_punct",
+            "args": [
+                "!?"
+            ],
+            "r": true
+        },
+        {
+            "f": "wordwrap",
+            "args": [
+                "The quick brown fox sat over the lazy dog",
+                15,
+                "\n",
+                true
+            ],
+            "r": "The quick brown\nfox sat over\nthe lazy dog"
+        },
+        {
+            "f": "wordwrap",
+            "args": [
+                "A very long woooooooooooord.",
+                8,
+                "\n",
+                true
+            ],
+            "r": "A very\nlong\nwooooooo\nooooord."
+        },
+        {
+            "f": "wordwrap",
+            "args": [
+                "A very long woooooooooooooooord. and something",
+                8,
+                "\n",
+                false
+            ],
+            "r": "A very\nlong\nwoooooooooooooooord.\nand\nsomething"
+        },
+        {
+            "f": "wordwrap",
+            "args": [
+                "short",
+                10
+            ],
+            "r": "short"
+        },
+        {
+            "f": "strrev",
+            "args": [
+                "abc"
+            ],
+            "r": "cba"
+        },
+        {
+            "f": "stripos",
+            "args": [
+                "Hello World",
+                "WORLD"
+            ],
+            "r": 6
+        },
+        {
+            "f": "stripos",
+            "args": [
+                "abc",
+                "x"
+            ],
+            "r": false
+        },
+        {
+            "f": "stripos",
+            "args": [
+                "abcabc",
+                "B",
+                2
+            ],
+            "r": 4
+        },
+        {
+            "f": "stripos",
+            "args": [
+                "abc",
+                "a",
+                9
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "stripos(): Argument #3 ($offset) must be contained in argument #1 ($haystack)"
+            }
+        },
+        {
+            "f": "strripos",
+            "args": [
+                "aXbxc",
+                "X"
+            ],
+            "r": 3
+        },
+        {
+            "f": "substr_count",
+            "args": [
+                "hello hello hello",
+                "ll"
+            ],
+            "r": 3
+        },
+        {
+            "f": "substr_count",
+            "args": [
+                "aaa",
+                "aa"
+            ],
+            "r": 1
+        },
+        {
+            "f": "substr_count",
+            "args": [
+                "abcabc",
+                "b",
+                2
+            ],
+            "r": 1
+        },
+        {
+            "f": "substr_count",
+            "args": [
+                "abc",
+                ""
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "substr_count(): Argument #2 ($needle) cannot be empty"
+            }
+        },
+        {
+            "f": "strstr",
+            "args": [
+                "user@example.com",
+                "@"
+            ],
+            "r": "@example.com"
+        },
+        {
+            "f": "strstr",
+            "args": [
+                "user@example.com",
+                "@",
+                true
+            ],
+            "r": "user"
+        },
+        {
+            "f": "stristr",
+            "args": [
+                "HayStack",
+                "st"
+            ],
+            "r": "Stack"
+        },
+        {
+            "f": "strstr",
+            "args": [
+                "abc",
+                "x"
+            ],
+            "r": false
+        },
+        {
+            "f": "strrchr",
+            "args": [
+                "a\/b\/c",
+                "\/"
+            ],
+            "r": "\/c"
+        },
+        {
+            "f": "str_ireplace",
+            "args": [
+                "WORLD",
+                "there",
+                "Hello world World"
+            ],
+            "r": "Hello there there"
+        },
+        {
+            "f": "str_ireplace",
+            "args": [
+                [
+                    "A",
+                    "b"
+                ],
+                [
+                    "1",
+                    "2"
+                ],
+                "aAbB"
+            ],
+            "r": "1122"
+        },
+        {
+            "f": "strip_tags",
+            "args": [
+                "<p>Hello <b>World<\/b><br\/><!-- x --> & <a href=\"x>y\">link<\/a><\/p>"
+            ],
+            "r": "Hello World & link"
+        },
+        {
+            "f": "strip_tags",
+            "args": [
+                "<p>Hello <b>World<\/b><\/p>",
+                "<b>"
+            ],
+            "r": "Hello <b>World<\/b>"
+        },
+        {
+            "f": "strip_tags",
+            "args": [
+                "<p>a <i>b<\/i><\/p>",
+                [
+                    "i"
+                ]
+            ],
+            "r": "a <i>b<\/i>"
+        },
+        {
+            "f": "str_word_count",
+            "args": [
+                "Hello fri3nd, you're looking good today!"
+            ],
+            "r": 7
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "5.2",
+                "5.10"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0.0",
+                "1.0"
+            ],
+            "r": 1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0rc1",
+                "1.0"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0",
+                "1.0.0-dev"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "8.2.12",
+                "8.1",
+                ">="
+            ],
+            "r": true
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0a",
+                "1.0b"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0-pl1",
+                "1.0"
+            ],
+            "r": 1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "",
+                "1"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0",
+                "1.0",
+                "eq"
+            ],
+            "r": true
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1",
+                "2",
+                "xx"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "version_compare(): Argument #3 ($operator) must be a valid comparison operator"
+            }
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "1.0.0",
+                "1.0.0.0"
+            ],
+            "r": -1
+        },
+        {
+            "f": "version_compare",
+            "args": [
+                "v1.2",
+                "1.2"
+            ],
+            "r": -1
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "https:\/\/user:pw@phai.monrak.net:8443\/a\/b.php?x=1&y[]=2#frag"
+            ],
+            "r": {
+                "scheme": "https",
+                "host": "phai.monrak.net",
+                "port": 8443,
+                "user": "user",
+                "pass": "pw",
+                "path": "\/a\/b.php",
+                "query": "x=1&y[]=2",
+                "fragment": "frag"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "\/\/example.com\/path"
+            ],
+            "r": {
+                "host": "example.com",
+                "path": "\/path"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "\/just\/a\/path?q"
+            ],
+            "r": {
+                "path": "\/just\/a\/path",
+                "query": "q"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "mailto:a@b.c"
+            ],
+            "r": {
+                "scheme": "mailto",
+                "path": "a@b.c"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "http:\/\/example.com",
+                1
+            ],
+            "r": "example.com"
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "http:\/\/example.com:99999"
+            ],
+            "r": false
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "http:\/\/\/x"
+            ],
+            "r": false
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "host:80"
+            ],
+            "r": {
+                "host": "host",
+                "port": 80
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "host:80\/x?y"
+            ],
+            "r": {
+                "host": "host",
+                "port": 80,
+                "path": "\/x",
+                "query": "y"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "a:b"
+            ],
+            "r": {
+                "scheme": "a",
+                "path": "b"
+            }
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "http:\/\/[::1]:8080\/x",
+                2
+            ],
+            "r": 8080
+        },
+        {
+            "f": "parse_url",
+            "args": [
+                "https:\/\/phai.monrak.net",
+                5
+            ],
+            "r": null
+        },
+        {
+            "f": "intdiv",
+            "args": [
+                7,
+                2
+            ],
+            "r": 3
+        },
+        {
+            "f": "intdiv",
+            "args": [
+                -7,
+                2
+            ],
+            "r": -3
+        },
+        {
+            "f": "intdiv",
+            "args": [
+                1,
+                0
+            ],
+            "r": {
+                "__throw": "DivisionByZeroError",
+                "message": "Division by zero"
+            }
+        },
+        {
+            "f": "intdiv",
+            "args": [
+                -9223372036854775808,
+                -1
+            ],
+            "r": {
+                "__throw": "ArithmeticError",
+                "message": "Division of PHP_INT_MIN by -1 is not an integer"
+            }
+        },
+        {
+            "f": "fmod",
+            "args": [
+                10,
+                3
+            ],
+            "r": {
+                "__float": "1.0"
+            }
+        },
+        {
+            "f": "fmod",
+            "args": [
+                {
+                    "__float": "-7.5"
+                },
+                2
+            ],
+            "r": {
+                "__float": "-1.5"
+            }
+        },
+        {
+            "f": "sqrt",
+            "args": [
+                16
+            ],
+            "r": {
+                "__float": "4.0"
+            }
+        },
+        {
+            "f": "pow",
+            "args": [
+                2,
+                10
+            ],
+            "r": 1024
+        },
+        {
+            "f": "pow",
+            "args": [
+                2,
+                -1
+            ],
+            "r": {
+                "__float": "0.5"
+            }
+        },
+        {
+            "f": "pow",
+            "args": [
+                {
+                    "__float": "2.5"
+                },
+                2
+            ],
+            "r": {
+                "__float": "6.25"
+            }
+        },
+        {
+            "f": "log",
+            "args": [
+                {
+                    "__float": "2.718281828459045"
+                }
+            ],
+            "r": {
+                "__float": "1.0"
+            }
+        },
+        {
+            "f": "log",
+            "args": [
+                8,
+                2
+            ],
+            "r": {
+                "__float": "3.0"
+            }
+        },
+        {
+            "f": "log10",
+            "args": [
+                1000
+            ],
+            "r": {
+                "__float": "3.0"
+            }
+        },
+        {
+            "f": "exp",
+            "args": [
+                1
+            ],
+            "r": {
+                "__float": "2.718281828459045"
+            }
+        },
+        {
+            "f": "is_nan",
+            "args": [
+                {
+                    "__float": "NAN"
+                }
+            ],
+            "r": true
+        },
+        {
+            "f": "is_finite",
+            "args": [
+                {
+                    "__float": "INF"
+                }
+            ],
+            "r": false
+        },
+        {
+            "f": "is_infinite",
+            "args": [
+                {
+                    "__float": "-INF"
+                }
+            ],
+            "r": true
+        },
+        {
+            "f": "hexdec",
+            "args": [
+                "ff"
+            ],
+            "r": 255
+        },
+        {
+            "f": "hexdec",
+            "args": [
+                "0xFF"
+            ],
+            "r": 255
+        },
+        {
+            "f": "hexdec",
+            "args": [
+                "ffffffffffffffffff"
+            ],
+            "r": {
+                "__float": "4.722366482869645E+21"
+            }
+        },
+        {
+            "f": "octdec",
+            "args": [
+                "777"
+            ],
+            "r": 511
+        },
+        {
+            "f": "bindec",
+            "args": [
+                "1101"
+            ],
+            "r": 13
+        },
+        {
+            "f": "dechex",
+            "args": [
+                255
+            ],
+            "r": "ff"
+        },
+        {
+            "f": "dechex",
+            "args": [
+                -1
+            ],
+            "r": "ffffffffffffffff"
+        },
+        {
+            "f": "decoct",
+            "args": [
+                8
+            ],
+            "r": "10"
+        },
+        {
+            "f": "decbin",
+            "args": [
+                5
+            ],
+            "r": "101"
+        },
+        {
+            "f": "base_convert",
+            "args": [
+                "ff",
+                16,
+                2
+            ],
+            "r": "11111111"
+        },
+        {
+            "f": "base_convert",
+            "args": [
+                "Zz",
+                36,
+                10
+            ],
+            "r": "1295"
+        },
+        {
+            "f": "base_convert",
+            "args": [
+                "1",
+                1,
+                2
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "base_convert(): Argument #2 ($from_base) must be between 2 and 36 (inclusive)"
+            }
+        },
+        {
+            "f": "array_fill_keys",
+            "args": [
+                [
+                    "a",
+                    5,
+                    "b"
+                ],
+                0
+            ],
+            "r": {
+                "a": 0,
+                "5": 0,
+                "b": 0
+            }
+        },
+        {
+            "f": "array_pad",
+            "args": [
+                [
+                    1,
+                    2
+                ],
+                4,
+                0
+            ],
+            "r": [
+                1,
+                2,
+                0,
+                0
+            ]
+        },
+        {
+            "f": "array_pad",
+            "args": [
+                [
+                    1,
+                    2
+                ],
+                -4,
+                0
+            ],
+            "r": [
+                0,
+                0,
+                1,
+                2
+            ]
+        },
+        {
+            "f": "array_pad",
+            "args": [
+                {
+                    "x": 1,
+                    "5": 2
+                },
+                4,
+                null
+            ],
+            "r": {
+                "x": 1,
+                "0": 2,
+                "1": null,
+                "2": null
+            }
+        },
+        {
+            "f": "array_pad",
+            "args": [
+                [
+                    1,
+                    2,
+                    3
+                ],
+                2,
+                0
+            ],
+            "r": [
+                1,
+                2,
+                3
+            ]
+        },
+        {
+            "f": "array_intersect",
+            "args": [
+                {
+                    "a": "green",
+                    "0": "red",
+                    "1": "blue"
+                },
+                {
+                    "b": "green",
+                    "0": "yellow",
+                    "1": "red"
+                }
+            ],
+            "r": {
+                "a": "green",
+                "0": "red"
+            }
+        },
+        {
+            "f": "array_intersect",
+            "args": [
+                [
+                    1,
+                    "1",
+                    2
+                ],
+                [
+                    "1"
+                ]
+            ],
+            "r": [
+                1,
+                "1"
+            ]
+        },
+        {
+            "f": "array_diff_assoc",
+            "args": [
+                {
+                    "a": "green",
+                    "b": "brown",
+                    "c": "blue",
+                    "0": "red"
+                },
+                {
+                    "a": "green",
+                    "0": "yellow",
+                    "1": "red"
+                }
+            ],
+            "r": {
+                "b": "brown",
+                "c": "blue",
+                "0": "red"
+            }
+        },
+        {
+            "f": "array_count_values",
+            "args": [
+                [
+                    1,
+                    "hello",
+                    1,
+                    "world",
+                    "hello",
+                    "1"
+                ]
+            ],
+            "r": {
+                "1": 3,
+                "hello": 2,
+                "world": 1
+            }
+        },
+        {
+            "f": "array_product",
+            "args": [
+                [
+                    2,
+                    "3",
+                    {
+                        "__float": "4.0"
+                    }
+                ]
+            ],
+            "r": {
+                "__float": "24.0"
+            }
+        },
+        {
+            "f": "array_product",
+            "args": [
+                []
+            ],
+            "r": 1
+        },
+        {
+            "f": "array_is_list",
+            "args": [
+                [
+                    1,
+                    2
+                ]
+            ],
+            "r": true
+        },
+        {
+            "f": "array_is_list",
+            "args": [
+                {
+                    "1": 1
+                }
+            ],
+            "r": false
+        },
+        {
+            "f": "var_export",
+            "args": [
+                {
+                    "0": 1,
+                    "a": [
+                        true,
+                        null
+                    ],
+                    "b": {
+                        "__float": "1.5"
+                    },
+                    "c": "it's \\ ok",
+                    "d": {
+                        "__float": "1.0"
+                    },
+                    "e": {
+                        "__float": "0.1"
+                    },
+                    "f": {
+                        "__float": "-0.0"
+                    },
+                    "g": {
+                        "__float": "1.0E+100"
+                    },
+                    "h": {
+                        "__float": "1.5E-7"
+                    },
+                    "i": {
+                        "__float": "1.2345678901234568E+17"
+                    },
+                    "j": [],
+                    "k": {
+                        "__float": "100000000000000.0"
+                    }
+                },
+                true
+            ],
+            "r": "array (\n  0 => 1,\n  'a' => \n  array (\n    0 => true,\n    1 => NULL,\n  ),\n  'b' => 1.5,\n  'c' => 'it\\'s \\\\ ok',\n  'd' => 1.0,\n  'e' => 0.1,\n  'f' => -0.0,\n  'g' => 1.0E+100,\n  'h' => 1.5E-7,\n  'i' => 1.2345678901234568E+17,\n  'j' => \n  array (\n  ),\n  'k' => 100000000000000.0,\n)"
+        },
+        {
+            "f": "var_export",
+            "args": [
+                "a\u0000b",
+                true
+            ],
+            "r": "'a' . \"\\0\" . 'b'"
+        },
+        {
+            "f": "var_export",
+            "args": [
+                {
+                    "__float": "0.30000000000000004"
+                },
+                true
+            ],
+            "r": "0.30000000000000004"
+        },
+        {
+            "f": "var_export",
+            "args": [
+                {
+                    "__float": "-1.25"
+                },
+                true
+            ],
+            "r": "-1.25"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "a@b.co",
+                274
+            ],
+            "r": "a@b.co"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "a@b",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "a..b@c.com",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "first.last+tag@sub.example.co.th",
+                274
+            ],
+            "r": "first.last+tag@sub.example.co.th"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                ".a@b.com",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "a@-b.com",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "สมชาย@b.com",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "a b@c.com",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "",
+                274
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "yes",
+                258
+            ],
+            "r": true
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "Off",
+                258
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "maybe",
+                258
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "maybe",
+                258,
+                134217728
+            ],
+            "r": null
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "",
+                258,
+                134217728
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                true,
+                258
+            ],
+            "r": true
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                " 1 ",
+                258
+            ],
+            "r": true
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "42",
+                257
+            ],
+            "r": 42
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "042",
+                257
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                " -7 ",
+                257
+            ],
+            "r": -7
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "4.2",
+                257
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "5",
+                257,
+                {
+                    "options": {
+                        "min_range": 1,
+                        "max_range": 4
+                    }
+                }
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "3.14",
+                259
+            ],
+            "r": {
+                "__float": "3.14"
+            }
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "abc",
+                259
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "https:\/\/phai.monrak.net\/x?y=1",
+                273
+            ],
+            "r": "https:\/\/phai.monrak.net\/x?y=1"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "phai.monrak.net",
+                273
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "192.168.1.1",
+                275
+            ],
+            "r": "192.168.1.1"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "::1",
+                275
+            ],
+            "r": "::1"
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "999.1.1.1",
+                275
+            ],
+            "r": false
+        },
+        {
+            "f": "filter_var",
+            "args": [
+                "hello",
+                516
+            ],
+            "r": "hello"
+        },
+        {
+            "f": "gmdate",
+            "args": [
+                "Y-m-d H:i:s",
+                0
+            ],
+            "r": "1970-01-01 00:00:00"
+        },
+        {
+            "f": "gmdate",
+            "args": [
+                "D, d M Y H:i:s \\G\\M\\T",
+                1765591200
+            ],
+            "r": "Sat, 13 Dec 2025 02:00:00 GMT"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "N",
+                1
+            ],
+            "r": "\u0000\u0000\u0000\u0001"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "NN",
+                258,
+                4294967295
+            ],
+            "r": {
+                "__hex": "00000102ffffffff"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "nnnnnn",
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+            ],
+            "r": "\u0000\u0001\u0000\u0002\u0000\u0003\u0000\u0004\u0000\u0005\u0000\u0006"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "nC",
+                515,
+                7
+            ],
+            "r": "\u0002\u0003\u0007"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "n",
+                65539
+            ],
+            "r": "\u0000\u0003"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "C*",
+                65,
+                66,
+                67
+            ],
+            "r": "ABC"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "a5A5Z5",
+                "ab",
+                "cd",
+                "efghij"
+            ],
+            "r": "ab\u0000\u0000\u0000cd   efgh\u0000"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "H*",
+                "deadbeef"
+            ],
+            "r": {
+                "__hex": "deadbeef"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "h3",
+                "abc"
+            ],
+            "r": {
+                "__hex": "ba0c"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "vVJP",
+                1,
+                2,
+                3,
+                4
+            ],
+            "r": "\u0001\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "c",
+                -1
+            ],
+            "r": {
+                "__hex": "ff"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "x2X1@4"
+            ],
+            "r": "\u0000\u0000\u0000\u0000"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "N"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "Type N: too few arguments"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "Z*",
+                "ab"
+            ],
+            "r": "ab\u0000"
+        },
+        {
+            "f": "pack",
+            "args": [
+                "E",
+                {
+                    "__float": "1.5"
+                }
+            ],
+            "r": {
+                "__hex": "3ff8000000000000"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "q",
+                -2
+            ],
+            "r": {
+                "__hex": "feffffffffffffff"
+            }
+        },
+        {
+            "f": "pack",
+            "args": [
+                "y",
+                1
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "Type y: unknown format code"
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "C*",
+                "ABC"
+            ],
+            "r": {
+                "1": 65,
+                "2": 66,
+                "3": 67
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "Nlen\/Cflag",
+                "\u0000\u0000\u0001\u0002\u0007"
+            ],
+            "r": {
+                "len": 258,
+                "flag": 7
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "n2x\/Cz",
+                "\u0000\u0001\u0000\u0002\u0003"
+            ],
+            "r": {
+                "x1": 1,
+                "x2": 2,
+                "z": 3
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "C2p",
+                "AB"
+            ],
+            "r": {
+                "p1": 65,
+                "p2": 66
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "C1p",
+                "AB"
+            ],
+            "r": {
+                "p": 65
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "H*",
+                "ޭ"
+            ],
+            "r": {
+                "1": "dead"
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "a3s\/A3t\/Z3u",
+                "a\u0000 b \u0000c\u0000d"
+            ],
+            "r": {
+                "s": "a\u0000 ",
+                "t": "b",
+                "u": "c"
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "N",
+                "ab"
+            ],
+            "r": false
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "c",
+                {
+                    "__hex": "ff"
+                }
+            ],
+            "r": {
+                "1": -1
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "J",
+                "\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000"
+            ],
+            "r": {
+                "1": 256
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "E",
+                {
+                    "__hex": "3ff8000000000000"
+                }
+            ],
+            "r": {
+                "1": {
+                    "__float": "1.5"
+                }
+            }
+        },
+        {
+            "f": "unpack",
+            "args": [
+                "C",
+                "ABC",
+                2
+            ],
+            "r": {
+                "1": 67
+            }
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha256",
+                "abc"
+            ],
+            "r": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha1",
+                "abc"
+            ],
+            "r": "a9993e364706816aba3e25717850c26c9cd0d89d"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "md5",
+                ""
+            ],
+            "r": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha512",
+                "ภาษาไผ่"
+            ],
+            "r": "31b681730c37e08f8e8a65dd30729c3a949b659ae929e84b4364fbf980183e46bdb6e55abc2d0e0a9493253af9518132aada67b58e1d278a1133a8ee540e9a97"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha384",
+                "abc"
+            ],
+            "r": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "crc32b",
+                "The quick brown fox jumped over the lazy dog."
+            ],
+            "r": "82a34642"
+        },
+        {
+            "f": "hash",
+            "args": [
+                "nope",
+                "x"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "hash(): Argument #1 ($algo) must be a valid hashing algorithm"
+            }
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha256",
+                "abc",
+                true
+            ],
+            "r": {
+                "__hex": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            }
+        },
+        {
+            "f": "hash",
+            "args": [
+                "sha1",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "r": "291e9a6c66994949b57ba5e650361e98fc36b1ba"
+        },
+        {
+            "f": "hash_hmac",
+            "args": [
+                "sha256",
+                "data",
+                "key"
+            ],
+            "r": "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
+        },
+        {
+            "f": "hash_hmac",
+            "args": [
+                "sha512",
+                "data",
+                "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+            ],
+            "r": "854e242c54ce5f31621a1f809881b3439c0a77fd594dc546b9b3a957cf6f7b5475a1302be9fde1ece18531982eaa2141907c8b2fbd8bec2e5b19b8312ace3f2b"
+        },
+        {
+            "f": "hash_hmac",
+            "args": [
+                "md5",
+                "data",
+                "key"
+            ],
+            "r": "9d5c73ef85594d34ec4438b7c97e51d8"
+        },
+        {
+            "f": "hash_hmac",
+            "args": [
+                "sha1",
+                "data",
+                "key",
+                true
+            ],
+            "r": {
+                "__hex": "104152c5bfdca07bc633eebd46199f0255c9f49d"
+            }
+        },
+        {
+            "f": "hash_hmac",
+            "args": [
+                "crc32b",
+                "x",
+                "k"
+            ],
+            "r": {
+                "__throw": "ValueError",
+                "message": "hash_hmac(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm"
+            }
+        },
+        {
+            "f": "md5",
+            "args": [
+                "abc"
+            ],
+            "r": "900150983cd24fb0d6963f7d28e17f72"
+        },
+        {
+            "f": "sha1",
+            "args": [
+                ""
+            ],
+            "r": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        },
+        {
+            "f": "crc32",
+            "args": [
+                "The quick brown fox jumped over the lazy dog."
+            ],
+            "r": 2191738434
+        },
+        {
+            "f": "hash_equals",
+            "args": [
+                "abc",
+                "abc"
+            ],
+            "r": true
+        },
+        {
+            "f": "hash_equals",
+            "args": [
+                "abc",
+                "abd"
+            ],
+            "r": false
+        },
+        {
+            "f": "hash_equals",
+            "args": [
+                "abc",
+                1
+            ],
+            "r": {
+                "__throw": "TypeError",
+                "message": "hash_equals(): Argument #2 ($user_string) must be of type string, int given"
+            }
+        }
+    ],
+    "bcrypt": [
+        [
+            "secret",
+            "abcdefghijklmnopqrstuu",
+            4,
+            "$2y$04$abcdefghijklmnopqrstuu2r9OfJnfCsdneAXAGHnS4UpFFP8WIrW"
+        ],
+        [
+            "ภาษาไผ่ 2026",
+            "ABCDEFGHIJKLMNOPQRSTUu",
+            5,
+            "$2y$05$ABCDEFGHIJKLMNOPQRSTUu57XmSVH8MutZMFNKToi2HNI1pHgSl5W"
+        ],
+        [
+            "",
+            "..........................",
+            4,
+            "$2y$04$......................w74bL5gU7LSJClZClCa.Pkz14aTv\/XO"
+        ],
+        [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "saltsaltsaltsaltsaltsO",
+            4,
+            "$2y$04$saltsaltsaltsaltsaltsO0ZTUJGRQojW66\/E0DG2EfK.7eVZaxxC"
+        ]
+    ],
+    "made": [
+        [
+            "admin1234",
+            "$2y$10$sm8VIqQSks0yt3XXTz3JZuUjh6J02svz0\/.WM.ilYHokIRtjlA.eO"
+        ],
+        [
+            "รหัสผ่าน",
+            "$2y$10$q.ttXN6slvDcvyd\/GMjYl.NjyHqUVMj09MOH2qC3o6\/BT3H1ri2Ty"
+        ],
+        [
+            "",
+            "$2y$10$jl2WLdIGaFTb6Ny414KZC.ciNzhGwwTNEYxHAInB8D0gxUI94hy8W"
+        ],
+        [
+            "pw",
+            "$2y$04$OJPRMhAdbB4LplimuX5zUecE5iX778bgXLV6pwo2gyPHezjNySESy"
+        ]
+    ]
+}

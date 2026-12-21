@@ -318,13 +318,13 @@ pub fn all() -> Vec<Target> {
                 let d = |b: &[u8]| b.to_vec();
                 vec![
                     phai_image::png::encode(&phai_icon::draw::Image { width: 16, height: 16, rgba }),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray1.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray8.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray16.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/interlaced.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/pal4.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/rgb8.png")),
-                    d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/rgba8.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/gray1.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/gray8.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/gray16.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/interlaced.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/pal4.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/rgb8.png")),
+                    d(include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/rgba8.png")),
                 ]
             },
             run: |b| {
@@ -336,11 +336,11 @@ pub fn all() -> Vec<Target> {
             text: false,
             seeds: || {
                 [
-                    &include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray.jpg")[..],
-                    include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/progressive.jpg"),
-                    include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/q80_422_restart.jpg"),
-                    include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/q90_420.jpg"),
-                    include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/q95_444.jpg"),
+                    &include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/gray.jpg")[..],
+                    include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/progressive.jpg"),
+                    include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/q80_422_restart.jpg"),
+                    include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/q90_420.jpg"),
+                    include_bytes!("../../../vendor/phai-studio/crates/phai-image/tests/data/q95_444.jpg"),
                 ]
                 .iter()
                 .map(|b| b.to_vec())

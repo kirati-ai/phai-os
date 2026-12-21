@@ -1,0 +1,13 @@
+# Copied from phai-studio@e80bdff crates/phai-counter by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phai-counter"
+version = "0.2.29"
+edition = "2021"
+publish = false
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "Counter styles as CSS Counter Styles Level 3 and the W3C's Ready-made Counter Styles define them (๑ ๒ ๓, ก ข ค, roman, Armenian, Chinese, Japanese, Korean, Ethiopic...), and @counter-style rules: one crate for Phai's lists, reports and browser. No dependencies."
+
+[lib]
+name = "phai_counter"
+path = "src/lib.rs"

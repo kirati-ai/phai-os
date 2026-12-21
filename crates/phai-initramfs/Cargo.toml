@@ -8,7 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+phai-gzip = { path = "../../vendor/phai-studio/crates/phai-gzip" }
 phai-input = { path = "../phai-input" }
 phai-luks = { path = "../phai-luks" }
 phai-tpm = { path = "../phai-tpm" }

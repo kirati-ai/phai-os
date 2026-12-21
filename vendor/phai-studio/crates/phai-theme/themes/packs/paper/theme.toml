@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Paper"
+name_th = "กระดาษ"
+about = "Brown ink on warm paper."
+about_th = "หมึกสีน้ำตาลบนกระดาษสีนวล"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>  </defs>
+  <path d="M9 4h3M15 4h3M21 4h2M9 28h3M15 28h3M21 28h2M4 9v3M4 15v3M4 21v2M28 9v3M28 15v3M28 21v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <rect x="2.5" y="2.5" width="4" height="4" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="25.5" y="2.5" width="4" height="4" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="2.5" y="25.5" width="4" height="4" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="25.5" y="25.5" width="4" height="4" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="8.5" y="8.5" width="10" height="10" rx="1.5" fill="url(#b)"/>
+  <circle cx="19" cy="19" r="5.5" fill="url(#e)"/>
+</svg>

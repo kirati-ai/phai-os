@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Bamboo Grove"
+name_th = "ป่าไผ่"
+about = "Phai Glass in the bamboo grove: the grove drawn behind every window, cards of frosted glass."
+about_th = "แก้วไผ่ในป่าไผ่: ป่าไผ่วาดอยู่หลังทุกหน้าต่าง การ์ดเป็นแก้วฝ้า"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:glass"

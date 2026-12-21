@@ -1,0 +1,17 @@
+/* Phai Glass (แก้วไผ่) - Phai OS's own look on every platform: emerald on a dark forest, buttons of clear water.
+   A theme pack of Phai's gallery: Phai OS's own sheet (phai:os) over the standard theme's dark
+   mode, with the boxes and lines worked out for its dark green surface. */
+@import "phai:dark";
+@import "phai:os";
+:root {
+  --raised: #1c2421;
+  --border: #3c4340;
+  --rule: #28302d;
+  --hover: #171f1c;
+  --canvas: #070d0a;
+  --bar: #0e1813;
+  --disabled-bg: #151d1a;
+  --disabled-border: #232b28;
+}
+/* words on the water: the colour's own light shade, so they read over what shows through */
+button.intent, button.glass, button.choice:checked { color: var(--intent-text); }

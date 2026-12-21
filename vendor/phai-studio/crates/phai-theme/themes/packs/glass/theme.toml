@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Phai Glass"
+name_th = "แก้วไผ่"
+about = "Phai OS's own look on every platform: emerald on a dark forest, buttons of clear water."
+about_th = "หน้าตาของ Phai OS บนทุกแพลตฟอร์ม: เขียวมรกตบนป่ามืด ปุ่มเป็นหยดน้ำใส"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:dark"

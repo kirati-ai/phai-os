@@ -1,0 +1,11 @@
+# Copied from phai-studio@e80bdff crates/phai-av1 by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phai-av1"
+description = "AV1 decoded from AOMedia's AV1 Bitstream & Decoding Process Specification (2019 with errata): every tool of the main profile and the professional's bit depths, film grain, threads, hand-written SSE2 behind a CPU check; frame-exact on libaom's 242 conformance vectors. Written for Phai OS's video player (phai-video) and moved into Phai Studio on 2026-12-17 so phai-image reads AVIF with it; phai-video reads it by path."
+version = "0.2.29"
+edition = "2021"
+publish = false
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+
+[dependencies]

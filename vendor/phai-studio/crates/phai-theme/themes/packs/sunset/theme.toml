@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Sunset"
+name_th = "อาทิตย์ตก"
+about = "A warm orange: an ember on dark."
+about_th = "สีส้มอบอุ่น บนพื้นมืดเป็นสีถ่านแดง"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="pr-am" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
+    <linearGradient id="pr-bl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient>
+  </defs>
+  <rect x="5" y="2" width="22" height="10" rx="2" fill="url(#pr-am)"/>
+  <path d="M11 4.5L8.5 7L11 9.5M14 4.5L11.5 7L14 9.5M18 4.5L20.5 7L18 9.5M21 4.5L23.5 7L21 9.5" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M2 22.5Q16 9.5 30 22.5Q16 35.5 2 22.5Z" fill="#ffffff" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="16" cy="22.5" r="5" fill="url(#pr-bl)"/>
+  <circle cx="16" cy="22.5" r="2" fill="#33443c"/>
+  <circle cx="17.8" cy="20.7" r="1" fill="#ffffff"/>
+</svg>

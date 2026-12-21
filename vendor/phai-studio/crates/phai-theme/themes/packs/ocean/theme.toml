@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Ocean"
+name_th = "มหาสมุทร"
+about = "Phai's standard theme in a deep blue; its dark mode a midnight blue."
+about_th = "ธีมมาตรฐานของไผ่ในสีน้ำเงินเข้ม โหมดมืดเป็นน้ำเงินยามค่ำ"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

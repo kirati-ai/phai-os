@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Rose"
+name_th = "กุหลาบ"
+about = "A deep rose pink."
+about_th = "สีชมพูกุหลาบเข้ม"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

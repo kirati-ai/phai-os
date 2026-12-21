@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="mm-em" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#059669"/></linearGradient>
+    <linearGradient id="mm-bl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient>
+  </defs>
+  <rect x="2.5" y="2.5" width="12" height="16" rx="1.5" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <path d="M5.5 7h6M5.5 10.5h6M5.5 14h4" stroke="#33443c" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <path d="M17 6H21.5Q25 6 25 9.5V10.5M22 8L25 11L28 8" stroke="url(#mm-em)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="16.5" y="13.5" width="13" height="9" rx="1.2" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <path d="M17.5 14.3H28.5L23 19Z" fill="url(#mm-bl)"/>
+  <rect x="12.5" y="19.5" width="13" height="9.5" rx="1.2" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+  <path d="M13.5 20.3H24.5L19 25Z" fill="url(#mm-bl)" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+</svg>

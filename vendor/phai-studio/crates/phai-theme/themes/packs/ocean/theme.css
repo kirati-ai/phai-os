@@ -1,0 +1,18 @@
+/* Ocean (มหาสมุทร) - Phai's standard theme in a deep blue; its dark mode a midnight blue.
+   A theme pack of Phai's gallery: the standard theme (phai:light, with its dark and high-contrast
+   modes) and only what this pack changes. */
+@import "phai:light";
+:root {
+  --brand: #1c6fd1;
+}
+:root.dark {
+  --surface: #1b2230;
+  --raised: #2b313e;
+  --border: #494e59;
+  --rule: #363d49;
+  --hover: #252c3a;
+  --canvas: #151b27;
+  --bar: #181f2c;
+  --disabled-bg: #242b38;
+  --disabled-border: #323845;
+}

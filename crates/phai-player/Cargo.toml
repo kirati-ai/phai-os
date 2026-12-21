@@ -8,8 +8,8 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
-phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-ui = { path = "../../vendor/phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
+phai-surface = { path = "../../vendor/phai-studio/crates/phai-surface" }
 phai-video = { path = "../phai-video" }
 phai-audio = { path = "../phai-audio" }
 phai-sound = { path = "../phai-sound" }

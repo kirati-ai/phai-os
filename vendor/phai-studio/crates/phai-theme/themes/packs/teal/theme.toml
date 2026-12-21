@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Teal"
+name_th = "เขียวน้ำทะเล"
+about = "The blue-green of shallow sea."
+about_th = "สีเขียวอมฟ้าของทะเลตื้น"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

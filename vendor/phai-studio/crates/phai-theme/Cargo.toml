@@ -1,0 +1,13 @@
+# Copied from phai-studio@e80bdff crates/phai-theme by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phai-theme"
+version = "0.2.29"
+edition = "2021"
+publish = false
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "Phai's themes as CSS (a small, strict part of it: kinds, .classes, #ids, states, var(), gradients, shadows, animations): read the same by phai-ui's Windows forms and phai-surface's Phai OS forms. No dependencies."
+
+[lib]
+name = "phai_theme"
+path = "src/lib.rs"

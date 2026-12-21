@@ -1,0 +1,13 @@
+# Copied from phai-studio@e80bdff crates/phai-webview by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phai-webview"
+version = "0.2.29"
+edition = "2021"
+publish = false
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "A web page in a Phai program, drawn by Phai's own web engine (Phai Web Runtime, installed once on the computer): the commands a program sends, the events it hears, and the runtime found and started. No dependencies."
+
+[lib]
+name = "phai_webview"
+path = "src/lib.rs"

@@ -10,4 +10,4 @@ license.workspace = true
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
 # certificates compressed by Brotli (RFC 8879), as browsers ask for them
-phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+phai-gzip = { path = "../../vendor/phai-studio/crates/phai-gzip" }

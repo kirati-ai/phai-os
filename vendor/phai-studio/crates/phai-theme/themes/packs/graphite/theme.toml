@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Graphite"
+name_th = "แกรไฟต์"
+about = "Quiet greys for work that should not shout; slate on dark."
+about_th = "สีเทาเงียบๆ สำหรับงานที่ไม่ต้องการเสียงดัง บนพื้นมืดเป็นสีหินชนวน"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

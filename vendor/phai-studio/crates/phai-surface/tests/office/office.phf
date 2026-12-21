@@ -1,0 +1,55 @@
+format = 1
+
+[form]
+name = "Office"
+title = "เอกสาร"
+size = [900, 600]
+platform = "phai"
+
+[[control]]
+kind = "panel"
+id = "bar"
+class = "bar"
+bounds = [0, 0, 900, 48]
+anchor = "left top right"
+
+[[control]]
+kind = "panel"
+id = "icon"
+bounds = [8, 6, 36, 36]
+
+[[control]]
+kind = "edit"
+id = "user"
+text = "ชื่อผู้ใช้"
+bounds = [52, 5, 200, 38]
+
+[[control]]
+kind = "edit"
+id = "secret"
+text = "รหัสผ่าน"
+class = "password"
+bounds = [260, 5, 200, 38]
+
+[[control]]
+kind = "button"
+id = "save"
+text = "บันทึก"
+class = "primary"
+bounds = [780, 5, 110, 38]
+anchor = "right top"
+on_click = "save"
+
+[[control]]
+kind = "list"
+id = "files"
+text = "ยังไม่มีเอกสาร"
+bounds = [0, 56, 240, 544]
+anchor = "left top bottom"
+
+[[control]]
+kind = "panel"
+id = "page"
+class = "document"
+bounds = [248, 56, 652, 544]
+anchor = "all"

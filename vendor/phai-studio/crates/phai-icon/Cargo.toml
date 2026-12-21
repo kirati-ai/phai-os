@@ -1,0 +1,13 @@
+# Copied from phai-studio@e80bdff crates/phai-icon by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+[package]
+name = "phai-icon"
+description = "Phai's icons: a subset of SVG Tiny 1.2 read and checked line by line, then drawn to pixels and PNG (phai-os docs/icons.md). Moved from phai-os on 2026-12-04 so Phai Studio can show and import icons; every Phai program shares it."
+version = "0.2.29"
+edition = "2021"
+publish = false
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
+
+[dependencies]
+# Pictures (one type, straight RGBA) and PNG's writer, beside its reader (2026-12-16).
+phai-image = { path = "../phai-image" }

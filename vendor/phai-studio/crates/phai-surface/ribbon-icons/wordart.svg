@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="vi" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>  </defs>
+  <path transform="rotate(-10 16 16)" d="M12.94 4.1H19.06L27.9 27.9H22.12L20.25 22.46H11.75L9.88 27.9H4.1Z M16 10.9L13.28 18.04H18.72Z" fill="url(#vi)" fill-rule="evenodd"/>
+</svg>

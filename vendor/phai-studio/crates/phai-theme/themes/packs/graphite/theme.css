@@ -1,0 +1,19 @@
+/* Graphite (แกรไฟต์) - Quiet greys for work that should not shout; slate on dark.
+   A theme pack of Phai's gallery: the standard theme (phai:light, with its dark and high-contrast
+   modes) and only what this pack changes. */
+@import "phai:light";
+:root {
+  --brand: #4a5568;
+}
+:root.dark {
+  --brand: #94a3b8;
+  --surface: #1e2329;
+  --raised: #2e3238;
+  --border: #4b4f54;
+  --rule: #393d43;
+  --hover: #282d33;
+  --canvas: #181c21;
+  --bar: #1b2025;
+  --disabled-bg: #272c32;
+  --disabled-border: #34393e;
+}

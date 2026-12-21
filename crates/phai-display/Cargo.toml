@@ -10,8 +10,8 @@ license.workspace = true
 [dependencies]
 phai-font = { path = "../phai-font" }
 # Phai's icon drawing, Phai Studio's since 2026-12-04
-phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
-phai-image = { path = "../../../phai-studio/crates/phai-image" }
+phai-icon = { path = "../../vendor/phai-studio/crates/phai-icon" }
+phai-image = { path = "../../vendor/phai-studio/crates/phai-image" }
 phai-input = { path = "../phai-input" }
 phai-wayland = { path = "../phai-wayland" }
 phai-drm = { path = "../phai-drm" }
@@ -34,10 +34,10 @@ phai-bluetooth = { path = "../phai-bluetooth" }
 # X11 programs through Xwayland: phai-display is its window manager (xwayland.rs; ด8)
 phai-x11 = { path = "../phai-x11" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
-phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
-phai-theme = { path = "../../../phai-studio/crates/phai-theme" }
+phai-surface = { path = "../../vendor/phai-studio/crates/phai-surface" }
+phai-theme = { path = "../../vendor/phai-studio/crates/phai-theme" }
 # The login curtain's grove put together by the graphics card (the feature gpu)
-phai-gpu = { path = "../../../phai-studio/crates/phai-gpu", optional = true }
+phai-gpu = { path = "../../vendor/phai-studio/crates/phai-gpu", optional = true }
 
 [features]
 # A theme's grove and glass drawn by the graphics card (phai-surface's gpu: wgpu, the lens and rim

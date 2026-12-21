@@ -1,0 +1,9 @@
+# A theme pack: theme.css and what it is (docs/theme-plan.md 6)
+name = "Royal"
+name_th = "ราชา"
+about = "A violet for what matters; a soft violet on dark."
+about_th = "สีม่วงสำหรับสิ่งสำคัญ บนพื้นมืดเป็นม่วงอ่อน"
+author = "Phai"
+version = "1.0"
+licence = "MIT"
+based_on = "phai:light"

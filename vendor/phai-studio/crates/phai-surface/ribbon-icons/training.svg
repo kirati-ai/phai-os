@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="tr-vi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+    <linearGradient id="tr-am" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/></linearGradient>
+  </defs>
+  <path d="M8 15.5V22C8 24.5 11.6 26.5 16 26.5S24 24.5 24 22V15.5" fill="url(#tr-vi)" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M16 4.5L30.5 11.5L16 18.5L1.5 11.5Z" fill="url(#tr-vi)" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M16 11.5L26.5 14V22" stroke="url(#tr-am)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="26.5" cy="23.5" r="2" fill="url(#tr-am)"/>
+</svg>
