@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- Phai OS's logo, lit (the owner, 2026-12-17: "ลองใส่วงกลมสีแดงซิ", draft ข, "เส้นเล็กกว่านี้อีก", "ถ้าเป็น
+     เสมือนจริง มีแสงและเงา", "ไม่ต้องมีเส้นสีขาว", "ขอต้นไผ่ใหญ่ขึ้นอีก", "ใช้ทั้งระบบ"): the mark's two culms and
+     two leaves at 82 % inside a thin glossy red ring, clear inside. Each culm is round, lit from the upper left; each
+     leaf lighter at its upper edge; the ring light at the upper left and dark at the lower right; a soft shadow under
+     the ring and under the bamboo (each a blurred copy, as phai-icon draws a logo: docs/icons.md 5). For 40 px and
+     up; smaller, the flat mark (bamboo.svg, bamboo-16.svg). -->
+<defs>
+<linearGradient id="culm" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#055526"/>
+<stop offset="0.22" stop-color="#2fc26f"/>
+<stop offset="0.3" stop-color="#7cecaa"/>
+<stop offset="0.42" stop-color="#16a554"/>
+<stop offset="0.82" stop-color="#076a33"/>
+<stop offset="1" stop-color="#25b062"/>
+</linearGradient>
+<linearGradient id="leaf" x1="0" y1="0" x2="0.4" y2="1">
+<stop offset="0" stop-color="#8ff5b8"/>
+<stop offset="0.45" stop-color="#35d575"/>
+<stop offset="1" stop-color="#14a052"/>
+</linearGradient>
+<linearGradient id="ring" x1="0.15" y1="0" x2="0.85" y2="1">
+<stop offset="0" stop-color="#ff8f9a"/>
+<stop offset="0.35" stop-color="#e3283f"/>
+<stop offset="0.75" stop-color="#a5101f"/>
+<stop offset="1" stop-color="#d42a3c"/>
+</linearGradient>
+<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="0.3"/></filter>
+</defs>
+<circle cx="12.15" cy="12.35" r="11.4" fill="none" stroke="#4a0008" stroke-opacity="0.35" stroke-width="0.8" filter="url(#soft)"/>
+<circle cx="12" cy="12" r="11.4" fill="none" stroke="url(#ring)" stroke-width="0.8"/>
+<g transform="translate(12 12) scale(0.82) translate(-12 -12)">
+<g transform="translate(0.24 0.49)" fill="#00301a" fill-opacity="0.4" filter="url(#soft)">
+<rect x="7.74" y="2" width="3.2" height="5.6" rx="0.6"/>
+<rect x="7.74" y="7.95" width="3.2" height="6.6" rx="0.6"/>
+<rect x="7.74" y="14.9" width="3.2" height="7.1" rx="0.6"/>
+<rect x="12.34" y="2" width="3.2" height="7.9" rx="0.6"/>
+<rect x="12.34" y="10.25" width="3.2" height="6" rx="0.6"/>
+<rect x="12.34" y="16.6" width="3.2" height="5.4" rx="0.6"/>
+<path d="M15.54 10.1c1.4-2.8 4-4.2 7.2-3.8-1.4 2.6-4 4-7.2 3.8z"/>
+<path d="M7.74 14.72c-1.26-2.52-3.6-3.78-6.48-3.42 1.26 2.34 3.6 3.6 6.48 3.42z"/>
+</g>
+<g fill="url(#culm)">
+<rect x="7.74" y="2" width="3.2" height="5.6" rx="0.6"/>
+<rect x="7.74" y="7.95" width="3.2" height="6.6" rx="0.6"/>
+<rect x="7.74" y="14.9" width="3.2" height="7.1" rx="0.6"/>
+<rect x="12.34" y="2" width="3.2" height="7.9" rx="0.6"/>
+<rect x="12.34" y="10.25" width="3.2" height="6" rx="0.6"/>
+<rect x="12.34" y="16.6" width="3.2" height="5.4" rx="0.6"/>
+</g>
+<g fill="url(#leaf)">
+<path d="M15.54 10.1c1.4-2.8 4-4.2 7.2-3.8-1.4 2.6-4 4-7.2 3.8z"/>
+<path d="M7.74 14.72c-1.26-2.52-3.6-3.78-6.48-3.42 1.26 2.34 3.6 3.6 6.48 3.42z"/>
+</g>
+</g>
+</svg>

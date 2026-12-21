@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- เว็บ: a glass globe of emerald, lit from the upper left -->
+<circle cx="12" cy="12" r="10.5" fill="#0f9a62"/>
+<circle cx="13.6" cy="14" r="8.6" fill="#05502f" opacity="0.45"/>
+<circle cx="12" cy="12" r="10.5" fill="none" stroke="#7ff0c0" stroke-width="0.6" opacity="0.8"/>
+<g fill="none" stroke="#eafff5" stroke-width="1.15" stroke-linecap="round" opacity="0.92">
+<ellipse cx="12" cy="12" rx="4.4" ry="10.3"/>
+<path d="M1.7 12h20.6M3.4 7h17.2M3.4 17h17.2M12 1.7v20.6"/>
+</g>
+<ellipse cx="8.6" cy="6.4" rx="5" ry="2.8" fill="#ffffff" opacity="0.32"/>
+</svg>

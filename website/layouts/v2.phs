@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="<?= req.lang() ?>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title><?= title ?></title>
+<meta name="description" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ทุกส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี" | "Phai OS: a Thai-first operating system, every part of its own written in Rust from the specifications. Works offline, keeps your data on your machine, free." ?>">
+<link rel="icon" href="<?= BUILD.asset("/logo.svg") ?>">
+<link rel="preload" href="<?= BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ?>" as="font" type="font/ttf" crossorigin>
+<script nonce="<?= req.nonce() ?>">(function(){var L=["grove","morning","ocean","sunset","royal","graphite"],t=null;try{t=localStorage.getItem("phai-look");var o=localStorage.getItem("phai-theme");if(!t&&o)t=o==="dark"?"grove":"morning";}catch(e){}if(L.indexOf(t)<0)t=matchMedia("(prefers-color-scheme: dark)").matches?"grove":"morning";var r=document.documentElement;r.dataset.look=t;r.dataset.theme=t==="morning"?"light":"dark";})();</script>
+<link rel="stylesheet" href="<?= BUILD.asset("/v2.css") ?>">
+<script src="<?= BUILD.asset("/site.js") ?>" defer></script>
+<script src="<?= BUILD.asset("/v2.js") ?>" defer></script>
+</head>
+<body class="v2" data-icons="<?= BUILD.asset("/icons.svg") ?>">
+<header class="topbar">
+  <div class="bar">
+    <a class="brand" href="<?= home ?>#top" title="<?t "ระบบปฏิบัติการไผ่ · Phai OS" | "Phai OS" ?>"><img src="<?= BUILD.asset("/logo.svg") ?>" alt="" width="28" height="28"><span><?t "ระบบปฏิบัติการไผ่" | "Phai OS" ?></span></a>
+    <nav class="pills" aria-label="<?t "ในหน้านี้" | "On this page" ?>">
+      <a href="<?= home ?>#tech" title="<?t "เทคโนโลยี" | "Technology" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#memory"/></svg><span><?t "เทคโนโลยี" | "Technology" ?></span></a>
+      <a href="<?= home ?>#server" title="<?t "เซิร์ฟเวอร์" | "Server" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#network"/></svg><span><?t "เซิร์ฟเวอร์" | "Server" ?></span></a>
+      <a href="<?= home ?>#desktop" title="<?t "เดสก์ท็อป" | "Desktop" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#window"/></svg><span><?t "เดสก์ท็อป" | "Desktop" ?></span></a>
+      <a href="<?= home ?>#security" title="<?t "ความปลอดภัย" | "Security" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#shield"/></svg><span><?t "ความปลอดภัย" | "Security" ?></span></a>
+    </nav>
+    <div class="tools">
+    <?phs if req.lang() == "en" { ?>
+    <a class="glang" href="<?= req.lang_href("th") ?>" hreflang="th" lang="th" title="อ่านเป็นภาษาไทย"><svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#flag-th"/></svg>ไทย</a>
+    <?phs } else { ?>
+    <a class="glang" href="<?= req.lang_href("en") ?>" hreflang="en" lang="en" title="Read in English"><svg class="flag" viewBox="0 0 24 16" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#flag-gb"/></svg>EN</a>
+    <?phs } ?>
+    <div class="look-pick">
+      <button class="theme" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="<?t "เลือกธีม" | "Choose a theme" ?>" title="<?t "ธีมของ Phai OS" | "Phai OS's themes" ?>"><i class="dot"></i></button>
+      <div class="looks" role="menu" aria-label="<?t "ธีมของ Phai OS" | "Phai OS's themes" ?>" hidden><p><?t "ธีมของ Phai OS" | "Phai OS's themes" ?></p><button type="button" role="menuitemradio" data-look="grove" aria-checked="false"><i class="dot"></i><?t "ป่าไผ่" | "Bamboo Grove" ?></button><button type="button" role="menuitemradio" data-look="morning" aria-checked="false"><i class="dot"></i><?t "ป่าไผ่ยามเช้า" | "Bamboo Morning" ?></button><button type="button" role="menuitemradio" data-look="ocean" aria-checked="false"><i class="dot"></i><?t "มหาสมุทร" | "Ocean" ?></button><button type="button" role="menuitemradio" data-look="sunset" aria-checked="false"><i class="dot"></i><?t "อาทิตย์ตก" | "Sunset" ?></button><button type="button" role="menuitemradio" data-look="royal" aria-checked="false"><i class="dot"></i><?t "ราชา" | "Royal" ?></button><button type="button" role="menuitemradio" data-look="graphite" aria-checked="false"><i class="dot"></i><?t "แกรไฟต์" | "Graphite" ?></button></div>
+    </div>
+    </div>
+  </div>
+</header>
+<main id="top">
+<?slot ?>
+</main>
+<footer class="gfoot">
+  <div class="fwrap">
+    <p class="notes-h"><?t "หมายเหตุ" | "Notes" ?></p>
+    <ol class="notes">
+      <li id="n1"><?t "\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว ยังไม่ได้ลองบนเครื่องจริง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)" | "\"Done\" on this page means tried on a virtual machine; nothing has run on a real machine yet. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md)." ?></li>
+      <li id="n2"><?t "ยกเว้น Linux kernel และโปรแกรมของ Alpine Linux ที่ยังใช้ชั่วคราว ซึ่งจะถูกแทนด้วย Rust ของไผ่ทีละตัว" | "Apart from the Linux kernel and the Alpine Linux programs still used for now, each to be replaced by Phai's Rust in turn." ?></li>
+      <li id="n3"><?t "หน่วยความจำที่เซิร์ฟเวอร์ใช้ตอนว่าง วัดบนเครื่องเสมือน 2 GB" | "Memory the server uses when idle, measured on a 2 GB virtual machine." ?></li>
+      <li id="n4"><?t "ตัวเลขจากรายงานสาธารณะของผู้ผลิตระบบปฏิบัติการและเบราว์เซอร์รายใหญ่ (2019-2020) เรื่องสาเหตุของช่องโหว่ด้านความปลอดภัยที่แก้ไปแล้ว" | "From large operating-system and browser makers' public reports (2019-2020) on the causes of the security holes they fixed." ?></li>
+    </ol>
+    <p class="gift"><?t "เราเรียนรู้มามากจากซอฟต์แวร์ที่คนอื่นแบ่งปัน จึงให้ซอฟต์แวร์ตระกูลไผ่แก่ทุกคนเป็นวิทยาทาน ใช้ เรียน และต่อยอดได้ฟรี" | "We have learned a great deal from software others shared, so we give the Phai family of software to everyone as a gift of knowledge: free to use, to learn from and to build on." ?></p>
+    <h3 class="fam-h"><?t "ตระกูลไผ่" | "The Phai family" ?></h3>
+    <div class="family">
+      <a class="fam" href="https://phai-studio.monrak.net/"><img src="<?= BUILD.asset("/family/phai-studio.svg") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "สตูดิโอไผ่ · Phai Studio" | "Phai Studio" ?></b><small><?t "ออกแบบและเขียนโปรแกรมด้วย Rust ลากวางหน้าจอ ทุกโปรแกรมของไผ่ทำผ่านที่นี่" | "Design and write programs in Rust, screens by drag and drop; every Phai program is made here" ?></small></span></a>
+      <a class="fam" href="https://phai-sql.monrak.net/"><img src="<?= BUILD.asset("/family/phai-sql.svg") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "ฐานข้อมูลไผ่ · Phai SQL" | "Phai SQL" ?></b><small><?t "ฐานข้อมูลของไผ่ เขียนด้วย Rust เข้ารหัสได้ มีเซิร์ฟเวอร์" | "Phai's database in Rust: encrypted files and a server" ?></small></span></a>
+      <a class="fam" href="https://phai-dbstudio.monrak.net/"><img src="<?= BUILD.asset("/family/phai-dbstudio.png") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio" | "Phai DB Studio" ?></b><small><?t "ดูและออกแบบฐานข้อมูล เขียน SQL วาดไดอะแกรม" | "Look into and design databases, write SQL, draw diagrams" ?></small></span></a>
+      <a class="fam" href="https://phai-erp.monrak.net/"><img src="<?= BUILD.asset("/family/phai-erp.svg") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "บัญชีไผ่ · Phai ERP" | "Phai ERP" ?></b><small><?t "ERP ภาษาไทย จัดซื้อ คลัง ผลิต ขาย บัญชี ภาษีไทย" | "Thai ERP: purchasing, stock, production, sales, accounts, Thai tax" ?></small></span></a>
+      <a class="fam" href="https://phai-desk.monrak.net/"><img src="<?= BUILD.asset("/family/phai-desk.svg") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "รีโมทไผ่ · Phai Desk" | "Phai Desk" ?></b><small><?t "รีโมตเข้าเครื่องในสำนักงาน พร้อมข้อมูลทุกเครื่องในหน้าเดียว" | "Remote support for the office, every machine on one page" ?></small></span></a>
+      <a class="fam" href="https://phai-phs.monrak.net/"><img src="<?= BUILD.asset("/family/phai-phs.svg") ?>" alt="" width="40" height="40" loading="lazy"><span><b><?t "ภาษาไผ่ · PHS" | "PHS" ?></b><small><?t "เขียนเว็บด้วย Rust ติดตั้งบน Linux เครื่องไหนก็ได้" | "Write the web in Rust, on any Linux" ?></small></span></a>
+    </div>
+    <p class="copy">Copyright © 2026 Phai Family by <a href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>) · <?t "ชื่อและเครื่องหมายไผ่สงวนไว้" | "The name and mark Phai are reserved" ?></p>
+  </div>
+</footer>
+</body>
+</html>

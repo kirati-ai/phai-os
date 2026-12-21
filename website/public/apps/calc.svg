@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- เครื่องคิดเลข -->
+<rect x="4" y="1.5" width="16" height="21" rx="2.6" fill="#3c4a55"/>
+<rect x="6" y="3.6" width="12" height="4.4" rx="1" fill="#bff3d8"/>
+<g fill="#e7eef2">
+<rect x="6" y="10" width="3.2" height="2.6" rx="0.7"/><rect x="10.4" y="10" width="3.2" height="2.6" rx="0.7"/>
+<rect x="6" y="14" width="3.2" height="2.6" rx="0.7"/><rect x="10.4" y="14" width="3.2" height="2.6" rx="0.7"/>
+<rect x="6" y="18" width="3.2" height="2.6" rx="0.7"/><rect x="10.4" y="18" width="3.2" height="2.6" rx="0.7"/>
+</g>
+<rect x="14.8" y="10" width="3.2" height="6.6" rx="0.7" fill="#f0a52a"/>
+<rect x="14.8" y="18" width="3.2" height="2.6" rx="0.7" fill="#0f9a62"/>
+</svg>

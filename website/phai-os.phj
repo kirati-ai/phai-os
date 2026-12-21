@@ -1,0 +1,6 @@
+# Phai Studio project: a website of ภาษาไผ่ · PHS (docs/phaiproject.md in phai-studio).
+language = "phs"
+name = "เว็บระบบปฏิบัติการไผ่ · Phai OS website"
+about = "เว็บไซต์ของระบบปฏิบัติการไผ่ (phai-os.monrak.net): Rust ของ Phai OS ลองได้ในเบราว์เซอร์"
+cargo = "Cargo.toml"
+open = "pages/index.phs"

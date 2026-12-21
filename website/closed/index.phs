@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="<?= req.lang() ?>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04140d">
+<meta name="robots" content="noindex">
+<title><?t "กำลังพัฒนา · ระบบปฏิบัติการไผ่ · Phai OS" | "In development · Phai OS" ?></title>
+<link rel="icon" href="<?= BUILD.asset("/logo.svg") ?>">
+<link rel="stylesheet" href="<?= BUILD.asset("/closed.css") ?>">
+</head>
+<body>
+<img class="grove" src="<?= BUILD.asset("/grove.webp") ?>" alt="">
+<main>
+  <img src="<?= BUILD.asset("/logo.svg") ?>" alt="" width="96" height="96">
+  <p class="name"><?t "ระบบปฏิบัติการไผ่ · Phai OS" | "Phai OS" ?></p>
+  <h1><?t "กำลังพัฒนา" | "In development" ?></h1>
+  <p class="say"><?t "เว็บนี้ปิดไว้ชั่วคราว พร้อมเมื่อไรจะเปิดให้เข้าอีกครั้ง" | "This site is closed for now. It will open again when it is ready." ?></p>
+  <?phs if req.lang() == "en" { ?>
+  <a href="<?= req.lang_href("th") ?>" hreflang="th" lang="th">ภาษาไทย</a>
+  <?phs } else { ?>
+  <a href="<?= req.lang_href("en") ?>" hreflang="en" lang="en">English</a>
+  <?phs } ?>
+</main>
+<footer>Copyright © 2026 Phai Family by <a href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>)</footer>
+</body>
+</html>

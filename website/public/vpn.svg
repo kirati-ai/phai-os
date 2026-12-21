@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- ทางเข้าออฟฟิศ · Phai VPN: an emerald shield with a white way going in through it -->
+<path d="M12 1.6l8.6 3.2v6.4c0 5.2-3.6 9.4-8.6 11.2-5-1.8-8.6-6-8.6-11.2V4.8z" fill="#0f9a62"/>
+<path d="M12 1.6l8.6 3.2v6.4c0 5.2-3.6 9.4-8.6 11.2z" fill="#0b7a4d"/>
+<path d="M6.4 12.2h9.4" fill="none" stroke="#f3fbf7" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M12.6 8.6l3.6 3.6-3.6 3.6" fill="none" stroke="#f3fbf7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M5.2 5.9l6.8-2.5" fill="none" stroke="#9fd8b8" stroke-width="0.8" stroke-linecap="round" opacity="0.8"/>
+</svg>

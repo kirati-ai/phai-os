@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <g id="phsGlyphs">
+      <path fill-rule="evenodd" d="
+        M 0 -92 L 116 -92
+        C 162 -92 186 -64 186 -4
+        C 186 56 162 84 116 84
+        L 50 84 L 50 136 L 0 136 Z
+        M 50 -44 L 108 -44
+        C 129 -44 138 -30 138 -4
+        C 138 22 129 36 108 36
+        L 50 36 Z"/>
+      <path d="
+        M 192 -154 L 242 -154 L 242 -92 L 310 -92
+        C 350 -92 374 -68 374 -26
+        L 374 44 L 496 44
+        C 509 44 516 38 516 29
+        C 516 20 509 14 496 14
+        L 440 14
+        C 402 14 382 -8 382 -39
+        C 382 -70 402 -92 440 -92
+        L 552 -92 L 552 -52 L 448 -52
+        C 435 -52 428 -46 428 -39
+        C 428 -32 435 -26 448 -26
+        L 504 -26
+        C 542 -26 562 -4 562 29
+        C 562 62 542 84 504 84
+        L 324 84 L 324 -22
+        C 324 -38 315 -44 299 -44
+        L 242 -44 L 242 84 L 192 84 Z"/>
+    </g>
+  </defs>
+  
+  <ellipse cx="512" cy="512" rx="419" ry="225" fill="#000000"/>
+  <ellipse cx="512" cy="512" rx="412" ry="218" fill="#145929"/>
+  <ellipse cx="512" cy="512" rx="401" ry="207" fill="#050F08"/>
+  <ellipse cx="512" cy="512" rx="398" ry="204" fill="#D41922"/>
+  <g transform="translate(526, 497) scale(0.93, 0.93) skewX(-13) translate(-281, 0)">
+    <use href="#phsGlyphs" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill"/>
+    <use href="#phsGlyphs" fill="#0C451E"/>
+  </g>
+</svg>

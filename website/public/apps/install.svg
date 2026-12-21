@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- ติดตั้งลงเครื่อง: an emerald arrow going down into a tray -->
+<rect x="2" y="14" width="20" height="8" rx="2.4" fill="#eef8f3"/>
+<rect x="2" y="14" width="20" height="2.2" rx="1.1" fill="#c7e4d5"/>
+<rect x="2" y="14" width="20" height="8" rx="2.4" fill="none" stroke="#9fd8b8" stroke-width="0.6"/>
+<rect x="10.1" y="1.5" width="3.8" height="10" rx="1.4" fill="#0f9a62"/>
+<polygon points="5.8,9.6 18.2,9.6 12,16.6" fill="#0f9a62"/>
+<rect x="10.8" y="2.3" width="1.1" height="8" rx="0.5" fill="#ffffff" opacity="0.45"/>
+<circle cx="18.6" cy="18.2" r="1" fill="#0f9a62"/>
+</svg>
