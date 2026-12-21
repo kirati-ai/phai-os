@@ -112,7 +112,8 @@ fn the_role_lists_read() {
     for f in ["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-calc", "/etc/phai"] {
         assert!(server.files.contains(&f) && desktop.files.contains(&f), "{f}");
     }
-    assert!(server.files.contains(&"/usr/local/bin/phaid") && !desktop.files.contains(&"/usr/local/bin/phaid"));
+    // phaid on both: one way to the system's work (2026-12-21, "ต้องเป็นชุดเดียวกัน")
+    assert!(server.files.contains(&"/usr/local/bin/phaid") && desktop.files.contains(&"/usr/local/bin/phaid"));
     // Wine left both editions on 2026-12-14 (the owner: "เอาออกด้วย")
     assert!(!desktop.apk.contains(&"wine") && !server.apk.contains(&"wine"));
     assert!(server.apk.contains(&"php85") && !desktop.apk.contains(&"php85"));
@@ -1202,7 +1203,7 @@ erase = yes
         let gone = at(&|x| matches!(x, Step::Run(v) if v.last().is_some_and(|p| p.ends_with("/etc/phai/look")) && v[0] == "rm"));
         assert!(gone > at(&|x| matches!(x, Step::Copy(_))), "after the copy");
         assert!(copy.contains(&"/usr/local/bin/phai-display".to_string()) && copy.contains(&"/etc/init.d/phai-display".to_string()));
-        assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
+        assert!(copy.contains(&"/usr/local/bin/phaid".to_string()) && copy.contains(&"/etc/init.d/phaid".to_string()), "phaid on both editions");
         let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(apk.contains("weston-clients") && !apk.contains("bnx2"), "{apk}");
         assert!(role(Edition::Desktop).firmware.iter().all(|f| apk.contains(f)), "the Desktop's firmware: {apk}");

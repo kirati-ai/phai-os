@@ -141,8 +141,10 @@ impl Denied {
     }
 }
 
-/// A person allowed to change SSH access: one of the machine's administrators whose password was
-/// just typed again. Only [`Allowed::local`] and [`Allowed::vouched`] make one.
+/// A person allowed to change SSH access: one of the machine's administrators, whose password was
+/// typed again for what lets someone in (on, a key made or added), at most 15 minutes before in the
+/// same session (docs/security.md 4 ข้อ 10). Only [`Allowed::local`], [`Allowed::vouched`] and
+/// [`Allowed::member`] make one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Allowed {
     login: String,
@@ -187,6 +189,18 @@ impl Allowed {
     /// whose password was not asked for this change.
     pub fn vouched(login: &str) -> Allowed {
         Allowed { login: login.to_string() }
+    }
+
+    /// One of the machine's administrators (the group wheel), with no password asked now: for what
+    /// only closes the door (turning it off, removing a key), or when the screen's session had the
+    /// password typed within 15 minutes (the owner, 2026-12-21: "ถ้าเข้าเป็นผู้ดูแลเครื่องแล้ว ทำไมต้องใส่
+    /// password อีก").
+    pub fn member(m: &Machine, login: &str) -> Result<Allowed, Denied> {
+        let user = crate::auth::find_user(&m.read("/etc/passwd"), login).filter(|u| !login.is_empty() && u.uid != 0);
+        match user {
+            Some(u) if crate::auth::groups_of(&m.read("/etc/group"), &u).iter().any(|g| g == "wheel") => Ok(Allowed { login: login.to_string() }),
+            _ => Err(Denied::NotAdmin),
+        }
     }
 
     pub fn login(&self) -> &str {

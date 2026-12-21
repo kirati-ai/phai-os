@@ -1,9 +1,6 @@
 # The office's server (เซิร์ฟเวอร์ไผ่ · Phai Server): on top of roles/common.list. Its roles (decision 50)
 # and their management, the firewall, the admin pages; a standard server's packages (decision 40).
 
-# phaid: the admin pages, backups, the PIN
-/usr/local/bin/phaid
-/etc/init.d/phaid
 /etc/local.d/phai.start
 /etc/periodic/daily/phai-backup
 /etc/motd

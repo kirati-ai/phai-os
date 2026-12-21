@@ -24,17 +24,18 @@ page of แผงควบคุม › ระบบ on Phai Desktop and Phai Se
   `ecdsa-sha2-nistp256/384`, `ssh-rsa` of 3072 bits or more; one key, no private key, no options) and added.
 - **เอาออก · Remove**: the key chosen.
 
-Every change asks again for the person's own password and is done only for one of the machine's owners
-(the group `wheel`); wrong passwords wait 1, 2, 4, 8 seconds. Each change is one line in
+Only one of the machine's administrators (the group `wheel`; on the web pages, an admin signed in with their
+password and phone's code) changes it. Turning it off and removing a key only close the door and ask nothing
+more. Turning it on, adding a key and making one let someone in: they ask the person's own password once, and
+it counts 15 minutes for that session, forgotten when the screen locks, the person signs out or the time is up
+(docs/security.md 4 ข้อ 10); wrong passwords wait longer each time. Each change is one line in
 `/var/log/phai-ssh-access.log` (time, who, what, the fingerprint; never a key or a password).
 
 ## Where the work runs
 
-On Phai Server the page asks phaid (`ssh-state`, `ssh-on`, `ssh-off`, `ssh-key-make`, `ssh-key-add`,
-`ssh-key-remove`; docs/ipc.md). Phai Desktop has no phaid: phai-display (root) does the same work in its own
-process with the same checks. The USB drives are `phai_sys::medium::usb_drives()`: removable `/dev/sd*`
-mounts, writable, not the system's own disk and not the stick Phai started from.
-
-## What is not yet
-
-The Server's web pages (`/phai/`) have no SSH page yet: the Server's graphical แผงควบคุม has it.
+On both editions the page asks phaid (`ssh-state`, `ssh-on`, `ssh-off`, `ssh-key-make`, `ssh-key-add`,
+`ssh-key-remove`; docs/ipc.md): phaid runs on every machine, and on a Desktop it opens no network port. The
+screen says `confirmed` when its session had the password typed in the last 15 minutes (`confirm.rs`); phaid
+hears that only on its root-only socket. The Server's web pages have the same page at `/phai/ssh` (phai-admin's
+`ssh.phf`), a key added by pasting its line. The USB drives are `phai_sys::medium::usb_drives()`: removable
+`/dev/sd*` mounts, writable, not the system's own disk and not the stick Phai started from.

@@ -377,6 +377,11 @@ mod serve {
     }
 }
 
+/// A Desktop (`VARIANT_ID=desktop` in /etc/phai-release): its phaid opens no network port unless asked.
+fn network_off_by_default(phai_release: Option<&str>) -> bool {
+    phai_sys::edition(phai_release) == "desktop"
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
@@ -386,10 +391,15 @@ fn main() -> std::process::ExitCode {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
     // `--socket PATH`, for a test beside the real one.
     let path = value("--socket").unwrap_or(phai_ipc::SOCKET);
+    // One phaid for both editions (the owner, 2026-12-21: "ต้องเป็นชุดเดียวกัน"); what differs, and why: a
+    // Desktop serves nobody and has no firewall, so by default its phaid opens no port on the network (no
+    // admin pages, no phai-link, no mDNS) and answers only its root-only socket.
+    let desktop = network_off_by_default(std::fs::read_to_string("/etc/phai-release").ok().as_deref());
     // `--http ADDR` (docs/admin.md 1), `--http none` for no pages; `--no-mdns`.
     let http = match value("--http") {
         Some("none") => None,
         Some(a) => Some(a),
+        None if desktop => None,
         None => Some("0.0.0.0:80"),
     };
     #[cfg(unix)]
@@ -400,11 +410,12 @@ fn main() -> std::process::ExitCode {
             Ok(None) => {}
             Err(e) => eprintln!("phaid: finishing a stopped update: {e}"),
         }
-        web::start(http, !args.iter().any(|a| a == "--no-mdns"));
+        web::start(http, !desktop && !args.iter().any(|a| a == "--no-mdns"));
         // `--link ADDR` ("none" for none): phai-link's port (docs/link.md)
         match value("--link") {
             Some("none") => {}
             Some(a) => link::start(a),
+            None if desktop => {}
             None => link::start(&format!("[::]:{}", link::PORT)),
         }
         // the dashboard's charts: the last hour, a minute (history.rs)
@@ -442,6 +453,15 @@ mod tests {
 
     fn reply(body: &str) -> phai_ipc::Reply {
         phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job, ssh: &job })).unwrap()
+    }
+
+    /// One phaid, both editions: a Desktop's opens no network port by default, a Server's (or an old
+    /// file without the edition) does.
+    #[test]
+    fn a_desktop_s_phaid_answers_its_socket_alone() {
+        assert!(network_off_by_default(Some("NAME=\"Phai Desktop\"\nVARIANT_ID=desktop\n")));
+        assert!(!network_off_by_default(Some("VARIANT_ID=server\n")));
+        assert!(!network_off_by_default(None));
     }
 
     #[test]

@@ -5,11 +5,11 @@
 //!
 //! - `ssh-state`: `{on, here, host, keys: [{kind, kind_words, name, fingerprint, works}], max,
 //!   drives: [mount points], pubs: [{file, fingerprint}]}`.
-//! - `ssh-on` / `ssh-off` (`login`, `password`): phai-ssh linked or not, `phai-init reload`,
+//! - `ssh-on` (`login`, `password` or `confirmed`) / `ssh-off` (`login`): phai-ssh linked or not, `phai-init reload`,
 //!   `phai-fw refresh phai-ssh`: the state and `note`.
 //! - `ssh-key-make` (`login`, `password`, `passphrase`, `to`: one of `drives`): `{fingerprint, private, public}`.
 //! - `ssh-key-add` (`login`, `password`, and `file`: one of `pubs`, or `text`: a public key's line).
-//! - `ssh-key-remove` (`login`, `password`, `fingerprint`).
+//! - `ssh-key-remove` (`login`, `fingerprint`): no password, as turning off (it only closes the door).
 //!
 //! A refusal is `refused (English) | Thai`, as disk.rs's are; a password, passphrase or key is
 //! never in an answer or the log.
@@ -59,11 +59,26 @@ pub fn state_value(s: &State, drives: &[PathBuf]) -> Value {
 
 /// One `ssh-*` command on `m`, the USB drives being `drives`.
 pub fn command_on(req: &Request, m: &Machine, drives: &[PathBuf]) -> Result<Value, Fault> {
+    command_as(req, m, drives, None)
+}
+
+/// One `ssh-*` command; `page`: the admin the Server's /phai/ pages signed in (their password and phone's
+/// code), whose password the page asked again when the command lets someone in (lib.rs's `/phai/ssh`).
+fn command_as(req: &Request, m: &Machine, drives: &[PathBuf], page: Option<&str>) -> Result<Value, Fault> {
     let text = |name: &str| crate::text_arg(req, name);
     if req.cmd == "ssh-state" {
         return Ok(state_value(&access::state(m), drives));
     }
-    let who = Allowed::local(m, text("login").unwrap_or_default(), text("password").unwrap_or_default()).map_err(|d| refused(&d))?;
+    // closing the door asks no password of an administrator; letting someone in asks it, or the screen's
+    // word that its session had it typed within 15 minutes (`confirmed`: the socket is root's alone)
+    let login = text("login").unwrap_or_default();
+    let confirmed = crate::arg(req, "confirmed").and_then(Value::as_bool) == Some(true);
+    let who = match page {
+        Some(l) => Ok(Allowed::vouched(l)),
+        None if confirmed || matches!(req.cmd.as_str(), "ssh-off" | "ssh-key-remove") => Allowed::member(m, login),
+        None => Allowed::local(m, login, text("password").unwrap_or_default()),
+    }
+    .map_err(|d| refused(&d))?;
     match req.cmd.as_str() {
         "ssh-on" | "ssh-off" => {
             let (s, note) = access::switch(m, &who, req.cmd == "ssh-on").map_err(|d| refused(&d))?;
@@ -97,6 +112,24 @@ pub fn command_on(req: &Request, m: &Machine, drives: &[PathBuf]) -> Result<Valu
         }
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
+}
+
+/// A command of the admin pages (web.rs): `login` the admin they signed in; a refusal as its text.
+#[cfg(unix)]
+pub fn for_page(cmd: &str, login: &str, args: Vec<(String, Value)>) -> Result<Value, String> {
+    let mut args = args;
+    if cmd != "ssh-state" {
+        args.push(("login".into(), Value::from(login)));
+    }
+    let req = Request { id: 0, cmd: cmd.to_string(), args };
+    let drives: Vec<PathBuf> = crate::disk::usb_drives().into_iter().map(PathBuf::from).collect();
+    command_as(&req, &Machine::this(), &drives, (cmd != "ssh-state").then_some(login)).map_err(|f| f.message)
+}
+
+#[cfg(not(unix))]
+#[allow(dead_code)]
+pub fn for_page(cmd: &str, _login: &str, _args: Vec<(String, Value)>) -> Result<Value, String> {
+    Err(format!("{cmd}: Linux only"))
 }
 
 /// The commands on this machine: "/", the USB drives mounted now.
@@ -165,8 +198,19 @@ mod tests {
         let e = ask("ssh-key-add", vec![("login", "rung"), ("password", "right one")]).unwrap_err();
         assert_eq!(e.code, Code::BadArgs);
         let fp = k.get("fingerprint").and_then(Value::as_str).unwrap().to_string();
-        ask("ssh-key-remove", vec![("login", "rung"), ("password", "right one"), ("fingerprint", &fp)]).unwrap();
-        let s = ask("ssh-off", vec![("login", "rung"), ("password", "right one")]).unwrap();
+        // closing the door: an administrator, no password; someone else refused
+        assert!(ask("ssh-key-remove", vec![("login", "nobody"), ("fingerprint", &fp)]).is_err());
+        ask("ssh-key-remove", vec![("login", "rung"), ("fingerprint", &fp)]).unwrap();
+        let s = ask("ssh-off", vec![("login", "rung")]).unwrap();
+        assert_eq!(s.get("on").and_then(Value::as_bool), Some(false));
+        // the screen's word that the password was typed within 15 minutes, for an administrator only
+        let a = vec![("login".to_string(), Value::from("rung")), ("confirmed".to_string(), Value::from(true))];
+        let r = phai_ipc::parse_request(&phai_ipc::request_with(2, "ssh-on", a)).unwrap();
+        assert_eq!(command_on(&r, &m, &drives).unwrap().get("on").and_then(Value::as_bool), Some(true));
+        let a = vec![("login".to_string(), Value::from("nobody")), ("confirmed".to_string(), Value::from(true))];
+        let r = phai_ipc::parse_request(&phai_ipc::request_with(3, "ssh-on", a)).unwrap();
+        assert!(command_on(&r, &m, &drives).is_err());
+        let s = ask("ssh-off", vec![("login", "rung")]).unwrap();
         assert_eq!(s.get("on").and_then(Value::as_bool), Some(false));
         assert_eq!(s.get("keys").and_then(Value::as_array).map(|k| k.len()), Some(0));
         std::fs::remove_dir_all(&root).unwrap();

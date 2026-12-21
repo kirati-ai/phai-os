@@ -42,6 +42,8 @@ mod message_ui;
 pub mod people_ui;
 mod recover_ui;
 mod shares_ui;
+mod ssh;
+mod ssh_ui;
 pub use icons::{icon, FAVICON_SVG};
 pub use look::STYLE;
 
@@ -229,6 +231,12 @@ pub trait Work: Send + Sync {
     /// also the networks of its own links and those `/etc/phai/admin-from` adds.
     fn office(&self, ip: IpAddr) -> bool {
         office_address(ip)
+    }
+    /// SSH access (docs/ssh-access.md): phaid's `ssh-*` command `cmd` for the admin `login` the pages
+    /// signed in (and asked again for their password, when it lets someone in): its answer, or why not
+    /// (`refused (English) | Thai`).
+    fn ssh(&self, _cmd: &str, _login: &str, _args: Vec<(String, phai_json::Value)>) -> Result<phai_json::Value, String> {
+        Err("no SSH access here".into())
     }
     /// The admin pages' PHS site (docs/admin.md 6): `ask` passed to it on this machine, its answer as it
     /// came (filtered by [`Admin`] before anyone sees it); None: no site, or it did not answer.
@@ -452,9 +460,15 @@ pub const STEP_SECONDS: u64 = 300;
 /// Wrong codes before that step ends (the password is asked again).
 pub const CODE_TRIES: u8 = 5;
 
+/// How long a password typed again counts for the big things (docs/security.md 4 ข้อ 10), as on the screen.
+pub const CONFIRM_SECONDS: u64 = 15 * 60;
+
 struct State {
     pin: String,
     sessions: Vec<(String, u64, Role)>,
+    /// Sessions whose admin typed their password again, and when (CONFIRM_SECONDS): forgotten when
+    /// the session ends.
+    confirmed: Vec<(String, u64)>,
     wrong: u32,
     locked_until: u64,
 }
@@ -609,6 +623,7 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
         nav.push(("/phai/people", "ผู้ใช้และกลุ่ม", "user"));
         nav.push(("/phai/shares", "แชร์ไฟล์", "folder"));
         nav.push(("/phai/backup", "สำรองข้อมูล", "backup"));
+        nav.push(("/phai/ssh", "SSH", "key"));
         if who.on_cd {
             nav.push(("/phai/install", "ติดตั้ง", "install"));
         }
@@ -673,7 +688,7 @@ fn done_body(text: &str) -> String {
 
 impl<W: Work> Admin<W> {
     pub fn new(work: W, pin: String) -> Admin<W> {
-        Admin { work, state: Mutex::new(State { pin, sessions: Vec::new(), wrong: 0, locked_until: 0 }), trying: Mutex::new(()) }
+        Admin { work, state: Mutex::new(State { pin, sessions: Vec::new(), confirmed: Vec::new(), wrong: 0, locked_until: 0 }), trying: Mutex::new(()) }
     }
 
     pub fn work(&self) -> &W {
@@ -801,7 +816,26 @@ impl<W: Work> Admin<W> {
     }
 
     fn end(&self, token: &str) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.retain(|(t, _, _)| !same(t, token));
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sessions.retain(|(t, _, _)| !same(t, token));
+        st.confirmed.retain(|(t, _)| !same(t, token));
+    }
+
+    /// The session `token`'s admin typed their password again less than 15 minutes ago.
+    fn confirmed(&self, token: &str, now: u64) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.confirmed.retain(|(_, at)| now < at + CONFIRM_SECONDS);
+        st.confirmed.iter().any(|(t, _)| same(t, token))
+    }
+
+    /// The session `token`'s admin just typed their password again, and it was right.
+    fn confirm(&self, token: &str, now: u64) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.confirmed.retain(|(t, at)| !same(t, token) && now < at + CONFIRM_SECONDS);
+        if st.confirmed.len() >= MAX_SESSIONS {
+            st.confirmed.remove(0);
+        }
+        st.confirmed.push((token.to_string(), now));
     }
 
     /// Checks an admin's name and password (docs/admin.md 3): one try at a time for the whole
@@ -979,7 +1013,7 @@ impl<W: Work> Admin<W> {
                 None => Response::html(503, page("ภาพรวม", "", &who, &done_body("หน้าภาพรวมยังไม่พร้อม ลองใหม่อีกครั้งในอีกสักครู่"), None)),
             };
         }
-        let needs_session = to_site || matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power");
+        let needs_session = to_site || matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/ssh");
         if needs_session && !signed_in {
             let to = if recovering {
                 "/phai/recover"
@@ -1294,6 +1328,53 @@ impl<W: Work> Admin<W> {
                     }
                 };
                 html("แชร์ไฟล์", "/phai/shares", shares::body(self.work.services().ok().as_ref(), dir.as_ref(), &self.machine_name(&host), None, Some((said.0, &said.1))), None)
+            }
+            ("/phai/ssh", _, _) if !matches!(role, Some(Role::Admin(_))) => Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("เฉพาะผู้ดูแลที่เข้าระบบด้วยชื่อของตัวเอง"), None)),
+            ("/phai/ssh", true, _) => {
+                let token = req.cookie(COOKIE).unwrap_or_default();
+                let state = self.work.ssh("ssh-state", "", vec![]).ok();
+                html("การเข้าดูแลเครื่องทาง SSH", "/phai/ssh", ssh::body(state.as_ref(), !self.confirmed(&token, now), None), None)
+            }
+            ("/phai/ssh", false, "POST") => {
+                let token = req.cookie(COOKIE).unwrap_or_default();
+                let login = role.as_ref().and_then(Role::login).unwrap_or_default().to_string();
+                let state = self.work.ssh("ssh-state", "", vec![]).ok();
+                let fresh = self.confirmed(&token, now);
+                let (asked, password) = ssh::asked(&String::from_utf8_lossy(&req.body), state.as_ref(), !fresh);
+                let page_now = |said: Option<(bool, &str)>| {
+                    let state = self.work.ssh("ssh-state", "", vec![]).ok();
+                    html("การเข้าดูแลเครื่องทาง SSH", "/phai/ssh", ssh::body(state.as_ref(), !self.confirmed(&token, now), said), None)
+                };
+                if let ssh::Asked::Tell(t) = &asked {
+                    return page_now(Some((false, t)));
+                }
+                let Some((cmd, mut args)) = asked.command() else { return page_now(None) };
+                // letting someone in: the admin's own password, once, then 15 minutes for this session
+                if asked.lets_in() && !fresh {
+                    if password.is_empty() {
+                        return page_now(Some((false, "ใส่รหัสผ่านของคุณ")));
+                    }
+                    let right = {
+                        // one try at a time for the whole machine, each 1 s, as signing in
+                        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+                        self.work.pause(Duration::from_secs(1));
+                        password.len() <= 1024 && self.work.sign_in(&login, &password).is_ok_and(|s| s.admin && s.login == login)
+                    };
+                    if !right {
+                        self.work.log(&format!("phaid: {login}'s password asked again for SSH access was wrong"));
+                        return page_now(Some((false, "รหัสผ่านไม่ถูกต้อง")));
+                    }
+                    self.confirm(&token, now);
+                }
+                args.retain(|(k, _)| k != "login");
+                let r = self.work.ssh(cmd, &login, args);
+                match r {
+                    Ok(done) => {
+                        self.work.log(&format!("phaid: SSH access from the page by {login}: {cmd}"));
+                        page_now(Some((true, &ssh::said(&asked, &done))))
+                    }
+                    Err(e) => page_now(Some((false, &ssh::refusal(&e)))),
+                }
             }
             ("/phai/power", true, _) => html("เปิดปิดเครื่อง", "/phai/power", power::body(None), None),
             ("/phai/power", false, "POST") => {

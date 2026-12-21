@@ -29,6 +29,9 @@ struct Fake {
     /// HTTPS beside HTTP (phaid: unless /etc/phai/no-https), and the authority's certificate.
     https: bool,
     ca: Option<Vec<u8>>,
+    /// SSH access on, and the `ssh-*` commands the pages sent (cmd and login).
+    ssh_on: Mutex<bool>,
+    ssh_asked: Mutex<Vec<String>>,
 }
 
 /// The owner's second step in the tests (RFC 6238's own secret).
@@ -148,6 +151,18 @@ impl Work for Fake {
         }
         Ok(())
     }
+    fn ssh(&self, cmd: &str, login: &str, _args: Vec<(String, phai_json::Value)>) -> Result<phai_json::Value, String> {
+        let mut on = self.ssh_on.lock().unwrap();
+        match cmd {
+            "ssh-state" => {}
+            "ssh-on" | "ssh-off" => {
+                *on = cmd == "ssh-on";
+                self.ssh_asked.lock().unwrap().push(format!("{cmd} {login}"));
+            }
+            other => return Err(format!("refused (no {other}) | ไม่มี")),
+        }
+        Ok(phai_json::parse(&format!(r#"{{"on":{on},"here":true,"host":"SHA256:h","keys":[],"max":16,"drives":[],"pubs":[]}}"#)).unwrap())
+    }
     fn service_switch(&self, name: &str, on: bool) -> Result<(), String> {
         assert_eq!(name, "files");
         let mut f = self.files.lock().unwrap();
@@ -236,8 +251,9 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
 }
 
 /// English a page may hold: names and units (docs/admin.md 5), languages among the names, and the licence's
-/// own name (GNU GPL รุ่น 2 หรือใหม่กว่า · GPL-2.0-or-later, Thai first, on the thanks page).
-const ALLOWED: [&str; 17] = ["GNU", "GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
+/// own name (GNU GPL รุ่น 2 หรือใหม่กว่า · GPL-2.0-or-later, Thai first, on the thanks page); SSH and USB, names
+/// as PIN is (การเข้าดูแลเครื่องทาง SSH).
+const ALLOWED: [&str; 19] = ["GNU", "GPL", "Rust", "C", "Phai", "Server", "PIN", "SSH", "USB", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
 
 fn thai_only(html: &str, data: &[&str]) {
     assert!(html.contains("<html lang=\"th\">"), "lang=th");
@@ -1048,4 +1064,31 @@ fn this_machines_certificate_from_both_pages() {
     let page = text(&none.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
     assert!(!page.contains("value=\"cert\"") && !page.contains("ลายนิ้วมือ"), "{page}");
     assert_eq!(none.handle_over(&request("POST", "/phai/thanks", None, "button=cert"), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https).status, 404);
+}
+
+/// SSH access on the pages (docs/ssh-access.md): turning on asks the admin's own password once, then not for
+/// 15 minutes of that session; turning off never asks; a wrong password does nothing.
+#[test]
+fn ssh_asks_the_password_to_let_someone_in_once_in_fifteen_minutes() {
+    let a = admin(true);
+    let s = sign_in(&a);
+    let page = text(&a.handle(&request("GET", "/phai/ssh", Some(&s), ""), NOW));
+    assert!(page.contains("value=\"turn_on\"") && page.contains("name=\"password\""), "{page}");
+    thai_only(&page, &["SHA256:h"]);
+    let on = |body: &str, at: u64| text(&a.handle(&request("POST", "/phai/ssh", Some(&s), body), at));
+    assert!(on("button=turn_on", NOW).contains("ใส่รหัสผ่านของคุณ"));
+    assert!(on("button=turn_on&password=wrong", NOW).contains("รหัสผ่านไม่ถูกต้อง"));
+    assert!(a.work().ssh_asked.lock().unwrap().is_empty(), "nothing done");
+    assert!(on(&format!("button=turn_on&password={OWNER_PASSWORD}"), NOW).contains("เปิดแล้ว"));
+    // off: no password
+    let off = on("button=turn_off", NOW + 60);
+    assert!(off.contains("ปิดแล้ว") && !off.contains("name=\"password\""), "remembered: no box");
+    // on again within 15 minutes: no password
+    assert!(on("button=turn_on", NOW + 14 * 60).contains("เปิดแล้ว"));
+    on("button=turn_off", NOW + 14 * 60);
+    // after 15 minutes: asked again
+    assert!(on("button=turn_on", NOW + 15 * 60).contains("ใส่รหัสผ่านของคุณ"));
+    assert_eq!(*a.work().ssh_asked.lock().unwrap(), ["ssh-on rung", "ssh-off rung", "ssh-on rung", "ssh-off rung"]);
+    // no session: no page
+    assert_ne!(a.handle(&request("GET", "/phai/ssh", None, ""), NOW).status, 200);
 }

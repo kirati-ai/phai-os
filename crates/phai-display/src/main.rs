@@ -1649,6 +1649,8 @@ mod desk {
             if self.login.is_some() || self.live {
                 return;
             }
+            // the password typed again for the big things is asked again after the lock (confirm.rs)
+            phai_display::confirm::forget();
             let Some(a) = &self.person else { return };
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
             if account::shadow_hash(&shadow, &a.name).is_none() && !account::is_office(a) {
@@ -1698,6 +1700,7 @@ mod desk {
         /// The person `a`'s session ends: every program of theirs (asked, then made to after 3 s), the
         /// office's shares let go; for ออกจากระบบ, and for another person logging in on the lock screen.
         fn end_session(&mut self, a: &Account) {
+            phai_display::confirm::forget();
             let mine = || -> Vec<i32> {
                 std::fs::read_dir("/proc")
                     .into_iter()
@@ -2833,6 +2836,8 @@ mod desk {
                 update_look: self.settings.update_look,
                 volume: self.volume,
                 chimes: self.chimes_on(),
+                startup_sound: self.own_sound_on("startup"),
+                shutdown_sound: self.own_sound_on("shutdown"),
                 bios: phai_install::efi::setup_offered(),
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
@@ -3549,6 +3554,17 @@ mod desk {
                     }
                     // no sample sound: the sign-in is the only time it plays (the owner, 2026-12-13:
                     // "เอาแค่ตอน login ได้เท่านั้น จบเลย")
+                    self.cp_fill();
+                }
+                Cp::StartupSound | Cp::ShutdownSound => {
+                    // each its own switch, kept by phai-sound in the person's home (written as them)
+                    let which = if k == Cp::StartupSound { "startup" } else { "shutdown" };
+                    let arg = if self.own_sound_on(which) { "off" } else { "on" };
+                    match self.command("/usr/local/bin/phai-sound").args([which, arg]).stdout(std::process::Stdio::null()).status() {
+                        Ok(s) if s.success() => {}
+                        Ok(s) => eprintln!("phai-display: phai-sound {which} {arg}: {s}"),
+                        Err(e) => eprintln!("phai-display: phai-sound {which} {arg}: {e}"),
+                    }
                     self.cp_fill();
                 }
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
@@ -7108,6 +7124,12 @@ mod desk {
                 Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
                 Err(e) => eprintln!("phai-display: phai-sound play {id}: {e}"),
             }
+        }
+
+        /// Whether the startup or shutdown sound (`which`) is on: its own switch, phai-sound's
+        /// `~/.config/phai/sounds-WHICH` ("off" while off; on by default).
+        fn own_sound_on(&self, which: &str) -> bool {
+            self.person.as_ref().is_none_or(|a| std::fs::read_to_string(format!("{}/.config/phai/sounds-{which}", a.home)).map(|t| t.trim() != "off").unwrap_or(true))
         }
 
         /// Whether the person's system sounds are on: phai-sound's switch in their home

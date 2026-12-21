@@ -107,7 +107,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_dock", text: "", bounds: [274, 379, 28, 28], anchor: 3, class: "tile tile-green", image: "window", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_dock_hide", text: "ซ่อน Dock เมื่อหน้าต่างเต็มจอ", bounds: [314, 379, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "dock_hide", text: "", bounds: [920, 380, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "dock_hide" },
-        Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 168], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 280], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_vol", text: "", bounds: [274, 80, 28, 28], anchor: 3, class: "tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_sound", text: "ระดับเสียง", bounds: [314, 80, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Slider, id: "volume", text: "", bounds: [620, 79, 346, 30], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "volume_changed" },
@@ -119,11 +119,19 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_chime", text: "", bounds: [274, 192, 28, 28], anchor: 3, class: "tile tile-green", image: "music", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_chime", text: "เสียงของระบบ", bounds: [314, 192, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "chimes", text: "", bounds: [920, 193, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_chimes" },
-        Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 464, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 490, 170, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
-        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [440, 490, 140, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
-        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [590, 490, 160, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
-        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [760, 490, 190, 38], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
+        Control { kind: Kind::Panel, id: "l_startup", text: "", bounds: [314, 233, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_startup", text: "", bounds: [274, 248, 28, 28], anchor: 3, class: "tile tile-green", image: "music", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_startup", text: "เสียงตอนเปิดเครื่อง", bounds: [314, 248, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "startup_sound", text: "", bounds: [920, 249, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_startup" },
+        Control { kind: Kind::Panel, id: "l_shutdown", text: "", bounds: [314, 289, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_shutdown", text: "", bounds: [274, 304, 28, 28], anchor: 3, class: "tile tile-green", image: "power", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_shutdown", text: "เสียงตอนปิดเครื่อง", bounds: [314, 304, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "shutdown_sound", text: "", bounds: [920, 305, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_shutdown" },
+        Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 400, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 426, 170, 38], anchor: 3, class: "owner", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [440, 426, 140, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [590, 426, 160, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Button, id: "bios", text: "เริ่มใหม่เข้า BIOS", bounds: [760, 426, 190, 38], anchor: 3, class: "owner", image: "settings", font_size: 0, bold: false, on_click: "bios" },
         Control { kind: Kind::Picture, id: "t_n0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-teal", image: "network", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n2", text: "", bounds: [274, 148, 22, 22], anchor: 3, class: "tile tile-indigo", image: "web", font_size: 0, bold: false, on_click: "" },
@@ -404,8 +412,6 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "r_about", text: "เกี่ยวกับเครื่อง\nชื่อ รุ่น หน่วยความจำ และรุ่นของระบบ", bounds: [260, 262, 720, 60], anchor: 3, class: "link tile tile-gray", image: "help", font_size: 0, bold: false, on_click: "page_about" },
         Control { kind: Kind::Panel, id: "c_ssh", text: "", bounds: [260, 326, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_ssh", text: "การเข้าดูแลเครื่องทาง SSH\nให้ผู้ช่วยเข้ามาดูแลเครื่องด้วยกุญแจ", bounds: [260, 326, 720, 60], anchor: 3, class: "link tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "page_ssh" },
-        Control { kind: Kind::Panel, id: "c_sysprint", text: "", bounds: [260, 390, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "r_sysprint", text: "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์", bounds: [260, 390, 720, 60], anchor: 3, class: "link tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
         Control { kind: Kind::Panel, id: "c_bt", text: "", bounds: [260, 70, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_bt", text: "บลูทูธ\nหูฟัง ลำโพง เมาส์ แป้นพิมพ์ และโทรศัพท์", bounds: [260, 70, 720, 60], anchor: 3, class: "link tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "page_bt" },
         Control { kind: Kind::Panel, id: "c_print", text: "", bounds: [260, 134, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -590,10 +596,12 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lbl_saver_dim.Text", "Lower brightness in saver"),
     ("lbl_saver_now.Text", "Battery saver now"),
     ("lbl_scale.Text", "Scale"),
+    ("lbl_shutdown.Text", "Sound at shutdown"),
     ("lbl_sides.Text", "Both sides"),
     ("lbl_size.Text", "Resolution and refresh rate"),
     ("lbl_sleep.Text", "Sleep after"),
     ("lbl_sound.Text", "Volume"),
+    ("lbl_startup.Text", "Sound at start"),
     ("lbl_switch.Text", "Switch language: press ~ (left of 1) or click ไทย/EN on the menu bar"),
     ("lbl_text.Text", "Text size"),
     ("lbl_upd.Text", "Look for new versions and tell me"),
@@ -669,7 +677,6 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("r_print.Text", "Printers\nAdd printers, test pages and print jobs"),
     ("r_sound.Text", "Sound\nVolume and mute"),
     ("r_ssh.Text", "SSH access\nLet a helper look after this computer with a key"),
-    ("r_sysprint.Text", "Printers\nAdd printers, test pages and print jobs"),
     ("r_users.Text", "Users\nPeople on this computer and passwords"),
     ("r_windows.Text", "Windows programs\nRun .exe programs on Phai with Saphan Phai"),
     ("refresh.Text", "Fit to screen"),
@@ -867,6 +874,12 @@ pub trait ControlPanelEvents {
     fn sound_chimes(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn sound_startup(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn sound_shutdown(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn restart(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -966,10 +979,10 @@ pub trait ControlPanelEvents {
     fn page_ssh(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn page_print(&mut self, sender: &Control) {
+    fn page_bt(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn page_bt(&mut self, sender: &Control) {
+    fn page_print(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn page_windows(&mut self, sender: &Control) {
@@ -1070,6 +1083,8 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "volume_changed" => events.volume_changed(c),
         "sound_mute" => events.sound_mute(c),
         "sound_chimes" => events.sound_chimes(c),
+        "sound_startup" => events.sound_startup(c),
+        "sound_shutdown" => events.sound_shutdown(c),
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
@@ -1103,8 +1118,8 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_sound" => events.page_sound(c),
         "page_about" => events.page_about(c),
         "page_ssh" => events.page_ssh(c),
-        "page_print" => events.page_print(c),
         "page_bt" => events.page_bt(c),
+        "page_print" => events.page_print(c),
         "page_windows" => events.page_windows(c),
         "page_office" => events.page_office(c),
         "go_back" => events.go_back(c),

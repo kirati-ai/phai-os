@@ -196,10 +196,12 @@ impl Settings {
     /// Windows' defaults, made a little kinder to batteries; the Server never sleeps by itself and
     /// its power button shuts it down (as Windows Server's does).
     pub fn for_edition(server: bool) -> Settings {
-        // locked a while before the screen goes off, so the lock screen is seen
-        let ac = Each { screen_off: 10, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
+        // the screen locks after 10 minutes on both editions, one setting (the owner, 2026-12-21: "ปล่อยเครื่องไว้
+        // 10 นาที จอล็อกเอง มันต้องกำหนดเวลาได้ เหมือนๆ กับ desktop", "ต้องเป็นชุดเดียวกัน"). What differs, and why: a
+        // server serves others, so it never sleeps by itself and its power button shuts it down cleanly
+        let ac = Each { screen_off: 15, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
         let dc = Each { screen_off: 5, sleep: if server { 0 } else { 15 }, lid: Act::Sleep, button: ac.button, mode: Mode::Balanced };
-        Settings { ac, dc, lock: 5, saver_at: 20, saver_dim: true, low_at: 10, low_note: true, critical_at: 5, critical: Act::Hibernate, wake_lock: true, dim_first: true, keep_full: true }
+        Settings { ac, dc, lock: 10, saver_at: 20, saver_dim: true, low_at: 10, low_note: true, critical_at: 5, critical: Act::Hibernate, wake_lock: true, dim_first: true, keep_full: true }
     }
 
     pub fn each(&self, s: Source) -> &Each {
@@ -974,7 +976,7 @@ mod tests {
         s.keep_full = false;
         assert_eq!(Settings::parse(&s.to_text(), false), s);
         let d = Settings::parse("ac.screen-off = 7\ndc.sleep = 15\nac.lid = ask\nsaver.at = 20%\nnonsense\nwake.lock = maybe\nlow.at = 5\ncritical.at = 8\n", false);
-        assert_eq!(d.ac.screen_off, 10, "7 is not offered");
+        assert_eq!(d.ac.screen_off, 15, "7 is not offered");
         assert_eq!(d.ac.lid, Act::Sleep, "the lid cannot ask");
         assert_eq!((d.dc.sleep, d.saver_at, d.wake_lock), (15, 20, true));
         assert_eq!((d.low_at, d.critical_at), (5, 4), "critical under low");
@@ -1069,11 +1071,11 @@ mod tests {
         let mut e = Engine::new(Settings::default(), caps());
         let at = |idle_min: f64| Now { ms: 3_600_000, idle_ms: (idle_min * 60_000.0) as u64, ..Now::default() };
         assert_eq!(e.tick(&at(0.0), false), [Do::Mode(Mode::Balanced)]);
-        assert!(e.tick(&at(4.9), false).is_empty());
-        assert_eq!(e.tick(&at(5.0), false), [Do::Lock], "locked first, the lock screen seen before the screen goes off");
-        assert!(e.tick(&at(9.0), false).is_empty(), "locked once");
-        assert_eq!(e.tick(&at(9.8), false), [Do::Dim(true)]);
-        assert_eq!(e.tick(&at(10.0), false), [Do::Screen(false)]);
+        assert!(e.tick(&at(9.9), false).is_empty());
+        assert_eq!(e.tick(&at(10.0), false), [Do::Lock], "locked first (10 minutes, both editions), the lock screen seen before the screen goes off");
+        assert!(e.tick(&at(14.0), false).is_empty(), "locked once");
+        assert_eq!(e.tick(&at(14.8), false), [Do::Dim(true)]);
+        assert_eq!(e.tick(&at(15.0), false), [Do::Screen(false)]);
         assert_eq!(e.input(), [Do::Screen(true), Do::Dim(false)]);
         assert_eq!(e.tick(&Now { full_screen: true, ..at(40.0) }, false), [], "a film keeps it on");
         let d = e.tick(&at(30.0), false);
@@ -1102,9 +1104,9 @@ mod tests {
         let at = |idle_min: f64| Now { ms: 3_600_000, idle_ms: (idle_min * 60_000.0) as u64, ..Now::default() };
         let locks = |e: &mut Engine, now: Now| e.tick(&now, false).contains(&Do::Lock);
         let mut e = Engine::new(Settings::default(), caps());
-        assert!(!locks(&mut e, at(4.0)) && locks(&mut e, at(5.0)) && !locks(&mut e, at(6.0)));
+        assert!(!locks(&mut e, at(9.0)) && locks(&mut e, at(10.0)) && !locks(&mut e, at(11.0)));
         e.input();
-        assert!(!locks(&mut e, at(1.0)) && locks(&mut e, at(5.5)), "again after the person came back");
+        assert!(!locks(&mut e, at(1.0)) && locks(&mut e, at(10.5)), "again after the person came back");
         // on battery the same minutes; locked by the time the screen goes off, if that is sooner
         let bat = Some(Reading { percent: 80, plugged: false, charging: false, minutes: None, health: None });
         let mut e = Engine::new(Settings::default(), caps());
@@ -1133,8 +1135,9 @@ mod tests {
         // kept in the file; an old file without it takes the default
         s.lock = 15;
         assert_eq!(Settings::parse(&s.to_text(), false), s);
-        assert_eq!(Settings::parse("ac.screen-off = 20\n", false).lock, 5);
-        assert_eq!(Settings::parse("lock = 7\n", false).lock, 5, "not one offered");
+        assert_eq!(Settings::parse("ac.screen-off = 20\n", false).lock, 10);
+        assert_eq!(Settings::parse("lock = 7\n", false).lock, 10, "not one offered");
+        assert_eq!(Settings::for_edition(true).lock, Settings::for_edition(false).lock, "one lock for both editions");
         assert_eq!(Settings::parse("ac.lock = 2\ndc.lock = 3\n", false).lock, 2, "the day's file with two");
     }
 
@@ -1158,7 +1161,7 @@ mod tests {
         let n = e.lid(true, &Now { installing: true, ..battery }, true);
         assert!(matches!(&n[..], [Do::Note(t)] if t.contains("Installing")));
         // the screen off by idle: the button wakes it, nothing more
-        e.tick(&Now { idle_ms: 11 * 60_000, ..plugged }, false);
+        e.tick(&Now { idle_ms: 16 * 60_000, ..plugged }, false);
         assert!(e.screen_off());
         assert_eq!(e.button(&plugged, false), [Do::Screen(true), Do::Dim(false)]);
         // the lid opened: the screen back

@@ -1,7 +1,7 @@
 //! การเข้าดูแลเครื่องทาง SSH · SSH access (แผงควบคุม › ระบบ; docs/ssh-access.md): the page's state, its
-//! steps, and the work behind its buttons. The work is `phai_ssh::access`'s: asked of phaid (`ssh-*`)
-//! where phaid runs (Phai Server), done in phai-display's own process (root) where it does not (the
-//! Desktop has no phaid); the same checks either way (the group wheel and the person's own password).
+//! steps, and the work behind its buttons. The work is `phai_ssh::access`'s, asked of phaid (`ssh-*`) on
+//! both editions; phaid checks the group wheel, and the person's own password for what lets someone in
+//! (or this session's word that it was typed in the last 15 minutes, confirm.rs).
 //!
 //! The page: on or off with its switch, the machine's fingerprint, root's keys; สร้างกุญแจใหม่ (a USB
 //! drive and the key's passphrase twice), เพิ่มจากไฟล์ (a .pub found on the USB drives), เอาออก (the key
@@ -57,6 +57,9 @@ pub struct Shown {
     pub busy: bool,
     /// The person may change it (one of the machine's owners).
     pub may: bool,
+    /// The step asks for the person's password: it lets someone in and the password was not typed
+    /// in the last 15 minutes of this session (confirm.rs).
+    pub ask_password: bool,
 }
 
 /// The page's controls ([`refresh`] hides those its step does not use).
@@ -171,7 +174,10 @@ pub fn refresh(l: &mut Live, s: &Shown, en: bool) {
                 show.push("ssh_pubs");
             }
             if !s.busy {
-                show.extend(["ssh_pass", "ssh_go", "ssh_back"]);
+                show.extend(["ssh_go", "ssh_back"]);
+                if s.ask_password {
+                    show.push("ssh_pass");
+                }
             }
         }
     }
@@ -226,6 +232,19 @@ impl Ssh {
 
     /// A button pressed by `login` (the person signed in).
     pub fn act(&mut self, a: SshAct, l: &mut Live, login: &str) {
+        self.act_in(a, l, login);
+        // letting someone in asks the password, unless it was typed in this session's last 15 minutes;
+        // closing the door (off, remove) never does
+        let lets_in = matches!(self.shown.step, Step::Switch(true) | Step::Make | Step::Add);
+        if a != SshAct::Go {
+            self.shown.ask_password = lets_in && !crate::confirm::fresh(login);
+            if self.shown.ask_password && self.shown.step != Step::Make {
+                l.focus = Some("ssh_pass".into());
+            }
+        }
+    }
+
+    fn act_in(&mut self, a: SshAct, l: &mut Live, login: &str) {
         let en = l.english();
         let t = |th: &str, e: &str| if en { e.to_string() } else { th.to_string() };
         if self.shown.busy {
@@ -237,7 +256,6 @@ impl Ssh {
                 let on = self.shown.seen.as_ref().is_some_and(|s| s.on);
                 // the switch shows what is, until the change is confirmed
                 self.shown.step = Step::Switch(!on);
-                l.focus = Some("ssh_pass".into());
             }
             SshAct::Make => {
                 self.shown.step = Step::Make;
@@ -256,7 +274,6 @@ impl Ssh {
                     self.shown.note = t("เลือกกุญแจที่จะเอาออกก่อน", "Choose the key to remove first");
                 } else {
                     self.shown.step = Step::Remove;
-                    l.focus = Some("ssh_pass".into());
                 }
             }
             SshAct::Back => {
@@ -264,8 +281,8 @@ impl Ssh {
                 self.shown.step = Step::Start;
             }
             SshAct::Go => {
-                let pass = l.edits.get("ssh_pass").map(|e| e.text.clone()).unwrap_or_default();
-                if pass.is_empty() {
+                let pass = if self.shown.ask_password { l.edits.get("ssh_pass").map(|e| e.text.clone()).unwrap_or_default() } else { String::new() };
+                if self.shown.ask_password && pass.is_empty() {
                     self.shown.note = t("ใส่รหัสผ่านของคุณ", "Type your password");
                     l.focus = Some("ssh_pass".into());
                     return;
@@ -292,7 +309,7 @@ impl Ssh {
                             Some(t("รหัสผ่านของกุญแจต้องยาวอย่างน้อย 8 ตัว", "The key's passphrase needs at least 8 characters"))
                         } else if p1 != p2 {
                             Some(t("รหัสผ่านของกุญแจสองช่องไม่ตรงกัน", "The two passphrases are not the same"))
-                        } else if p1 == pass {
+                        } else if !pass.is_empty() && p1 == pass {
                             Some(t("ตั้งรหัสผ่านของกุญแจให้ต่างจากรหัสผ่านของคุณ", "Make the key's passphrase different from your password"))
                         } else if drive.is_none() {
                             Some(t("ไม่พบ USB เสียบ USB แล้วลองอีกครั้ง", "No USB drive: put one in and try again"))
@@ -391,65 +408,33 @@ fn work(job: Job, login: &str, password: &str) -> Result<(Seen, String), String>
     };
     if !matches!(job, Job::State) {
         args.push(("login".into(), Value::from(login)));
-        args.push(("password".into(), Value::from(password)));
+        if !password.is_empty() {
+            args.push(("password".into(), Value::from(password)));
+        } else if matches!(job, Job::Switch(true) | Job::Make { .. } | Job::AddFile(_)) {
+            // typed in this session's last 15 minutes (confirm.rs): said by this root process only
+            args.push(("confirmed".into(), Value::from(true)));
+        }
     }
     let done = ask(cmd, args)?;
+    if !password.is_empty() {
+        crate::confirm::remember(login);
+    }
     let state = ask("ssh-state", vec![])?;
     Ok((seen_from(&state), said(&job, &done)))
 }
 
-/// phaid's answer, or the same work done in this process (no phaid: a Desktop).
+/// phaid's answer: the one way on both editions (phaid runs on each, its socket root's alone).
 fn ask(cmd: &str, args: Vec<(String, Value)>) -> Result<Value, String> {
     #[cfg(unix)]
-    if std::path::Path::new(phai_ipc::SOCKET).exists() {
+    {
         let wait = if cmd == "ssh-key-make" { 120 } else { 30 };
-        return phai_ipc::call_with(cmd, args, Some(std::time::Duration::from_secs(wait))).map_err(|e| e.to_string());
+        phai_ipc::call_with(cmd, args, Some(std::time::Duration::from_secs(wait))).map_err(|e| e.to_string())
     }
-    here(cmd, &args)
-}
-
-#[cfg(target_os = "linux")]
-fn here(cmd: &str, args: &[(String, Value)]) -> Result<Value, String> {
-    use phai_ssh::access::{self, Allowed, Denied, Machine};
-    use std::path::PathBuf;
-    let refused = |d: Denied| format!("refused ({}) | {}", d.en(), d.th());
-    let text = |k: &str| args.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_str()).unwrap_or("").to_string();
-    let m = Machine::this();
-    let drives: Vec<PathBuf> = phai_sys::medium::usb_drives().into_iter().map(PathBuf::from).collect();
-    if cmd == "ssh-state" {
-        let s = access::state(&m);
-        let keys = s.keys.iter().map(|k| Value::object([("kind_words", Value::from(phai_ssh::authorized::kind_words(&k.kind))), ("name", Value::from(k.name.as_str())), ("fingerprint", Value::from(k.fingerprint.as_str())), ("works", Value::from(k.works))])).collect();
-        let pubs = access::pub_files(&drives)
-            .into_iter()
-            .map(|p| {
-                let fp = std::fs::metadata(&p).ok().filter(|md| md.len() <= phai_ssh::authorized::PASTED_MAX as u64).and_then(|_| std::fs::read_to_string(&p).ok()).and_then(|t| access::fingerprint_of_line(&t));
-                Value::object([("file", Value::from(p.to_string_lossy().as_ref())), ("fingerprint", Value::from(fp.unwrap_or_default().as_str()))])
-            })
-            .collect();
-        return Ok(Value::object([
-            ("on", Value::from(s.on)),
-            ("here", Value::from(s.here)),
-            ("host", Value::from(s.host.as_deref().unwrap_or(""))),
-            ("keys", Value::Array(keys)),
-            ("drives", Value::Array(drives.iter().map(|d| Value::from(d.to_string_lossy().as_ref())).collect())),
-            ("pubs", Value::Array(pubs)),
-        ]));
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        Err(format!("{cmd}: on Linux only"))
     }
-    let who = Allowed::local(&m, &text("login"), &text("password")).map_err(refused)?;
-    match cmd {
-        "ssh-on" | "ssh-off" => access::switch(&m, &who, cmd == "ssh-on").map(|_| Value::object([("on", Value::from(cmd == "ssh-on"))])).map_err(refused),
-        "ssh-key-make" => access::make_key(&m, &who, &text("passphrase"), &PathBuf::from(text("to")), &drives)
-            .map(|k| Value::object([("fingerprint", Value::from(k.fingerprint.as_str())), ("private", Value::from(k.private.to_string_lossy().as_ref()))]))
-            .map_err(refused),
-        "ssh-key-add" => access::add_key_file(&m, &who, &PathBuf::from(text("file")), &drives).map(|k| Value::object([("fingerprint", Value::from(k.fingerprint.as_str())), ("name", Value::from(k.name.as_str()))])).map_err(refused),
-        "ssh-key-remove" => access::remove_key(&m, &who, &text("fingerprint")).map(|k| Value::object([("fingerprint", Value::from(k.fingerprint.as_str())), ("name", Value::from(k.name.as_str()))])).map_err(refused),
-        other => Err(format!("no command {other}")),
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn here(cmd: &str, _: &[(String, Value)]) -> Result<Value, String> {
-    Err(format!("{cmd}: on Linux only"))
 }
 
 #[cfg(test)]
@@ -488,6 +473,7 @@ mod tests {
         assert!(l.text["sec_ssh_keys"].contains("2 จาก 16"));
         assert!(l.text["ssh_host"].contains("SHA256:host"));
         s.step = Step::Make;
+        s.ask_password = true;
         let l = page(&s);
         for id in ["ssh_drive", "ssh_phrase", "ssh_phrase2", "ssh_pass", "ssh_go", "ssh_back"] {
             assert!(!l.hidden.contains(id), "{id}");
@@ -513,10 +499,14 @@ mod tests {
 
     #[test]
     fn the_password_is_asked_and_never_kept() {
-        let mut ssh = Ssh { shown: Shown { seen: Some(seen()), may: true, ..Default::default() }, rx: None };
+        crate::confirm::forget();
+        let off = Seen { on: false, ..seen() };
+        let mut ssh = Ssh { shown: Shown { seen: Some(off), may: true, ..Default::default() }, rx: None };
         let mut l = page(&ssh.shown);
         ssh.act(SshAct::Switch, &mut l, "rung");
-        assert_eq!(ssh.shown.step, Step::Switch(false));
+        assert_eq!(ssh.shown.step, Step::Switch(true));
+        assert!(ssh.shown.ask_password, "turning on asks the password");
+        assert!(!page(&ssh.shown).hidden.contains("ssh_pass"));
         ssh.act(SshAct::Go, &mut l, "rung");
         assert!(ssh.shown.note.contains("รหัสผ่าน") && ssh.rx.is_none(), "no password: nothing sent");
         // the key's passphrase checked before anything is sent
@@ -537,6 +527,11 @@ mod tests {
         assert!(l.edits.get("ssh_pass").is_none() && l.edits.get("ssh_phrase").is_none(), "the boxes emptied");
         ssh.act(SshAct::Remove, &mut l, "rung");
         assert_eq!(ssh.shown.step, Step::Start);
+        // removing a key or turning off closes the door: no password box
+        l.lists.get_mut("ssh_keys").unwrap().chosen = Some(0);
+        ssh.act(SshAct::Remove, &mut l, "rung");
+        assert_eq!(ssh.shown.step, Step::Remove);
+        assert!(!ssh.shown.ask_password && page(&ssh.shown).hidden.contains("ssh_pass"));
     }
 
     #[test]

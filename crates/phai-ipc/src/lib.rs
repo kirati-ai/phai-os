@@ -52,10 +52,11 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "disk-recovery-save" => &[("to", Arg::Text)],
         "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" => &[("password", Arg::Text)],
         // SSH access (docs/ssh-access.md): the person's own login and password with every change
-        "ssh-on" | "ssh-off" => &[("login", Arg::Text), ("password", Arg::Text)],
-        "ssh-key-make" => &[("login", Arg::Text), ("password", Arg::Text), ("passphrase", Arg::Text), ("to", Arg::Text)],
-        "ssh-key-add" => &[("login", Arg::Text), ("password", Arg::Text), ("file", Arg::Text), ("text", Arg::Text)],
-        "ssh-key-remove" => &[("login", Arg::Text), ("password", Arg::Text), ("fingerprint", Arg::Text)],
+        // (`confirmed`: the screen's session had it typed within 15 minutes; phaid's socket is root's alone)
+        "ssh-on" | "ssh-off" => &[("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool)],
+        "ssh-key-make" => &[("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool), ("passphrase", Arg::Text), ("to", Arg::Text)],
+        "ssh-key-add" => &[("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool), ("file", Arg::Text), ("text", Arg::Text)],
+        "ssh-key-remove" => &[("login", Arg::Text), ("fingerprint", Arg::Text)],
         _ => &[],
     }
 }
@@ -77,10 +78,9 @@ pub fn required_args(cmd: &str) -> &'static [&'static str] {
         "cert-issue" => &["csr"],
         "ca-step" => &["step"],
         "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" => &["password"],
-        "ssh-on" | "ssh-off" => &["login", "password"],
-        "ssh-key-make" => &["login", "password", "passphrase", "to"],
-        "ssh-key-add" => &["login", "password"],
-        "ssh-key-remove" => &["login", "password", "fingerprint"],
+        "ssh-on" | "ssh-off" | "ssh-key-add" => &["login"],
+        "ssh-key-make" => &["login", "passphrase", "to"],
+        "ssh-key-remove" => &["login", "fingerprint"],
         _ => &[],
     }
 }

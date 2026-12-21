@@ -36,6 +36,10 @@ pub enum Cp {
     Mute,
     /// เสียงของระบบ's switch pressed: the person's system sounds on or off (phai-sound on|off).
     Chimes,
+    /// เสียงตอนเปิดเครื่อง's switch pressed (phai-sound startup on|off).
+    StartupSound,
+    /// เสียงตอนปิดเครื่อง's switch pressed (phai-sound shutdown on|off).
+    ShutdownSound,
     Users,
     /// กุญแจ SSH ไผ่, the person's own keys
     Keys,
@@ -161,12 +165,11 @@ pub const DISK: usize = 19;
 pub const SSH: usize = 20;
 
 /// The group a page is in (the side bar's row lit, the title's first part, ‹ back): a page of a
-/// group's, its group; a group's or one alone (หน้าแรก, ปรับแต่ง...), itself. Phai Server has no
-/// บลูทูธและอุปกรณ์: its printers are in ระบบ.
-pub fn parent(page: usize, server: bool) -> usize {
+/// group's, its group; a group's or one alone (หน้าแรก, ปรับแต่ง...), itself. One set for both
+/// editions (the owner, 2026-12-21: "ต้องเป็นชุดเดียวกัน"): the Server's printers are in บลูทูธและอุปกรณ์ too.
+pub fn parent(page: usize, _server: bool) -> usize {
     match page {
         1 | 10 | 13 | 14 | SSH => SYSTEM,
-        11 if server => SYSTEM,
         11 | 12 => DEVICES,
         4 | 7 => PROGRAMS,
         5 | 9 | DISK => ACCOUNTS,
@@ -178,7 +181,7 @@ pub fn parent(page: usize, server: bool) -> usize {
 fn rows(ids: &'static [&'static str]) -> impl Iterator<Item = String> {
     ids.iter().flat_map(|r| [format!("c_{}", &r[2..]), r.to_string()])
 }
-const SYSTEM_ROWS: [&str; 6] = ["r_display", "r_sound", "r_power", "r_about", "r_ssh", "r_sysprint"];
+const SYSTEM_ROWS: [&str; 5] = ["r_display", "r_sound", "r_power", "r_about", "r_ssh"];
 const DEVICE_ROWS: [&str; 2] = ["r_bt", "r_print"];
 const PROGRAM_ROWS: [&str; 2] = ["r_apps", "r_windows"];
 const ACCOUNT_ROWS: [&str; 3] = ["r_users", "r_office", "r_disk"];
@@ -201,7 +204,7 @@ const ON_PAGE: [&[&str]; 21] = [
     POWER,
     PRINT,
     BT,
-    &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "l_chime", "t_chime", "lbl_chime", "chimes"],
+    &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "l_chime", "t_chime", "lbl_chime", "chimes", "l_startup", "t_startup", "lbl_startup", "startup_sound", "l_shutdown", "t_shutdown", "lbl_shutdown", "shutdown_sound"],
     &["g_about", "ab_k0", "ab_v0", "ab_k1", "ab_v1", "ab_l1", "ab_k2", "ab_v2", "ab_l2", "ab_k3", "ab_v3", "ab_l3", "ab_k4", "ab_v4", "ab_l4", "ab_k5", "ab_v5", "ab_l5", "ab_k6", "ab_v6", "ab_l6"],
     // the groups: their rows (rows()), and ระบบ's way out
     &["lbl_power", "restart", "shutdown", "logout", "bios"],
@@ -465,6 +468,9 @@ pub struct View {
     pub volume: Option<(u8, bool)>,
     /// The person's system sounds (sign-in, lock, unlock) are on: phai-sound's switch.
     pub chimes: bool,
+    /// The startup and shutdown sounds' own switches (phai-sound's, on unless turned off).
+    pub startup_sound: bool,
+    pub shutdown_sound: bool,
     /// The scale drawn now, in percent, and whether it was chosen (false: from the screen).
     pub scale: u16,
     pub scale_chosen: bool,
@@ -1149,8 +1155,6 @@ pub fn refresh(l: &mut Live, v: &View) {
 /// [`refresh`] in the language `lang` (the desktop's, or a test's).
 pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     let page = v.page.min(PAGES.len() - 1);
-    // Phai Server has no บลูทูธและอุปกรณ์: its pages lead to ระบบ
-    let page = if v.server && matches!(page, 12 | DEVICES) { SYSTEM } else { page };
     let up = parent(page, v.server);
     // in the language the desktop shows (control_panel.en.phs, Phai Studio); the page's title is
     // its row's words in that language
@@ -1183,12 +1187,6 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     }
     for (k, t) in v.lines.iter().enumerate() {
         l.set_text(&format!("line{k}"), t);
-    }
-    // the edition's own: Phai Server has no บลูทูธและอุปกรณ์, and its printers are a row of ระบบ
-    if v.server {
-        l.hidden.insert("p_devices".into());
-    } else {
-        l.hidden.extend(["c_sysprint", "r_sysprint"].map(String::from));
     }
     if page == DISK {
         disk_refresh(l, &v.disk);
@@ -1317,7 +1315,7 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
         }
         None => {
             l.set_text("lbl_sound", "ไม่มีเสียงออก");
-            for id in ["volume", "t_mute", "lbl_mute", "mute", "l_sound", "l_chime", "t_chime", "lbl_chime", "chimes"] {
+            for id in ["volume", "t_mute", "lbl_mute", "mute", "l_sound", "l_chime", "t_chime", "lbl_chime", "chimes", "l_startup", "t_startup", "lbl_startup", "startup_sound", "l_shutdown", "t_shutdown", "lbl_shutdown", "shutdown_sound"] {
                 l.hidden.insert(id.to_string());
             }
         }
@@ -1326,6 +1324,19 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
         l.checked.insert("chimes".into());
     } else {
         l.checked.remove("chimes");
+    }
+    // each its own switch; with the system sounds off neither plays, so both are shown off and greyed
+    for (id, on) in [("startup_sound", v.startup_sound), ("shutdown_sound", v.shutdown_sound)] {
+        if on && v.chimes {
+            l.checked.insert(id.into());
+        } else {
+            l.checked.remove(id);
+        }
+        if v.chimes {
+            l.off.remove(id);
+        } else {
+            l.off.insert(id.into());
+        }
     }
     // the programs and the Wi-Fi networks, the chosen one kept by its id
     for (id, rows) in [("apps", &v.programs), ("wifi", &v.wifi)] {
@@ -1481,8 +1492,9 @@ pub fn search(q: &str, server: bool) -> Option<usize> {
     if q.is_empty() {
         return None;
     }
-    // every page, a group's pages too (ระบบ › เสียง); on Phai Server not บลูทูธและอุปกรณ์'s own
-    PAGES.iter().enumerate().position(|(i, (id, name, words))| !(server && matches!(i, 12 | DEVICES)) && !(*id == "r_windows" && !crate::shell::wine_here()) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
+    // every page, a group's pages too (ระบบ › เสียง), the same on both editions
+    let _ = server;
+    PAGES.iter().position(|(id, name, words)| !(*id == "r_windows" && !crate::shell::wine_here()) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
 }
 
 /// What the form's methods asked for (a click, or a combo's new choice by the keys).
@@ -1693,6 +1705,12 @@ impl ControlPanelEvents for Asked {
     fn sound_mute(&mut self, _: &Control) {
         self.0 = Some(Cp::Mute);
     }
+    fn sound_startup(&mut self, _: &Control) {
+        self.0 = Some(Cp::StartupSound);
+    }
+    fn sound_shutdown(&mut self, _: &Control) {
+        self.0 = Some(Cp::ShutdownSound);
+    }
     fn sound_chimes(&mut self, _: &Control) {
         self.0 = Some(Cp::Chimes);
     }
@@ -1878,7 +1896,7 @@ mod tests {
         for id in ["r_display", "r_sound", "r_power", "r_about", "c_display", "restart", "shutdown", "logout"] {
             assert!(!l.hidden.contains(id), "{id} on ระบบ");
         }
-        assert!(l.hidden.contains("r_sysprint") && !l.hidden.contains("p_devices"), "Desktop: printers under บลูทูธและอุปกรณ์");
+        assert!(!l.hidden.contains("p_devices"), "printers under บลูทูธและอุปกรณ์");
         let row = FORM.rect(r, "r_sound").unwrap();
         assert_eq!(click(r, &mut l, row.x + 300, row.y + 20), Some(Cp::Page(13)));
         // its page: ระบบ › เสียง, ‹ ระบบ back, the side bar's ระบบ lit
@@ -1890,20 +1908,16 @@ mod tests {
         assert!(l.checked.contains("p_system"));
         let back = FORM.rect(r, "back").unwrap();
         assert_eq!(click(r, &mut l, back.x + 10, back.y + 10), Some(Cp::Back));
-        assert_eq!((parent(13, false), parent(12, false), parent(11, false), parent(11, true), parent(9, false), parent(7, false), parent(3, false)), (SYSTEM, DEVICES, DEVICES, SYSTEM, ACCOUNTS, PROGRAMS, 3));
+        assert_eq!((parent(13, false), parent(12, false), parent(11, false), parent(11, true), parent(9, false), parent(7, false), parent(3, false)), (SYSTEM, DEVICES, DEVICES, DEVICES, ACCOUNTS, PROGRAMS, 3));
         // the rows say what each is now
         assert_eq!(l.text["r_sound"], "เสียง\nความดัง 40%");
-        // Phai Server: no บลูทูธและอุปกรณ์, the rows under it move up, its printers in ระบบ
+        // Phai Server: the same pages, the same places (one set: "ต้องเป็นชุดเดียวกัน")
         let mut s = Live::default();
         refresh(&mut s, &View { page: SYSTEM, server: true, ..View::default() });
-        assert!(s.hidden.contains("p_devices") && !s.hidden.contains("r_sysprint"));
-        let (sys, net) = (FORM.rect_live(r, &s, "p_system").unwrap(), FORM.rect_live(r, &s, "p_network").unwrap());
-        assert_eq!(net.y - sys.y, 42, "เครือข่าย right under ระบบ");
-        refresh(&mut s, &View { page: 11, server: true, ..View::default() });
-        assert_eq!(s.text["title"], "ระบบ › เครื่องพิมพ์");
-        refresh(&mut s, &View { page: 12, server: true, ..View::default() });
-        assert_eq!(s.text["title"], "ระบบ", "บลูทูธ asked for on the Server: ระบบ");
-        assert_eq!((search("หูฟัง", false), search("หูฟัง", true), search("ดัง", false)), (Some(12), None, Some(13)));
+        let mut d = Live::default();
+        refresh(&mut d, &View { page: SYSTEM, server: false, ..View::default() });
+        assert_eq!(s.hidden, d.hidden, "ระบบ shows the same on both editions");
+        assert_eq!((search("หูฟัง", false), search("หูฟัง", true), search("ดัง", false)), (Some(12), Some(12), Some(13)));
         // in English
         let mut e = Live::default();
         crate::control_panel_ui::set_language(&mut e, "en");
@@ -2095,6 +2109,27 @@ mod tests {
     /// machine cannot do is not offered (hibernate), and a choice it cannot do falls back (a lid set
     /// to hibernate shows sleep); with no battery its column and group are hidden, with no lid the
     /// row says so; inside the window, nothing over another.
+    /// เสียงตอนเปิดเครื่อง and เสียงตอนปิดเครื่อง: each its own switch on เสียง, on by default, the same on both
+    /// editions; with the system sounds off both show off and cannot be pressed.
+    #[test]
+    fn the_startup_and_shutdown_sounds_switches() {
+        let r = Rect::new(0, 0, 1000, 640);
+        for server in [false, true] {
+            let mut l = Live::default();
+            let v = View { page: 13, server, volume: Some((40, false)), chimes: true, startup_sound: true, shutdown_sound: false, ..View::default() };
+            refresh(&mut l, &v);
+            assert!(l.checked.contains("startup_sound") && !l.checked.contains("shutdown_sound"));
+            assert!(!l.hidden.contains("startup_sound") && !l.hidden.contains("shutdown_sound"), "server {server}");
+            assert_eq!(FORM.get("lbl_startup").map(|c| c.text), Some("เสียงตอนเปิดเครื่อง"));
+            let sw = FORM.rect_live(r, &l, "startup_sound").unwrap();
+            assert_eq!(click(r, &mut l, sw.x + 10, sw.y + 10), Some(Cp::StartupSound));
+            let sw = FORM.rect_live(r, &l, "shutdown_sound").unwrap();
+            assert_eq!(click(r, &mut l, sw.x + 10, sw.y + 10), Some(Cp::ShutdownSound));
+            refresh(&mut l, &View { chimes: false, ..v });
+            assert!(!l.checked.contains("startup_sound") && l.off.contains("startup_sound") && l.off.contains("shutdown_sound"));
+        }
+    }
+
     #[test]
     fn the_power_page() {
         use crate::power::*;
@@ -2122,7 +2157,7 @@ mod tests {
         assert_eq!(l.combos["sleep_dc"].items[l.chosen_index("sleep_dc").unwrap()], "ไม่พัก");
         assert_eq!(l.combos["saver_at"].items[l.chosen_index("saver_at").unwrap()], "ตลอดเวลา");
         assert_eq!(power_from(&l, &caps, None, &Settings::default()), set, "read back the same");
-        assert_eq!(l.combos["lock"].items[l.chosen_index("lock").unwrap()], "5 นาที");
+        assert_eq!(l.combos["lock"].items[l.chosen_index("lock").unwrap()], "10 นาที");
         assert_eq!(l.combos["lock"].items[0], "ไม่ล็อก");
         // a choice changed in the form is read
         l.choose("button_dc", Some(2));

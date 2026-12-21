@@ -69,10 +69,10 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ -f "$root/../phai-saphan/Cargo.toml" ]; then
 	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$desktop/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-win phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
+for p in phai phaid phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-win phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
-# เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
+# เสียงของระบบ (phai-sound's chime.rs; the startup and shutdown are the ระนาดเอก the owner chose, ระนาด 2, 2026-12-21):
 # made here from their recipe, by phai-sound built for this computer, never kept in git
 rm -rf "$desktop/iso/overlay/usr/share/sounds/phai"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$desktop/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"

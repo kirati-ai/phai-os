@@ -722,7 +722,7 @@ bounds = [920, 380, 46, 26]
 kind = "panel"
 id = "g_sound"
 class = "group"
-bounds = [260, 66, 720, 168]
+bounds = [260, 66, 720, 280]
 
 [[control]]
 kind = "picture"
@@ -797,11 +797,63 @@ class = "switch"
 bounds = [920, 193, 46, 26]
 
 [[control]]
+kind = "panel"
+id = "l_startup"
+class = "line"
+bounds = [314, 233, 652, 1]
+
+[[control]]
+kind = "picture"
+id = "t_startup"
+image = "music"
+class = "tile tile-green"
+bounds = [274, 248, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_startup"
+text = "เสียงตอนเปิดเครื่อง"
+bounds = [314, 248, 300, 28]
+
+[[control]]
+kind = "checkbox"
+id = "startup_sound"
+on_click = "sound_startup"
+class = "switch"
+bounds = [920, 249, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_shutdown"
+class = "line"
+bounds = [314, 289, 652, 1]
+
+[[control]]
+kind = "picture"
+id = "t_shutdown"
+image = "power"
+class = "tile tile-green"
+bounds = [274, 304, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_shutdown"
+text = "เสียงตอนปิดเครื่อง"
+bounds = [314, 304, 300, 28]
+
+[[control]]
+kind = "checkbox"
+id = "shutdown_sound"
+on_click = "sound_shutdown"
+class = "switch"
+bounds = [920, 305, 46, 26]
+
+[[control]]
 kind = "label"
 id = "lbl_power"
 text = "ปิดเครื่องและออกจากระบบ"
 class = "section"
-bounds = [262, 464, 400, 22]
+bounds = [262, 400, 400, 22]
 
 [[control]]
 kind = "button"
@@ -810,7 +862,7 @@ class = "owner"
 text = "เริ่มเครื่องใหม่"
 image = "restart"
 on_click = "restart"
-bounds = [260, 490, 170, 38]
+bounds = [260, 426, 170, 38]
 
 [[control]]
 kind = "button"
@@ -818,7 +870,7 @@ id = "shutdown"
 text = "ปิดเครื่อง"
 image = "power"
 on_click = "shutdown"
-bounds = [440, 490, 140, 38]
+bounds = [440, 426, 140, 38]
 
 [[control]]
 kind = "button"
@@ -826,7 +878,7 @@ id = "logout"
 text = "ออกจากระบบ"
 image = "user"
 on_click = "logout"
-bounds = [590, 490, 160, 38]
+bounds = [590, 426, 160, 38]
 
 [[control]]
 kind = "button"
@@ -834,7 +886,7 @@ id = "bios"
 class = "owner"
 text = "เริ่มใหม่เข้า BIOS"
 image = "settings"
-bounds = [760, 490, 190, 38]
+bounds = [760, 426, 190, 38]
 on_click = "bios"
 
 [[control]]
@@ -2734,21 +2786,6 @@ class = "link tile tile-slate"
 image = "shield"
 bounds = [260, 326, 720, 60]
 on_click = "page_ssh"
-
-[[control]]
-kind = "panel"
-id = "c_sysprint"
-class = "group"
-bounds = [260, 390, 720, 60]
-
-[[control]]
-kind = "button"
-id = "r_sysprint"
-text = "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์"
-class = "link tile tile-slate"
-image = "printer"
-bounds = [260, 390, 720, 60]
-on_click = "page_print"
 
 [[control]]
 kind = "panel"

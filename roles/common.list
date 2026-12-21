@@ -18,6 +18,10 @@ apk tzdata
 /usr/local/bin/phai
 /usr/local/bin/phai-install
 /usr/local/bin/phai-init
+# phaid on every machine (the owner, 2026-12-21: "ต้องเป็นชุดเดียวกัน"): แผงควบคุม's work goes the same way on
+# both editions; on a Desktop it listens on its root-only socket alone (no admin pages, no network port)
+/usr/local/bin/phaid
+/etc/init.d/phaid
 /usr/local/bin/phai-rc
 # rc-service, rc-update, rc-status ask phai-init (phai-rc): on the Server too, where OpenRC's own
 # started a second phaid beside phai-init's (2026-12-13)

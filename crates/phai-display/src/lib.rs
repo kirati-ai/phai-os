@@ -44,6 +44,7 @@ pub mod share;
 pub mod share_bar;
 pub mod share_bar_ui;
 pub mod ssh_page;
+pub mod confirm;
 pub mod setup;
 pub mod setup_disk;
 pub mod setup_disk_ui;

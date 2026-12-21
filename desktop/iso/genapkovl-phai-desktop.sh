@@ -205,6 +205,9 @@ rc_add phai-bluetooth default  # Bluetooth's owner (แผงควบคุม 
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-update default  # installs signed updates (docs/update-format.md 8)
 rc_add phai-cron default  # Phai's cron (2026-12-09): the live CD too, as the installed system has it
+# phaid on both editions, one way to the system's work (the owner, 2026-12-21: "ต้องเป็นชุดเดียวกัน"): on a
+# Desktop it answers its root-only socket alone, no port on the network (phaid's main.rs)
+rc_add phaid default
 rc_add phai-display default
 
 rc_add mount-ro shutdown

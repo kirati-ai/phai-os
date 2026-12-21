@@ -253,6 +253,10 @@ impl Work for Machine {
         crate::dir::page_sign_in(&crate::dir::place(), login, password, now())
     }
 
+    fn ssh(&self, cmd: &str, login: &str, args: Vec<(String, phai_json::Value)>) -> Result<phai_json::Value, String> {
+        crate::ssh_access::for_page(cmd, login, args)
+    }
+
     fn admins(&self) -> Vec<(String, String)> {
         crate::dir::page_admins(&crate::dir::place(), now())
     }

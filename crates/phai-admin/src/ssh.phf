@@ -1,0 +1,145 @@
+# การเข้าดูแลเครื่องทาง SSH (ssh) of Phai Server's admin pages: a form for Phai OS, designed in Phai Studio,
+# answered as plain HTML by phaid (phai_surface::html); Studio writes ssh_ui.rs. The same work as แผงควบคุม ›
+# ระบบ's page on the screen (phaid's ssh-*, docs/ssh-access.md): the password asked again only to let someone
+# in (on, a key added or made), once, then remembered 15 minutes for the session.
+format = 1
+
+[form]
+name = "Ssh"
+title = "การเข้าดูแลเครื่องทาง SSH"
+size = [600, 900]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "การเข้าดูแลเครื่องทาง SSH"
+class = "heading"
+bounds = [16, 12, 568, 36]
+
+[[control]]
+kind = "label"
+id = "state"
+text = "ปิดอยู่"
+bounds = [16, 56, 568, 28]
+
+[[control]]
+kind = "label"
+id = "host"
+text = "ลายนิ้วมือของเครื่อง:"
+bounds = [16, 88, 568, 28]
+
+[[control]]
+kind = "button"
+id = "turn_on"
+text = "เปิดการเข้าทาง SSH"
+class = "primary"
+image = "key"
+bounds = [16, 124, 220, 40]
+on_click = "turn_on"
+
+[[control]]
+kind = "button"
+id = "turn_off"
+text = "ปิดการเข้าทาง SSH"
+image = "close"
+bounds = [248, 124, 220, 40]
+on_click = "turn_off"
+
+[[control]]
+kind = "label"
+id = "sec_keys"
+text = "กุญแจที่เข้าเครื่องได้"
+class = "section"
+bounds = [16, 180, 568, 24]
+
+[[control]]
+kind = "list"
+id = "keys"
+text = "ยังไม่มีกุญแจ"
+bounds = [16, 208, 568, 150]
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "เอากุญแจออก"
+class = "danger"
+image = "close"
+bounds = [16, 366, 180, 40]
+on_click = "remove"
+
+[[control]]
+kind = "label"
+id = "sec_add"
+text = "เพิ่มกุญแจของผู้ช่วย"
+class = "section"
+bounds = [16, 422, 568, 24]
+
+[[control]]
+kind = "textarea"
+id = "pub_text"
+text = "วางบรรทัด ssh-ed25519 ... จากไฟล์ .pub ของผู้ช่วย"
+bounds = [16, 450, 568, 80]
+
+[[control]]
+kind = "button"
+id = "add"
+text = "เพิ่มกุญแจ"
+image = "add"
+bounds = [16, 538, 180, 40]
+on_click = "add"
+
+[[control]]
+kind = "label"
+id = "sec_make"
+text = "สร้างกุญแจใหม่ลง USB ที่เสียบเครื่องนี้"
+class = "section"
+bounds = [16, 594, 568, 24]
+
+[[control]]
+kind = "combo"
+id = "drive"
+text = "ไม่พบ USB"
+bounds = [16, 622, 568, 34]
+
+[[control]]
+kind = "edit"
+id = "phrase"
+text = "รหัสผ่านของกุญแจ 8 ตัวขึ้นไป"
+class = "password new-password"
+bounds = [16, 664, 280, 36]
+
+[[control]]
+kind = "edit"
+id = "phrase2"
+text = "รหัสผ่านของกุญแจอีกครั้ง"
+class = "password new-password"
+bounds = [304, 664, 280, 36]
+
+[[control]]
+kind = "button"
+id = "make"
+text = "สร้างกุญแจ"
+image = "add"
+bounds = [16, 708, 180, 40]
+on_click = "make"
+
+[[control]]
+kind = "label"
+id = "sec_you"
+text = "รหัสผ่านของคุณ (ถามครั้งเดียว จำไว้ 15 นาที)"
+class = "section"
+bounds = [16, 764, 568, 24]
+
+[[control]]
+kind = "edit"
+id = "password"
+text = "รหัสผ่านของคุณ"
+class = "password"
+bounds = [16, 792, 280, 36]
+
+[[control]]
+kind = "label"
+id = "note"
+text = ""
+bounds = [16, 836, 568, 48]

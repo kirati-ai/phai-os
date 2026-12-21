@@ -91,6 +91,8 @@ lbl_sound.Text = Volume
 lbl_mute.Text = Mute
 # เสียงของระบบ
 lbl_chime.Text = System sounds
+lbl_startup.Text = Sound at start
+lbl_shutdown.Text = Sound at shutdown
 # เริ่มเครื่องใหม่
 restart.Text = Restart
 # เริ่มใหม่เข้า BIOS
@@ -328,7 +330,6 @@ r_power.Text = Power & battery\nSleep, screen off and battery
 # เกี่ยวกับเครื่อง\nชื่อ รุ่น หน่วยความจำ และรุ่นของระบบ
 r_about.Text = About\nName, model, memory and system version
 # เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์
-r_sysprint.Text = Printers\nAdd printers, test pages and print jobs
 # บลูทูธ\nหูฟัง ลำโพง เมาส์ แป้นพิมพ์ และโทรศัพท์
 r_bt.Text = Bluetooth\nHeadphones, speakers, mice, keyboards and phones
 # เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์
