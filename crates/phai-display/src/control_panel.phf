@@ -684,6 +684,40 @@ id = "text_sample"
 text = "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"
 bounds = [314, 290, 640, 28]
 
+# the dock (the owner, 2026-12-21: "ถ้าเปิด window maximized ให้ซ่อน dock ด้านล่าง")
+[[control]]
+kind = "label"
+id = "sec_dock"
+text = "Dock"
+class = "section"
+bounds = [262, 342, 300, 22]
+
+[[control]]
+kind = "panel"
+id = "g_dock"
+class = "group"
+bounds = [260, 366, 720, 54]
+
+[[control]]
+kind = "picture"
+id = "t_dock"
+image = "window"
+class = "tile tile-green"
+bounds = [274, 379, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_dock_hide"
+text = "ซ่อน Dock เมื่อหน้าต่างเต็มจอ"
+bounds = [314, 379, 520, 28]
+
+[[control]]
+kind = "checkbox"
+id = "dock_hide"
+on_click = "dock_hide"
+class = "switch"
+bounds = [920, 380, 46, 26]
+
 [[control]]
 kind = "panel"
 id = "g_sound"

@@ -31,9 +31,109 @@ pub enum Tile {
 
 /// Where the form lies on a `w` x `h` screen: a band as high as the form at the bottom, the
 /// dock's gap under it and 20 pixels from each side (what does not fit is in the program panel).
+///
+/// While it hides ([`AutoHide`]) it lies [`dropped`] pixels lower, out of sight at the most: drawn,
+/// hit and placed there by every caller alike.
 pub fn area(w: i32, h: i32) -> Rect {
     let fh = FORM.size[1] as i32;
-    Rect::new(20, h - shell::DOCK_GAP - fh, (w - 40).max(0), fh)
+    Rect::new(20, h - shell::DOCK_GAP - fh + dropped(), (w - 40).max(0), fh)
+}
+
+/// How far the dock is below its place now, in pixels (0: shown). phai-display drives one screen,
+/// so one value; each screen's [`AutoHide`] gives its own.
+static DROPPED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn dropped() -> i32 {
+    DROPPED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_dropped(px: i32) {
+    DROPPED.store(px.max(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How far the dock goes down to be out of sight: the form, its gap and its shadow.
+pub fn hide_distance() -> i32 {
+    FORM.size[1] as i32 + shell::DOCK_GAP + 16
+}
+
+/// The band at the screen's bottom edge where the pointer, resting [`EDGE_REST_MS`], brings the
+/// hidden dock back.
+pub const EDGE_BAND: i32 = 3;
+pub const EDGE_REST_MS: u64 = 300;
+
+/// What a screen shows now, for its dock's hiding ([`AutoHide::step`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The window in front on this screen is maximized or full screen.
+    pub maximized: bool,
+    /// The pointer is in [`EDGE_BAND`] at this screen's bottom.
+    pub at_edge: bool,
+    /// The pointer is over the dock (as it is drawn now) or the room it needs.
+    pub on_dock: bool,
+    /// Something is carried toward the bottom (a window, a dock tile, a file).
+    pub dragging: bool,
+    /// The program panel (Super) or the window switcher is open.
+    pub asked: bool,
+}
+
+/// The dock of one screen hiding while its window in front is maximized (the owner, 2026-12-21: "ถ้าเปิด
+/// window maximized ให้ซ่อน dock ด้านล่าง"): it slides down in [`shell::Anim::DockSlide`]'s time and
+/// comes back when the pointer rests at the bottom edge ([`EDGE_REST_MS`]), while something is
+/// carried there, with the program panel or the switcher, or when no window is maximized; it goes
+/// again when the pointer leaves it. Off (`on` false): it never hides. Each screen keeps its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoHide {
+    /// 0 shown, 1 out of sight.
+    pub hidden: f32,
+    /// The pointer has rested at the edge this long (ms).
+    rest: u64,
+    /// Brought back by the edge: stays while the pointer is on the dock.
+    called: bool,
+}
+
+impl Default for AutoHide {
+    fn default() -> Self {
+        AutoHide { hidden: 0.0, rest: 0, called: false }
+    }
+}
+
+impl AutoHide {
+    /// Whether the dock is to be out of sight now.
+    pub fn wants_hidden(&self, on: bool, s: Seen) -> bool {
+        on && s.maximized && !self.called && !s.dragging && !s.asked
+    }
+
+    /// `ms` milliseconds later with `s` seen; `on` the setting, `slide` the slide's time (0: at once).
+    /// True when the dock moved.
+    pub fn step(&mut self, ms: u64, on: bool, s: Seen, slide: u64) -> bool {
+        // the edge: resting there brings it back; leaving the dock lets it go again
+        if s.at_edge {
+            self.rest = self.rest.saturating_add(ms);
+            if self.rest >= EDGE_REST_MS {
+                self.called = true;
+            }
+        } else {
+            self.rest = 0;
+            if !s.on_dock {
+                self.called = false;
+            }
+        }
+        let target = if self.wants_hidden(on, s) { 1.0 } else { 0.0 };
+        let before = self.hidden;
+        if slide == 0 {
+            self.hidden = target;
+        } else {
+            let d = ms as f32 / slide as f32;
+            self.hidden = if target > self.hidden { (self.hidden + d).min(target) } else { (self.hidden - d).max(target) };
+        }
+        self.hidden != before
+    }
+
+    /// How far down the dock is drawn, eased at both ends.
+    pub fn offset(&self) -> i32 {
+        let t = self.hidden.clamp(0.0, 1.0);
+        (hide_distance() as f32 * t * t * (3.0 - 2.0 * t)).round() as i32
+    }
 }
 
 /// The form's state for the windows `tasks` (in the order they were opened): the pinned programs
@@ -161,6 +261,74 @@ pub fn drop_at(live: &Live, w: i32, h: i32, x: i32, held: &str, open: usize) -> 
     let line = if n > programs { (last.x + last.w + tiles[programs].x) / 2 } else { last.x + last.w + last.w / 2 };
     let before_x = |r: std::ops::Range<usize>| r.filter(|&i| d.items[i].id != held && tiles[i].x + tiles[i].w / 2 < x).count();
     Some(if x < line { (true, before_x(0..programs).max(1)) } else { (false, before_x((programs + open).min(n)..n)) })
+}
+
+#[cfg(test)]
+mod hide_tests {
+    use super::*;
+
+    const MAX: Seen = Seen { maximized: true, at_edge: false, on_dock: false, dragging: false, asked: false };
+
+    fn run(h: &mut AutoHide, ms: u64, on: bool, s: Seen) {
+        for _ in 0..ms / 20 {
+            h.step(20, on, s, shell::WINDOW_MS);
+        }
+    }
+
+    /// Maximized: the dock slides out of sight in the slide's time; restored: back; the setting off:
+    /// never hides; motion off: at once.
+    #[test]
+    fn maximize_hides_the_dock_and_restore_brings_it() {
+        let mut h = AutoHide::default();
+        run(&mut h, 240, true, MAX);
+        assert!(h.hidden > 0.3 && h.hidden < 1.0, "on its way: {}", h.hidden);
+        run(&mut h, 300, true, MAX);
+        assert_eq!((h.hidden, h.offset()), (1.0, hide_distance()));
+        run(&mut h, 520, true, Seen::default());
+        assert_eq!((h.hidden, h.offset()), (0.0, 0), "restored: shown");
+        let mut off = AutoHide::default();
+        run(&mut off, 2000, false, MAX);
+        assert_eq!(off.hidden, 0.0, "the setting off: never hides");
+        let mut quick = AutoHide::default();
+        assert!(quick.step(1, true, MAX, 0));
+        assert_eq!(quick.hidden, 1.0, "motion off: at once");
+    }
+
+    /// The pointer resting 300 ms at the bottom edge brings it back, a pass over the edge does not; it
+    /// stays while the pointer is on it and goes when the pointer leaves.
+    #[test]
+    fn the_bottom_edge_brings_it_back() {
+        let mut h = AutoHide::default();
+        run(&mut h, 600, true, MAX);
+        let edge = Seen { at_edge: true, ..MAX };
+        run(&mut h, 200, true, edge);
+        run(&mut h, 20, true, MAX);
+        run(&mut h, 200, true, edge);
+        assert_eq!(h.hidden, 1.0, "two passes of 200 ms are not a rest");
+        run(&mut h, 320, true, edge);
+        assert!(h.hidden < 1.0, "rested: on its way back");
+        run(&mut h, 600, true, Seen { on_dock: true, ..MAX });
+        assert_eq!(h.hidden, 0.0, "stays while the pointer is on it");
+        run(&mut h, 600, true, MAX);
+        assert_eq!(h.hidden, 1.0, "the pointer gone: hides again");
+        // carried toward the bottom, the program panel or the switcher: shown
+        for s in [Seen { dragging: true, ..MAX }, Seen { asked: true, ..MAX }] {
+            let mut h = AutoHide { hidden: 1.0, ..AutoHide::default() };
+            run(&mut h, 600, true, s);
+            assert_eq!(h.hidden, 0.0, "{s:?}");
+        }
+    }
+
+    /// Two screens: each its own dock, one maximized, the other not.
+    #[test]
+    fn two_screens_each_their_own() {
+        let (mut a, mut b) = (AutoHide::default(), AutoHide::default());
+        for _ in 0..40 {
+            a.step(20, true, MAX, shell::WINDOW_MS);
+            b.step(20, true, Seen::default(), shell::WINDOW_MS);
+        }
+        assert_eq!((a.hidden, b.hidden), (1.0, 0.0));
+    }
 }
 
 #[cfg(test)]

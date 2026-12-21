@@ -378,3 +378,7 @@ disk_pass.Text = Password
 disk_pass2.Text = Type it again
 disk_go.Text = Start encrypting
 disk_back.Text = Back
+# Dock
+sec_dock.Text = Dock
+# ซ่อน Dock เมื่อหน้าต่างเต็มจอ
+lbl_dock_hide.Text = Hide the Dock when a window is maximized

@@ -46,6 +46,8 @@ pub enum Cp {
     Uninstall,
     Rename,
     WineWayland,
+    /// ซ่อน Dock เมื่อหน้าต่างเต็มจอ switched.
+    DockHide,
     UpdateLook,
     /// The software centre at its update page.
     Update,
@@ -181,7 +183,7 @@ const ACCOUNT_ROWS: [&str; 3] = ["r_users", "r_office", "r_disk"];
 const ON_PAGE: [&[&str]; 20] = [
     &["machine_card", "machine_wall", "machine_name", "machine_model", "machine_rename", "machine_note", "c_net", "h_net", "c_upd", "h_upd", "lbl_often", "c_often0", "c_often1", "c_often2", "c_often3", "go_programs", "go_display", "go_users", "go_power", "h_themes", "h_t0", "h_t1", "h_t2", "h_t3", "h_t4", "h_t5", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size, a switch for mute
-    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample"],
+    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_dock", "g_dock", "t_dock", "lbl_dock_hide", "dock_hide"],
     &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
     // ปรับแต่ง: its three parts' controls are personalize.rs's (MAIN, BACKGROUND, COLOURS)
     &[],
@@ -452,6 +454,8 @@ pub struct View {
     pub layout: u8,
     pub wine_wayland: bool,
     pub update_look: bool,
+    /// The dock hides while a window is maximized (its switch on หน้าจอ).
+    pub dock_hide: bool,
     pub volume: Option<(u8, bool)>,
     /// The person's system sounds (sign-in, lock, unlock) are on: phai-sound's switch.
     pub chimes: bool,
@@ -1275,6 +1279,7 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
         }
     };
     check("wine_wayland", v.wine_wayland);
+    check("dock_hide", v.dock_hide);
     check("update_look", v.update_look);
     if page == 3 {
         crate::personalize::fill(l, l.english());
@@ -1706,6 +1711,9 @@ impl ControlPanelEvents for Asked {
     fn wine_wayland(&mut self, _: &Control) {
         self.0 = Some(Cp::WineWayland);
     }
+    fn dock_hide(&mut self, _: &Control) {
+        self.0 = Some(Cp::DockHide);
+    }
     fn defaults(&mut self, _: &Control) {
         self.0 = Some(Cp::Defaults);
     }
@@ -1937,6 +1945,15 @@ mod tests {
         let modes = vec![(2880, 1800), (1920, 1200), (1280, 800)];
         refresh(&mut l, &View { page: 1, size: (2880, 1800), auto: true, modes: modes.clone(), scale: 200, ..View::default() });
         assert!(!l.hidden.contains("screen") && l.hidden.contains("apps") && l.hidden.contains("win_anim"));
+        // ซ่อน Dock เมื่อหน้าต่างเต็มจอ: a switch on หน้าจอ, as the setting is, under the text group
+        assert!(!l.hidden.contains("dock_hide") && !l.checked.contains("dock_hide"));
+        let r = Rect::new(0, 0, FORM.size[0] as i32, FORM.size[1] as i32);
+        assert!(FORM.rect(r, "g_dock").unwrap().y >= FORM.rect(r, "g_text").unwrap().bottom() + 8);
+        let mut on = Live::default();
+        refresh(&mut on, &View { page: 1, dock_hide: true, ..View::default() });
+        assert!(on.checked.contains("dock_hide"));
+        let b = FORM.rect(r, "dock_hide").unwrap();
+        assert_eq!(click(r, &mut on, b.x + 5, b.y + 5), Some(Cp::DockHide));
         assert_eq!(l.combos["screen"].items, ["ตามจอ (2880 × 1800)", "2880 × 1800", "1920 × 1200", "1280 × 800"]);
         assert_eq!(l.chosen_index("screen"), Some(0));
         // the scale: ตามจอ with what it gives, then every size Windows offers

@@ -102,6 +102,11 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "text_now", text: "13 px", bounds: [500, 248, 90, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Slider, id: "text_size", text: "", bounds: [620, 247, 346, 30], anchor: 3, class: "", image: "edit", font_size: 0, bold: false, on_click: "text_size_changed" },
         Control { kind: Kind::Label, id: "text_sample", text: "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", bounds: [314, 290, 640, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_dock", text: "Dock", bounds: [262, 342, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_dock", text: "", bounds: [260, 366, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_dock", text: "", bounds: [274, 379, 28, 28], anchor: 3, class: "tile tile-green", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_dock_hide", text: "ซ่อน Dock เมื่อหน้าต่างเต็มจอ", bounds: [314, 379, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "dock_hide", text: "", bounds: [920, 380, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "dock_hide" },
         Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 168], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_vol", text: "", bounds: [274, 80, 28, 28], anchor: 3, class: "tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_sound", text: "ระดับเสียง", bounds: [314, 80, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -529,6 +534,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lbl_color.Text", "Colour"),
     ("lbl_crit.Text", "At"),
     ("lbl_dim_first.Text", "Dim the screen before it turns off"),
+    ("lbl_dock_hide.Text", "Hide the Dock when a window is maximized"),
     ("lbl_fonts.Text", "See, install and remove fonts"),
     ("lbl_ink.Text", "Ink"),
     ("lbl_kb.Text", "Thai keyboard"),
@@ -649,6 +655,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("sec_batt.Text", "Battery"),
     ("sec_bta.Text", "This computer's Bluetooth adapter"),
     ("sec_display.Text", "Display"),
+    ("sec_dock.Text", "Dock"),
     ("sec_find.Text", "Servers on this network"),
     ("sec_jobs.Text", "Waiting to print"),
     ("sec_kb.Text", "Keyboard"),
@@ -803,6 +810,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn text_size_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn dock_hide(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn volume_changed(&mut self, sender: &Control) {
@@ -992,6 +1002,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "refresh_changed" => events.refresh_changed(c),
         "scale_changed" => events.scale_changed(c),
         "text_size_changed" => events.text_size_changed(c),
+        "dock_hide" => events.dock_hide(c),
         "volume_changed" => events.volume_changed(c),
         "sound_mute" => events.sound_mute(c),
         "sound_chimes" => events.sound_chimes(c),

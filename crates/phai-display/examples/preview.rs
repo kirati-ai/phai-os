@@ -324,7 +324,7 @@ fn main() {
     if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none" || v.starts_with("control-disk")) {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
-        let mut v = phai_display::control_panel::View { bios: true, page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, ..Default::default() };
+        let mut v = phai_display::control_panel::View { bios: true, page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, dock_hide: !a.iter().any(|v| v == "nohide"), ..Default::default() };
         // `page=N`: another page of แผงควบคุม (3 หน้าตา)
         if let Some(p) = a.iter().find_map(|v| v.strip_prefix("page=").and_then(|n| n.parse().ok())) {
             v.page = p;
@@ -606,6 +606,23 @@ fn main() {
         }
         scene.springs = Some(&sp_menu);
         scene.toast = None;
+    }
+    // `maxwin`: one window maximized in front (the dock hiding for it when `dockhide=K`, K from 0
+    // shown to 1 out of sight; `nohide`: the setting off, the window down to the dock's top)
+    if a.iter().any(|v| v == "nohide") {
+        phai_display::shell::set_dock_hides(false);
+    }
+    if a.iter().any(|v| v == "maxwin") {
+        let m = phai_display::shell::maximized(lw, lh);
+        scene.windows = vec![WinView { title: "เกี่ยวกับเครื่องนี้", rect: m, pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false }];
+        scene.toast = None;
+        scene.live = false;
+    }
+    if let Some(k) = a.iter().find_map(|v| v.strip_prefix("dockhide=").and_then(|n| n.parse::<f32>().ok())) {
+        let mut h = phai_display::dock::AutoHide::default();
+        h.hidden = k.clamp(0.0, 1.0);
+        phai_display::dock::set_dropped(h.offset());
+        scene.live = false;
     }
     let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();

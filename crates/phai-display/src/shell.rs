@@ -139,9 +139,90 @@ pub fn version_shown() -> String {
 /// Where a maximized window's content goes on a `w` x `h` screen: the whole width, from under the
 /// menu bar and its own title bar down to the top of the dock (the owner, 2026-12-06: a maximized
 /// window "ไม่เต็มหน้าจอ", then "ด้านล่างมันต้องถึงแค่ ด้านบน ของ กลุ่ม icon").
+///
+/// When the dock hides for a maximized window (the setting, on by default: the owner, 2026-12-21: "ถ้าเปิด
+/// window maximized ให้ซ่อน dock ด้านล่าง"), the window goes down to the screen's bottom instead
+/// ([`maximized_in`]).
 pub fn maximized(w: i32, h: i32) -> Rect {
+    maximized_in(w, h, dock_hides())
+}
+
+/// [`maximized`] with the dock hiding for it (`to_bottom`: down to the screen's bottom) or not (down
+/// to the dock's top).
+pub fn maximized_in(w: i32, h: i32, to_bottom: bool) -> Rect {
     let top = menubar_h() + title_h();
-    Rect::new(0, top, w, h - DOCK_GAP - DOCK_H - top)
+    let bottom = if to_bottom { h } else { h - DOCK_GAP - DOCK_H };
+    Rect::new(0, top, w, bottom - top)
+}
+
+/// The area between the menu bar and the dock's top: snapped windows' zones stay above the dock,
+/// which shows while no window is maximized.
+pub fn work_area(w: i32, h: i32) -> Rect {
+    maximized_in(w, h, false)
+}
+
+/// The dock hides while the window in front is maximized (`dock_hide` in desktop.conf, on by default).
+static DOCK_HIDES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_dock_hides(on: bool) {
+    DOCK_HIDES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn dock_hides() -> bool {
+    DOCK_HIDES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How long every window's move on the screen lasts, in one place (the owner, 2026-12-21: "ให้ไหลเร็วกว่านี้
+/// เอาสักครึ่งวิ"): opening, closing, minimizing (fading where it stands, or pouring into the dock), maximizing
+/// and restoring, and the dock's slide that goes with maximizing. Menus may fade quicker.
+pub const WINDOW_MS: u64 = 500;
+
+/// A window's move on the screen ([`anim_ms`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anim {
+    /// Fading in or out where it stands (opening, closing, minimizing).
+    Fade,
+    /// Pouring into or out of its dock tile (the genie, chosen in ตั้งค่า).
+    Genie,
+    /// From its old place and size to its new one (maximize, restore, full screen and back).
+    Morph,
+    /// The dock sliding down out of sight or back up.
+    DockSlide,
+}
+
+/// Windows move on the screen (`motion = off` in desktop.conf: nothing moves, everything is at once).
+static MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_motion(on: bool) {
+    MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn motion() -> bool {
+    MOTION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How long `a` lasts now, in milliseconds: 0 when motion is off.
+pub fn anim_ms(a: Anim) -> u64 {
+    anim_ms_with(a, motion())
+}
+
+/// [`anim_ms`] with motion on or off.
+pub fn anim_ms_with(a: Anim, motion: bool) -> u64 {
+    if !motion {
+        return 0;
+    }
+    match a {
+        Anim::Fade | Anim::Genie | Anim::Morph | Anim::DockSlide => WINDOW_MS,
+    }
+}
+
+/// Where a window stands at step `t` (0 to 1) of moving from `from` to `to` (maximize, restore):
+/// eased at both ends.
+pub fn morph_rect(from: Rect, to: Rect, t: f32) -> Rect {
+    let t = t.clamp(0.0, 1.0);
+    let k = t * t * (3.0 - 2.0 * t);
+    let l = |a: i32, b: i32| a + ((b - a) as f32 * k).round() as i32;
+    Rect::new(l(from.x, to.x), l(from.y, to.y), l(from.w, to.w).max(1), l(from.h, to.h).max(1))
 }
 
 /// The size and the xdg_toplevel states (1 maximized, 2 full screen, 4 activated) a window is told when
@@ -879,9 +960,17 @@ pub enum Part {
 /// when chosen in ตั้งค่า): see Scene::ghosts. phai-display also draws them by themselves, over a
 /// picture of the screen kept from before, so a fading window costs only its own pixels.
 #[allow(clippy::type_complexity)]
-pub fn draw_ghosts(c: &mut Canvas, ghosts: &[(&[u32], usize, usize, Rect, Option<Rect>, f32)]) {
-    for &(px, pw, ph, from, to, t) in ghosts {
+///
+/// A ghost marked `morph` moves its picture from `from` to `to` (maximize, restore), whole and clear,
+/// while the program's window, hidden under it, takes its new size.
+pub fn draw_ghosts(c: &mut Canvas, ghosts: &[Ghost<'_>]) {
+    for &(px, pw, ph, from, to, t, morph) in ghosts {
         match to {
+            Some(to) if morph => {
+                let r = morph_rect(from, to, t);
+                c.shadow(r, FRAME_R, 18.0, 6, 0.4);
+                c.picture_scaled(px, pw, ph, r, 1.0);
+            }
             Some(tile) => c.genie(px, pw, ph, from, tile, t),
             None => {
                 let a = fading(t);
@@ -893,6 +982,10 @@ pub fn draw_ghosts(c: &mut Canvas, ghosts: &[(&[u32], usize, usize, Rect, Option
         }
     }
 }
+
+/// A window's picture on its way (Scene::ghosts): its pixels, width, height, where it was, where it
+/// goes (a dock tile, or its new place when `morph`), the step (0 to 1), morph.
+pub type Ghost<'a> = (&'a [u32], usize, usize, Rect, Option<Rect>, f32, bool);
 
 /// How clear a window is on its way in or out, `t` from 0 (as it is) to 1 (gone): it fades where it
 /// stands, slowly at first and gently at the end (the owner, 2026-12-05: "ไม่ต้องให้มัน animation
@@ -1584,7 +1677,7 @@ pub struct Scene<'a> {
     /// Windows fading in or out where they stand, or with the genie chosen, pouring to or from
     /// their dock tile: the picture, its size, the window's place, the tile (None: fading), the
     /// step from 0 (the window) to 1 (gone).
-    pub ghosts: Vec<(&'a [u32], usize, usize, Rect, Option<Rect>, f32)>,
+    pub ghosts: Vec<Ghost<'a>>,
     /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
     pub volume: Option<(u8, bool)>,
     /// The machine's battery; None: none (a desktop computer), nothing is drawn.
@@ -2909,6 +3002,13 @@ pub struct Settings {
     /// stand (400 ms); default off (the owner, 2026-12-05: fading by default, the genie kept as a
     /// choice in ตั้งค่า: "เก็บไว้ ก็ได้ ... เสียดายทำไปแล้ว", "ตั้ง เป็น option ใน display").
     pub genie: bool,
+    /// The dock hides while the window in front is maximized or full screen, and comes back at the
+    /// screen's bottom edge (`dock_hide = no` to keep it; the owner, 2026-12-21: "ถ้าเปิด window maximized
+    /// ให้ซ่อน dock ด้านล่าง"); default on.
+    pub dock_hide: bool,
+    /// Windows move on the screen (`motion = off`: opening, closing, maximizing and the dock at once,
+    /// for people whom movement troubles); default on.
+    pub motion: bool,
     /// The screen's size chosen in ตั้งค่า (`screen = 1920x1080`); None: the screen's own best.
     pub screen: Option<(u16, u16)>,
     /// How large everything is drawn (`scale = 150` for 150 %); None: from the screen's own size
@@ -2935,7 +3035,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, language: 0, wine_wayland: true, update_look: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, update_look: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, dock_hide: true, motion: true, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2954,6 +3054,8 @@ impl Settings {
                 ("update_look", v) => s.update_look = v != "no",
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
+                ("dock_hide", v) => s.dock_hide = v != "no",
+                ("motion", v) => s.motion = !matches!(v, "off" | "no"),
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
                 ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| scale_choices().contains(p)),
                 ("refresh", v) => s.refresh = v.trim_end_matches("Hz").trim().parse().ok().filter(|h| (24..=360).contains(h)),
@@ -2989,6 +3091,12 @@ impl Settings {
             self.icon_px,
             if self.genie { "pour" } else { "fade" }
         );
+        if !self.dock_hide {
+            t.push_str("dock_hide = no\n");
+        }
+        if !self.motion {
+            t.push_str("motion = off\n");
+        }
         if let Some((w, h)) = self.screen {
             t.push_str(&format!("screen = {w}x{h}\n"));
         }
@@ -3022,6 +3130,8 @@ impl Settings {
 pub enum Set {
     Layout(u8),
     WineWayland,
+    /// ซ่อน Dock เมื่อหน้าต่างเต็มจอ, switched.
+    DockHide,
     /// หารุ่นใหม่ให้เอง.
     UpdateLook,
     Defaults,
@@ -3143,7 +3253,7 @@ pub type Zone = (i32, i32, i32, i32);
 
 /// The whole place of a zone on a `w` x `h` screen, title bar included.
 pub fn zone_outer(w: i32, h: i32, z: Zone) -> Rect {
-    let m = maximized(w, h);
+    let m = work_area(w, h);
     let (top, bottom) = (menubar_h(), m.bottom());
     let x0 = z.0 * w / 12;
     let x1 = (z.0 + z.2) * w / 12;
@@ -3161,7 +3271,7 @@ pub fn zone_rect(w: i32, h: i32, z: Zone) -> Rect {
 /// What a window dragged with the pointer at (x, y) would do: the left or right half at those
 /// edges (a quarter near the corners), the whole area at the top edge (maximize: the full zone).
 pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
-    let m = maximized(w, h);
+    let m = work_area(w, h);
     let corner = 80;
     let left = x <= 1;
     let right = x >= w - 2;
@@ -3557,12 +3667,41 @@ timezone = {tz}
 ").language, 0, "anything else is Thai");
     }
 
-    /// A maximized window: the whole width, from under the menu bar to the top of the dock.
+    /// A maximized window: the whole width, from under the menu bar to the top of the dock, or to
+    /// the screen's bottom when the dock hides for it; snapped zones stay above the dock.
     #[test]
     fn maximized_fills_the_screen() {
-        let m = maximized(1280, 800);
+        let m = maximized_in(1280, 800, false);
         assert_eq!((m.x, m.y, m.w), (0, menubar_h() + title_h(), 1280));
         assert_eq!(m.bottom(), crate::dock::area(1280, 800).y, "down to the dock's top");
+        let m = maximized_in(1280, 800, true);
+        assert_eq!((m.y, m.bottom()), (menubar_h() + title_h(), 800), "the dock hidden: down to the bottom");
+        assert_eq!(work_area(1280, 800).bottom(), crate::dock::area(1280, 800).y);
+        assert!(dock_hides(), "on by default");
+    }
+
+    /// Every window's move lasts half a second at most, one value for all (the owner, 2026-12-21: "เอาสัก
+    /// ครึ่งวิ"); with motion off none moves; a morph eases from one place to the other.
+    #[test]
+    fn every_window_move_is_half_a_second() {
+        for a in [Anim::Fade, Anim::Genie, Anim::Morph, Anim::DockSlide] {
+            assert!(anim_ms_with(a, true) <= 500 && anim_ms_with(a, true) > 0, "{a:?}");
+            assert_eq!(anim_ms_with(a, true), WINDOW_MS, "{a:?}: one value");
+            assert_eq!(anim_ms_with(a, false), 0, "{a:?}: motion off");
+        }
+        let (a, b) = (Rect::new(100, 100, 400, 300), Rect::new(0, 56, 1280, 744));
+        let (r0, r1, mid) = (morph_rect(a, b, 0.0), morph_rect(a, b, 1.0), morph_rect(a, b, 0.5));
+        assert_eq!((r0.x, r0.y, r0.w, r0.h), (100, 100, 400, 300));
+        assert_eq!((r1.x, r1.y, r1.w, r1.h), (0, 56, 1280, 744));
+        assert!(mid.w > 400 && mid.w < 1280 && mid.x < 100 && mid.x > 0);
+        let r = morph_rect(a, b, f32::NAN.max(2.0));
+        assert_eq!(r.w, 1280, "past the end stays at the end");
+        // the settings: on by default, written only when off
+        let s = Settings::default();
+        assert!(s.dock_hide && s.motion);
+        assert!(!s.to_text().contains("dock_hide") && !s.to_text().contains("motion"));
+        let off = Settings::parse(&Settings { dock_hide: false, motion: false, ..Settings::default() }.to_text());
+        assert!(!off.dock_hide && !off.motion);
     }
 
     /// Snap's zones: halves meet and fill the work area; the edges and corners; the menu inside
@@ -3570,7 +3709,7 @@ timezone = {tz}
     #[test]
     fn snap_zones() {
         let (l, r) = (zone_outer(1280, 800, (0, 0, 6, 12)), zone_outer(1280, 800, (6, 0, 6, 12)));
-        let m = maximized(1280, 800);
+        let m = work_area(1280, 800);
         assert_eq!((l.x, l.right(), r.x, r.right()), (0, 640, 640, 1280));
         assert_eq!((l.y, l.bottom()), (menubar_h(), m.bottom()), "from the menu bar to the dock's top");
         assert_eq!(zone_rect(1280, 800, (0, 0, 6, 12)).y, menubar_h() + title_h());

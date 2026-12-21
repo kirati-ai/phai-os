@@ -578,6 +578,9 @@ mod desk {
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
         ghosts: Vec<Ghost>,
+        /// The dock hiding for a maximized window on this screen, and when it last moved on.
+        dock_hide: phai_display::dock::AutoHide,
+        dock_at: Instant,
         /// While windows fade: the screen as drawn without them, and the part of the screen they
         /// cover this frame. A frame where nothing else changed is this picture copied back
         /// under them and they drawn over it: no glass, shadow or window is drawn again.
@@ -734,15 +737,24 @@ mod desk {
         start: Instant,
         /// Coming out of the dock (the genie played backwards).
         out: bool,
+        /// Moving from `from` to its new place `to` (maximize, restore, full screen), the window
+        /// hidden under it until it ends.
+        morph: bool,
     }
 
     impl Ghost {
+        /// How long it lasts: every window's move is shell::WINDOW_MS, the same for every window the
+        /// screen shows (Phai's own, Wayland's, X's; the owner, 2026-12-21: "มันต้องเป็นทุก windows สิ",
+        /// "เอาสักครึ่งวิ"); none with motion off.
         fn ms(&self) -> u128 {
-            if self.to.is_some() {
-                GENIE_MS
+            let a = if self.morph {
+                shell::Anim::Morph
+            } else if self.to.is_some() {
+                shell::Anim::Genie
             } else {
-                FADE_MS
-            }
+                shell::Anim::Fade
+            };
+            shell::anim_ms(a) as u128
         }
         /// The step to draw: 0 the window, 1 gone into the tile.
         fn step(&self) -> f32 {
@@ -760,12 +772,8 @@ mod desk {
         }
     }
 
-    /// How long a window takes to fade out or in where it stands (the owner, 2026-12-05: "คลิกแล้ว
-    /// ให้ค่อยๆ หายไป ไม่ใช่หายไปปุบปับ"; before, a 3 s genie into the dock).
-    const FADE_MS: u128 = 400;
-    /// The genie, when chosen in ตั้งค่า: 1 s (the owner, 2026-12-19, on the Dell: "ไหลเข้า dock ไหลช้าเกินไป", "เอา 1 วิ";
-    /// 3 s before, 2026-12-03).
-    const GENIE_MS: u128 = 1000;
+    // How long a window fades or pours: shell::WINDOW_MS, half a second, for every move (the owner,
+    // 2026-12-21: "ให้ไหลเร็วกว่านี้ เอาสักครึ่งวิ"; the fade was 400 ms from 2026-12-05, the genie 1 s from 2026-12-19).
 
     extern "C" {
         fn setgroups(n: usize, list: *const u32) -> i32;
@@ -1132,6 +1140,12 @@ mod desk {
         let chosen = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale;
         // the text size chosen (แผงควบคุม > หน้าตา), before anything is drawn
         shell::set_text_px(Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).text_px);
+        // the dock hiding for maximized windows and motion, as chosen, before any window is told its size
+        {
+            let conf = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default());
+            shell::set_dock_hides(conf.dock_hide);
+            shell::set_motion(conf.motion);
+        }
         // the language people read (`language = en`): every form from Phai Studio in it (its .en.phs)
         phai_surface::words::set_language(if Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).language == 1 { "en" } else { "" });
         let pct = shell::start_scale(shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
@@ -1200,6 +1214,8 @@ mod desk {
             person: None,
             shot_due: None,
             ghosts: vec![],
+            dock_hide: phai_display::dock::AutoHide::default(),
+            dock_at: Instant::now(),
             backdrop: None,
             painters: Vec::new(),
             breeze: None,
@@ -1507,6 +1523,7 @@ mod desk {
             d.bt_tick();
             d.bounce();
             d.animate();
+            d.dock_tick();
             d.cursor_tick();
             d.follow_screen();
             d.server_tick();
@@ -2801,6 +2818,7 @@ mod desk {
                 pour: self.settings.genie,
                 layout: self.settings.thai_layout,
                 wine_wayland: self.settings.wine_wayland,
+                dock_hide: self.settings.dock_hide,
                 update_look: self.settings.update_look,
                 volume: self.volume,
                 chimes: self.chimes_on(),
@@ -3469,6 +3487,7 @@ mod desk {
                 }
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
+                Cp::DockHide => self.settings_click(Set::DockHide),
                 Cp::UpdateLook => self.settings_click(Set::UpdateLook),
                 Cp::Update => self.launch(UPDATES),
                 Cp::Defaults => self.settings_click(Set::Defaults),
@@ -5130,6 +5149,7 @@ mod desk {
                     self.toast(format!("ภาษาไทยแบบ{}", if l == 1 { "ปัตตะโชติ" } else { "เกษมณี" }));
                 }
                 Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
+                Set::DockHide => self.settings.dock_hide = !self.settings.dock_hide,
                 Set::UpdateLook => self.settings.update_look = !self.settings.update_look,
                 Set::Windows(g) => self.settings.genie = g,
                 Set::Screen(w, h) => match self.set_screen(w, h) {
@@ -5156,6 +5176,12 @@ mod desk {
                     }
                     self.toast("คืนค่าเริ่มต้นแล้ว".into());
                 }
+            }
+            // the dock's hiding and motion as chosen (Defaults too); maximized windows told their new place
+            shell::set_motion(self.settings.motion);
+            if shell::dock_hides() != self.settings.dock_hide {
+                shell::set_dock_hides(self.settings.dock_hide);
+                self.remaximize();
             }
             let _ = std::fs::create_dir_all("/etc/phai");
             if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
@@ -5834,18 +5860,49 @@ mod desk {
         /// A window's picture from the screen, flying from where it is to `to` (its dock tile) or
         /// shrinking away when `to` is None.
         fn ghost(&mut self, i: usize, to: Option<Rect>) {
-            if self.login.is_some() || self.wins[i].minimized || !self.wins[i].placed {
+            if self.login.is_some() || self.wins[i].minimized || !self.wins[i].placed || shell::anim_ms(shell::Anim::Fade) == 0 {
                 return;
             }
-            let Some((r, _)) = self.content(&self.wins[i]) else { return };
-            let from = shell::outline(r, self.framed(&self.wins[i]));
+            // a program's window whose picture went before the window itself (a null buffer, then the
+            // toplevel gone, as Firefox does): where it was drawn last, still on the screen
+            let from = match self.content(&self.wins[i]) {
+                Some((r, _)) => shell::outline(r, self.framed(&self.wins[i])),
+                None if self.wins[i].last.w > 0 && self.wins[i].last.h > 0 => self.wins[i].last,
+                None => return,
+            };
             let (pic, w, h) = self.canvas.snapshot(from, shell::FRAME_R);
             if w == 0 || h == 0 {
                 return;
             }
             let from = Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32);
             self.wins[i].shot = Some((pic.clone(), w, h));
-            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false });
+            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false, morph: false });
+        }
+
+        /// A window's picture as it stands now, before it changes place and size (maximize, restore,
+        /// full screen), for [`morph`]; None when nothing is to move.
+        fn shot_now(&self, i: usize) -> Option<(Vec<u32>, usize, usize, Rect)> {
+            if self.login.is_some() || self.wins[i].minimized || !self.wins[i].placed || shell::anim_ms(shell::Anim::Morph) == 0 {
+                return None;
+            }
+            let (r, _) = self.content(&self.wins[i])?;
+            let from = shell::outline(r, self.framed(&self.wins[i]));
+            let (pic, w, h) = self.canvas.snapshot(from, shell::FRAME_R);
+            if w == 0 || h == 0 {
+                return None;
+            }
+            Some((pic, w, h, Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32)))
+        }
+
+        /// The picture `shot` (shot_now, before the change) moves to the window's new place `to` (its
+        /// content), the compositor's own move for every window alike: the program's window stays
+        /// hidden under it until it ends, then its new picture shows at its new size.
+        fn morph(&mut self, i: usize, shot: Option<(Vec<u32>, usize, usize, Rect)>, to: Rect) {
+            let Some((pic, w, h, from)) = shot else { return };
+            let to = shell::outline(to, self.framed(&self.wins[i]));
+            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: false, morph: true };
+            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
+            self.ghosts.push(g);
         }
 
         /// A window comes up out of its dock tile (opening, or back from the dock): its picture
@@ -5864,7 +5921,7 @@ mod desk {
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let o = shell::outline(r, self.framed(&self.wins[i]));
             let from = Rect::new(o.x.max(0), o.y.max(0), w as i32, h as i32);
-            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true };
+            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false };
             self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
             self.ghosts.push(g);
         }
@@ -6028,6 +6085,46 @@ mod desk {
             }
         }
 
+        /// The dock hides while the window in front is maximized or full screen, and comes back at
+        /// the screen's bottom edge, while something is carried there, with the program panel or the
+        /// switcher (dock::AutoHide; the owner, 2026-12-21: "ถ้าเปิด window maximized ให้ซ่อน dock ด้านล่าง").
+        fn dock_tick(&mut self) {
+            let ms = (self.dock_at.elapsed().as_millis() as u64).min(100);
+            self.dock_at = Instant::now();
+            let (h, y) = (self.h(), self.ptr.1 as i32);
+            let front = self.focus.and_then(|k| self.index(k)).filter(|&i| !self.wins[i].minimized && self.wins[i].placed);
+            let maximized = self.login.is_none() && front.is_some_and(|i| self.wins[i].saved.is_some() || self.wins[i].full);
+            let top = phai_display::dock::area(self.w(), h).y - 8;
+            let seen = phai_display::dock::Seen {
+                maximized,
+                at_edge: y >= h - phai_display::dock::EDGE_BAND,
+                on_dock: self.dock_hide.hidden < 1.0 && y >= top,
+                dragging: (self.drag.is_some() || self.dock_held.is_some()) && y >= h - shell::BOTTOM,
+                asked: self.menu.is_some() || self.switcher.is_some(),
+            };
+            if self.dock_hide.step(ms, self.settings.dock_hide, seen, shell::anim_ms(shell::Anim::DockSlide)) {
+                phai_display::dock::set_dropped(self.dock_hide.offset());
+                self.full = true;
+            }
+        }
+
+        /// The maximized windows told their place again (the dock's setting changed it).
+        fn remaximize(&mut self) {
+            let m = shell::maximized(self.w(), self.h());
+            for i in 0..self.wins.len() {
+                if self.wins[i].saved.is_none() || self.wins[i].full {
+                    continue;
+                }
+                (self.wins[i].x, self.wins[i].y) = (m.x, m.y);
+                let key = (self.wins[i].client, self.wins[i].toplevel);
+                let (cw, ch, states) = self.told(i, self.focus == Some(key));
+                if let Some(c) = self.clients.get_mut(&key.0) {
+                    let _ = c.configure(key.1, cw, ch, &states);
+                }
+            }
+            self.full = true;
+        }
+
         /// Moves the animations on: the parts of the screen they cover are drawn again; finished
         /// ones go.
         fn animate(&mut self) {
@@ -6098,6 +6195,7 @@ mod desk {
             if key.0 == ABOUT && !stretches(key.1) {
                 return;
             }
+            let shot = self.shot_now(i);
             if on {
                 let Some((r, _)) = self.content(&self.wins[i]) else { return };
                 self.wins[i].full_max = self.wins[i].saved.is_some();
@@ -6111,6 +6209,7 @@ mod desk {
                 if let Some(c) = self.clients.get_mut(&key.0) {
                     let _ = c.configure(key.1, sw, sh, &[2, 4]);
                 }
+                self.morph(i, shot, Rect::new(0, 0, sw, sh));
                 self.wins[i].minimized = false;
                 self.raise(key);
                 self.set_focus(Some(key));
@@ -6129,6 +6228,8 @@ mod desk {
                 if let Some(c) = self.clients.get_mut(&key.0) {
                     let _ = c.configure(key.1, cw, ch, &states);
                 }
+                let to = Rect::new(self.wins[i].x, self.wins[i].y, cw, ch);
+                self.morph(i, shot, to);
             }
             self.backdrop = None;
             self.full = true;
@@ -6151,6 +6252,7 @@ mod desk {
                 return;
             }
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            let shot = self.shot_now(i);
             let (cw, ch, states) = match self.wins[i].saved.take() {
                 Some(s) => {
                     self.wins[i].x = s.x;
@@ -6170,6 +6272,8 @@ mod desk {
             if let Some(c) = self.clients.get_mut(&key.0) {
                 let _ = c.configure(key.1, cw, ch, &states);
             }
+            let to = Rect::new(self.wins[i].x, self.wins[i].y, cw, ch);
+            self.morph(i, shot, to);
             self.full = true;
         }
 
@@ -8765,7 +8869,7 @@ mod desk {
                     }
                 }
                 self.canvas.clip = clip;
-                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
+                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), self.ptr.0 as i32, self.ptr.1 as i32);
                 self.share_overlay(cur.as_ref());
@@ -8852,7 +8956,7 @@ mod desk {
                 power_ask: self.power_ask.as_ref(),
                 secure: self.secure.as_ref(),
                 // fading windows are drawn after, over the screen kept without them
-                ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect() },
+                ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect() },
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
@@ -8892,7 +8996,7 @@ mod desk {
                     }
                     None => self.backdrop = Some(self.canvas.px.clone()),
                 }
-                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
+                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), px, py);
             }
