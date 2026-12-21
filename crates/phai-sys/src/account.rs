@@ -296,7 +296,7 @@ mod tests {
     /// A real /proc/self/status of a process that dropped to uid 101 keeping CAP_NET_BIND_SERVICE
     /// and CAP_NET_RAW (the shape of Linux 6.x; lines it does not read left in).
     const DROPPED: &str = "Name:\tphai-dhcp\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t2412\nPid:\t2412\nPPid:\t1\n\
-Uid:\t101\t101\t101\t101\nGid:\t102\t102\t102\t102\nFDSize:\t64\nGroups:\t\nThreads:\t1\n\
+Uid:\t101\t101\t101\t101\nGid:\t102\t102\t102\t102\nFDSize:\t64\nGroups:\t \nThreads:\t1\n\
 CapInh:\t0000000000000000\nCapPrm:\t0000000000002400\nCapEff:\t0000000000002400\nCapBnd:\t0000000000002400\nCapAmb:\t0000000000000000\n\
 NoNewPrivs:\t1\nSeccomp:\t0\n";
 
@@ -342,7 +342,7 @@ NoNewPrivs:\t1\nSeccomp:\t0\n";
         let saved = parse_status(&DROPPED.replace("101\t101\t101\t101", "101\t101\t0\t101")).unwrap();
         assert_eq!(check(&saved, (101, 102), 0x2400, 40).len(), 1);
         // root's groups kept
-        let groups = parse_status(&DROPPED.replace("Groups:\t\n", "Groups:\t0 1 2\n")).unwrap();
+        let groups = parse_status(&DROPPED.replace("Groups:\t \n", "Groups:\t0 1 2 \n")).unwrap();
         assert_eq!(check(&groups, (101, 102), 0x2400, 40), ["still in groups [0, 1, 2]"]);
         // phai-vpn keeps shadow: exactly the groups asked, in any order
         assert!(check_with_groups(&groups, (101, 102), 0x2400, 40, &[2, 0, 1]).is_empty());
