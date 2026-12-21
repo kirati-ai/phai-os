@@ -95,3 +95,5 @@ CLAUDE.md
 # review pictures and build logs stay on this computer, never in the repository
 /out/
 /website/shots/
+/desktop/iso/overlay/usr/bin/phai-desk-agent
+/server/iso/overlay/usr/bin/phai-desk-agent
