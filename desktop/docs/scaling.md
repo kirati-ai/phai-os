@@ -1,9 +1,9 @@
-# Scaling for fine screens (HANDOFF item 5): the plan
+# Scaling for fine screens
 
-The owner (2026-12-05): "ฉันอยากให้ desktop font ต่างๆ ชัดเจนที่สุด และ มี หน้าต่างที่เล็กและเหมาะสม".
-Their laptop is 2880×1800 at 14 inches, shown at 200 % on Windows. So Phai Desktop offers 100, 125,
-150 and 200 %, and **everything is drawn at the screen's own pixels**: nothing is drawn small and
-then enlarged (that blur, or 2×2 pixels, is what made Windows' QEMU window "ใหญ่เบ้อเร่อ").
+Phai Desktop's text is as sharp as the screen allows, and its windows are small and fitting.
+Fine screens are common (a 14-inch laptop at 2880×1800 is shown at 200 %), so Phai Desktop offers
+100, 125, 150 and 200 %, and **everything is drawn at the screen's own pixels**: nothing is drawn
+small and then enlarged (enlarging gives either blur or 2×2 pixels).
 
 ## How
 
@@ -24,10 +24,9 @@ then enlarged (that blur, or 2×2 pixels, is what made Windows' QEMU window "ใ
 6. **Programs (Wayland).** `wl_output.scale` tells programs the whole part (2 at 150 % and 200 %);
    `wp_fractional_scale_v1` (with `wp_viewporter`) tells those that can the exact one. A program
    that draws at that scale is shown pixel for pixel; one that cannot is the only thing enlarged.
-   Both protocols are written from their XML, as the others were (asks before downloading them).
-7. **Phai's forms** (แผงควบคุม, จัดการเซิร์ฟเวอร์, phai-surface): Phai Studio must draw a form at a scale
-   (`phai_surface` gets `scale` beside its size). That is a request to Studio
-   (phai-studio/docs/requests.md), made when step 2 is in.
+   Both protocols are generated from their XML, as the others are.
+7. **Phai's forms** (แผงควบคุม, จัดการเซิร์ฟเวอร์, phai-surface): Phai Studio draws a form at a scale
+   (`phai_surface` takes `scale` beside its size), so every form is sharp at every scale.
 8. **The default from the screen itself**: EDID gives the screen's size in millimetres. Above about
    170 pixels per inch, 200 %; above 130, 150 %; above 110, 125 %; else 100 %.
    แผงควบคุม > ระบบ shows the choice and changes it at once.

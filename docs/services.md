@@ -1,11 +1,10 @@
 # ไฟล์บริการของไผ่ (`/etc/phai/services`)
 
-> เขียน 2026-12-05 ตามคำของเจ้านาย ("เขียน docs/services.md เลย") หลังถามว่า OpenRC มีมาตรฐานไหม
-> คำตอบคือไม่มีมาตรฐานทางการ: OpenRC มีแค่ man page ของตัวเอง (`openrc-run(8)` และพวก) ส่วน LSB
+> init ของ Linux ไม่มีมาตรฐานทางการ: OpenRC มีแค่ man page ของตัวเอง (`openrc-run(8)` และพวก) ส่วน LSB
 > ที่เคยเป็นมาตรฐานของสคริปต์ init (ISO/IEC 23360) เลิกดูแลไปแล้ว และ POSIX ไม่พูดเรื่อง init เลย
 > หน้านี้จึงเป็น**มาตรฐานของไผ่เอง**: บริการหนึ่งตัวของ Phai OS เขียนอย่างไร และ `phai-init` ทำอะไรกับมัน
 >
-> ทุกข้อในหน้านี้ตรงกับโค้ด ณ วันที่เขียน: ตัวอ่านไฟล์คือ `Service::parse` (`crates/phai-init/src/lib.rs`)
+> ทุกข้อในหน้านี้ตรงกับโค้ด: ตัวอ่านไฟล์คือ `Service::parse` (`crates/phai-init/src/lib.rs`)
 > และ PID 1 คือ `crates/phai-init/src/sys.rs` ถ้าโค้ดเปลี่ยน หน้านี้ต้องเปลี่ยนด้วย
 > ที่มาของการออกแบบอยู่ที่ [init.md](init.md) และ blueprint ข้อ 2.8 (ร3)
 
@@ -229,34 +228,44 @@ log = /var/log/samba/phai.log
 5. งานที่ทำแล้วจบ ใช้ `once = yes` อย่าใช้ `run` ที่จบเอง (จะถูกเปิดใหม่และกลายเป็น `broken`)
 6. ไฟล์ใหม่หรือที่แก้มีผลเมื่อ `phai-init reload` (หัวข้อ 6.4) หรือในการบูตครั้งถัดไป
 
-## 10. ข้อที่เคยเปิดไว้: ทำแล้วทั้งหกข้อ (2026-12-05)
+## 10. ที่ลองบนดิสก์ทดสอบของ Server แล้ว
 
-เจ้านาย: "เรื่องที่ยังเปิดไว้ให้เจ้านายตัดสิน 6 ข้อ << ถ้าพร้อมแล้ว ก็จัดได้เลย" ทุกข้อลองบนดิสก์ทดสอบของ Server แล้ว
-
-1. ~~`rc-update` ที่รับบริการที่มีแค่ไฟล์บริการ~~ ทำแล้ว (หัวข้อ 4.3)
-2. ~~คีย์ `user =`~~ ทำแล้ว (หัวข้อ 3): บริการทดสอบรันเป็น `nobody` uid 65534
-3. ~~ลำดับขึ้นต่อกัน `after =`~~ ทำแล้ว (หัวข้อ 4.2)
-4. ~~บริการบอกว่าพร้อมแล้ว~~ ทำแล้ว: `ready = PATH` (หัวข้อ 3) บูตรอ 2.04 วินาทีให้บริการทดสอบพร้อม
-5. ~~`phai-init reload`~~ ทำแล้ว (หัวข้อ 6.4)
-6. ~~`phaid` และจัดการเซิร์ฟเวอร์ถาม `phai-init` ตรง~~ ทำแล้ว (หัวข้อ 7.1, ร3 ขั้น 2): `phaid` ที่อัปเดตตัวเองถูกเปิดใหม่ผ่าน
+1. `rc-update` รับบริการที่มีแค่ไฟล์บริการ (หัวข้อ 4.3)
+2. คีย์ `user =` (หัวข้อ 3): บริการทดสอบรันเป็น `nobody` uid 65534
+3. ลำดับขึ้นต่อกัน `after =` (หัวข้อ 4.2)
+4. บริการบอกว่าพร้อมแล้ว: `ready = PATH` (หัวข้อ 3) บูตรอ 2.04 วินาทีให้บริการทดสอบพร้อม
+5. `phai-init reload` (หัวข้อ 6.4)
+6. `phaid` และจัดการเซิร์ฟเวอร์ถาม `phai-init` ตรง (หัวข้อ 7.1, ร3 ขั้น 2): `phaid` ที่อัปเดตตัวเองถูกเปิดใหม่ผ่าน
    `phai-init` (pid 1175 → 1375) หน้าจัดการเซิร์ฟเวอร์อ่านสถานะจาก `phai-init` และแสดง `phai-ntp` แทน chrony
 
 ที่ยังไม่มี: ลำดับ `after` ข้าม runlevel (ไม่จำเป็น: runlevel ก่อนหน้าเปิดครบก่อนเสมอ), และ `ready` แบบที่บริการเขียนบอก
 ผ่าน file descriptor แทน path
 
-## 11. ไฟล์บริการที่มีวันนี้ (2026-12-05)
+## 11. ไฟล์บริการบนแผ่น
+
+บทบาทของ Server (เว็บ ฐานข้อมูล DHCP DNS เมล แชร์ไฟล์ งานพิมพ์ VPN, PHS และ PHP) มีไฟล์บริการบนแผ่นทุกตัว แต่ไม่อยู่ใน
+runlevel จนกว่าผู้ดูแลเปิดบทบาทนั้นในจัดการเซิร์ฟเวอร์ (`phaid` ใส่และเอาลิงก์ออกเอง)
 
 | บริการ | Server | Desktop | `run` |
 |---|---|---|---|
 | `syslog` | ✓ | ✓ | `/sbin/syslogd -n -t` |
 | `acpid` | ✓ | ✓ | `/sbin/acpid -f` |
-| `crond` | ✓ | ✓ | `/usr/sbin/crond -f -c /etc/crontabs` |
+| `crond`, `phai-cron` | ✓ | ✓ | `/usr/sbin/crond -f -c /etc/crontabs` หรือ `/usr/local/bin/phai-cron run` (phai-cron แทน crond) |
 | `phai-ntp` | ✓ | ✓ | `/usr/local/bin/phai-ntp run` |
-| `phai-display` | ✓ | ✓ | `/usr/local/bin/phai-display` (มี `before`, `wait = /dev/dri/card0`, `env` สองตัว) |
+| `phai-update` | ✓ | ✓ | `/usr/local/bin/phai-update serve` |
+| `phai-display` | ✓ | ✓ | `/usr/local/bin/phai-display` (มี `before` ที่รอการ์ดจอได้ถึง 10 วินาที) |
 | `phaid` | ✓ | - | `/usr/local/bin/phaid` |
 | `phai-fw` | ✓ | - | `/usr/local/bin/phai-fw apply` (`once = yes`) |
-| `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` |
-| `sshd` | ✓ | - | `/usr/sbin/sshd -D -e` (`before = ssh-keygen -A`) |
-| `phai-php` | ✓ (ไม่อยู่ใน runlevel) | - | `/usr/sbin/php-fpm85 --nodaemonize` เป็นผู้ใช้ `phai-php`; `phaid` ใส่ลิงก์เมื่อมีเว็บ PHP (docs/web.md ว3) |
+| `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` (เปิดเฉพาะเครื่องที่ติดตั้งพร้อมกุญแจของ root; ไม่มีกุญแจก็ไม่มี SSH) |
+| `sshd` | ✓ (ไม่อยู่ใน runlevel) | - | `/usr/sbin/sshd -D -e` (`before = ssh-keygen -A`): ทางกลับไปหา OpenSSH หนึ่งรุ่น |
+| `phai-web` | บทบาท | - | `/usr/local/bin/phai-web serve` ([web.md](web.md)) |
+| `phai-php` | บทบาท | - | `/usr/sbin/php-fpm85 --nodaemonize` เป็นผู้ใช้ `phai-php`; `phaid` ใส่ลิงก์เมื่อมีเว็บ PHP ([web.md](web.md) ว3) |
+| `phai-phs` | บทบาท | - | `phs serve --config /etc/phs` |
+| `phai-sql` | บทบาท | - | `phai-sql-server` เป็นผู้ใช้ `phai-sql` ฟังที่ `127.0.0.1:3306` และ socket ([sql.md](sql.md)) |
+| `phai-dhcp-server`, `phai-dns` | บทบาท | - | `phai-dhcp serve`, `phai-dns serve` |
+| `phai-mail-server` | บทบาท | - | `phai-mail-server serve` ([mail.md](mail.md)) |
+| `phai-smb` | บทบาท | - | `/usr/local/bin/phai-smb` ([smb.md](smb.md)) |
+| `phai-print` | บทบาท | - | `phai-print serve` |
+| `phai-vpn` | บทบาท | - | `phai-vpn serve` (`before = modprobe tun`; [vpn.md](vpn.md)) |
 
 ต้นฉบับ: `server/iso/overlay/etc/phai/services/` และ `desktop/iso/overlay/etc/phai/services/`

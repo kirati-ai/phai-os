@@ -1,6 +1,6 @@
-# Phai Desktop on the owner's laptop (Acer Swift Go 14), from a USB stick
+# Phai Desktop on a real laptop (Acer Swift Go 14), from a USB stick
 
-HANDOFF item 7 (2026-12-05, the owner: "Yes, the laptop"). The laptop's own disk is **not
+The first real machine Phai Desktop is tried on. The laptop's own disk is **not
 touched**: Phai runs from the stick, in memory. The installer window opens by itself on a live
 CD; leave it (it erases nothing unless a disk is chosen, the box ticked and ติดตั้ง pressed).
 

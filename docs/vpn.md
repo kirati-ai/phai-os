@@ -1,24 +1,23 @@
 # ทางเข้าออฟฟิศ (`phai-vpn`) และโปรแกรมจัดการ Phai VPN
 
-> บทบาทที่ 8 ของข้อตัดสิน 55 (blueprint 7.1, 2026-12-13; คู่กับ "ทำงานจากบ้านผ่านทางเข้าที่ปลอดภัยถึง Server" ของชุดเชื่อมออฟฟิศ
-> ในข้อ 51) เทียบ Remote Access ของ Windows Server: Rust ของไผ่จากสเปกของ WireGuard และ RFC ที่เกี่ยวข้อง ไม่ใช้ `wireguard-tools`
+> บทบาท VPN ของ Phai Server (คู่กับ "ทำงานจากบ้านผ่านทางเข้าที่ปลอดภัยถึง Server" ของชุดเชื่อมออฟฟิศของ Phai Desktop) เทียบ Remote Access ของ Windows Server: Rust ของไผ่จากสเปกของ WireGuard และ RFC ที่เกี่ยวข้อง ไม่ใช้ `wireguard-tools`
 > หรือ `iproute2` ทำเป็นขั้น:
 >
-> - **วพ1** แกนโปรโตคอลและการเข้ารหัส (**เสร็จ 2026-12-13**): BLAKE2s (RFC 7693) และ XChaCha20-Poly1305 ใน `phai-crypto`, การจับมือแบบ
+> - **วพ1** แกนโปรโตคอลและการเข้ารหัส (**เสร็จ**): BLAKE2s (RFC 7693) และ XChaCha20-Poly1305 ใน `phai-crypto`, การจับมือแบบ
 >   `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`, คุกกี้กันยิงถล่ม (`mac1`/`mac2`), ห่อข้อมูล (Type 1–4), หน้าต่างกันแพ็กเกจซ้ำ
 >   (RFC 6479), ตาราง Cryptokey Routing, TOTP (RFC 6238) และตัวอ่าน `/etc/phai/vpn.conf` (`#![forbid(unsafe_code)]`;
 >   เทสต์ `phai-crypto` 48 ตัว, `phai-vpn` 11 ตัว รวมสุ่มกลายพันธุ์ 2,000 รอบ และเป้า `vpn-wire`/`vpn-conf` ใน `phai-fuzz`)
-> - **วพ2** ท่อจริงบน Linux (**เขียนโค้ดแล้ว 2026-12-13, รอ Opus 5.5 ทดสอบบน QEMU**): `/dev/net/tun` (`phai-vpn0`), ตั้งที่อยู่และ route
+> - **วพ2** ท่อจริงบน Linux (**เสร็จ ลองบน QEMU สองเครื่องแล้ว**): `/dev/net/tun` (`phai-vpn0`), ตั้งที่อยู่และ route
 >   ผ่าน Netlink (`NETLINK_ROUTE`), ลดสิทธิ์เป็นผู้ใช้ `phai-vpn` (`CapEff = 0`, `NoNewPrivs = 1`) ก่อนรับแพ็กเกจแรก, ตัวจับเวลา
 >   (rekey, keepalive, ล้างกุญแจเก่า), ย้ายเครือข่ายกลางคัน (roaming) และคำสั่ง `phai-vpn serve|connect|login|logout|add-device|totp|keygen|check|status`
 >   (ไบนารี static `x86_64-unknown-linux-musl` ขนาด 993.7 KB, ตรวจ `aarch64` ผ่าน)
-> - **วพ3** ยืนยันตัวตนสองชั้นกับ Phai Directory (**เขียนส่วน daemon และประตูในท่อแล้ว 2026-12-13, เหลือผูก `phai-fw`/`phai-link` และทดสอบบน QEMU**):
+> - **วพ3** ยืนยันตัวตนสองชั้นกับ Phai Directory (**daemon และประตูในท่อเสร็จ ลองบน QEMU แล้ว เหลือผูก `phai-link`**):
 >   กุญแจอุปกรณ์ผูกกับคนและกลุ่มใน Phai Directory (ปิดบัญชี = ตัดสายใน 2 วินาที), ประตูล็อกอิน HTTPS (TLS 1.3, `SO_BINDTODEVICE` บน `phai-vpn0`)
->   ในท่อตรวจรหัสผ่าน `/etc/shadow` เวลาคงที่ + `Guard` และ TOTP RFC 6238; ลองบน QEMU สองเครื่องแล้ว (2026-12-13, server/HANDOFF.md);
+>   ในท่อตรวจรหัสผ่าน `/etc/shadow` เวลาคงที่ + `Guard` และ TOTP RFC 6238; ลองบน QEMU สองเครื่องแล้ว (server/HANDOFF.md);
 >   กฎส่งต่อ, NAT และ MSS clamping ใน `phai-fw` เสร็จแล้ว (บรรทัด `forward` / `masquerade` ใน firewall.conf); ที่เหลือคือ
 >   การลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
-> - **วพ4** เปิดเป็นบทบาท (**`phaid` เปิดปิดได้แล้ว 2026-12-13**: `service-on name=vpn` สร้างผู้ใช้ `phai-vpn`, `vpn.conf` ครั้งแรก
->   และบรรทัดกำแพงไฟแล้วใช้ทันที; ปิดแล้วปิด ip_forward; หน้าต่าง `phai-roles vpn` ทำแล้ว 2026-12-13 พร้อม QR ของไฟล์อุปกรณ์; หน้าลงชื่อเป็นฟอร์ม Studio `phai-admin/src/gate.phf`),
+> - **วพ4** เปิดเป็นบทบาท (**`phaid` เปิดปิดได้แล้ว**: `service-on name=vpn` สร้างผู้ใช้ `phai-vpn`, `vpn.conf` ครั้งแรก
+>   และบรรทัดกำแพงไฟแล้วใช้ทันที; ปิดแล้วปิด ip_forward; หน้าต่าง `phai-roles vpn` ทำแล้วพร้อม QR ของไฟล์อุปกรณ์; หน้าลงชื่อเป็นฟอร์ม Studio `phai-admin/src/gate.phf`),
 >   บันทึกและสถานะ, หน้าใน `/phai/` และโปรแกรมจัดการ **ทางเข้าออฟฟิศ · Phai VPN**
 >   (`phai-roles vpn`, ฟอร์มของ Phai Studio วาด QR ด้วย `phai-qr`)
 
@@ -232,7 +231,7 @@
     เปิดเว็บภายในและโฟลเดอร์แชร์ของออฟฟิศผ่านท่อได้; ตรวจ `/proc/<pid>/status` ของ `phai-vpn` ว่าเป็นผู้ใช้ `phai-vpn`, `CapEff = 0`, `NoNewPrivs = 1`
   - ปิดบัญชีสมชายใน Phai Directory แล้วแพ็กเกจในท่อถูกตัดภายใน 2 วินาทีทันที
 
-### ขั้นตอนทดสอบบน QEMU สำหรับ Opus 5.5 (เจ้านายสั่งให้ Opus 5.5 เป็นผู้รันทดสอบ VM)
+### ขั้นตอนทดสอบบน QEMU
 
 1. **คอมไพล์ไบนารี static บนโฮสต์**:
    ```sh

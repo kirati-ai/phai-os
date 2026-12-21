@@ -1,19 +1,17 @@
 # Phai OS's programs: names and icons
 
-Phai OS's programs, each with its Thai name, its English name and its icon (the owner, 2026-12-12).
-Names follow D:\Project.Rust\phai-names.md: the Thai name says what the program does and ends in ไผ่,
+Phai OS's programs, each with its Thai name, its English name and its icon.
+The Thai name says what the program does and ends in ไผ่,
 and wherever a name is shown the Thai name comes first (`ไฟล์ไผ่ · Phai Files`).
 
 ## One set for Desktop and Server
 
-**Phai Desktop and Phai Server share one set of program icons** (the owner, 2026-12-12: "ทั้ง desktop และ
-server จะต้องมี เป็นชุดเดียวกันนะ"). A program has one icon in both editions; there is no Server look and
+**Phai Desktop and Phai Server share one set of program icons.** A program has one icon in both roles; there is no Server look and
 Desktop look of the same program. The set is `assets/apps/` (colour, 24-unit grid, docs/icons.md;
-assets/apps/README.md), read by phai-display for the dock, the program panel and the menus of both editions.
+assets/apps/README.md), read by phai-display for the dock, the program panel and the menus of both roles.
 
-**Use an icon that already exists** (the owner, 2026-12-12: "อะไรที่ มันมี icon แล้ว ก็ใช้ icon มันได้เลย"):
-before drawing one, look in the Phai family: `assets/apps/`, `assets/mark/`, the family's logos
-(phai-browser `assets/family/`, phai-sql `docs/brand/`, phai-suite `docs/logos/`) and Studio's colour icons
+**Use an icon that already exists:** before drawing one, look in the Phai family: `assets/apps/`, `assets/mark/`, the family's logos
+(phai-browser `assets/family/`, phai-sql `docs/brand/`) and Studio's colour icons
 (phai-studio `crates/phai-surface/ribbon-icons/`). A program that has its own logo uses it. Only what has
 nothing is drawn, in assets/apps's style.
 
@@ -33,7 +31,6 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | `assets/apps/guide-logo.svg` (Studio's `ribbon-icons/help.svg`) |
 | ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | `assets/apps/center.svg` (drawn 2026-12-12) |
 | ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | `assets/apps/users-logo.svg` (Studio's `ribbon-icons/recipients.svg`) |
-| สะพานไผ่ · Saphan Phai | `phai-win` | Wine | D | `assets/apps/saphan-logo.svg` (phai-browser `assets/family/saphan.svg`) |
 | ตั้งค่าไผ่ · Phai Settings | `settings` (phai-display) | Control Panel, Settings | D S | `assets/apps/settings.svg` |
 | จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D | `assets/apps/screenshot-logo.svg` (Studio's `ribbon-icons/screenshot.svg`) |
 | ติดตั้งไผ่ · Phai Setup | `setup` (phai-display) | Windows Setup, setup-alpine | D S | `assets/apps/install.svg` |
@@ -43,7 +40,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager | `server-manager` (phai-display) | Server Manager | S | `assets/apps/server.svg` |
 | แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | `assets/apps/dhcp.svg` (drawn 2026-12-12) |
 | ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | `assets/apps/dns.svg` (drawn 2026-12-12) |
-| เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` (free since Firefox left) |
+| เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` |
 | ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | `assets/apps/sql-logo.svg` (phai-sql's mark, as phai-browser `assets/family/phai-sql.svg` keeps it) |
 | เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
 | ไฟร์วอลล์ไผ่ · Phai Firewall | `phai-roles fw` | Windows Defender Firewall | S | `assets/apps/fw.svg` (a wall with one opening, drawn 2026-12-16) |
@@ -51,7 +48,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | ไดเรกทอรีไผ่ · Phai Directory | `phai-roles dir` (phaid's directory; the form of /phai/people) | Active Directory Users and Computers | S | `assets/apps/dir.svg` (drawn 2026-12-16) |
 | รีโมทคำสั่งไผ่ · Phai SSH | `phai-roles ssh` (phai-ssh's window) | OpenSSH Server settings | S | `assets/apps/ssh.svg` (drawn 2026-12-16) |
 | นาฬิกาไผ่ · Phai Clock | `phai-roles time` (phai-ntp's window) | Date and Time, w32tm | S | `assets/apps/clock.svg` (drawn 2026-12-16) |
-| ทางเข้าออฟฟิศ · Phai VPN | `phai-roles vpn` | Remote Access (VPN) | S | `assets/apps/vpn.svg` (a shield with a way in; chosen by the owner of three drafts, 2026-12-13) |
+| ทางเข้าออฟฟิศ · Phai VPN | `phai-roles vpn` | Remote Access (VPN) | S | `assets/apps/vpn.svg` (a shield with a way in) |
 | งานพิมพ์ไผ่ · Phai Print | `phai-roles print` | Print Management | S | `assets/apps/print-logo.svg` (Studio's `ribbon-icons/print.svg`, 2026-12-14) |
 | ใบรับรองไผ่ · Phai Certificates | `phai-roles cert` | Certification Authority | S | `assets/apps/cert-logo.svg` (Studio's `ribbon-icons/signed.svg`, 2026-12-14) |
 | จดหมายไผ่ · Phai Mail | `phai-roles mail` (phai-mail-server's window) | Exchange's management, Postfix settings | S | `assets/apps/mail.svg` |
@@ -61,32 +58,31 @@ The five that had nothing (เพลงไผ่, ศูนย์โปรแก
 on the dark ground and the light one (net's screens and dhcp's lines silver, not slate, so they show on the dark).
 The family's icons were copied into assets/apps as `NAME-logo.svg` the same day (read as logos: gradients;
 Studio's ribbon icons with `currentColor` made `#3c4a55`, so they read the same on every ground), and phai-display
-reads the whole set (`APP_SVGS`, 27) for the dock and the program panel of both editions; tried on QEMU, Desktop and
-Server (desktop/HANDOFF.md, 2026-12-12). สะพานไผ่'s mark is a thin ring: faint at 16 px.
+reads the whole set (`APP_SVGS`, 27) for the dock and the program panel of both roles; tried on QEMU, Desktop and
+Server (desktop/HANDOFF.md, 2026-12-12).
 
-**The names in use (2026-12-12):** the dock, the menu bar, the open windows' tabs and the program panel
+**The names in use:** the dock, the menu bar, the open windows' tabs and the program panel
 take these names from phai-display's `APPS`/`SERVER_APPS` (`th`, `en`): the whole name `ไฟล์ไผ่ · Phai Files` in the
 dock and the menu bar (`App::full`), the Thai alone on a panel tile and a window's tab, short places (`App::name`; the
 English alone in English); the panel's search finds either; each
 program's window title in its own Studio form (`title` in the `.phf`, `form.Title` in the `.en.phs`, `_ui.rs` written
 by `phai-studio --gen`) and its first title (`drawn::run`). Kept as they are: ไผ่มีอะไรให้ (a page of what Phai gives,
 its name older than this list; not renamed เกี่ยวกับไผ่), เทอร์มินัล (foot, not Phai's own yet), the actions
-(ล็อกหน้าจอ, ออกจากระบบ, เทอร์มินัลผู้ดูแล); สะพานไผ่'s entry still opens Wine's `winefile` until phai-win has a window
-of its own; วิดีโอไผ่'s own window title is phai-player's (another session works there).
+(ล็อกหน้าจอ, ออกจากระบบ, เทอร์มินัลผู้ดูแล); วิดีโอไผ่'s own window title is still phai-player's.
 
 **Programs installed (Linux):** phai-display reads their desktop entries (`ID.desktop` in `applications/` of
-`~/.local/share`, `/usr/local/share` and `/usr/share`, the first one of an ID winning) and lists them after Phai's own, as
-it lists phai-win's: `Name[th]` and `Name[en]`, the icon (a path, or a name in the hicolor theme or pixmaps; PNG, or an
+`~/.local/share`, `/usr/local/share` and `/usr/share`, the first one of an ID winning) and lists them after Phai's own: `Name[th]` and `Name[en]`, the icon (a path, or a name in the hicolor theme or pixmaps; PNG, or an
 SVG phai-icon can read), the category, `Exec` (`crates/phai-display/src/installed.rs`). Installed or removed, the list
 follows within a second. A window is the program's whose `StartupWMClass` is its app id, else whose ID is, else whose
 program file has that name; programs made with Phai Studio give their program file's name. Left out: `NoDisplay`, `Hidden`,
 `OnlyShowIn` without `Phai`, a `TryExec` not here, and what the CD brings for its own use (`MACHINE`).
 
-Also to be done: the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
+Still to be done: the Saphan Phai entry (`wine winefile`, the `saphan` icon) and แผงควบคุม's
+"โปรแกรม Windows" page taken out of phai-display, as Phai OS runs no Windows programs (docs/universal.md); the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
 program's `.phj` (everything comes out of Studio); the weston examples (ดอกไม้, ควันเขียว, ภาพทดสอบ, จุดคลิก)
 taken off the list people see.
 
-## Phai programs that will come to Phai OS (their logos exist)
+## Phai programs that will come to Phai OS
 
 | Thai · English | icon |
 |---|---|
@@ -94,10 +90,9 @@ taken off the list people see.
 | สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio | phai-sql `docs/brand/phai-dbstudio-icon.svg` |
 | รีโมทไผ่ · Phai Desk | phai-browser `assets/family/phai-desk.svg` |
 | บัญชีไผ่ · Phai ERP | phai-browser `assets/family/phai-erp.svg` |
-| ผู้ช่วยไผ่ · Phai AI | phai-browser `assets/family/phai-ai.svg` |
+| ผู้ช่วยไผ่ · Phai AI (installed only by choice; no Phai program has AI built in) | phai-browser `assets/family/phai-ai.svg` |
 | สำนักงานไผ่ · Phai Office | phai-browser `assets/family/ko-phai.svg` |
-| ลายเซ็นไผ่ · Phai Sign | phai-suite `docs/logos/phai-sign-logo.svg` |
-| ชุดรวมไผ่ · Phai Suite | phai-browser `assets/family/phai-suite.svg` |
+| ลายเซ็นไผ่ · Phai Sign | draw |
 
 ## Services without a window (names only)
 

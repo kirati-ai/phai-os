@@ -1,7 +1,7 @@
 # บลูทูธของไผ่ (ด5): `phai-bluetooth`
 
-ขั้นแรกของบลูทูธ (2026-12-11) เจ้านายสั่งว่า "เขียนโปรแกรม ยากๆ สวยๆ มี option เยอะๆ ตามแบบฉบับของ windows"
-และ "ไม่ใช่ simple ถ้าจะแก้ มันจะแก้ยาก" ขั้นนี้จึงวางโครงให้ครบตั้งแต่แรก ไม่ใช่ของลองที่ต้องรื้อทีหลัง
+บลูทูธของไผ่ครบและละเอียดแบบที่คนคุ้นจาก Windows: ตัวเลือกครบ หน้าตาสวย และวางโครงให้ครบตั้งแต่แรก
+ไม่ใช่ของลองที่ต้องรื้อทีหลัง
 เอกสารนี้บอกว่าตอนนี้อะไรใช้ได้ สร้างอย่างไร และอะไรยังไม่ได้ทำ ตามจริง
 
 ## ตอนนี้มีอะไร
@@ -82,7 +82,7 @@ phai-bluetooth watch                      พิมพ์ทุกเหตุ�
 
 ไม่มี crate จากภายนอก เรียก libc ด้วย `extern "C"` แบบเดียวกับ phai-input
 
-### สำหรับหน้าตั้งค่า (ที่ session หลักจะเขียนใน phai-display ด้วย Studio)
+### สำหรับหน้าตั้งค่า (phai-display ใช้ผ่านฟอร์มของ Studio)
 
 ```rust
 let mut bt = phai_bluetooth::Bluetooth::open_with(Options { restore: true, ..Options::default() })?;
@@ -247,8 +247,8 @@ Output Report, GET_REPORT/SET_REPORT ของ kernel อ่าน/เขีย�
   - ชีวิตของอุปกรณ์ผ่าน `Core` จริงด้วยแพ็กเก็ต mgmt (จับคู่ → SDP → HIDP; เปิดเครื่องใหม่ไม่ถาม SDP; LE → ATT → uhid) และทุก
     "ถ้า" ในตาราง; socket ควบคุมผ่าน `Daemon` (list, devices, scan ที่แบ่งกัน, คำถามจับคู่และคำตอบ, error, ขยะ 200 KB)
 - `cargo build --offline --release --target x86_64-unknown-linux-musl -p phai-bluetooth` ผ่าน ไม่มี warning (ราว 840 KB)
-- `cargo test --offline -p phai-bluetooth --target x86_64-unknown-linux-musl --no-run` สร้างได้ (ยังไม่ได้รันบน Linux)
-- ~~ยังไม่เคยรันบน Linux จริง~~ **รันบน QEMU แล้ว (2026-12-11) กับ controller จำลอง `phai-bt-sim`** (ข้างล่าง)
+- `cargo test --offline -p phai-bluetooth --target x86_64-unknown-linux-musl --no-run` สร้างได้
+- **รันบน QEMU แล้ว กับ controller จำลอง `phai-bt-sim`** (ข้างล่าง)
   ยังไม่ได้ลองกับ dongle และอุปกรณ์จริง
 
 ### บน QEMU กับ `phai-bt-sim` (2026-12-11)
@@ -290,7 +290,7 @@ phai-bluetooth ต้องอยู่ข้าง `phai-bt-sim` (หรือ�
 Secure Connections, controller สองตัวพร้อมกัน, เสียง (A2DP), อุปกรณ์ที่ใช้ PIN แบบเก่า
 
 สิ่งที่ต้องลองบนเครื่องจริงหรือ QEMU (ส่ง USB dongle เข้า VM ด้วย `-device usb-host,vendorid=...,productid=...`
-ตัวรับส่งเสมือน `/dev/vhci` ของ kernel ต้องมีโปรแกรมจำลอง controller อยู่หลังมัน ซึ่งไผ่ยังไม่มี; โน้ตบุ๊กของเจ้านายมี
+`/dev/vhci` มีแค่ `phai-bt-sim` อยู่หลังมัน จึงยังไม่ใช่ตัวรับส่งจริง; โน้ตบุ๊กที่ใช้ลอง ([laptop.md](laptop.md)) มี
 Intel BE200 ที่ต้องใช้ firmware ibt-0040):
 
 1. kernel มีโมดูล `bluetooth` และ `btusb` และโหลดเองเมื่อเสียบ; `phai-bluetooth list` เห็น `hci0`, ชื่อ รุ่น ค่าต่างๆ
@@ -346,7 +346,7 @@ PipeWire ที่ใช้อยู่ (โมดูล bluez5) คาดหว
 และ `ProfileManager1.RegisterProfile` สำหรับ HFP/HSP (ไมโครโฟนของหูฟัง) phai-dbus ตอนนี้เป็นฝั่งผู้ถามอย่างเดียว
 (เรียก method, อ่าน property) ยังจองชื่อบน bus และตอบ method ไม่ได้
 
-ทางเลือก (เจ้านายเป็นผู้ตัดสิน ยังไม่ได้สร้าง):
+ทางเลือก (ยังไม่ได้เลือกและยังไม่ได้สร้าง ทางที่เสนอคือ ข):
 
 - **ก. BlueZ ชั่วคราว** (แบบที่ใช้ iwd กับ Wi-Fi): ติดตั้ง `bluez` ของ Alpine ให้ `bluetoothd` ดูแลทั้งหมด แล้ว
   phai-bluetooth กลายเป็นผู้ถาม `org.bluez` ผ่าน phai-dbus เร็วที่สุด แต่ทิ้งงาน mgmt ที่ทำไว้ (bluetoothd เป็นเจ้าของ
