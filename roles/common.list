@@ -116,6 +116,13 @@ apk dbus-openrc
 /usr/share/fonts/google-thai
 /usr/share/fonts/office
 /usr/share/fonts/th-sarabun-psk
+# the licences the CD carries, kept on the disk too (Phai OS's GPL-2.0, its NOTICE, the written offer for the source;
+# the family's programs'): the Preview's installed Desktop had none (2026-12-21)
+/usr/share/licenses/phai-os
+/usr/share/licenses/phai-sql
+/usr/share/licenses/phai-phs
+/usr/share/licenses/phai-dbstudio
+/usr/share/licenses/phai-studio
 apk font-noto
 apk font-noto-thai
 
