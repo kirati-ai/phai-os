@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="<?= req.lang() ?>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04140d">
+<title><?t "นับถอยหลังเปิดป่าไผ่ · ระบบปฏิบัติการไผ่ · Phai OS" | "The Grove Opens In · Phai OS" ?></title>
+<meta name="description" content="<?t "ระบบปฏิบัติการไผ่ เปิดเที่ยงคืนวันที่ 25 ธันวาคม 2569" | "Phai OS opens at midnight, 25 December 2026, Thai time" ?>">
+<meta property="og:title" content="<?t "นับถอยหลังเปิดป่าไผ่ · Phai OS" | "The Grove Opens In · Phai OS" ?>">
+<meta property="og:image" content="https://phai-os.monrak.net/grove-still.webp">
+<link rel="icon" href="<?= BUILD.asset("/logo.svg") ?>">
+<link rel="stylesheet" href="<?= BUILD.asset("/countdown.css") ?>">
+<script src="<?= BUILD.asset("/countdown.js") ?>" defer></script>
+</head>
+<body data-now="<?= page.now ?>">
+<div id="back"><img src="<?= BUILD.asset("/grove-still.webp") ?>" data-moving="<?= BUILD.asset("/grove.webp") ?>" alt=""></div>
+<canvas id="grove" aria-hidden="true"></canvas>
+<main>
+<?phs if req.lang() == "en" { ?>
+<a class="pill" id="lang" href="<?= req.lang_href("th") ?>" hreflang="th" lang="th">ภาษาไทย</a>
+<?phs } else { ?>
+<a class="pill" id="lang" href="<?= req.lang_href("en") ?>" hreflang="en" lang="en">English</a>
+<?phs } ?>
+<div class="mark" id="mark"><i class="ray"></i><i class="halo"></i><i class="disc"></i><svg id="logo" viewBox="0 0 240 240" role="img" aria-label="<?t "โลโก้ไผ่" | "Phai logo" ?>"><defs>
+<linearGradient id="lgc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#055526"/><stop offset=".22" stop-color="#2fc26f"/><stop offset=".3" stop-color="#7cecaa"/><stop offset=".42" stop-color="#16a554"/><stop offset=".82" stop-color="#076a33"/><stop offset="1" stop-color="#25b062"/></linearGradient>
+<linearGradient id="lgl" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#8ff5b8"/><stop offset=".45" stop-color="#35d575"/><stop offset="1" stop-color="#14a052"/></linearGradient>
+<linearGradient id="lgr" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#ff8f9a"/><stop offset=".35" stop-color="#e3283f"/><stop offset=".75" stop-color="#a5101f"/><stop offset="1" stop-color="#d42a3c"/></linearGradient>
+
+
+<filter id="lring" filterUnits="userSpaceOnUse" x="-20" y="-20" width="280" height="280" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="b"/>
+<feDiffuseLighting in="b" surfaceScale="3.6" diffuseConstant="1.15" lighting-color="#fff3d8" result="d"><fePointLight class="p1" x="0" y="0" z="70"/></feDiffuseLighting>
+<feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1=".25" k2=".95" result="base"/>
+<feSpecularLighting in="b" surfaceScale="3.6" specularConstant="1.5" specularExponent="11" lighting-color="#ffe9b8" result="s1"><fePointLight class="p1" x="0" y="0" z="70"/></feSpecularLighting>
+<feSpecularLighting in="b" surfaceScale="3.6" specularConstant="1.2000000000000002" specularExponent="11" lighting-color="#7fe6ff" result="s2"><fePointLight class="p2" x="0" y="0" z="60"/></feSpecularLighting>
+<feComposite in="base" in2="s1" operator="arithmetic" k2="1" k3="1" result="x"/><feComposite in="x" in2="s2" operator="arithmetic" k2="1" k3="1" result="y"/>
+<feComposite in="y" in2="SourceAlpha" operator="in"/></filter><filter id="lbam" filterUnits="userSpaceOnUse" x="-20" y="-20" width="280" height="280" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="3" result="b"/>
+<feDiffuseLighting in="b" surfaceScale="6" diffuseConstant="1.15" lighting-color="#fff3d8" result="d"><fePointLight class="p1" x="0" y="0" z="70"/></feDiffuseLighting>
+<feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1="1.15" k2=".38" result="base"/>
+<feSpecularLighting in="b" surfaceScale="6" specularConstant="1.25" specularExponent="14" lighting-color="#ffe9b8" result="s1"><fePointLight class="p1" x="0" y="0" z="70"/></feSpecularLighting>
+<feSpecularLighting in="b" surfaceScale="6" specularConstant="1.0" specularExponent="14" lighting-color="#7fe6ff" result="s2"><fePointLight class="p2" x="0" y="0" z="60"/></feSpecularLighting>
+<feComposite in="base" in2="s1" operator="arithmetic" k2="1" k3="1" result="x"/><feComposite in="x" in2="s2" operator="arithmetic" k2="1" k3="1" result="y"/>
+<feComposite in="y" in2="SourceAlpha" operator="in"/></filter>
+<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<g id="shade" opacity=".6" filter="url(#soft)"><g transform="scale(10) translate(12 12) scale(.82) translate(-12 -12)" style="filter:brightness(0)"><g fill="url(#lgc)"><rect x="7.74" y="2" width="3.2" height="5.6" rx=".6"/><rect x="7.74" y="7.95" width="3.2" height="6.6" rx=".6"/><rect x="7.74" y="14.9" width="3.2" height="7.1" rx=".6"/><rect x="12.34" y="2" width="3.2" height="7.9" rx=".6"/><rect x="12.34" y="10.25" width="3.2" height="6" rx=".6"/><rect x="12.34" y="16.6" width="3.2" height="5.4" rx=".6"/></g>
+<g fill="url(#lgl)"><path d="M15.54 10.1c1.4-2.8 4-4.2 7.2-3.8-1.4 2.6-4 4-7.2 3.8z"/><path d="M7.74 14.72c-1.26-2.52-3.6-3.78-6.48-3.42 1.26 2.34 3.6 3.6 6.48 3.42z"/></g>
+</g></g>
+<g filter="url(#lring)"><circle cx="120" cy="120" r="113" fill="none" stroke="url(#lgr)" stroke-width="10"/></g>
+<g filter="url(#lbam)"><g transform="scale(10) translate(12 12) scale(.82) translate(-12 -12)"><g fill="url(#lgc)"><rect x="7.74" y="2" width="3.2" height="5.6" rx=".6"/><rect x="7.74" y="7.95" width="3.2" height="6.6" rx=".6"/><rect x="7.74" y="14.9" width="3.2" height="7.1" rx=".6"/><rect x="12.34" y="2" width="3.2" height="7.9" rx=".6"/><rect x="12.34" y="10.25" width="3.2" height="6" rx=".6"/><rect x="12.34" y="16.6" width="3.2" height="5.4" rx=".6"/></g>
+<g fill="url(#lgl)"><path d="M15.54 10.1c1.4-2.8 4-4.2 7.2-3.8-1.4 2.6-4 4-7.2 3.8z"/><path d="M7.74 14.72c-1.26-2.52-3.6-3.78-6.48-3.42 1.26 2.34 3.6 3.6 6.48 3.42z"/></g>
+</g></g></svg></div>
+<p class="name"><?t "ระบบปฏิบัติการไผ่ · Phai OS" | "Phai OS" ?> 🐧🦀🎋</p>
+<h1 id="head" data-open="<?t "ถึงเวลาแล้ว ป่าไผ่กำลังเปิด 🎋" | "It is time. The grove is opening 🎋" ?>"><?t "นับถอยหลังเปิดป่าไผ่" | "The Grove Opens In" ?></h1>
+<div class="clock" role="timer">
+<div class="box"><b id="d">--</b><span><?t "วัน" | "days" ?></span></div>
+<div class="box"><b id="h">--</b><span><?t "ชั่วโมง" | "hours" ?></span></div>
+<div class="box"><b id="m">--</b><span><?t "นาที" | "minutes" ?></span></div>
+<div class="box"><b id="s">--</b><span><?t "วินาที" | "seconds" ?></span></div>
+</div>
+<p class="when"><?t "เที่ยงคืนวันที่ 25 ธันวาคม 2569 เวลาไทย" | "Midnight, 25 December 2026, Thai time" ?> 🎄</p>
+<section class="card"><h2><?t "ตอนนี้ในป่าไผ่" | "In the grove right now" ?></h2><ul id="now"></ul><p class="small"><?t "สถานะในกล่องนี้เป็นมุกนะครับ" | "The status in this box is a joke" ?> 😄</p></section>
+<section class="card" id="say-card"><h2><?t "แสดงความคิดเห็น" | "Leave a comment" ?> <span class="small" id="count"></span></h2>
+<form method="post" action="?say" id="f">
+<label for="who"><?t "ชื่อ (ไม่ใส่ก็ได้)" | "Name (optional)" ?></label><input id="who" name="who" maxlength="40" autocomplete="nickname">
+<label for="say"><?t "อยากบอกอะไรกับป่าไผ่" | "What would you like to tell the grove?" ?></label><textarea id="say" name="say" maxlength="500" required></textarea>
+<div class="trap" aria-hidden="true"><label for="site">site</label><input id="site" name="site" tabindex="-1" autocomplete="off"></div>
+<button id="send"><?t "ส่งความเห็น" | "Send" ?></button>
+<p class="small told" id="told" role="status"><?phs if let Some(w) = page.told { ?><?= w ?><?phs } ?></p>
+<p class="small"><?t "ทุกคนเห็นความเห็นได้ ไม่ต้องสมัครสมาชิก อย่าใส่เบอร์โทรหรือข้อมูลส่วนตัวนะครับ ความเห็นที่มีลิงก์ขึ้นหลังเราอ่านแล้ว" | "Everyone can see your comment. No account needed. Please leave out telephone numbers and personal details. Comments with links appear once we have read them." ?></p>
+</form>
+<div id="list" data-count="<?= page.said.count ?>" data-more="<?= page.said.more ?>">
+<?phs for x in &page.said.items { ?>
+<div class="said" data-id="<?= x.id ?>"><b><?phs if x.who.is_empty() { ?><?t "ผู้มาเยือน" | "A visitor" ?><?phs } else { ?><?= x.who ?><?phs } ?></b><time data-at="<?= x.at ?>"></time><p><?= x.say ?></p></div>
+<?phs } ?>
+</div>
+<button type="button" id="more" hidden><?t "ดูเพิ่ม" | "Show more" ?></button>
+</section>
+<footer>Copyright © 2026 Phai Family by <a href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>)</footer>
+</main>
+</body>
+</html>

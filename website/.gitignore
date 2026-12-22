@@ -8,3 +8,5 @@
 !/public/shots/grove-*-still.webp
 # large pictures of the pages taken while working stay out (the small JPEGs in shots/ are kept)
 /shots/*.png
+# the countdown's lighter moving grove (2.8 MB): made again by tools/countdown-clip.py from public/shots/grove-grove.webp
+/countdown/public/grove.webp
