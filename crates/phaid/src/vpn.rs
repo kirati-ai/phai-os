@@ -11,7 +11,8 @@
 //!   page inside the tunnel, and for `reach = office-lan` forwarding from `phai-vpn0` with NAT and
 //!   TCP's MSS clamped; for `server-only` the forwarding lines phaid wrote are taken away again.
 //!
-//! Off: phai-vpn stops (phai-init) and IPv4 forwarding, which phai-vpn turned on, is turned off.
+//! Off: phai-vpn stops (phai-init), the firewall's lines phaid wrote for it are taken away (the ports closed, no
+//! forwarding, no NAT), and IPv4 forwarding, which phai-vpn turned on, is turned off.
 //! The devices, keys and settings stay.
 
 #![cfg_attr(not(unix), allow(dead_code))]
@@ -135,6 +136,22 @@ pub fn ready() -> Result<String, String> {
     Ok(notes.join("; "))
 }
 
+/// The firewall's text without what phaid wrote for this role: None when there is nothing of it. The keeper's own lines
+/// stay, a comment that only names the mark too.
+pub fn without_vpn(firewall: &str) -> Option<String> {
+    let ours = |l: &&str| !l.trim_start().starts_with('#') && l.contains(MARK);
+    firewall.lines().any(|l| ours(&l)).then(|| firewall.lines().filter(|l| !ours(l)).map(|l| format!("{l}\n")).collect())
+}
+
+/// After the role is off: its lines out of the firewall, and the rules put in again.
+#[cfg(unix)]
+pub fn close() -> Result<(), String> {
+    if phai_fw::file::File::default().change(without_vpn)? {
+        crate::firewall::refresh(None)?;
+    }
+    Ok(())
+}
+
 /// After the role is off: IPv4 forwarding, which phai-vpn turned on for office-lan, off again.
 #[cfg(unix)]
 pub fn stopped() {
@@ -175,6 +192,11 @@ mod tests {
         assert_eq!(links.masquerade, ["phai-vpn0"]);
         assert!(on.starts_with(cd), "the keeper's lines stay as they are, in order");
         assert_eq!(with_vpn(&on, 51820, true), None, "twice is once");
+        // the role off: the file as it was, byte for byte; the keeper's own lines stay
+        assert_eq!(without_vpn(&on).unwrap(), cd);
+        assert_eq!(without_vpn(cd), None);
+        let mine = "# written by hand (phai-vpn)\nlan udp 51820 my own\n";
+        assert_eq!(without_vpn(&with_vpn(mine, 51820, true).unwrap()).unwrap(), mine);
 
         // server-only: phaid's forwarding lines go, the ports stay
         let only = with_vpn(&on, 51820, false).unwrap();

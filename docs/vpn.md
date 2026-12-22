@@ -17,7 +17,7 @@
 >   กฎส่งต่อ, NAT และ MSS clamping ใน `phai-fw` เสร็จแล้ว (บรรทัด `forward` / `masquerade` ใน firewall.conf); ที่เหลือคือ
 >   การลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
 > - **วพ4** เปิดเป็นบทบาท (**`phaid` เปิดปิดได้แล้ว**: `service-on name=vpn` สร้างผู้ใช้ `phai-vpn`, `vpn.conf` ครั้งแรก
->   และบรรทัดกำแพงไฟแล้วใช้ทันที; ปิดแล้วปิด ip_forward; หน้าต่าง `phai-roles vpn` ทำแล้วพร้อม QR ของไฟล์อุปกรณ์; หน้าลงชื่อเป็นฟอร์ม Studio `phai-admin/src/gate.phf`),
+>   และบรรทัดกำแพงไฟแล้วใช้ทันที; ปิดแล้วเอาบรรทัดกำแพงไฟที่ phaid เขียนออกและปิด ip_forward; หน้าต่าง `phai-roles vpn` ทำแล้วพร้อม QR ของไฟล์อุปกรณ์; หน้าลงชื่อเป็นฟอร์ม Studio `phai-admin/src/gate.phf`),
 >   บันทึกและสถานะ, หน้าใน `/phai/` และโปรแกรมจัดการ **ทางเข้าออฟฟิศ · Phai VPN**
 >   (`phai-roles vpn`, ฟอร์มของ Phai Studio วาด QR ด้วย `phai-qr`)
 

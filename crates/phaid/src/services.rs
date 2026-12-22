@@ -155,6 +155,14 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         Ok(o) => format!("phai-init reload: {}", String::from_utf8_lossy(&o.stderr).trim()),
         Err(e) => format!("phai-init reload: {e} (it starts at the next boot)"),
     };
+    // its ports are closed once it is off: said when they could not be, the role is off all the same
+    #[cfg(unix)]
+    if !on {
+        let closed = if *role == "vpn" { crate::vpn::close() } else { crate::firewall::refresh(Some(svc)) };
+        if let Err(e) = closed {
+            fixed_note = e;
+        }
+    }
     let note = [fixed_note, note].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
     if *role == "vpn" && !on {
         // phai-vpn has stopped: the forwarding it turned on goes with it

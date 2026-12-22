@@ -14,9 +14,23 @@ pub fn with(lines: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
 
 #[cfg(unix)]
 pub fn apply() -> Result<(), String> {
-    match std::process::Command::new("phai-fw").arg("apply").output() {
+    run(&["apply"])
+}
+
+/// After a role is off: the ports open only while `service` is turned on are closed (None: the whole file again, because
+/// its lines changed). phai-fw does nothing when the firewall itself was turned off by its keeper.
+#[cfg(unix)]
+pub fn refresh(service: Option<&str>) -> Result<(), String> {
+    let args: Vec<&str> = std::iter::once("refresh").chain(service).collect();
+    run(&args)
+}
+
+#[cfg(unix)]
+fn run(args: &[&str]) -> Result<(), String> {
+    let said = format!("phai-fw {}", args.join(" "));
+    match std::process::Command::new("phai-fw").args(args).output() {
         Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim())),
-        Err(e) => Err(format!("phai-fw apply: {e}")),
+        Ok(o) => Err(format!("{said}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(format!("{said}: {e}")),
     }
 }
