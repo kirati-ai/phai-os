@@ -23,4 +23,9 @@ here, commit, then copy it out.
   and v2.js plays it when it comes near, never for a visitor who asked for less motion. Recorded in the grove look: the
   same clip in every look. Record them again when the screens they show change.
 - Putting the site on the server (`sh tools/deploy.sh`) is the owner's word, every time.
+- `countdown/` is the page before the opening: `sh tools/deploy.sh --countdown` puts it up (the open version stays kept, `--reopen`
+  puts that back). Its comments are in one Phai SQL file on the server (`comments.phdb`, no visitor's address kept);
+  `sh tools/comments.sh` lists them, `show N` and `hide N` change them, `save FILE` copies them all.
+  At most 8 from one address and 1,500 from everyone in ten minutes. AI crawlers that say who they are get 404, and robots.txt asks them away;
+  one that passes for a person's browser cannot be told apart, only held to those numbers.
 - Nothing secret lives here: the signing key and the SSH key that deploy.sh names stay in the owner's home folder.
