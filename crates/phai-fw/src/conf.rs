@@ -104,7 +104,7 @@ pub fn read(text: &str) -> Result<Conf, String> {
         return Err(format!("longer than {MOST_BYTES} bytes"));
     }
     let last_at = text.rfind('\n').map_or(0, |i| i + 1);
-    let (text, unfinished) = match &text[last_at..] {
+    let (text, mut unfinished) = match &text[last_at..] {
         last if whole(last) => (text, None),
         last => (&text[..last_at], Some(format!("line {}: \"{last}\" ends without a new line, so it may be cut short: left out, its port stays closed", text.lines().count()))),
     };
@@ -114,6 +114,10 @@ pub fn read(text: &str) -> Result<Conf, String> {
     if let (Some(rest), Some(p)) = (words, ports.last_mut()) {
         if p.service.is_none() && p.port == 22 && "SSH".starts_with(rest.trim()) {
             p.service = Some("phai-ssh".into());
+            if rest.trim() != "SSH" {
+                let n = text.lines().count();
+                unfinished = Some(format!("line {n}: ends without a new line, and may be cut short from \"tcp 22 SSH\": port 22 is open only while phai-ssh is turned on"));
+            }
         }
     }
     if ports.len() > MOST_PORTS {

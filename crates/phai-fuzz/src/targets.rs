@@ -70,7 +70,7 @@ pub fn all() -> Vec<Target> {
             seeds: || vec![t("# firewall\ntcp 22\ntcp 80 443\nudp 5353\nudp 123\n"), t("server pool.ntp.org\nserver 192.168.1.1 iburst\nallow 192.168.0.0/16\n"), t("C:Q1=\nP:musl\nV:1.2\no:musl\nL:MIT\n\nP:busybox\nL:GPL-2.0-only\n"), t("musl-1.2.5-r10 x86_64 {musl} (MIT) [installed]\n")],
             run: |b| {
                 let s = text_of(b);
-                let _ = phai_fw::conf::parse(&s);
+                let _ = (phai_fw::conf::parse(&s), phai_fw::conf::read_bytes(b));
                 let _ = phai_ntp::conf::parse(&s);
                 let _ = phai_sys::clean::parse_apk_db_or_list(&s);
                 let _ = phai_sys::parse_meminfo(&s);

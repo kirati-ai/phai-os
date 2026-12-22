@@ -509,6 +509,11 @@ fn a_file_cut_anywhere_opens_no_other_port() {
     let ssh = |t: &str| conf::read(t).unwrap().ports[0].service.is_some();
     assert!(["tcp 22 ", "tcp 22   S", "tcp 22 SS", "tcp 22 SSH"].iter().all(|t| ssh(t)));
     assert!(["tcp 22 # always", "tcp 22 mine", "tcp 22 SS\n", "tcp 22 SSH for me"].iter().all(|t| !ssh(t)));
+    // and a writer does not finish it for them: `tcp 22 SS` with a new line after it is open always
+    for cut in ["tcp 22 ", "tcp 22 S", "tcp 22 SS"] {
+        assert!(conf::read(cut).unwrap().unfinished.is_some() && conf::parse(cut).is_err(), "{cut}");
+    }
+    assert!(conf::parse("tcp 22 SSH").is_ok());
     // bytes that are no text are not a cut
     assert!(conf::read_bytes(b"tcp 80 a\xff\xff").is_err() && conf::read_bytes(b"tcp 80 \xe0\xb8\ntcp 81 x\n").is_err());
     let links = |n: usize| (0..n).map(|i| format!("forward wg{i}\n")).collect::<String>();
@@ -550,7 +555,7 @@ mod file {
     #[test]
     fn a_cut_or_broken_file_is_not_written_over() {
         let (d, f) = at("cut");
-        for bad in ["tcp 22 SSH\ntcp 80", "tcp eighty x\n"] {
+        for bad in ["tcp 22 SSH\ntcp 80", "tcp eighty x\n", "tcp 80 web\ntcp 22   SS"] {
             std::fs::write(&f.path, bad).unwrap();
             assert!(f.change(|t| Some(format!("{t}\ntcp 25 mail\n"))).is_err());
             assert_eq!(std::fs::read_to_string(&f.path).unwrap(), bad);
