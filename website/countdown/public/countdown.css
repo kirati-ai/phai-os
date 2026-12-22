@@ -26,7 +26,7 @@ h1{margin:0 0 18px;font-size:clamp(24px,5vw,36px);line-height:1.3}
 .box span,.when,.small{color:#96cdaf}
 .when{margin:12px 0 20px}
 .card{padding:14px 18px;margin:0 0 14px;text-align:left}
-.card h2{margin:0 0 6px;font-size:17px}
+.card h2{margin:0 0 6px;font-size:17px;font-weight:400}
 ul{list-style:none;margin:0;padding:0}
 li{padding:1px 0;overflow-wrap:anywhere}
 .small{font-size:13px;margin:6px 0 0}
