@@ -11,13 +11,18 @@ pub const NFNL_MSG_BATCH_BEGIN: u16 = 0x10;
 pub const NFNL_MSG_BATCH_END: u16 = 0x11;
 
 pub const NFT_MSG_NEWTABLE: u16 = 0;
+pub const NFT_MSG_GETTABLE: u16 = 1;
 pub const NFT_MSG_DELTABLE: u16 = 2;
 pub const NFT_MSG_NEWCHAIN: u16 = 3;
+pub const NFT_MSG_GETCHAIN: u16 = 4;
 pub const NFT_MSG_NEWRULE: u16 = 6;
+pub const NFT_MSG_GETRULE: u16 = 7;
 
 const NLM_F_REQUEST: u16 = 0x1;
 const NLM_F_ACK: u16 = 0x4;
 const NLM_F_CREATE: u16 = 0x400;
+/// NLM_F_ROOT | NLM_F_MATCH: all there is
+const NLM_F_DUMP: u16 = 0x300;
 const NLM_F_APPEND: u16 = 0x800;
 const NLA_F_NESTED: u16 = 0x8000;
 
@@ -365,4 +370,9 @@ pub fn apply(rs: &Ruleset, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
 /// The batch that takes the table away (the firewall off): made if missing, then deleted.
 pub fn remove(table: &str, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
     batch(first_seq, vec![table_message(first_seq + 1, NFT_MSG_NEWTABLE, table), table_message(first_seq + 2, NFT_MSG_DELTABLE, table)])
+}
+
+/// Asks for all the tables, chains or rules (`NFT_MSG_GET*`) of the inet family.
+pub fn ask_all(kind: u16, seq: u32) -> Vec<u8> {
+    message(nft_type(kind), NLM_F_DUMP, seq, NFPROTO_INET, 0, &Attrs::default())
 }

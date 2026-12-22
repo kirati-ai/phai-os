@@ -90,7 +90,7 @@ mod linux {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use phai_rc::{extra_commands, firewall_refresh, parse_checkpath, parse_depend, plan, retry_schedule, runlevel_change, depend_shell, PRELUDE};
+    use phai_rc::{extra_commands, firewall_refresh, parse_checkpath, parse_depend, phai_status, plan, retry_schedule, runlevel_change, depend_shell, PRELUDE};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -458,11 +458,13 @@ mod linux {
         })
     }
 
-    fn ask_init(line: &str) -> Result<(), String> {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(format!("{}/ctl", phai_init::STATE)).map_err(|e| format!("phai-init: {e}"))?;
-        f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())
+    fn service(name: &str) -> Option<phai_init::Service> {
+        phai_init::Service::parse(name, &std::fs::read_to_string(format!("{}/{name}", phai_init::SERVICES)).ok()?).ok()
+    }
+
+    /// `once = yes`: run and ended, not a program that stays.
+    fn task(name: &str) -> bool {
+        service(name).is_some_and(|s| s.once && !s.background)
     }
 
     pub fn rc_service(a: &[String]) -> Result<i32, String> {
@@ -480,10 +482,15 @@ mod linux {
                     return match action {
                         "status" => {
                             let s = phai_state(name).unwrap_or_else(|| "stopped".into());
-                            println!(" * status: {}", if s == "running" { "started" } else { s.as_str() });
-                            Ok(if s == "running" { 0 } else { 3 })
+                            let (word, code) = phai_status(&s);
+                            println!(" * status: {word}");
+                            // what is really so, when the service can say
+                            let seen = phai_init::sys::check(name, false).unwrap_or(0);
+                            Ok(if seen != 0 { seen } else { code })
                         }
-                        "start" | "stop" | "restart" => ask_init(&format!("{action} {name}")).map(|_| 0),
+                        "start" | "stop" | "restart" => phai_init::sys::order_service(action, name).map(|_| 0),
+                        // a task's work done again (the firewall's rules, one whole for another)
+                        "reload" if task(name) => phai_init::sys::order_service("restart", name).map(|_| 0),
                         other => Err(format!("{name}: {other} is not for a Phai service (start, stop, restart, status)")),
                     };
                 }
@@ -532,6 +539,9 @@ mod linux {
                     None => {
                         std::fs::remove_file(&link).map_err(|e| format!("{name} is not in {level}: {e}"))?;
                         println!(" * service {name} removed from runlevel {level}");
+                        if let Some(why) = service(name).and_then(|s| s.stays) {
+                            println!(" * {name} is not run at the next boot; until then {why}");
+                        }
                     }
                 }
                 // the firewall follows: a port `on NAME` opens with the link and closes without it
@@ -554,7 +564,9 @@ mod linux {
             v.sort();
             for n in v {
                 let state = if phai_service(&n) { phai_state(&n).unwrap_or_else(|| "stopped".into()) } else if is_started(&n) { "started".into() } else { phai_state(&n).unwrap_or_else(|| "stopped".into()) };
-                println!(" {n:<20} [ {state} ]");
+                // done once is not still so: asked, when the service can say
+                let look = if state == "done" && phai_init::sys::check(&n, true).is_some_and(|c| c != 0) { format!(", but see: rc-service {n} status") } else { String::new() };
+                println!(" {n:<20} [ {state}{look} ]");
             }
         }
         Ok(0)

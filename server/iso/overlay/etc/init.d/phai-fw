@@ -26,10 +26,18 @@ reload() {
 	eend $?
 }
 
+# A stop takes no rule away: a shutdown and a restart (which puts the rules in anew, in one step)
+# never have a moment without them, and one asked for by hand fails, saying how to do it on purpose.
 stop() {
-	ebegin "Taking Phai's firewall away"
-	/usr/local/bin/phai-fw off
-	eend $?
+	if [ "$RC_CMD" = restart ] || [ "$RC_RUNLEVEL" = shutdown ] || [ "$RC_RUNLEVEL" = reboot ] || yesno "${RC_GOINGDOWN:-no}"; then
+		return 0
+	fi
+	eerror "not stopped: the firewall's rules stay in the kernel; to take them away on purpose: phai-fw off"
+	return 1
+}
+
+status() {
+	/usr/local/bin/phai-fw status
 }
 
 # Under phai-init (PID 1) this service is phai-init's, from /etc/phai/services/NAME: started here

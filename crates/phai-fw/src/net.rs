@@ -19,15 +19,23 @@ const SOL_SOCKET: i32 = 1;
 const SO_RCVTIMEO: i32 = 20;
 const NLMSG_ERROR: u16 = 2;
 
-/// Sends one batch and waits until every message in `seqs` is acknowledged. The first error the
-/// kernel gives back is returned (the kernel then applies nothing of the batch).
-pub fn send_batch(batch: &[u8], seqs: &[u32]) -> io::Result<()> {
-    // SAFETY: plain socket(2).
-    let fd = unsafe { socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, nft::NETLINK_NETFILTER) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
+struct Nl(i32);
+
+impl Drop for Nl {
+    fn drop(&mut self) {
+        // SAFETY: ours, closed once.
+        unsafe { close(self.0) };
     }
-    let r = (|| {
+}
+
+impl Nl {
+    fn open() -> io::Result<Nl> {
+        // SAFETY: plain socket(2).
+        let fd = unsafe { socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, nft::NETLINK_NETFILTER) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let nl = Nl(fd);
         let mut sa = [0u8; 12];
         sa[0..2].copy_from_slice(&(AF_NETLINK as u16).to_ne_bytes());
         // SAFETY: the kernel reads the 12 bytes of a struct sockaddr_nl.
@@ -38,30 +46,73 @@ pub fn send_batch(batch: &[u8], seqs: &[u32]) -> io::Result<()> {
         tv[0..8].copy_from_slice(&3i64.to_ne_bytes());
         // SAFETY: the kernel reads a 16-byte struct timeval.
         unsafe { setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, tv.as_ptr(), 16) };
-        // SAFETY: the kernel reads `batch.len()` bytes.
-        if unsafe { send(fd, batch.as_ptr(), batch.len(), 0) } < 0 {
+        Ok(nl)
+    }
+
+    fn send(&self, b: &[u8]) -> io::Result<()> {
+        // SAFETY: the kernel reads `b.len()` bytes.
+        if unsafe { send(self.0, b.as_ptr(), b.len(), 0) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut left: Vec<u32> = seqs.to_vec();
-        let mut buf = vec![0u8; 65536];
-        while !left.is_empty() {
-            // SAFETY: the kernel writes at most `buf.len()` bytes.
-            let n = unsafe { recv(fd, buf.as_mut_ptr(), buf.len(), 0) };
-            if n < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            for (seq, err) in errors(&buf[..n as usize]) {
-                if err != 0 {
-                    return Err(io::Error::from_raw_os_error(err));
-                }
-                left.retain(|s| *s != seq);
-            }
-        }
         Ok(())
-    })();
-    // SAFETY: ours.
-    unsafe { close(fd) };
-    r
+    }
+
+    fn recv<'a>(&self, buf: &'a mut [u8]) -> io::Result<&'a [u8]> {
+        // SAFETY: the kernel writes at most `buf.len()` bytes.
+        let n = unsafe { recv(self.0, buf.as_mut_ptr(), buf.len(), 0) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(&buf[..n as usize])
+    }
+}
+
+/// Sends one batch and waits until every message in `seqs` is acknowledged. The first error the
+/// kernel gives back is returned (the kernel then applies nothing of the batch).
+pub fn send_batch(batch: &[u8], seqs: &[u32]) -> io::Result<()> {
+    let nl = Nl::open()?;
+    nl.send(batch)?;
+    let mut left: Vec<u32> = seqs.to_vec();
+    let mut buf = vec![0u8; 65536];
+    while !left.is_empty() {
+        for (seq, err) in errors(nl.recv(&mut buf)?) {
+            if err != 0 {
+                return Err(io::Error::from_raw_os_error(err));
+            }
+            left.retain(|s| *s != seq);
+        }
+    }
+    Ok(())
+}
+
+/// Table inet `name` as the kernel holds it now. Changed while it was read: read again.
+pub fn table(name: &str) -> io::Result<crate::seen::Table> {
+    for _ in 0..5 {
+        let mut all = Vec::new();
+        let mut whole = true;
+        for (k, kind) in [nft::NFT_MSG_GETTABLE, nft::NFT_MSG_GETCHAIN, nft::NFT_MSG_GETRULE].into_iter().enumerate() {
+            whole &= dump(kind, k as u32 + 1, &mut all)?;
+        }
+        if whole {
+            return Ok(crate::seen::table(name, &all));
+        }
+    }
+    Err(io::Error::other("the rules keep changing while they are read"))
+}
+
+/// One kind's messages added to `out`; false when they changed on the way.
+fn dump(kind: u16, seq: u32, out: &mut Vec<(u16, Vec<u8>)>) -> io::Result<bool> {
+    let nl = Nl::open()?;
+    nl.send(&nft::ask_all(kind, seq))?;
+    let mut buf = vec![0u8; 65536];
+    let mut whole = true;
+    loop {
+        let (more, same) = crate::seen::dumped(nl.recv(&mut buf)?, out)?;
+        whole &= same;
+        if !more {
+            return Ok(whole);
+        }
+    }
 }
 
 /// The (sequence, errno) of each NLMSG_ERROR in what the kernel sent (0 is an ACK).

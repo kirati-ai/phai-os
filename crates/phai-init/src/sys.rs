@@ -67,6 +67,8 @@ const RB_POWER_OFF: i32 = 0x4321_fedc;
 /// Ctrl+Alt+Del sends SIGINT to PID 1 instead of rebooting at once.
 const RB_DISABLE_CAD: i32 = 0;
 
+/// How each task's last asked-for run ended ([`crate::task_ended`]).
+const TASKS: &str = "/run/phai-init/tasks";
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 fn c(s: &str) -> CString {
@@ -338,7 +340,7 @@ impl Splash {
         SPARE.store(pid, std::sync::atomic::Ordering::Relaxed);
         let t = Instant::now();
         while !std::path::Path::new(SPLASH_READY).exists() && t.elapsed() < Duration::from_secs(3) {
-            if reap_all().0.contains(&pid) {
+            if reap_all().0.iter().any(|(p, _)| *p == pid) {
                 log("phai-splash --down ended at once");
                 SPARE.store(0, std::sync::atomic::Ordering::Relaxed);
                 return None;
@@ -755,14 +757,15 @@ fn others_left(spare: i32) -> bool {
     other_pids(spare).into_iter().any(|p| std::fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|c| !c.is_empty()))
 }
 
-fn reap_all() -> (Vec<i32>, bool) {
+/// The children that ended (pid, whether it went well: exit code 0), and whether any are left.
+fn reap_all() -> (Vec<(i32, bool)>, bool) {
     let mut done = Vec::new();
     loop {
         let mut st = 0;
         // SAFETY: waitpid(2) writes one int.
         let pid = unsafe { waitpid(-1, &mut st, WNOHANG) };
         if pid > 0 {
-            done.push(pid);
+            done.push((pid, st == 0));
             continue;
         }
         // 0: children left, none ended; -1 (ECHILD): no children at all
@@ -815,6 +818,8 @@ struct Init {
     /// off and on again from จัดการเซิร์ฟเวอร์ stayed stopped). One stopped by `phai-init stop`
     /// is not here, and stays stopped.
     left: Vec<String>,
+    /// How many times a task has ended since the boot (the number in tasks/NAME).
+    runs: u64,
 }
 
 impl Init {
@@ -899,7 +904,7 @@ impl Init {
         }
     }
 
-    fn ended(&mut self, pid: i32) {
+    fn ended(&mut self, pid: i32, ok: bool) {
         let now = self.begun.elapsed().as_secs_f64();
         let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) else { return };
         s.pid = None;
@@ -908,7 +913,18 @@ impl Init {
         let restarting = std::mem::take(&mut s.restarting);
         match crate::ended(s.state == State::Stopped, restarting, once, &mut s.backoff, now) {
             crate::Ended::Leave => {}
-            crate::Ended::Done => s.state = State::Done,
+            crate::Ended::Done => {
+                s.state = if ok { State::Done } else { State::Failed };
+                if !ok {
+                    log(&format!("{}: the task failed", s.name));
+                }
+                self.runs += 1;
+                // whole at once: the one who asked for the run is reading
+                let (file, tmp) = (format!("{TASKS}/{}", s.name), format!("{TASKS}/.new"));
+                if std::fs::write(&tmp, format!("{} {}\n", self.runs, if ok { "ok" } else { "failed" })).is_ok() {
+                    let _ = std::fs::rename(tmp, file);
+                }
+            }
             crate::Ended::Restart => {
                 s.state = State::Waiting;
                 s.next = Some(Instant::now());
@@ -948,11 +964,22 @@ impl Init {
         s.state = State::Stopped;
         s.next = None;
         if let Kind::OpenRc = s.kind {
-            run(&script_cmd(&s.name, "stop"), Duration::from_secs(30), STEP_LOG);
+            if !run(&script_cmd(&s.name, "stop"), Duration::from_secs(30), STEP_LOG) {
+                // its script says it is not stopped: neither do we
+                log(&format!("{} (OpenRC script): did not stop", s.name));
+                s.state = State::Done;
+            }
         } else if let Some(pid) = s.pid {
             // SAFETY: kill(2) to the service's process group (it called setsid).
             unsafe { kill(-pid, SIGTERM) };
             s.stopping = Some(Instant::now());
+        }
+    }
+
+    fn not_stopped(&self, i: usize) -> Option<String> {
+        match &self.svcs[i].kind {
+            Kind::Phai(s) => s.not_stopped(self.svcs[i].pid.is_some()),
+            _ => None,
         }
     }
 
@@ -975,6 +1002,16 @@ impl Init {
             return None;
         };
         log(&format!("{verb} {name} (asked)"));
+        if self.svcs[i].kind == Kind::Builtin {
+            log(&format!("{name}: a step of the boot, done once: {verb} changes nothing"));
+            return None;
+        }
+        if verb == "stop" {
+            if let Some(why) = self.not_stopped(i) {
+                log(&format!("{name}: not stopped: {why}"));
+                return None;
+            }
+        }
         // asked by name: what the admin said holds, not what a reload did
         self.left.retain(|n| n != name);
         if verb == "stop" || verb == "restart" {
@@ -1049,7 +1086,8 @@ impl Init {
                         }
                     }
                     // back in a runlevel after a reload took it out: started again
-                    if self.svcs[i].state == State::Stopped && self.left.contains(&name) {
+                    // (a task too: its work is done again)
+                    if self.left.contains(&name) && self.svcs[i].pid.is_none() {
                         self.left.retain(|n| *n != name);
                         self.svcs[i].backoff.reset();
                         self.svcs[i].state = State::Waiting;
@@ -1059,7 +1097,13 @@ impl Init {
                 }
                 Some(Err(e)) => log(&format!("reload: {name}: {e}; the running one kept")),
                 _ => {
-                    if self.svcs[i].state != State::Stopped {
+                    // a task out of its runlevel: not run at the next boot, its work stays till then
+                    if let Some(why) = self.not_stopped(i) {
+                        if !self.left.contains(&name) {
+                            log(&format!("reload: {name} is in no runlevel now, not stopped: {why}"));
+                            self.left.push(name);
+                        }
+                    } else if self.svcs[i].state != State::Stopped {
                         self.stop(i);
                         stopped += 1;
                         if !self.left.contains(&name) {
@@ -1141,7 +1185,7 @@ impl Init {
         }
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until && self.svcs.iter().any(|s| s.pid.is_some()) {
-            for pid in reap_all().0 {
+            for (pid, _) in reap_all().0 {
                 if let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) {
                     s.pid = None;
                     let name = s.name.clone();
@@ -1226,7 +1270,7 @@ pub fn main() -> ! {
         sigprocmask(SIG_BLOCK, &set, std::ptr::null_mut());
         reboot(RB_DISABLE_CAD);
     }
-    let mut init = Init { svcs: Vec::new(), begun, ctl: None, left: Vec::new() };
+    let mut init = Init { svcs: Vec::new(), begun, ctl: None, left: Vec::new(), runs: 0 };
     // The boot: a panic here hands over to OpenRC.
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| init.boot())).is_err() {
         fall_back("phai-init failed while booting");
@@ -1255,8 +1299,8 @@ pub fn main() -> ! {
             _ => {}
         }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            for pid in reap_all().0 {
-                init.ended(pid);
+            for (pid, ok) in reap_all().0 {
+                init.ended(pid, ok);
             }
             if let Some(h) = init.read_ctl() {
                 how = Some(h);
@@ -1292,7 +1336,7 @@ fn boot(&mut self) {
     mount_fs("proc", "/proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "");
     mount_fs("sysfs", "/sys", MS_NOSUID | MS_NODEV | MS_NOEXEC, "");
     mount_fs("tmpfs", "/run", MS_NOSUID | MS_NODEV, "mode=0755");
-    let _ = std::fs::create_dir_all(STATE);
+    let _ = std::fs::create_dir_all(TASKS);
     // openrc-run's state directory, so Alpine's scripts run without OpenRC as PID 1
     let _ = std::fs::create_dir_all("/run/openrc");
     let _ = std::fs::write("/run/openrc/softlevel", "default");
@@ -1396,7 +1440,65 @@ fn boot(&mut self) {
 }
 }
 
-/// `phai-init start|stop|restart NAME`, `reboot`, `poweroff`: a line to the running PID 1.
+/// `phai-init start|stop|restart NAME` and rc-service's: asked of PID 1, and answered with what
+/// came of it as far as it can be known. A stop that leaves things as they are is an error that
+/// says so; a task's run is waited for, and its failure is ours. A service started or restarted is
+/// asked for only: `status` says how it goes.
+pub fn order_service(verb: &str, name: &str) -> Result<(), String> {
+    // a service `phai-init reload` has just been asked for is there a moment later
+    let until = Instant::now() + Duration::from_secs(2);
+    let state = loop {
+        let text = std::fs::read_to_string(format!("{STATE}/status")).map_err(|_| "phai-init is not PID 1 here")?;
+        if let Some((s, kind)) = crate::state_of(&text, name) {
+            if kind == "builtin" {
+                return Err(format!("{name}: a step of the boot, done once: {verb} changes nothing"));
+            }
+            break s.to_string();
+        }
+        if Instant::now() >= until {
+            return if verb == "stop" { Ok(()) } else { Err(format!("{name} is in no runlevel: rc-update add {name}, then phai-init reload")) };
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // a file that cannot be read is PID 1's to judge: it has the one it started with
+    let svc = service_file(name).and_then(|t| Service::parse(name, &t).ok());
+    if let Some(why) = svc.as_ref().filter(|_| verb == "stop").and_then(|s| s.not_stopped(state == "running")) {
+        return Err(format!("{name}: not stopped: {why}"));
+    }
+    let file = format!("{TASKS}/{name}");
+    let last = || std::fs::read_to_string(&file).unwrap_or_default();
+    let before = last();
+    ask(&format!("{verb} {name}"))?;
+    let task = svc.filter(|s| s.once && !s.background && verb != "stop" && std::path::Path::new(TASKS).is_dir());
+    let Some(s) = task else { return Ok(()) };
+    let until = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < until {
+        match crate::task_ended(&before, &last()) {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                let log = std::fs::read(&s.log).unwrap_or_default();
+                let log = String::from_utf8_lossy(&log[log.len().saturating_sub(4096)..]).into_owned();
+                return Err(format!("{name} failed: {} ({})", log.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("it said nothing"), s.log));
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    Err(format!("{name}: no answer in 20 s: phai-init status {name}"))
+}
+
+/// The service's `status =` command, run as whoever asks: its exit code, None when it has none.
+/// `quiet` keeps its words back.
+pub fn check(name: &str, quiet: bool) -> Option<i32> {
+    let cmd = Service::parse(name, &service_file(name)?).ok()?.status?;
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", &format!("exec {cmd}")]).env("PATH", PATH).stdin(Stdio::null());
+    if quiet {
+        c.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    Some(c.status().ok().and_then(|s| s.code()).unwrap_or(4))
+}
+
+/// `reload`, `reboot`, `poweroff`, `start NAME`...: a line to the running PID 1.
 pub fn ask(line: &str) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(format!("{STATE}/ctl")).map_err(|e| format!("phai-init is not PID 1 here ({e})"))?;

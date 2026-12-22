@@ -251,6 +251,16 @@ pub fn openrc_own(name: &str) -> Option<&'static str> {
     }
 }
 
+/// phai-init's word for a service in OpenRC's, and `status`'s exit code (openrc-run(8): 0 started,
+/// 3 stopped): a task that is done is started, as OpenRC says of a script that only did something.
+pub fn phai_status(state: &str) -> (&str, i32) {
+    match state {
+        "running" => ("started", 0),
+        "done" => ("started (a task, done)", 0),
+        other => (other, 3),
+    }
+}
+
 /// A signal name or number (`TERM`, `SIGTERM`, `15`) for retry schedules.
 pub fn signal(s: &str) -> Option<i32> {
     let s = s.trim_start_matches("SIG");

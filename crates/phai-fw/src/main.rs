@@ -6,7 +6,14 @@
 //!                                 runlevel) and, with SERVICE, only when a port is `on SERVICE`:
 //!                                 what rc-update and a service's start run, never turning on a
 //!                                 firewall its admin turned off
-//!   phai-fw off                   take Phai's rules away (nothing filtered)
+//!   phai-fw off                   take Phai's rules away (nothing filtered): the one way to do it,
+//!                                 stopping the service leaves them
+//!   phai-fw status [--conf FILE]  what the kernel holds now, beside the file: 0 the file's rules,
+//!                                 1 rules there but not the file's, 3 none, 4 it cannot be asked
+//!
+//! `apply` fails closed: when the file cannot be read or the kernel refuses its rules, the rules
+//! already there stay; with none there (at boot), Alpine's base goes in with no port open. Either
+//! way it says so and ends with an error.
 //!   phai-fw show [--conf FILE]    print the rules that `apply` would put in place
 //!   phai-fw scan HOST [--udp] [FIRST-LAST]   what another machine sees: open, closed, filtered
 
@@ -27,12 +34,13 @@ fn main() -> ExitCode {
                 println!("# closed now: {} {} (on {}, not turned on)", if p.proto == phai_fw::TCP { "tcp" } else { "udp" }, p.port, p.service.unwrap_or_default());
             }
         }),
-        Some("apply") => ruleset(conf_path).and_then(|(rs, _)| apply(&rs)),
+        Some("apply") => ruleset(conf_path).and_then(|(rs, _)| apply(&rs)).map_err(closed),
         Some("refresh") => refresh(args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str), conf_path),
-        Some("off") => off(),
+        Some("off") => off().map(|_| println!("phai-fw: Phai's rules are out of the kernel, nothing is filtered; phai-fw apply puts them back")),
+        Some("status") => return status(conf_path),
         Some("scan") if args.len() > 1 => scan(&args[1], args.iter().any(|a| a == "--udp"), args.iter().skip(2).find(|a| a.contains('-') && !a.starts_with("--"))),
         _ => {
-            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
+            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | status [--conf FILE] | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
             return ExitCode::from(2);
         }
     };
@@ -49,7 +57,9 @@ fn read(path: Option<String>) -> Result<(Vec<phai_fw::Port>, conf::Links), Strin
     let path = path.unwrap_or_else(|| conf::PATH.to_string());
     Ok(match std::fs::read_to_string(&path) {
         Ok(t) => (conf::parse(&t).map_err(|e| format!("{path}: {e}"))?, conf::links(&t).map_err(|e| format!("{path}: {e}"))?),
-        Err(_) => (conf::default_ports(), conf::Links::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (conf::default_ports(), conf::Links::default()),
+        // there and not readable: not the default's open ports in its place
+        Err(e) => return Err(format!("{path}: {e}")),
     })
 }
 
@@ -78,6 +88,48 @@ fn apply(rs: &Ruleset) -> Result<(), String> {
     Ok(())
 }
 
+/// The rules could not be put in place: what was there stays; with nothing there, no port is open.
+#[cfg(target_os = "linux")]
+fn closed(why: String) -> String {
+    if phai_fw::net::table("phai").is_ok_and(|t| phai_fw::seen::open(&t).is_none()) {
+        return format!("{why}; the rules from before stay");
+    }
+    match apply(&Ruleset::new(&[])) {
+        Ok(()) => format!("{why}; no rules were there, so every port is closed until phai-fw apply works"),
+        Err(e) => format!("{why}; no rules are there, and closing every port failed too: {e}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn status(path: Option<String>) -> ExitCode {
+    use phai_fw::seen::{open, standing, Standing};
+    let t = match phai_fw::net::table("phai") {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("phai-fw: cannot ask the kernel for its rules: {e}");
+            return ExitCode::from(4);
+        }
+    };
+    let s = match ruleset(path) {
+        Ok((rs, _)) => standing(&t, &rs),
+        Err(e) => open(&t).map(Standing::NotThere).unwrap_or(Standing::Differs(e)),
+    };
+    match s {
+        Standing::AsConf(n) => {
+            println!("phai-fw: in place: {n} rules in the kernel, as firewall.conf says");
+            ExitCode::SUCCESS
+        }
+        Standing::Differs(why) => {
+            println!("phai-fw: in place, but not as firewall.conf says: {why}");
+            ExitCode::from(1)
+        }
+        Standing::NotThere(why) => {
+            println!("phai-fw: NOT in place, nothing is filtered: {why}; phai-fw apply puts it back");
+            ExitCode::from(3)
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn off() -> Result<(), String> {
     let (batch, seqs) = phai_fw::nft::remove("phai", 1);
@@ -87,6 +139,17 @@ fn off() -> Result<(), String> {
 #[cfg(not(target_os = "linux"))]
 fn apply(_: &Ruleset) -> Result<(), String> {
     Err("the rules go to Linux's kernel; `show` and `scan` work here".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn closed(why: String) -> String {
+    why
+}
+
+#[cfg(not(target_os = "linux"))]
+fn status(_: Option<String>) -> ExitCode {
+    eprintln!("phai-fw: the rules are in Linux's kernel");
+    ExitCode::from(4)
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -192,7 +192,7 @@ fn forward_and_masquerade_for_the_vpn() {
     assert_eq!(conf::links("# forward x\n").unwrap(), conf::Links::default());
 
     let rs = Ruleset::with_links(&conf::parse(text).unwrap(), &links);
-    assert_eq!(rs.forward.len(), 4, "clamp, replies, invalid, the interface");
+    assert_eq!(rs.forward.len(), 5, "clamp, replies, invalid, the interface, the last drop");
     assert_eq!(rs.forward[0].verdict, Verdict::ClampMss);
     assert_eq!(rs.nat.len(), 1);
     let shown = rs.describe();
@@ -227,7 +227,7 @@ fn forward_and_masquerade_for_the_vpn() {
 
     // no forward line: the forward chain stays empty, no NAT chain at all (no nf_nat needed)
     let plain = Ruleset::new(&conf::default_ports());
-    assert!(plain.forward.is_empty() && plain.nat.is_empty());
+    assert!(plain.forward.len() == 1 && plain.nat.is_empty(), "only the last drop");
 }
 
 #[test]
@@ -304,4 +304,93 @@ fn refresh_never_turns_on_a_firewall_turned_off() {
     assert!(conf::refresh_wanted(&ports, Some("phai-ssh"), |s| s == "phai-fw"), "SSH turned off: closed now");
     assert!(conf::refresh_wanted(&ports, None, |s| s == "phai-fw"));
     assert!(!conf::refresh_wanted(&ports, Some("phai-smb"), |_| true), "no port `on phai-smb`: no change");
+}
+
+/// Our own batch read back as the kernel would dump it (the same messages, NEWTABLE and on).
+fn as_dumped(rs: &Ruleset) -> Vec<(u16, Vec<u8>)> {
+    let (batch, _) = nft::apply(rs, 1);
+    let mut out = Vec::new();
+    assert_eq!(net_dumped(&batch, &mut out), (true, true));
+    // the batch's first and last messages and the deletion are not in a dump
+    out.into_iter().filter(|(k, b)| [nft::NFT_MSG_NEWTABLE, nft::NFT_MSG_NEWCHAIN, nft::NFT_MSG_NEWRULE].contains(k) && !b.is_empty()).collect()
+}
+
+fn net_dumped(b: &[u8], out: &mut Vec<(u16, Vec<u8>)>) -> (bool, bool) {
+    seen::dumped(b, out).unwrap()
+}
+
+#[test]
+fn status_tells_the_kernels_rules_from_the_files() {
+    use seen::{open, standing, table, Standing};
+    let rs = Ruleset::new(&conf::default_ports());
+    let msgs = as_dumped(&rs);
+    let t = table("phai", &msgs);
+    assert_eq!(t.chains.iter().map(|c| (c.name.as_str(), c.rules.len())).collect::<Vec<_>>(), [("input", rs.input.len()), ("forward", 1), ("output", 0)]);
+    assert_eq!(standing(&t, &rs), Standing::AsConf(rs.len()));
+
+    // nothing there; another's table only; asleep; a chain that lets in by default or is gone
+    assert!(matches!(standing(&table("phai", &[]), &rs), Standing::NotThere(_)));
+    assert!(matches!(standing(&table("filter", &msgs), &rs), Standing::NotThere(_)));
+    let bad = |f: &dyn Fn(&mut seen::Table)| {
+        let mut t = t.clone();
+        f(&mut t);
+        open(&t).is_some()
+    };
+    assert!(bad(&|t| t.dormant = true));
+    assert!(bad(&|t| t.chains[0].policy = Some(nft::NF_ACCEPT)));
+    assert!(bad(&|t| t.chains[0].hook = None));
+    assert!(bad(&|t| t.chains.remove(1).rules.clear()));
+
+    // a rule put in, taken out, or a port closed in the file since
+    for f in [&(|t: &mut seen::Table| t.chains[0].rules.insert(0, String::new())) as &dyn Fn(&mut seen::Table), &|t| drop(t.chains[0].rules.pop())] {
+        let mut t = t.clone();
+        f(&mut t);
+        assert!(matches!(standing(&t, &rs), Standing::Differs(_)));
+    }
+    assert!(matches!(standing(&t, &Ruleset::new(&[])), Standing::Differs(_)));
+    // closed after a file that could not be read: there, and not the file's
+    let shut = table("phai", &as_dumped(&Ruleset::new(&[])));
+    assert_eq!(open(&shut), None);
+    assert!(matches!(standing(&shut, &rs), Standing::Differs(_)));
+    // a Thai comment longer than the kernel is given is still the same rule
+    let long = Ruleset::new(&conf::parse(&format!("tcp 9 {}\n", "ก".repeat(100))).unwrap());
+    assert_eq!(standing(&table("phai", &as_dumped(&long)), &long), Standing::AsConf(long.len()));
+}
+
+#[test]
+fn a_dump_that_ends_fails_or_is_cut() {
+    let msg = |kind: u16, flags: u16, body: &[u8]| {
+        let mut b = ((16 + body.len()) as u32).to_ne_bytes().to_vec();
+        b.extend_from_slice(&kind.to_ne_bytes());
+        b.extend_from_slice(&flags.to_ne_bytes());
+        b.extend_from_slice(&[0; 8]);
+        b.extend_from_slice(body);
+        b
+    };
+    let mut out = Vec::new();
+    assert_eq!(net_dumped(&msg(3, 0, &[0; 4]), &mut out), (false, true));
+    assert_eq!(net_dumped(&msg(3, 0x10, &[0; 4]), &mut out), (false, false), "changed while it was read");
+    assert_eq!(seen::dumped(&msg(2, 0, &(-1i32).to_ne_bytes()), &mut out).unwrap_err().raw_os_error(), Some(1), "not root");
+    let mut cut = msg(0x0a00, 0, &[0; 40]);
+    cut.truncate(30);
+    assert!(seen::dumped(&cut, &mut out).is_err());
+    // attributes that lie about their length: read as far as they go, no panic
+    for n in 0..64u8 {
+        let _ = seen::table("phai", &[(0, vec![n; n as usize]), (3, vec![n, 0, 4, 0x80, 9, 0]), (6, vec![8, 0, 7, 0, 0, 200, 1, 1])]);
+    }
+}
+
+/// A chain that drops only by its policy lets packets in for a moment whenever `apply` puts a new
+/// table in the old one's place (Linux 6.18.68, 2026-12-22: 1,296 of 3,499,167 packets to a closed
+/// port in 1,000 applies). Its last rule must drop, without a condition.
+#[test]
+fn every_dropping_chain_ends_in_a_drop() {
+    let links = conf::links("forward wg0\nmasquerade wg0\n").unwrap();
+    for rs in [Ruleset::new(&[]), Ruleset::new(&conf::default_ports()), Ruleset::with_links(&conf::default_ports(), &links)] {
+        for chain in [&rs.input, &rs.forward] {
+            let last = chain.last().unwrap();
+            assert!(last.matches.is_empty() && last.verdict == Verdict::Drop);
+            assert_eq!(chain.iter().filter(|r| r.matches.is_empty()).count(), 1, "nothing after it, nothing like it before");
+        }
+    }
 }

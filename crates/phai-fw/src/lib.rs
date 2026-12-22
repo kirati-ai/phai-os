@@ -10,6 +10,7 @@
 
 pub mod conf;
 pub mod nft;
+pub mod seen;
 #[cfg(target_os = "linux")]
 pub mod net;
 
@@ -230,7 +231,14 @@ impl Ruleset {
     }
 
     pub fn with_links(ports: &[Port], links: &conf::Links) -> Ruleset {
-        Ruleset { table: "phai".into(), input: input_rules(ports), forward: forward_rules(links), nat: nat_rules(links) }
+        let mut r = Ruleset { table: "phai".into(), input: input_rules(ports), forward: forward_rules(links), nat: nat_rules(links) };
+        // the policy alone is not enough: when a table takes another's place, the kernel (6.18,
+        // seen) unhooks the old chain before the new one's drop policy counts, and for that moment
+        // the new chain lets everything in that no rule stops. A last rule stops it.
+        for chain in [&mut r.input, &mut r.forward] {
+            chain.push(rule(vec![], Verdict::Drop, "Drop everything else"));
+        }
+        r
     }
 
     /// How many rules in all.

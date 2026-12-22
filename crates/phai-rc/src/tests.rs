@@ -88,3 +88,20 @@ fn rc_update_lets_the_firewall_follow() {
     assert_eq!(c, ["/usr/local/bin/phai-fw".to_string(), "refresh".into(), "phai-ssh".into()]);
     assert_eq!(firewall_refresh("phai-fw"), None, "the firewall's own link turns nothing on");
 }
+
+#[test]
+fn a_task_done_is_started_and_a_failed_one_is_not() {
+    assert_eq!(phai_status("running"), ("started", 0));
+    assert_eq!(phai_status("done").1, 0);
+    for s in ["failed", "stopped", "broken", "waiting"] {
+        assert_eq!(phai_status(s), (s, 3));
+    }
+}
+
+/// The firewall's OpenRC script (the way back): no path of it takes the rules away.
+#[test]
+fn the_firewalls_script_never_takes_the_rules_away() {
+    let s = include_str!("../../../server/iso/overlay/etc/init.d/phai-fw");
+    assert!(!s.lines().any(|l| l.trim_start().starts_with("/usr/local/bin/phai-fw off")));
+    assert_eq!(extra_commands(s), ["reload"]);
+}

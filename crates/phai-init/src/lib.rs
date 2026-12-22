@@ -32,6 +32,8 @@ pub const STATE: &str = "/run/phai-init";
 /// user = nobody                   # run as this person (before lines still run as root)
 /// ready = /run/sshd.pid           # it is ready when this path exists (the boot waits for it)
 /// after = syslog phaid            # start after these (each line: names apart by spaces)
+/// stays = the rules stay: off     # (once) a stop leaves what it did in place, and says this
+/// status = /usr/local/bin/x status # asked what is really so: its words and exit code are the status
 /// ```
 ///
 /// docs/services.md is the whole of it.
@@ -50,9 +52,25 @@ pub struct Service {
     pub user: Option<String>,
     pub ready: Option<String>,
     pub after: Vec<String>,
+    /// A task whose work outlives it (the firewall's rules in the kernel): said when someone asks
+    /// to stop it, with how to undo the work on purpose.
+    pub stays: Option<String>,
+    /// The command that looks at what the service did, for `status NAME`.
+    pub status: Option<String>,
 }
 
 impl Service {
+    /// Why asking this service to stop changes nothing, None when a stop does stop it. A task that
+    /// has ended has nothing to stop, and nothing undoes its work: said, never shown as stopped.
+    /// `running` is whether its process is there now; a task with `stays` is let finish.
+    pub fn not_stopped(&self, running: bool) -> Option<String> {
+        match &self.stays {
+            Some(s) => Some(s.clone()),
+            None if self.once && !running => Some("a task that has ended: nothing runs, and what it did is not undone".into()),
+            None => None,
+        }
+    }
+
     pub fn parse(name: &str, text: &str) -> Result<Service, String> {
         let mut s = Service { name: name.into(), log: format!("/var/log/{name}.log"), ..Service::default() };
         for (n, line) in text.lines().enumerate() {
@@ -78,11 +96,16 @@ impl Service {
                 "user" => s.user = Some(v.into()),
                 "ready" => s.ready = Some(v.into()),
                 "after" => s.after.extend(v.split_whitespace().map(str::to_string)),
+                "stays" => s.stays = Some(v.into()),
+                "status" => s.status = Some(v.into()),
                 _ => return Err(format!("{name} line {}: unknown key {k}", n + 1)),
             }
         }
         if s.run.is_empty() {
             return Err(format!("{name}: no run line"));
+        }
+        if s.stays.is_some() && !s.once {
+            return Err(format!("{name}: stays is for a task (once = yes)"));
         }
         Ok(s)
     }
@@ -178,6 +201,22 @@ pub fn status_json(text: &str) -> String {
         out += &format!("{{\"name\":\"{}\",\"state\":\"{}\",\"kind\":\"{}\",\"pid\":{pid},\"restarts\":{}}}", esc(w[0]), esc(w[1]), esc(w[2]), w[6].parse::<u32>().unwrap_or(0));
     }
     out + "]}"
+}
+
+/// A service's state and kind from the status file's text.
+pub fn state_of<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+    text.lines().skip(1).find_map(|l| {
+        let mut w = l.split_whitespace();
+        (w.next() == Some(name)).then(|| w.next().zip(w.next())).flatten()
+    })
+}
+
+/// What the file of a task's last run says (`tasks/NAME`: a number that grows with each run, then
+/// ok or failed) when it is not `before` any more: whether that run went well.
+pub fn task_ended(before: &str, now: &str) -> Option<bool> {
+    let mut w = now.split_whitespace();
+    let (_, how) = (w.next()?, w.next()?);
+    (now != before).then_some(how == "ok")
 }
 
 /// inittab(5) as BusyBox reads it: `id:runlevels:action:process`; the `respawn` lines with

@@ -294,3 +294,35 @@ fn the_hardware_clock_local_or_utc() {
         assert!(!disk_worth_reading(no), "{no}");
     }
 }
+
+#[test]
+fn a_stop_that_undoes_nothing_says_so() {
+    // the firewall's file as it is on the CD
+    let fw = Service::parse("phai-fw", include_str!("../../../server/iso/overlay/etc/phai/services/phai-fw")).unwrap();
+    assert!(fw.once && !fw.background);
+    assert!(fw.not_stopped(false).unwrap().contains("phai-fw off"), "the way to do it on purpose");
+    assert!(fw.not_stopped(true).is_some(), "putting the rules in is let finish");
+    assert_eq!(fw.status.as_deref(), Some("/usr/local/bin/phai-fw status"));
+
+    // any other task that has ended; one still at work (phai-encrypt) and a service do stop
+    let task = Service::parse("x", "run = a\nonce = yes\n").unwrap();
+    assert!(task.not_stopped(false).unwrap().contains("not undone"));
+    assert_eq!(task.not_stopped(true), None);
+    let long = Service::parse("x", "run = a\nonce = background\n").unwrap();
+    assert_eq!(long.not_stopped(true), None);
+    assert!(long.not_stopped(false).is_some());
+    let service = Service::parse("x", "run = a\n").unwrap();
+    assert_eq!((service.not_stopped(true), service.not_stopped(false)), (None, None));
+    assert!(Service::parse("x", "run = a\nstays = b\n").is_err(), "a service that runs is stopped");
+}
+
+#[test]
+fn how_a_tasks_run_ended() {
+    assert_eq!(task_ended("", ""), None, "never asked for, not ended yet");
+    assert_eq!(task_ended("4 ok\n", "4 ok\n"), None);
+    assert_eq!(task_ended("4 ok\n", "5 ok\n"), Some(true));
+    assert_eq!(task_ended("", "1 failed\n"), Some(false));
+    assert_eq!(task_ended("4 ok\n", "5"), None, "half a line");
+    let text = "phai-init 0.1.0 up 31.5 s\nphai-fw        done     phai     pid -      restarts 0\n";
+    assert_eq!((state_of(text, "phai-fw"), state_of(text, "phai"), state_of(text, "phai-init"), state_of("", "x")), (Some(("done", "phai")), None, None, None));
+}
