@@ -74,7 +74,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop0"
-text = "เว็บ เมล ไฟล์ ออฟฟิศ หนัง เพลง พร้อมใช้"
+text = "เว็บ ไฟล์ ออฟฟิศ หนัง เพลง พร้อมใช้"
 font_size = 10
 bounds = [64, 157, 290, 20]
 anchor = "left top"
@@ -90,7 +90,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop1"
-text = "รันโปรแกรม Windows ได้ ไม่ต้องมี Windows"
+text = "เปลี่ยนธีมได้ 12 แบบ ทั้งสว่างและมืด"
 font_size = 10
 bounds = [64, 195, 290, 20]
 anchor = "left top"
@@ -138,7 +138,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop4"
-text = "ติดตั้งจากแผ่นในราว 4 นาที ไม่ต้องต่อเน็ต"
+text = "ติดตั้งจากแผ่นเดียว ไม่ต้องต่อเน็ต"
 font_size = 10
 bounds = [64, 309, 290, 20]
 anchor = "left top"
@@ -154,7 +154,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop5"
-text = "จอของไผ่เอง วาดด้วย CPU ไม่ต้องมีการ์ดจอ"
+text = "จอของไผ่เอง วาดด้วย CPU ไม่ต้องใช้การ์ดจอแรง"
 font_size = 10
 bounds = [64, 347, 290, 20]
 anchor = "left top"
@@ -227,7 +227,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server1"
-text = "เบา: ใช้หน่วยความจำราว 100 MB"
+text = "เบา: ใช้หน่วยความจำราว 130 ถึง 220 MB"
 font_size = 10
 bounds = [434, 195, 290, 20]
 anchor = "left top"
@@ -243,7 +243,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server2"
-text = "ดูแลจากหน้าเว็บภาษาไทยหรือมือถือ"
+text = "ดูแลจากเครื่องอื่นได้ ผ่านหน้าเว็บภาษาไทย"
 font_size = 10
 bounds = [434, 233, 290, 20]
 anchor = "left top"
@@ -259,7 +259,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server3"
-text = "เข้าด้วย QR และ PIN ไม่ต้องจำรหัสยาว"
+text = "เข้าด้วยรหัสผ่าน กับรหัส 6 หลักจากมือถือ"
 font_size = 10
 bounds = [434, 271, 290, 20]
 anchor = "left top"
@@ -275,7 +275,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server4"
-text = "สำรองข้อมูลทุกคืน เก็บ 7 วัน กู้คืนได้"
+text = "สำรองข้อมูลทุกคืน เก็บ 7 ชุดล่าสุด กู้คืนได้"
 font_size = 10
 bounds = [434, 309, 290, 20]
 anchor = "left top"
@@ -291,7 +291,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server5"
-text = "อัปเดตที่มีลายเซ็น ปลอดภัย ย้อนกลับได้"
+text = "อัปเดตมีลายเซ็น สำรองข้อมูลก่อนติดตั้งทุกครั้ง"
 font_size = 10
 bounds = [434, 347, 290, 20]
 anchor = "left top"
@@ -307,7 +307,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server6"
-text = "หาเครื่องในออฟฟิศเจอเอง ใช้ได้ทั้ง PC และบอร์ด ARM"
+text = "เดสก์ท็อปไผ่ในออฟฟิศหาเซิร์ฟเวอร์เจอเอง"
 font_size = 10
 bounds = [434, 385, 290, 20]
 anchor = "left top"

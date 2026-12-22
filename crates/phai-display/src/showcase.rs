@@ -13,9 +13,21 @@ pub struct Showcase {}
 
 impl ShowcaseEvents for Showcase {}
 
-/// The form's state: its own words in its sheet.
+/// The form's state: its words in the desktop's language (showcase.en.phs), in its sheet.
 pub fn live() -> Live {
-    Live { css: crate::showcase_ui::sheet(), ..Live::default() }
+    live_in(&phai_surface::words::language())
+}
+
+/// Its window's title in the desktop's language.
+pub fn title() -> &'static str {
+    crate::showcase_ui::title_in(live().words)
+}
+
+/// The same in the language `lang` (a test's).
+fn live_in(lang: &str) -> Live {
+    let mut l = Live { css: crate::showcase_ui::sheet(), ..Live::default() };
+    crate::showcase_ui::set_language(&mut l, lang);
+    l
 }
 
 /// The window's inside `r`.
@@ -45,5 +57,20 @@ mod tests {
             }
         }
         assert!(live().css.is_some(), "desktop.css's look");
+    }
+
+    /// In English its words are English (they stayed Thai until 2026-12-22), and neither language promises what no CD
+    /// has: Windows programs (off since 2026-12-14), a mail program on the Desktop.
+    #[test]
+    fn its_words_in_both_languages_promise_what_is_there() {
+        let en = live_in("en");
+        for c in crate::showcase_ui::FORM.controls.iter().filter(|c| !c.text.is_empty()) {
+            let e = phai_surface::words::word(en.words, &format!("{}.Text", c.id), c.text);
+            assert!(!e.chars().any(|ch| ('\u{0E01}'..='\u{0E5B}').contains(&ch)), "{}: {e}", c.id);
+            for words in [c.text, e] {
+                assert!(!["Windows", "เมล", " mail"].iter().any(|w| words.contains(w)), "{}: {words}", c.id);
+            }
+        }
+        assert!(live_in("th").words.is_none(), "Thai is the form's own");
     }
 }

@@ -6480,7 +6480,7 @@ mod desk {
                         return shell::app_index(cmd).map(|j| shell::apps()[j].full()).unwrap_or_else(|| cmd.to_string());
                     }
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
-                    _ => "ไผ่มีอะไรให้",
+                    _ => phai_display::showcase::title(),
                 }
                 .to_string();
             }
