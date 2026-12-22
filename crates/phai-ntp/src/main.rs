@@ -100,6 +100,72 @@ fn resolve(name: &str, n: usize) -> Vec<SocketAddr> {
     }
 }
 
+/// A name, how many of its addresses are asked at most, and those found now (each with its IPv6 zone).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+type Found = (String, usize, Vec<(SocketAddr, String)>);
+
+/// The most servers asked, whatever the file, the names and the LAN say.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MOST_PEERS: usize = 64;
+
+/// Puts a name's addresses among the servers asked; true when one is new. A name keeps at most `n`:
+/// the pool answers with others every hour, so a new one only takes the place of one that does not
+/// answer, and the list never grows with time.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn add(peers: &mut Vec<Peer>, name: &str, n: usize, addrs: &[(SocketAddr, String)]) -> bool {
+    let mut new = false;
+    for (a, zone) in addrs {
+        if peers.iter().any(|p| p.addr == *a) {
+            continue;
+        }
+        let peer = Peer::new(name.to_string(), *a, zone.clone());
+        if peers.iter().filter(|p| p.name == name).count() < n && peers.len() < MOST_PEERS {
+            peers.push(peer);
+        } else if let Some(old) = peers.iter_mut().find(|p| p.name == name && p.reach == 0 && !p.gone && !addrs.iter().any(|(b, _)| *b == p.addr)) {
+            *old = peer;
+        } else {
+            continue;
+        }
+        new = true;
+    }
+    new
+}
+
+/// Looks every name up, and the LAN's Phai Servers when the file says so, sending each as it is found.
+#[cfg(target_os = "linux")]
+fn look(c: &phai_ntp::conf::Conf, to: &std::sync::mpsc::Sender<Found>) {
+    for (name, n) in c.servers.iter().filter(|(name, _)| name.parse::<IpAddr>().is_err()) {
+        let addrs = resolve(name, *n).into_iter().map(|a| (a, String::new())).collect();
+        if to.send((name.clone(), *n, addrs)).is_err() {
+            return;
+        }
+    }
+    if !c.find {
+        return;
+    }
+    let Ok(found) = phai_discover::net::browse("_phai._tcp", Duration::from_secs(2)) else { return };
+    let here = phai_discover::net::here();
+    let mine = here.ips();
+    for f in found {
+        // IPv4 first; a machine on this link by IPv6 alone by its IPv6 address (a link-local one
+        // through the interface it answered on)
+        let at = match (f.addr, f.addr6) {
+            (Some(ip), _) => Some(SocketAddr::new(IpAddr::V4(ip), PORT)),
+            (None, Some(ip)) => {
+                let scope = if phai_discover::here::is_link_local(&ip) { here.links6().into_iter().find(|l| l.1 == f.link).map(|l| l.0) } else { Some(0) };
+                scope.map(|s| SocketAddr::V6(std::net::SocketAddrV6::new(ip, PORT, 0, s)))
+            }
+            (None, None) => None,
+        };
+        if let Some(at) = at.filter(|a| !mine.contains(&a.ip())) {
+            let zone = if at.is_ipv6() { f.link.clone() } else { String::new() };
+            if to.send((f.host.clone(), 1, vec![(at, zone)])).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 /// The asking sockets: IPv4, and IPv6 when the machine has it (None without).
 struct Socks {
     v4: UdpSocket,
@@ -227,6 +293,7 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
     }
     let mut peers: Vec<Peer> = Vec::new();
     let mut resolved_at: Option<Instant> = None;
+    let mut looking: Option<std::sync::mpsc::Receiver<Found>> = None;
     let mut stepped = false;
     let mut last_sync: Option<Instant> = None;
     let mut burst = 4; // iburst: the first four polls 2 s apart, so the clock is right soon after boot
@@ -237,42 +304,38 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
         // Names again every hour, or while none answers (the network may have just come up).
         let none_reach = peers.iter().all(|p| p.reach == 0);
         if resolved_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if none_reach { 30 } else { 3600 })) {
-            let mut fresh: Vec<(String, SocketAddr, String)> = Vec::new();
+            // A server given by its number needs no name service: asked at once. Names are looked up
+            // beside the loop: with no internet a lookup takes many seconds, and nothing waits for it.
             for (name, n) in &c.servers {
-                for a in resolve(name, *n) {
-                    fresh.push((name.clone(), a, String::new()));
+                if let Ok(ip) = name.parse::<IpAddr>() {
+                    add(&mut peers, name, *n, &[(SocketAddr::new(ip, PORT), String::new())]);
                 }
             }
-            #[cfg(unix)]
-            if c.find {
-                if let Ok(found) = phai_discover::net::browse("_phai._tcp", Duration::from_secs(2)) {
-                    let here = phai_discover::net::here();
-                    let mine = here.ips();
-                    for f in found {
-                        // IPv4 first; a machine on this link by IPv6 alone by its IPv6 address (a
-                        // link-local one through the interface it answered on)
-                        let to = match (f.addr, f.addr6) {
-                            (Some(ip), _) => Some(SocketAddr::new(IpAddr::V4(ip), PORT)),
-                            (None, Some(ip)) => {
-                                let scope = if phai_discover::here::is_link_local(&ip) { here.links6().into_iter().find(|l| l.1 == f.link).map(|l| l.0) } else { Some(0) };
-                                scope.map(|s| SocketAddr::V6(std::net::SocketAddrV6::new(ip, PORT, 0, s)))
-                            }
-                            (None, None) => None,
-                        };
-                        if let Some(to) = to.filter(|a| !mine.contains(&a.ip())) {
-                            let zone = if to.is_ipv6() { f.link.clone() } else { String::new() };
-                            fresh.push((f.host.clone(), to, zone));
-                        }
+            if looking.is_none() {
+                let (to, from) = std::sync::mpsc::channel();
+                let c = c.clone();
+                std::thread::spawn(move || look(&c, &to));
+                looking = Some(from);
+            }
+            resolved_at = Some(Instant::now());
+        }
+        while let Some(from) = &looking {
+            match from.try_recv() {
+                Ok((name, n, addrs)) => {
+                    if add(&mut peers, &name, n, &addrs) && last_sync.is_none() {
+                        burst = 4; // names found late are asked as quickly as at the start
                     }
                 }
-            }
-            for (name, a, zone) in fresh {
-                if !peers.iter().any(|p| p.addr == a) {
-                    peers.push(Peer::new(name, a, zone));
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    peers.retain(|p| !p.gone);
+                    looking = None;
                 }
             }
-            peers.retain(|p| !p.gone);
-            resolved_at = Some(Instant::now());
+        }
+        // Until the clock is kept, what is being asked is said from the start, not after a minute.
+        if !once && last_sync.is_none() {
+            write_status(&peers, &[], None, &sys.lock().unwrap());
         }
 
         // Ask every peer that is due.
@@ -390,7 +453,7 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
 
         let next = peers.iter().map(|p| p.next).min().unwrap_or(Instant::now() + Duration::from_secs(30));
         if let Some(d) = next.checked_duration_since(Instant::now()) {
-            std::thread::sleep(d.min(Duration::from_secs(30)));
+            std::thread::sleep(d.min(Duration::from_secs(if looking.is_some() { 1 } else { 30 })));
         }
     }
 }
@@ -433,5 +496,42 @@ fn serve(s: UdpSocket, sys: std::sync::Arc<std::sync::Mutex<System>>) {
         if let Some(a) = answer(&req, &sys, received, Stamp::now()) {
             let _ = s.send_to(&a.to_bytes(), from);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(n: u32) -> (SocketAddr, String) {
+        (SocketAddr::new(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n)), PORT), String::new())
+    }
+
+    /// The pool answers with four others every hour for a year: four are asked, never more; one that
+    /// answers stays, one that does not gives its place.
+    #[test]
+    fn the_pool_does_not_grow() {
+        let mut peers = Vec::new();
+        assert!(add(&mut peers, "pool", 4, &[at(1), at(2), at(3), at(4)]));
+        assert!(!add(&mut peers, "pool", 4, &[at(1), at(2)]), "the same ones are not new");
+        peers[0].reach = 1;
+        for h in 1..8760 {
+            assert!(add(&mut peers, "pool", 4, &[at(h * 4 + 1), at(h * 4 + 2), at(h * 4 + 3), at(h * 4 + 4)]));
+            assert_eq!(peers.len(), 4);
+            assert_eq!(peers[0].addr, at(1).0, "the one that answers stays");
+        }
+        assert!(peers[1..].iter().all(|p| p.addr >= at(8759 * 4).0), "the newest took the silent ones' places");
+        peers.iter_mut().for_each(|p| p.reach = 1);
+        assert!(!add(&mut peers, "pool", 4, &[at(9)]), "all answer: nothing changes");
+        // one that said it must not be asked again is not asked again under another hour's answer
+        peers[1].gone = true;
+        peers[1].reach = 0;
+        let a = peers[1].addr;
+        assert!(!add(&mut peers, "pool", 4, &[(a, String::new())]));
+        // a LAN full of names: a limit
+        for i in 0..1000 {
+            add(&mut peers, &format!("h{i}"), 1, &[at(100_000 + i)]);
+        }
+        assert_eq!(peers.len(), MOST_PEERS);
     }
 }
