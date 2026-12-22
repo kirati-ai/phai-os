@@ -1193,6 +1193,7 @@ name = "phai-center"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+ "phai-icon",
  "phai-image",
  "phai-surface",
  "phai-ui",
