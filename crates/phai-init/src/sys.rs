@@ -1329,6 +1329,12 @@ pub fn main() -> ! {
     }
 }
 
+/// What did not start in this boot, a name a line: at each failure, so a person who signs in before the last service
+/// is up is told too.
+fn write_failed(failed: &[String]) {
+    let _ = std::fs::write(FAILED, failed.iter().map(|n| format!("{n}\n")).collect::<String>());
+}
+
 impl Init {
 /// The runlevels in order; each service started when its turn comes, as OpenRC does.
 fn boot(&mut self) {
@@ -1366,12 +1372,25 @@ fn boot(&mut self) {
     let mut splash = Splash::new();
     // the steps that did not start: told to the boot screen as they fail, kept for phai-display
     let mut failed: Vec<String> = Vec::new();
+    // the firewall was wanted and nothing keeps anyone out: no network
+    let mut open = false;
     for (level, names) in plan {
         for name in names {
             let t0 = uptime();
             let mut ok = true;
             splash.start_when_ready();
             splash.say(&splash_step_line(&all, times.len(), &last));
+            if open && crate::needs_the_firewall(&name) {
+                log(&format!("{level}/{name}: not started: no firewall ({} did not work)", crate::CLOSE));
+                splash.say(&splash_fail_line(&name));
+                // shown as failed; `start` tries it, once the firewall is mended
+                let kind = if name == "networking" { Kind::Builtin } else { Kind::OpenRc };
+                self.svcs.push(Svc { name: name.clone(), kind, pid: None, state: State::Failed, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
+                failed.push(name.clone());
+                write_failed(&failed);
+                times.push((name.clone(), uptime() - t0));
+                continue;
+            }
             match step(&name, service_file(&name).as_deref()) {
                 Ok(Step::Builtin(b)) => {
                     builtin(&b);
@@ -1417,6 +1436,11 @@ fn boot(&mut self) {
                 log(&format!("{level}/{name}: did not start; the boot goes on"));
                 splash.say(&splash_fail_line(&name));
                 failed.push(name.clone());
+                write_failed(&failed);
+                if name == crate::FIREWALL {
+                    open = !run(crate::CLOSE, Duration::from_secs(30), STEP_LOG);
+                    log(if open { "no firewall and no way to close the ports: the network is not started" } else { "the firewall did not start as set: what is not let in is closed (phai-fw status)" });
+                }
             }
             log(&format!("{level}/{name}: {:.2} s", uptime() - t0));
             times.push((name.clone(), uptime() - t0));
@@ -1426,7 +1450,7 @@ fn boot(&mut self) {
     splash.start_when_ready();
     splash.say(&splash_line(1.0, splash_words("phai-display"), "phai-display"));
     splash.say("done\n");
-    let _ = std::fs::write(FAILED, failed.iter().map(|n| format!("{n}\n")).collect::<String>());
+    write_failed(&failed);
     // this boot's times, for the next boot's bar (the disk is writable by now)
     let _ = std::fs::create_dir_all("/var/lib/phai");
     if let Err(e) = std::fs::write(BOOT_TIMES, boot_times_text(&times)) {

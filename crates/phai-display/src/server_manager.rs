@@ -373,7 +373,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
             let (keep, sub) = match d.ok {
                 Some(true) => ("ok", None),
                 Some(false) => ("warn", Some(d.warnings.join(" · "))),
-                None => ("bad", Some("ถาม phaid ไม่ได้".to_string())),
+                None => ("bad", Some(if d.warnings.is_empty() { "ถาม phaid ไม่ได้".into() } else { d.warnings.join(" · ") })),
             };
             for k in ["ok", "warn", "bad"].into_iter().filter(|k| *k != keep) {
                 l.hidden.insert(format!("status_{k}"));
@@ -915,6 +915,10 @@ mod tests {
         let facts = &l.lists["facts"].rows;
         assert_eq!(facts.len(), 4);
         assert!(facts[1].heading && facts[3].icon == "close" && facts[3].cells == ["หยุด"]);
+        // phaid silent and the firewall gone: both said, the firewall first
+        s.data.ok = None;
+        s.data.warnings = vec![crate::server::firewall(Some(3)).1.unwrap().into(), "ถาม phaid ไม่ได้".into()];
+        assert!(live(&s).text["status_sub"].starts_with("ไฟร์วอลล์ไม่ทำงาน"));
         // before the data came: only "reading"
         s.read = false;
         let l = live(&s);

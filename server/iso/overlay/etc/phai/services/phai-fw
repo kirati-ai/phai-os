@@ -1,6 +1,7 @@
 # Phai's firewall (ร4): put in place once at boot
 run = /usr/local/bin/phai-fw apply
 once = yes
-# stopping it takes no rule away: only the command below does, on purpose
-stays = the firewall's rules stay in the kernel; to take them away on purpose: phai-fw off
-status = /usr/local/bin/phai-fw status
+# stopping it takes no rule away: only the command below does, on purpose. (#: is read by a phai-init that
+# knows the key and passed over by an older one, which must still start the firewall)
+#: stays = the firewall's rules stay in the kernel; to take them away on purpose: phai-fw off
+#: status = /usr/local/bin/phai-fw status

@@ -313,7 +313,8 @@ fn a_stop_that_undoes_nothing_says_so() {
     assert!(long.not_stopped(false).is_some());
     let service = Service::parse("x", "run = a\n").unwrap();
     assert_eq!((service.not_stopped(true), service.not_stopped(false)), (None, None));
-    assert!(Service::parse("x", "run = a\nstays = b\n").is_err(), "a service that runs is stopped");
+    assert_eq!(Service::parse("x", "run = a\n#: stays = b\n").unwrap().not_stopped(true), None, "a service that runs is stopped");
+    assert!(Service::parse("x", "run = a\n#: later = b\n#: words\n").is_ok(), "a key of tomorrow's");
 }
 
 #[test]

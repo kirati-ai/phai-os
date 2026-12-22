@@ -258,6 +258,29 @@ fn unseal<'a>(file: &'a [u8], trusted: &[[u8; 32]]) -> Result<(&'a [u8], [u8; 32
     Ok((body, key))
 }
 
+/// The keys every phai-init has read since the first CD. A phai-init refuses a service file with a
+/// bare key it does not know, and does not start that service.
+const FIRST_KEYS: [&str; 9] = ["run", "before", "env", "wait", "once", "log", "user", "ready", "after"];
+
+/// Service files that the phai-init of the machine could refuse are not carried. The machine may
+/// start once with its files half old and half new (a power cut while they are renamed), so for
+/// the firewall it is not enough that phai-init comes along: its file holds first keys only (what
+/// is newer goes after "#:", docs/services.md 2). Another service's needs phai-init in the update.
+fn services_fit(files: &[(&str, &[u8])]) -> Result<(), Error> {
+    let init = files.iter().any(|(p, _)| *p == "usr/local/bin/phai-init");
+    for (path, data) in files {
+        let Some(name) = path.strip_prefix("etc/phai/services/") else { continue };
+        let text = String::from_utf8_lossy(data);
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let key = line.split('=').next().unwrap_or("").trim();
+            if !FIRST_KEYS.contains(&key) && (name == "phai-fw" || !init) {
+                return Err(Error::Contents(format!("{path}: an older phai-init does not know \"{key}\" and would not start {name}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Makes an update file signed by the secret `seed` (docs/update-format.md 5).
 pub fn make(seed: &[u8; 32], product: &str, version: &str, from: Option<&str>, made: &str, files: &[(String, u32, Vec<u8>)]) -> Result<Vec<u8>, Error> {
     make_with(seed, product, version, from, made, News::default(), files)
@@ -275,6 +298,7 @@ pub fn make_with(seed: &[u8; 32], product: &str, version: &str, from: Option<&st
     };
     let text = manifest.to_text();
     Manifest::parse(&text)?; // the same rules as reading
+    services_fit(&files.iter().map(|(p, _, d)| (p.as_str(), d.as_slice())).collect::<Vec<_>>())?;
     let mut tar = phai_tar::Writer::new(Vec::new());
     let member = |w: &mut phai_tar::Writer<Vec<u8>>, path: &str, mode: u32, data: &[u8]| -> Result<(), Error> {
         let mut h = phai_tar::Header::new(path.as_bytes().to_vec(), phai_tar::Kind::File);
@@ -333,6 +357,7 @@ pub fn read(file: &[u8], trusted: &[[u8; 32]]) -> Result<Update, Error> {
     if let Some((n, _)) = rest.first() {
         return Err(Error::Contents(format!("{n} is not in the manifest")));
     }
+    services_fit(&files.iter().map(|(e, d)| (e.path.as_str(), d.as_slice())).collect::<Vec<_>>())?;
     Ok(Update { manifest, key, files })
 }
 

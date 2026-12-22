@@ -32,8 +32,8 @@ pub const STATE: &str = "/run/phai-init";
 /// user = nobody                   # run as this person (before lines still run as root)
 /// ready = /run/sshd.pid           # it is ready when this path exists (the boot waits for it)
 /// after = syslog phaid            # start after these (each line: names apart by spaces)
-/// stays = the rules stay: off     # (once) a stop leaves what it did in place, and says this
-/// status = /usr/local/bin/x status # asked what is really so: its words and exit code are the status
+/// #: stays = the rules stay: off     # (once) a stop leaves what it did in place, and says this
+/// #: status = /usr/local/bin/x status # asked what is really so: its words and exit code are the status
 /// ```
 ///
 /// docs/services.md is the whole of it.
@@ -75,6 +75,17 @@ impl Service {
         let mut s = Service { name: name.into(), log: format!("/var/log/{name}.log"), ..Service::default() };
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
+            // a key that only adds something is written after "#:", so a phai-init that does not
+            // know it reads a comment and starts the service all the same (a firewall's file it
+            // refused would be a boot without a firewall); one unknown here is passed over too
+            if let Some((k, v)) = line.strip_prefix("#:").and_then(|l| l.split_once('=')) {
+                match k.trim() {
+                    "stays" => s.stays = Some(v.trim().into()),
+                    "status" => s.status = Some(v.trim().into()),
+                    _ => {}
+                }
+                continue;
+            }
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -96,19 +107,28 @@ impl Service {
                 "user" => s.user = Some(v.into()),
                 "ready" => s.ready = Some(v.into()),
                 "after" => s.after.extend(v.split_whitespace().map(str::to_string)),
-                "stays" => s.stays = Some(v.into()),
-                "status" => s.status = Some(v.into()),
                 _ => return Err(format!("{name} line {}: unknown key {k}", n + 1)),
             }
         }
         if s.run.is_empty() {
             return Err(format!("{name}: no run line"));
         }
-        if s.stays.is_some() && !s.once {
-            return Err(format!("{name}: stays is for a task (once = yes)"));
+        if !s.once {
+            s.stays = None; // a service that runs is stopped by a stop
         }
         Ok(s)
     }
+}
+
+/// The firewall's service. When its step at the boot fails, for whatever reason (its file cannot be
+/// read, its program is not there), phai-init has every port closed by [`CLOSE`] before going on.
+pub const FIREWALL: &str = "phai-fw";
+/// Leaves rules that keep people out as they are, or else closes every port; fails when it cannot.
+pub const CLOSE: &str = "/usr/local/bin/phai-fw close";
+
+/// What brings the network up: not started when no rule could be put in at all.
+pub fn needs_the_firewall(name: &str) -> bool {
+    matches!(name, "networking" | "iwd" | "phai-wifi")
 }
 
 /// Who a service runs as (`user =`), from /etc/passwd's and /etc/group's texts (passwd(5),

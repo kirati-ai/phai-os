@@ -45,6 +45,11 @@ One `key = value` a line; `#` starts a comment.
 
 Versions compare as numbers, part by part (`0.1.10` is above `0.1.9`).
 
+**Service files an older phai-init would refuse are not carried.** A phai-init does not start a service whose file has
+a bare key it does not know. So, for every `etc/phai/services/NAME`, a bare key outside the first nine (docs/services.md 3,
+`run` to `after`) is refused when `usr/local/bin/phai-init` is not in the same update; for `phai-fw` always, since a power cut
+in section 4's step 5 may leave the new file with the old phai-init. Checked when an update is made and when it is read.
+
 ## 3. Keys
 
 - A machine trusts the public keys in `/etc/phai/update-keys/*.pub` (one hex key a file), put there
@@ -88,7 +93,7 @@ takes no update that does not say what is new.
 
 - `phai-update`: a made file checks; one bit changed anywhere is refused; a file signed by another
   key is refused; extra, missing or changed members are refused; versions compare; a stop between
-  step 5's renames is finished by resuming. The list: the same, and names that leave its folder are refused. A
+  step 5's renames is finished by resuming; a service file an older phai-init would refuse is not carried. The list: the same, and names that leave its folder are refused. A
   download cut in the middle goes on from there, with and without ranges; a file changed on the server is refused.
   The updater: an asker who is no administrator, and sizes no update has, are refused before anything is read.
 - On Alpine: `server/tools/update-test.sh` (milestone ก6's done-when, docs/blueprint.md section 4).

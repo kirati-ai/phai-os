@@ -8,6 +8,8 @@
 //!                                 firewall its admin turned off
 //!   phai-fw off                   take Phai's rules away (nothing filtered): the one way to do it,
 //!                                 stopping the service leaves them
+//!   phai-fw close                 every port closed, unless rules that keep people out are there
+//!                                 already (phai-init, when `apply` could not be run at the boot)
 //!   phai-fw status [--conf FILE]  what the kernel holds now, beside the file: 0 the file's rules,
 //!                                 1 rules there but not the file's, 3 none, 4 it cannot be asked
 //!
@@ -37,10 +39,11 @@ fn main() -> ExitCode {
         Some("apply") => ruleset(conf_path).and_then(|(rs, _)| apply(&rs)).map_err(closed),
         Some("refresh") => refresh(args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str), conf_path),
         Some("off") => off().map(|_| println!("phai-fw: Phai's rules are out of the kernel, nothing is filtered; phai-fw apply puts them back")),
+        Some("close") => close().map(|said| println!("phai-fw: {said}")),
         Some("status") => return status(conf_path),
         Some("scan") if args.len() > 1 => scan(&args[1], args.iter().any(|a| a == "--udp"), args.iter().skip(2).find(|a| a.contains('-') && !a.starts_with("--"))),
         _ => {
-            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | status [--conf FILE] | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
+            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | close | status [--conf FILE] | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
             return ExitCode::from(2);
         }
     };
@@ -91,13 +94,18 @@ fn apply(rs: &Ruleset) -> Result<(), String> {
 /// The rules could not be put in place: what was there stays; with nothing there, no port is open.
 #[cfg(target_os = "linux")]
 fn closed(why: String) -> String {
-    if phai_fw::net::table("phai").is_ok_and(|t| phai_fw::seen::open(&t).is_none()) {
-        return format!("{why}; the rules from before stay");
-    }
-    match apply(&Ruleset::new(&[])) {
-        Ok(()) => format!("{why}; no rules were there, so every port is closed until phai-fw apply works"),
+    match close() {
+        Ok(said) => format!("{why}; {said}"),
         Err(e) => format!("{why}; no rules are there, and closing every port failed too: {e}"),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn close() -> Result<&'static str, String> {
+    if phai_fw::net::table("phai").is_ok_and(|t| phai_fw::seen::open(&t).is_none()) {
+        return Ok("the rules from before stay");
+    }
+    apply(&Ruleset::new(&[])).map(|_| "no rules were there, so every port is closed until phai-fw apply works")
 }
 
 #[cfg(target_os = "linux")]
@@ -144,6 +152,11 @@ fn apply(_: &Ruleset) -> Result<(), String> {
 #[cfg(not(target_os = "linux"))]
 fn closed(why: String) -> String {
     why
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close() -> Result<&'static str, String> {
+    apply(&Ruleset::new(&[])).map(|_| "")
 }
 
 #[cfg(not(target_os = "linux"))]

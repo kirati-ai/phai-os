@@ -128,3 +128,21 @@ fn apply_and_resume_after_a_stop() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&state);
 }
+
+/// An update never leaves a phai-init with a firewall file it refuses (a boot without a firewall).
+#[test]
+fn a_service_file_an_older_phai_init_refuses_is_not_carried() {
+    let make = |fs: &[(&str, &str)]| {
+        let fs: Vec<_> = fs.iter().map(|(p, d)| (p.to_string(), 0o644, d.as_bytes().to_vec())).collect();
+        make(&SEED, "server", "0.1.1", None, "", &fs).map(|u| read(&u, &trusted()).unwrap())
+    };
+    let (fw, init) = ("etc/phai/services/phai-fw", ("usr/local/bin/phai-init", "elf"));
+    // the CD's own, alone
+    assert!(make(&[(fw, include_str!("../../../server/iso/overlay/etc/phai/services/phai-fw"))]).is_ok());
+    // a newer bare key: never in the firewall's; in another's only with phai-init beside it
+    let new = "run = a\nonce = yes\nstays = b\n";
+    assert!(matches!(make(&[(fw, new)]), Err(Error::Contents(m)) if m.contains("stays")));
+    assert!(make(&[(fw, new), init]).is_err(), "a power cut between the two renames");
+    assert!(make(&[("etc/phai/services/x", new)]).is_err());
+    assert!(make(&[("etc/phai/services/x", new), init]).is_ok());
+}

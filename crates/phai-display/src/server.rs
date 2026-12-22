@@ -143,6 +143,30 @@ pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
 pub const SERVICES: [(&str, &str); 9] = [("phaid", "บริการหลักไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("phai-cron", "งานตามเวลา (phai-cron)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
 
+/// The firewall's row and what is wrong with it, from `phai-fw status`'s exit code: what the kernel
+/// holds, not what was done at the boot (docs/services.md 6.2).
+pub fn firewall(code: Option<i32>) -> (bool, Option<&'static str>) {
+    match code {
+        Some(0) => (true, None),
+        Some(1) => (true, Some("กฎไฟร์วอลล์ไม่ตรงกับที่ตั้งไว้")),
+        Some(3) => (false, Some("ไฟร์วอลล์ไม่ทำงาน ทุกพอร์ตเปิดอยู่")),
+        _ => (false, Some("ตรวจไฟร์วอลล์ไม่ได้")),
+    }
+}
+
+/// What did not start, or was given up on: phai-init's list from the boot (`failed`, a name a line)
+/// less what is up since, and what its status calls failed or broken now.
+pub fn not_started(failed: &str, status: &[(String, String)]) -> Vec<String> {
+    let state = |n: &str| status.iter().find(|(s, _)| s == n).map(|(_, s)| s.as_str());
+    let mut v: Vec<String> = failed.lines().map(str::trim).filter(|n| !n.is_empty() && !state(n).is_some_and(|s| phai_sys::init::up(s) || s == "stopped")).map(str::to_string).collect();
+    v.extend(status.iter().filter(|(_, s)| s == "failed" || s == "broken").map(|(n, _)| n.clone()));
+    v.sort();
+    v.dedup();
+    // each has words of its own
+    v.retain(|n| !["phai-fw", "phaid", "networking"].contains(&n.as_str()));
+    v
+}
+
 /// The most cards the เครือข่าย page lists (bridges and VLANs can make many): the rest are
 /// counted on one more row, and Phai Network shows them all.
 pub const NETWORK_ROWS: usize = 6;
@@ -228,7 +252,7 @@ pub fn gather() -> ServerData {
         }
         None => {
             d.ok = None;
-            d.warnings.push("ถาม phaid ไม่ได้ (ยังไม่ได้เริ่ม หรือหยุดอยู่)".into());
+            d.warnings.push("ถาม phaid ไม่ได้".into());
         }
     }
     let disk = std::process::Command::new("df").args(["-P", "/"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
@@ -238,6 +262,14 @@ pub fn gather() -> ServerData {
             d.warnings.push(format!("ดิสก์ใกล้เต็ม ({pct}%)"));
         }
     }
+    // asked always: a server whose phai-fw is gone has no firewall, and that is what must be said
+    let code = std::process::Command::new("/usr/local/bin/phai-fw").arg("status").stdin(std::process::Stdio::null()).output().ok().and_then(|o| o.status.code());
+    let (on, wrong) = firewall(code);
+    d.services.push(("ไฟร์วอลล์ (phai-fw)".into(), on));
+    // first: the page's one line may cut what comes after
+    if let Some(w) = wrong {
+        d.warnings.insert(0, w.into());
+    }
     for (svc, th) in SERVICES {
         // phai-init when it runs the machine, else OpenRC (phai_sys::init); a service this
         // machine does not have is not shown (chronyd where phai-ntp keeps the time)
@@ -246,6 +278,11 @@ pub fn gather() -> ServerData {
             d.warnings.push(format!("{th} ไม่ได้ทำงาน"));
         }
         d.services.push((th.to_string(), on));
+    }
+    let read = |f: &str| std::fs::read_to_string(f).unwrap_or_default();
+    let late = not_started(&read("/run/phai-init/failed"), &phai_sys::init::parse_status(&read(phai_sys::init::STATUS)));
+    if !late.is_empty() {
+        d.warnings.push(format!("เริ่มไม่สำเร็จ: {}", late.join(", ")));
     }
     if d.ok == Some(true) && !d.warnings.is_empty() {
         d.ok = Some(false);
@@ -302,6 +339,19 @@ pub fn rate(b: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_overview_counts_the_firewall_and_what_did_not_start() {
+        assert_eq!(firewall(Some(0)), (true, None));
+        assert!(firewall(Some(1)).0 && firewall(Some(1)).1.is_some(), "there, and not as set");
+        for c in [Some(3), Some(4), Some(2), None] {
+            assert!(!firewall(c).0 && firewall(c).1.is_some(), "{c:?} is never ปกติ");
+        }
+        let st = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(not_started("", &st(&[("phaid", "running"), ("swap", "done")])), Vec::<String>::new());
+        assert_eq!(not_started("dbus\niwd\nx\nphai-fw\n", &st(&[("dbus", "done"), ("iwd", "failed"), ("phai-ntp", "broken"), ("phai-fw", "failed")])), ["iwd", "phai-ntp", "x"]);
+        assert_eq!(not_started("a\n", &st(&[("a", "stopped")])), Vec::<String>::new(), "stopped by the admin since");
+    }
 
     #[test]
     fn the_shares_in_thai() {
