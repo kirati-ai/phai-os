@@ -117,6 +117,7 @@ pub fn purpose(p: &Port) -> String {
         (TCP, 143) | (TCP, 993) => "อ่านเมล (IMAP)",
         (TCP, 587) | (TCP, 465) => "ส่งเมลของคนในออฟฟิศ",
         (TCP, 631) => "เครื่องพิมพ์ของออฟฟิศ (IPP)",
+        (TCP, 5601) => "ศูนย์รีโมทไผ่: เครื่องลูกและช่างจากข้างนอก",
         _ => "",
     };
     if w.is_empty() {
@@ -533,6 +534,18 @@ mod tests {
     }
 
     /// Every port of the CD's file and the roles' has Thai words; by hand, its own.
+    /// Every port of the Server CD's own file is said in Thai (5601 was shown by its English comment, 2026-12-23).
+    #[test]
+    fn the_cds_ports_are_all_in_thai() {
+        let text = include_str!("../../../server/iso/overlay/etc/phai/firewall.conf");
+        let ports = phai_fw::conf::parse(text).unwrap();
+        assert!(ports.len() >= 20, "{}", ports.len());
+        for p in &ports {
+            let w = purpose(p);
+            assert!(w.chars().any(|c| ('\u{0E01}'..='\u{0E5B}').contains(&c)) && w != p.comment.trim(), "{} {w}", p.port);
+        }
+    }
+
     #[test]
     fn every_port_says_what_it_is_for() {
         let s = Seen::example();
