@@ -11,8 +11,8 @@ const RENEWED: &str = "phai-fw.renewed";
 
 /// Runs `renew` when `program` is another than the last time, and says what came of it; None: nothing to do. Asked after
 /// an install, and as the updater starts: the install may have been an older updater's, or stopped by a power cut.
-/// Once for each program, whatever the answer: with a file that is not good the rules stay, and the machine's next
-/// start and `phai-fw status` say it too.
+/// Once for each program that did it. One that could not (it did not run, the kernel did not answer, the file is not good)
+/// is asked again at the updater's next start or install; until then the rules from before stay.
 pub fn follow(program: &Path, state: &Path, renew: &dyn Fn(&Path) -> Result<String, String>) -> Option<Result<String, String>> {
     let print = hex(&Sha256::digest(&std::fs::read(program).ok()?));
     let kept = state.join(RENEWED);
@@ -20,7 +20,9 @@ pub fn follow(program: &Path, state: &Path, renew: &dyn Fn(&Path) -> Result<Stri
         return None;
     }
     let said = renew(program);
-    let _ = std::fs::create_dir_all(state).and_then(|()| std::fs::write(&kept, format!("{print}\n")));
+    if said.is_ok() {
+        let _ = std::fs::create_dir_all(state).and_then(|()| std::fs::write(&kept, format!("{print}\n")));
+    }
     Some(said)
 }
 

@@ -148,7 +148,7 @@ fn a_service_file_an_older_phai_init_refuses_is_not_carried() {
     assert!(make(&[("etc/phai/services/x", new), init]).is_ok());
 }
 
-/// A new phai-fw renews the rules once: whoever put it there, and whatever it answers.
+/// A new phai-fw renews the rules once, whoever put it there; one that could not is asked again.
 #[test]
 fn a_new_phai_fw_renews_the_rules_once() {
     use std::cell::Cell;
@@ -169,8 +169,9 @@ fn a_new_phai_fw_renews_the_rules_once() {
     assert_eq!(ask(Ok("x")), None);
     std::fs::write(&program, "two").unwrap();
     assert_eq!(ask(Err("cut; the rules from before stay")), Some(Err("cut; the rules from before stay".into())));
-    assert_eq!(ask(Ok("x")), None, "said once, not at every start");
-    assert_eq!(asked.get(), 2);
+    assert_eq!(ask(Ok("put in again")), Some(Ok("put in again".into())), "not done, so asked again");
+    assert_eq!(ask(Ok("x")), None);
+    assert_eq!(asked.get(), 3);
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&state);
 }
