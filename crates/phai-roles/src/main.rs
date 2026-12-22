@@ -173,7 +173,8 @@ fn main() {
             #[cfg(unix)]
             let (seen, real) = (fw::Seen::read(), true);
             #[cfg(not(unix))]
-            let (seen, real) = (fw::Seen::example(), false);
+            // --none: a Server whose firewall.conf is gone
+            let (seen, real) = (if args.iter().any(|a| a == "--none") { fw::Seen::default() } else { fw::Seen::example() }, false);
             let mut w = fw::Fw::new(seen, real);
             // a port being typed, for a picture
             if let Some(p) = after("--typing") {
