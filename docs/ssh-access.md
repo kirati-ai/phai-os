@@ -7,7 +7,8 @@ page of แผงควบคุม › ระบบ on Phai Desktop and Phai Se
 ## What the page does
 
 - **The switch** (off by default). On: `/etc/phai/services/phai-ssh` written, `/etc/ssh/sshd_config` written
-  key-only when the machine has none (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`), the host
+  key-only when the machine has none (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`) or its own
+  says nothing of passwords (an installed Server's; a person's own `yes` is left, and the pages say so), the host
   key made when there is none, the service linked into the default runlevel and `phai-init reload`; where
   phai-fw runs (the Server), `phai-fw refresh phai-ssh` opens port 22. Off: unlinked, the port closed; the keys stay.
 - **The machine's fingerprint** (`SHA256:...` of `/etc/ssh/ssh_host_ed25519_key.pub`), for the helper to check

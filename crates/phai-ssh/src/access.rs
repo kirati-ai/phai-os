@@ -6,7 +6,9 @@
 //! - **On / off**: phai-ssh linked into the default runlevel (or the link taken away), its service file
 //!   written when the machine has none (a Desktop), `phai-init reload` to start or stop it, then
 //!   `phai-fw refresh phai-ssh`, so port 22 is open exactly while it runs (firewall.conf's `on phai-ssh`).
-//!   With no sshd_config (a Desktop), one is written that lets nobody in by password: by key only.
+//!   In by key only: with no sshd_config (a Desktop) one is written that says so, and one that says
+//!   nothing of passwords (the package's own, on an installed Server) is made to say no, as sshd's
+//!   default is yes. Only a person's own choice (`PasswordAuthentication yes`, from the Server's window) is left.
 //! - **Root's keys** (/root/.ssh/authorized_keys, at most [`MAX_KEYS`]): a key made here (Ed25519 from the
 //!   kernel's random bytes; its private half written only to a USB drive, sealed with the person's
 //!   passphrase in OpenSSH's own format, never kept on the machine and never shown), a `.pub` read from a
@@ -219,6 +221,8 @@ pub struct State {
     pub host: Option<String>,
     /// root's keys.
     pub keys: Vec<Key>,
+    /// People may come in by their password too (sshd_config says so): the pages must not say "by key only".
+    pub password: bool,
 }
 
 const LINK: &str = "/etc/runlevels/default/phai-ssh";
@@ -238,7 +242,17 @@ pub fn state(m: &Machine) -> State {
         here: m.at(PROGRAM).is_file(),
         host: HOST_KEYS.iter().find_map(|p| HostKey::from_openssh(&m.read(p))).map(|k| k.fingerprint()),
         keys: authorized::list(&m.read(KEYS)),
+        password: crate::auth::policy(&m.read(CONFIG)).password,
     }
+}
+
+/// Does this sshd_config itself say, for everyone (before any `Match`), whether passwords let people in?
+fn says_password(config: &str) -> bool {
+    config
+        .lines()
+        .map(|l| l.trim().split(|c: char| c.is_whitespace() || c == '=').next().unwrap_or("").to_ascii_lowercase())
+        .take_while(|k| k != "match")
+        .any(|k| k == "passwordauthentication")
 }
 
 /// phai-ssh's host key: OpenSSH's when it is there (clients see the key they already know), else
@@ -339,6 +353,17 @@ pub fn switch(m: &Machine, who: &Allowed, on: bool) -> Result<(State, String), D
         if !config.exists() {
             std::fs::create_dir_all(config.parent().unwrap()).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
             write_new(&config, KEY_ONLY_CONFIG.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+        } else {
+            // one that says nothing of passwords lets them in too: no is written first (the first value
+            // wins); one that cannot be read leaves the door shut
+            let text = std::fs::read_to_string(&config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+            if !says_password(&text) {
+                let part = config.with_file_name(".sshd_config.part");
+                let _ = std::fs::remove_file(&part);
+                let new = format!("# SSH access (ตั้งค่าไผ่ › ระบบ): in by key only\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\n{text}");
+                write_new(&part, new.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+                std::fs::rename(&part, &config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+            }
         }
         host_key(m).map_err(failed)?;
         if std::fs::symlink_metadata(&link).is_err() {

@@ -117,6 +117,22 @@ fn on_links_and_opens_off_unlinks_and_closes() {
     std::fs::write(m.root.join("etc/ssh/sshd_config"), "PasswordAuthentication yes\n").unwrap();
     switch(&m, &rung(&m), true).unwrap();
     assert_eq!(std::fs::read_to_string(m.root.join("etc/ssh/sshd_config")).unwrap(), "PasswordAuthentication yes\n");
+    assert!(state(&m).password, "and said");
+    // the package's own (an installed Server's) says nothing of passwords, which sshd takes as yes: by key only
+    for quiet in ["Include /etc/ssh/sshd_config.d/*.conf\nAuthorizedKeysFile\t.ssh/authorized_keys\nAllowTcpForwarding no\n", "", "#PasswordAuthentication yes\nMatch User a\n  PasswordAuthentication yes\n"] {
+        std::fs::write(m.root.join("etc/ssh/sshd_config"), quiet).unwrap();
+        assert!(state(&m).password, "in by password before");
+        let (s, _) = switch(&m, &rung(&m), true).unwrap();
+        let cfg = std::fs::read_to_string(m.root.join("etc/ssh/sshd_config")).unwrap();
+        assert!(!s.password && !crate::auth::policy(&cfg).password && cfg.ends_with(quiet), "{cfg}");
+        switch(&m, &rung(&m), true).unwrap();
+        assert_eq!(std::fs::read_to_string(m.root.join("etc/ssh/sshd_config")).unwrap(), cfg, "once");
+    }
+    // one that cannot be read: not turned on
+    switch(&m, &rung(&m), false).unwrap();
+    std::fs::write(m.root.join("etc/ssh/sshd_config"), [0xff, 0xfe, b'\n']).unwrap();
+    assert!(switch(&m, &rung(&m), true).is_err() && !state(&m).on, "the door stays shut");
+    std::fs::write(m.root.join("etc/ssh/sshd_config"), "PasswordAuthentication no\n").unwrap();
     // no phai-fw (a Desktop): only phai-init
     std::fs::remove_file(m.root.join("usr/local/bin/phai-fw")).unwrap();
     ran();

@@ -3025,7 +3025,7 @@ mod desk {
                 let q = self.cp.edits.get("search").map(|e| e.text.clone()).unwrap_or_default();
                 if let Some(p) = phai_display::control_panel::search(&q, shell::server()) {
                     if p != self.cp_view.page {
-                        self.cp_view.page = p;
+                        self.page_open(p);
                         self.cp_fill();
                     }
                 }
@@ -3184,7 +3184,7 @@ mod desk {
                 }
                 CtxAct::Programs => self.toggle_menu(),
                 CtxAct::Control(page) => {
-                    self.cp_view.page = page;
+                    self.page_open(page);
                     self.open_settings();
                 }
                 CtxAct::Screenshot => self.launch("screenshot"),
@@ -3193,50 +3193,54 @@ mod desk {
             }
         }
 
+        /// A page of ตั้งค่าไผ่ opened, by whatever way (its row, the search, a menu, the status icons): what
+        /// it shows is asked at once.
+        fn page_open(&mut self, p: usize) {
+            self.cp_view.page = p;
+            self.office_sure = false;
+            if p == 2 {
+                self.wifi_note.clear();
+                self.wifi_ask(WifiJob::Scan);
+            }
+            // เครื่องพิมพ์: none yet, the LAN looked at at once; the chosen one asked now
+            if p == 11 {
+                self.print_note.clear();
+                if self.printers.list.is_empty() {
+                    self.print_find();
+                }
+                self.print_asked = Instant::now() - Duration::from_secs(60);
+            }
+            // บลูทูธ: devices looked for while the page is open
+            if p == 12 {
+                self.bt_look();
+            }
+            // เข้ารหัสดิสก์: where the disk stands, asked at once (and again while it works)
+            // การเข้าดูแลเครื่องทาง SSH: its state asked at once
+            if p == phai_display::control_panel::SSH {
+                let may = self.office_may();
+                self.ssh.open(may, &mut self.cp);
+            }
+            if p == phai_display::control_panel::DISK {
+                self.disk.step = Default::default();
+                self.disk.note.clear();
+                self.disk.may = self.office_may();
+                self.disk_key(None);
+                self.disk_job(DiskJob::State, vec![]);
+            }
+            // ออฟฟิศ in no office: the Servers looked for at once
+            if p == 9 && self.office_rx.is_none() && self.office_may() {
+                self.office_note.clear();
+                if !std::path::Path::new(account::OFFICE_FILE).exists() {
+                    self.office_job(OfficeJob::Find, vec![]);
+                }
+            }
+        }
+
         /// What a button of แผงควบคุม asked for.
         fn cp_do(&mut self, k: phai_display::control_panel::Cp) {
             use phai_display::control_panel::Cp;
             match k {
-                Cp::Page(p) => {
-                    self.cp_view.page = p;
-                    self.office_sure = false;
-                    if p == 2 {
-                        self.wifi_note.clear();
-                        self.wifi_ask(WifiJob::Scan);
-                    }
-                    // เครื่องพิมพ์: none yet, the LAN looked at at once; the chosen one asked now
-                    if p == 11 {
-                        self.print_note.clear();
-                        if self.printers.list.is_empty() {
-                            self.print_find();
-                        }
-                        self.print_asked = Instant::now() - Duration::from_secs(60);
-                    }
-                    // บลูทูธ: devices looked for while the page is open
-                    if p == 12 {
-                        self.bt_look();
-                    }
-                    // เข้ารหัสดิสก์: where the disk stands, asked at once (and again while it works)
-                    // การเข้าดูแลเครื่องทาง SSH: its state asked at once
-                    if p == phai_display::control_panel::SSH {
-                        let may = self.office_may();
-                        self.ssh.open(may, &mut self.cp);
-                    }
-                    if p == phai_display::control_panel::DISK {
-                        self.disk.step = Default::default();
-                        self.disk.note.clear();
-                        self.disk.may = self.office_may();
-                        self.disk_key(None);
-                        self.disk_job(DiskJob::State, vec![]);
-                    }
-                    // ออฟฟิศ in no office: the Servers looked for at once
-                    if p == 9 && self.office_rx.is_none() && self.office_may() {
-                        self.office_note.clear();
-                        if !std::path::Path::new(account::OFFICE_FILE).exists() {
-                            self.office_job(OfficeJob::Find, vec![]);
-                        }
-                    }
-                }
+                Cp::Page(p) => self.page_open(p),
                 Cp::WifiPower => {
                     let on = self.cp_view.wifi_on != Some(true);
                     self.wifi_ask(WifiJob::Power(on));
@@ -3811,7 +3815,7 @@ mod desk {
                 }
                 Press::More(Tile::Wifi) => {
                     self.quick_open = false;
-                    self.cp_view.page = 2;
+                    self.page_open(2);
                     self.open_settings();
                 }
                 Press::More(Tile::Lang) => {
@@ -9135,6 +9139,7 @@ mod desk {
             look.behind.wake(glass.is_empty(), Instant::now());
             let clip = look.behind.reach(&look.behind.wanted(glass), clip, canvas.logical(), canvas.scale);
             canvas.clip = clip;
+            let began = Instant::now();
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
             let lg = canvas.logical();
             if clip.w as i64 * clip.h as i64 * 3 >= lg.w as i64 * lg.h as i64 {
@@ -9150,8 +9155,8 @@ mod desk {
                 shell::draw(canvas, look, &scene);
             }
             drop(scene);
-            if self.look.behind.judge(Instant::now()) {
-                eprintln!("phai-display: the glass over windows was too slow here; the wallpaper alone behind it for a while");
+            if let Some((glass, all)) = self.look.behind.judge(began.elapsed(), Instant::now()) {
+                eprintln!("phai-display: the glass over windows was too slow here ({glass:.0} of {all:.0} ms); the wallpaper alone behind it for a while");
                 self.full = true;
             }
             if ghosting {

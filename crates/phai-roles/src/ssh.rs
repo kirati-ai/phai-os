@@ -40,6 +40,14 @@ pub struct Seen {
     pub group: String,
     pub shadow: String,
     pub keys: HashMap<String, usize>,
+    /// phai-ssh is turned on (linked in a runlevel; port 22 is open only then): off, nobody comes in at all.
+    pub on: bool,
+}
+
+/// Is phai-ssh linked in a runlevel under `root` (/etc/runlevels), as phai-fw asks before it opens port 22?
+#[cfg_attr(not(unix), allow(dead_code))]
+fn turned_on(root: &std::path::Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|l| l.path().join("phai-ssh").symlink_metadata().is_ok()))
 }
 
 /// The keys in an authorized_keys file that phai-ssh takes (lines with options it skips).
@@ -70,7 +78,7 @@ impl Seen {
                 (u.name, count_keys(&r(&file)))
             })
             .collect();
-        Seen { config, passwd, group, shadow, keys }
+        Seen { config, passwd, group, shadow, keys, on: turned_on(std::path::Path::new("/etc/runlevels")) }
     }
 
     /// root with a key, two people (one with a key), a service account; passwords on (a picture on Windows).
@@ -82,6 +90,7 @@ impl Seen {
             group: "root:x:0:\nsomchai:x:1000:\nmalee:x:1001:\nwheel:x:10:somchai\n".into(),
             shadow: "root:*:20000:0:::::\nsomchai:$6$s$h:20000:0:99999:7:::\nmalee:$6$s$h:20000:0:99999:7:::\n".into(),
             keys: HashMap::from([("root".into(), 1), ("somchai".into(), 2), ("malee".into(), 0)]),
+            on: true,
         }
     }
 
@@ -124,6 +133,7 @@ pub fn rows(s: &Seen) -> Vec<Row> {
         .map(|u| {
             let title = if u.uid == 0 { "root · ผู้ดูแลเครื่อง".to_string() } else { u.name.clone() };
             let (more, icon) = match ways(s, &p, u) {
+                Ok(w) if !s.on => (format!("จะเข้าได้ด้วย{} เมื่อเปิด SSH", w.join(" หรือ")), "lock"),
                 Ok(w) => (format!("เข้าได้ด้วย{}", w.join(" หรือ")), "key"),
                 Err(e) => (e, "lock"),
             };
@@ -139,6 +149,9 @@ pub fn can_come_in(s: &Seen) -> usize {
 }
 
 pub fn state_words(s: &Seen) -> String {
+    if !s.on {
+        return "SSH ปิดอยู่ ยังไม่มีใครเข้าได้ · เปิดได้ในตั้งค่าไผ่ หัวข้อ SSH".into();
+    }
     let p = s.policy();
     let n = can_come_in(s);
     let how = if p.password { "ใช้รหัสผ่านหรือกุญแจ" } else { "ใช้กุญแจเท่านั้น" };
@@ -357,6 +370,16 @@ mod tests {
         assert_eq!(more(&s, "somchai"), "เข้าได้ด้วยกุญแจ 2 อัน หรือรหัสผ่าน");
         assert_eq!(more(&s, "malee"), "เข้าได้ด้วยรหัสผ่าน");
         assert_eq!(state_words(&s), "เข้าได้ 3 บัญชี · ใช้รหัสผ่านหรือกุญแจ");
+        // turned off, as after an installation: the window must not say that anyone comes in
+        let shut = Seen { on: false, ..s.clone() };
+        assert!(state_words(&shut).starts_with("SSH ปิดอยู่"));
+        assert_eq!(more(&shut, "malee"), "จะเข้าได้ด้วยรหัสผ่าน เมื่อเปิด SSH");
+        let dir = std::env::temp_dir().join(format!("phai-roles-runlevels-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("default")).unwrap();
+        assert!(!turned_on(&dir) && !turned_on(&dir.join("none")));
+        std::fs::write(dir.join("default/phai-ssh"), "").unwrap();
+        assert!(turned_on(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
         let off = Seen { config: set_key(&s.config, "PasswordAuthentication", "no"), ..s.clone() };
         assert_eq!(more(&off, "malee"), "ยังเข้าไม่ได้: ยังไม่มีกุญแจ และใช้รหัสผ่านไม่ได้");
         let only = Seen { config: format!("AllowUsers somchai\n{}", s.config), ..s.clone() };

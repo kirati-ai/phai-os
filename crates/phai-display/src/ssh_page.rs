@@ -41,6 +41,8 @@ pub struct Seen {
     pub on: bool,
     pub here: bool,
     pub host: String,
+    /// People may come in by password too (sshd_config, the Server's own window).
+    pub password: bool,
     /// (fingerprint, kind in words, name, phai-ssh lets it in)
     pub keys: Vec<(String, String, String, bool)>,
     pub drives: Vec<String>,
@@ -75,6 +77,7 @@ pub fn seen_from(v: &Value) -> Seen {
         on: v.get("on").and_then(Value::as_bool).unwrap_or(false),
         here: v.get("here").and_then(Value::as_bool).unwrap_or(false),
         host: s(v, "host"),
+        password: v.get("password").and_then(Value::as_bool).unwrap_or(false),
         keys: list("keys").iter().map(|k| (s(k, "fingerprint"), s(k, "kind_words"), s(k, "name"), k.get("works").and_then(Value::as_bool).unwrap_or(false))).collect(),
         drives: list("drives").iter().filter_map(|d| d.as_str().map(str::to_string)).collect(),
         pubs: list("pubs").iter().map(|p| (s(p, "file"), s(p, "fingerprint"))).collect(),
@@ -90,6 +93,7 @@ pub fn refresh(l: &mut Live, s: &Shown, en: bool) {
         "ssh_line0",
         match (s.seen.is_some(), seen.on) {
             (false, _) => t("กำลังอ่าน…", "Reading…"),
+            (true, true) if seen.password => t("เปิดอยู่ เข้าได้ด้วยกุญแจหรือรหัสผ่าน พอร์ต 22 เปิด", "On: by key or password, port 22 open"),
             (true, true) => t("เปิดอยู่ เข้าได้ด้วยกุญแจเท่านั้น พอร์ต 22 เปิด", "On: by key only, port 22 open"),
             (true, false) => t("ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้", "Off: nobody can come into this computer by SSH"),
         },
@@ -446,6 +450,7 @@ mod tests {
             on: true,
             here: true,
             host: "SHA256:host".into(),
+            password: false,
             keys: vec![("SHA256:aaa".into(), "Ed25519".into(), "ช่างสมชาย".into(), true), ("SHA256:bbb".into(), "RSA".into(), "".into(), false)],
             drives: vec!["/media/rung/USB".into()],
             pubs: vec![("/media/rung/USB/helper.pub".into(), "SHA256:ccc".into())],
@@ -500,6 +505,8 @@ mod tests {
     #[test]
     fn the_password_is_asked_and_never_kept() {
         crate::confirm::forget();
+        let both = Shown { seen: Some(Seen { password: true, ..seen() }), ..Default::default() };
+        assert!(page(&both).text["ssh_line0"].contains("รหัสผ่าน"), "never said by key only when it is not");
         let off = Seen { on: false, ..seen() };
         let mut ssh = Ssh { shown: Shown { seen: Some(off), may: true, ..Default::default() }, rx: None };
         let mut l = page(&ssh.shown);

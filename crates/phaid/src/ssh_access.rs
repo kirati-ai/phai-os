@@ -51,6 +51,7 @@ pub fn state_value(s: &State, drives: &[PathBuf]) -> Value {
         ("here", Value::from(s.here)),
         ("host", Value::from(s.host.as_deref().unwrap_or(""))),
         ("keys", Value::Array(keys)),
+        ("password", Value::from(s.password)),
         ("max", Value::from(access::MAX_KEYS as u64)),
         ("drives", Value::Array(drives.iter().map(|d| Value::from(d.to_string_lossy().as_ref())).collect())),
         ("pubs", Value::Array(pubs)),

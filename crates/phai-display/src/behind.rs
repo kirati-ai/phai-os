@@ -93,8 +93,8 @@ pub struct Behind {
 /// wallpaper's frost alone, which costs nothing, rather than windows that drag behind the pointer.
 #[derive(Default)]
 struct Pace {
-    /// The last large redraws' costs, ms: the oldest written over.
-    costs: [f32; Pace::OVER],
+    /// The last redraws' costs, ms, the glass's and the whole redraw's: the oldest written over.
+    costs: [(f32, f32); Pace::OVER],
     seen: usize,
     /// Resting since, and for how long (longer each time it could not keep up).
     rest: Option<(Instant, Duration)>,
@@ -107,24 +107,29 @@ impl Pace {
     /// More than this for each, on the average, is too slow (a frame at 60 Hz is 16.7 ms, and the rest
     /// of the picture is to be drawn too).
     const MOST: f32 = 20.0;
+    /// And only where it is at least this much of the whole redraw: where all the drawing is slow, a rest
+    /// would take the look away and give next to no speed for it (seen in QEMU, 2026-12-22: 10-17 %).
+    const SHARE: f32 = 0.5;
     const FIRST: Duration = Duration::from_secs(60);
     const LONGEST: Duration = Duration::from_secs(3600);
 
-    /// A redraw's cost; true when the glass goes to rest by it.
-    fn note(&mut self, took: Duration, now: Instant) -> bool {
+    /// The glass's part `took` of a redraw of `whole`; when the glass goes to rest by it, the mean of both, ms.
+    fn note(&mut self, took: Duration, whole: Duration, now: Instant) -> Option<(f32, f32)> {
         if self.rest.is_some() || took.is_zero() {
-            return false;
+            return None;
         }
-        self.costs[self.seen % Self::OVER] = took.as_secs_f32() * 1000.0;
+        self.costs[self.seen % Self::OVER] = (took.as_secs_f32() * 1000.0, whole.as_secs_f32() * 1000.0);
         self.seen += 1;
-        if self.seen < Self::OVER || self.costs.iter().sum::<f32>() <= Self::MOST * Self::OVER as f32 {
-            return false;
+        let mean = |f: fn(&(f32, f32)) -> f32| self.costs.iter().map(f).sum::<f32>() / Self::OVER as f32;
+        let (glass, all) = (mean(|c| c.0), mean(|c| c.1));
+        if self.seen < Self::OVER || glass <= Self::MOST || glass < all * Self::SHARE {
+            return None;
         }
         let long = if self.next.is_zero() { Self::FIRST } else { self.next };
         self.next = (long * 4).min(Self::LONGEST);
         self.rest = Some((now, long));
         self.seen = 0;
-        true
+        Some((glass, all))
     }
 
     /// Up again after its rest, only at a moment when no glass lies over a window (`none`): the look
@@ -213,15 +218,16 @@ impl Behind {
         self.pace.wake(none, now);
     }
 
-    /// After a redraw: true when the glass has just gone to rest (the screen is to be drawn again).
-    pub fn judge(&mut self, now: Instant) -> bool {
+    /// After a redraw that took `whole`: when the glass has just gone to rest (the screen is to be drawn
+    /// again), what it took and what the whole took, ms on the average.
+    pub fn judge(&mut self, whole: Duration, now: Instant) -> Option<(f32, f32)> {
         let took = std::mem::take(&mut self.took);
         // PHAI_GLASS=always: never at rest (to measure what the glass costs)
         static ALWAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *ALWAYS.get_or_init(|| std::env::var("PHAI_GLASS").is_ok_and(|v| v == "always")) {
-            return false;
+            return None;
         }
-        self.pace.note(took, now)
+        self.pace.note(took, whole, now)
     }
 
     fn kept(&self, n: &Need) -> bool {
@@ -551,11 +557,14 @@ mod tests {
         let (ms, t0) = (Duration::from_millis, Instant::now());
         let mut p = Pace::default();
         for i in 0..200 {
-            assert!(!p.note(ms(if i % 12 == 0 { 150 } else { 4 }), t0), "a slow frame now and then");
+            assert!(p.note(ms(if i % 12 == 0 { 150 } else { 4 }), ms(160), t0).is_none(), "a slow frame now and then");
         }
+        // everything slow, the glass a small part of it: a rest would only take the look away
         let mut p = Pace::default();
-        assert_eq!((0..12).filter(|_| p.note(ms(60), t0)).count(), 1, "slow twelve times over");
-        assert!(!p.note(ms(60), t0), "said once");
+        assert!((0..50).all(|_| p.note(ms(60), ms(400), t0).is_none()), "the glass is not what is slow");
+        let mut p = Pace::default();
+        assert_eq!((0..12).filter(|_| p.note(ms(60), ms(80), t0).is_some()).count(), 1, "slow twelve times over");
+        assert!(p.note(ms(60), ms(80), t0).is_none(), "said once");
         p.wake(true, t0 + Duration::from_secs(30));
         assert!(p.rest.is_some(), "too soon");
         p.wake(false, t0 + Duration::from_secs(90));
@@ -563,7 +572,7 @@ mod tests {
         p.wake(true, t0 + Duration::from_secs(90));
         assert!(p.rest.is_none());
         for _ in 0..12 {
-            p.note(ms(60), t0);
+            p.note(ms(60), ms(80), t0);
         }
         assert_eq!(p.rest.map(|r| r.1), Some(Duration::from_secs(240)), "a longer rest the second time");
     }

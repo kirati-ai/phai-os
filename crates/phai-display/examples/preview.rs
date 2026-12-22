@@ -432,7 +432,7 @@ fn main() {
             v.page = if m == "=row" { 15 } else { phai_display::control_panel::SSH };
             let on = m != "" && m != "=row";
             let keys = if on { vec![("SHA256:9cJ1yQe0uH2wq8mXz3Vb7Lr5kT4pN6sA1dF0gH2jK8".to_string(), "Ed25519".to_string(), "phai-desktop-20261221".to_string(), true), ("SHA256:Qm4tR8vW2xY6zA0bC3dE5fG7hJ9kL1mN3pQ5rS7tU9".to_string(), "ECDSA".to_string(), "somchai@helpdesk".to_string(), true)] } else { vec![] };
-            let seen = Seen { on, here: true, host: if on { "SHA256:Xk2pL9qR4sT7uV0wY3zA6bC9dE2fG5hJ8kM1nP4qR7".into() } else { String::new() }, keys, drives: vec!["/media/rung/KINGSTON".into()], pubs: vec![("/media/rung/KINGSTON/somchai.pub".into(), "SHA256:Qm4tR8vW2xY6zA0bC3dE5fG7hJ9kL1mN3pQ5rS7tU9".into()), ("/media/rung/KINGSTON/keys/old-rsa.pub".into(), String::new())] };
+            let seen = Seen { on, here: true, password: false, host: if on { "SHA256:Xk2pL9qR4sT7uV0wY3zA6bC9dE2fG5hJ8kM1nP4qR7".into() } else { String::new() }, keys, drives: vec!["/media/rung/KINGSTON".into()], pubs: vec![("/media/rung/KINGSTON/somchai.pub".into(), "SHA256:Qm4tR8vW2xY6zA0bC3dE5fG7hJ9kL1mN3pQ5rS7tU9".into()), ("/media/rung/KINGSTON/keys/old-rsa.pub".into(), String::new())] };
             let step = match m {
                 "=make" => Step::Make,
                 "=add" => Step::Add,

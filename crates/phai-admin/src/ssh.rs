@@ -66,7 +66,8 @@ fn live(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>) -
         return l;
     };
     let on = v.get("on").and_then(Value::as_bool).unwrap_or(false);
-    l.set_text("state", if on { "เปิดอยู่ เข้าได้ด้วยกุญแจเท่านั้น พอร์ต 22 เปิด" } else { "ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้" });
+    let password = v.get("password").and_then(Value::as_bool).unwrap_or(false);
+    l.set_text("state", if on && password { "เปิดอยู่ เข้าได้ด้วยกุญแจหรือรหัสผ่าน พอร์ต 22 เปิด" } else if on { "เปิดอยู่ เข้าได้ด้วยกุญแจเท่านั้น พอร์ต 22 เปิด" } else { "ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้" });
     let host = s(v, "host");
     l.set_text("host", if host.is_empty() { "ลายนิ้วมือของเครื่อง: จะมีเมื่อเปิดครั้งแรก".to_string() } else { format!("ลายนิ้วมือของเครื่อง: {host}") });
     l.hidden.insert(if on { "turn_on" } else { "turn_off" }.into());
