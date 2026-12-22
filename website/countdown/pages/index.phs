@@ -69,7 +69,7 @@
 </div>
 <form method="post" action="?say" id="f">
 <fieldset><legend><?t "เชียร์ฝั่งไหน" | "Whose side are you on?" ?></legend>
-<label class="side"><input type="radio" name="side" value="boss" checked><span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?></span></label>
+<label class="side"><input type="radio" name="side" value="boss" required><span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?></span></label>
 <label class="side"><input type="radio" name="side" value="ai"><span>🤖 AI</span></label>
 </fieldset>
 <label for="say"><?t "อยากบอกอะไรกับป่าไผ่" | "What would you like to tell the grove?" ?></label><textarea id="say" name="say" maxlength="500" required></textarea>
