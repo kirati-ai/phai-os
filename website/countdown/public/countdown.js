@@ -22,7 +22,7 @@ if(innerWidth>700&&!matchMedia("(prefers-reduced-motion: reduce)").matches&&!(na
 // comments: the newest first, thirty at a time. Words are only ever put in as text.
 const list=$("list"),when=ms=>new Date(+ms).toLocaleString(eng?"en-GB":"th-TH",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 for(const w of list.querySelectorAll("time"))w.textContent=when(w.dataset.at);
-function row(k){const box=document.createElement("div"),b=document.createElement("b"),w=document.createElement("time"),p=document.createElement("p");box.className="said";box.dataset.id=k.id;b.textContent=k.who||(eng?"A visitor":"ผู้มาเยือน");w.textContent=when(k.at);p.textContent=k.say;box.append(b,w,p);return box;}
+function row(k){const box=document.createElement("div"),w=document.createElement("time"),p=document.createElement("p");box.className="said";box.dataset.id=k.id;w.textContent=when(k.at);p.textContent=k.say;box.append(w,p);return box;}
 function count(n,more){$("count").textContent=n?n.toLocaleString()+(eng?(n===1?" comment":" comments"):" ความเห็น"):"";if(more!==undefined)$("more").hidden=!more;}
 count(+list.dataset.count,list.dataset.more==="true");
 $("more").onclick=async()=>{const m=$("more"),last=list.lastElementChild;m.disabled=true;try{const r=await fetch("/comments?before="+(last?last.dataset.id:""));if(!r.ok)throw 0;const s=await r.json();for(const k of s.items)list.append(row(k));count(s.count,s.more);}catch(e){$("told").textContent=eng?"Could not load more. Please try again.":"โหลดเพิ่มไม่ได้ ลองใหม่อีกครั้งนะครับ";}m.disabled=false;};

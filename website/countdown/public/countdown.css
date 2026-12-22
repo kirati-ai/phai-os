@@ -37,11 +37,10 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid #34d399;outlin
 button,.pill{margin-top:10px;padding:6px 18px;border:0;border-radius:99px;background:#10b981;color:#03140c;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer}
 #list{max-height:420px;overflow-y:auto;margin-top:12px;scrollbar-width:thin;scrollbar-color:rgba(150,205,175,.4) transparent}
 .said{border-top:1px solid rgba(150,205,175,.16);padding:6px 0;font-size:14px;line-height:1.5}
-.said time{color:#96cdaf;font-size:12px;margin-left:8px}
+.said time{color:#96cdaf;font-size:12px}
 #more{display:block;margin:10px auto 0;background:none;color:#8ff0bf;border:1px solid rgba(52,211,153,.4);font-size:13px}
 #more[hidden]{display:none}
 .said p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.said b{color:#5cf08f}
 footer{color:#96cdaf;font-size:12px;margin-top:16px}
 input,textarea{font-size:16px}
 @media(max-width:480px){.clock{gap:6px}.box{border-radius:12px}.box span{font-size:13px}}
