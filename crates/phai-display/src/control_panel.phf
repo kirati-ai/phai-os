@@ -1182,7 +1182,7 @@ bounds = [314, 275, 300, 28]
 [[control]]
 kind = "button"
 id = "lk_go_bg"
-text = "ป่าไผ่  ›"
+text = "ทะเลสาบ  ›"
 class = "flat"
 on_click = "look_pick"
 bounds = [666, 272, 300, 34]
@@ -1274,15 +1274,15 @@ bounds = [274, 268, 22, 22]
 kind = "label"
 id = "lbl_lk_kind"
 text = "พื้นหลังเป็น"
-bounds = [314, 265, 300, 28]
+bounds = [314, 265, 280, 28]
 
 [[control]]
 kind = "combo"
 id = "lk_kind"
-items = ["ป่าไผ่", "ภาพ", "สีเรียบ"]
+items = ["ทะเลสาบ", "ป่าไผ่", "ภาพ", "สีเรียบ"]
 class = "segmented"
 on_change = "look_pick"
-bounds = [666, 262, 300, 34]
+bounds = [606, 262, 360, 34]
 anchor = "right top"
 
 [[control]]
@@ -1439,7 +1439,7 @@ bounds = [274, 484, 22, 22]
 [[control]]
 kind = "label"
 id = "lbl_lk_wind"
-text = "ป่าไผ่ไหวตามลม ที่หน้าเข้าสู่ระบบ"
+text = "ภาพเคลื่อนไหวที่หน้าเข้าสู่ระบบ"
 bounds = [314, 481, 300, 28]
 
 [[control]]

@@ -2125,7 +2125,7 @@ mod tests {
         assert_eq!(p::look().theme, "ocean");
         assert_eq!(p::look().accent, None);
         assert!(l.checked.contains("lk_t1") && !l.checked.contains("lk_t0"));
-        assert_eq!(p::look().wallpaper, Wallpaper::Grove);
+        assert_eq!(p::look().wallpaper, Wallpaper::Lake);
         // another page: none of ปรับแต่ง's
         refresh(&mut l, &View { page: 1, ..View::default() });
         for id in p::all() {

@@ -4,6 +4,7 @@
 
 pub mod account;
 pub mod bamboo;
+pub mod lake;
 pub mod behind;
 pub mod boot;
 pub mod bt;
@@ -438,13 +439,13 @@ pub fn icons_at(scale: f32) -> Icons {
     m
 }
 
-/// The boot screen's ground, design C (the owner's choice, 2026-12-05): the desktop's bamboo grove,
-/// frosted and darkened. Made fast for the boot: the grove at a quarter of the size, blurred there,
+/// The boot screen's ground, design C (the owner's choice, 2026-12-05): the desktop's own wallpaper (the lake),
+/// frosted and darkened. Made fast for the boot: it is drawn at a quarter of the size, blurred there,
 /// then enlarged smoothly (a blur loses nothing by it). The same for phai-splash and phai-display,
 /// so the fade from one to the other has no step.
 pub fn boot_ground(w: usize, h: usize) -> Vec<u32> {
     let (qw, qh) = ((w / 4).max(2), (h / 4).max(2));
-    let small = canvas::blur(&bamboo::grove(qw, qh, 0x5EED_0B5), qw, qh, 4);
+    let small = canvas::blur(&lake::Lake::new(qw, qh).still(), qw, qh, 4);
     let mut out = vec![0u32; w * h];
     for y in 0..h {
         let fy = ((y as f32 + 0.5) * qh as f32 / h as f32 - 0.5).clamp(0.0, (qh - 1) as f32);
@@ -476,7 +477,7 @@ pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
 }
 
 /// Everything to draw with, for a screen of `w` x `h`.
-/// The bamboo grove drawn for a `w` x `h` screen, and the same blurred for the glass (again when
+/// The person's wallpaper drawn for a `w` x `h` screen, and the same blurred for the glass (again when
 /// the screen changes size).
 pub fn wallpaper(w: usize, h: usize) -> (std::sync::Arc<Vec<u32>>, Vec<u32>) {
     // the person's look (แผงควบคุม › ปรับแต่ง): the grove in its colour, a picture or a plain colour

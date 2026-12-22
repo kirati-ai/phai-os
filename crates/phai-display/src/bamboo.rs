@@ -189,6 +189,60 @@ pub struct Grove {
 
 const BEAM_MAX: f32 = 0.45;
 
+/// The login page's moving wallpaper: the lake (its light on the water, its stars) or the grove in the wind.
+pub enum Moving {
+    Lake(crate::lake::Lake),
+    Grove(Grove),
+}
+
+impl Moving {
+    /// The person's own, at `w` x `h`.
+    pub fn new(w: usize, h: usize, seed: u32) -> Moving {
+        if crate::personalize::look().wallpaper == phai_surface::look::Wallpaper::Grove {
+            Moving::Grove(Grove::new(w, h, seed))
+        } else {
+            Moving::Lake(crate::lake::Lake::new(w, h))
+        }
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        match self {
+            Moving::Lake(l) => l.size(),
+            Moving::Grove(g) => g.size(),
+        }
+    }
+
+    /// The grove's parts on the graphics card; the lake is light enough for the processor.
+    pub fn on_card(&self) -> Option<Card> {
+        match self {
+            Moving::Lake(_) => None,
+            Moving::Grove(g) => g.on_card(),
+        }
+    }
+
+    /// The picture `t` seconds after the page came up.
+    pub fn frame(&mut self, t: f32, wind: Wind) -> Vec<u32> {
+        match self {
+            Moving::Lake(l) => l.frame(t),
+            Moving::Grove(g) => g.frame(wind),
+        }
+    }
+
+    pub fn frame_on(&self, card: &mut Card, wind: Wind) -> Option<Vec<u32>> {
+        match self {
+            Moving::Lake(_) => None,
+            Moving::Grove(g) => g.frame_on(card, wind),
+        }
+    }
+
+    pub fn frame_frosted_on(&self, card: &mut Card, wind: Wind) -> Option<(Vec<u32>, Vec<u32>)> {
+        match self {
+            Moving::Lake(_) => None,
+            Moving::Grove(g) => g.frame_frosted_on(card, wind),
+        }
+    }
+}
+
 /// Rows put together at once in each thread (see [`Grove::work`]).
 const PIECE: usize = 16;
 

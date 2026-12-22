@@ -287,9 +287,9 @@ pub fn poll() -> Change {
     })
 }
 
-/// Whether the login page's grove sways (the look's wind, and a grove to sway).
+/// Whether the login page's lake or grove moves (the look's wind, and one of them to move).
 pub fn wind() -> bool {
-    with(|s| s.look.wind && s.look.wallpaper == Wallpaper::Grove)
+    with(|s| s.look.wind && matches!(s.look.wallpaper, Wallpaper::Lake | Wallpaper::Grove))
 }
 
 /// The look now.
@@ -315,8 +315,8 @@ fn decoded(s: &mut State, path: &str) -> Option<Arc<phai_image::Image>> {
     Some(img)
 }
 
-/// The wallpaper at `w` x `h` (0x00RRGGBB): the grove in the theme's colour, the picture laid as
-/// the look says over its plain colour, or the plain colour; the grove when the picture cannot be
+/// The wallpaper at `w` x `h` (0x00RRGGBB): the lake or the grove in the theme's colour, the picture laid as
+/// the look says over its plain colour, or the plain colour; the lake when the picture cannot be
 /// read.
 pub fn wall(w: usize, h: usize) -> std::sync::Arc<Vec<u32>> {
     use std::sync::Arc;
@@ -327,8 +327,9 @@ pub fn wall(w: usize, h: usize) -> std::sync::Arc<Vec<u32>> {
         Wallpaper::Plain => Arc::new(vec![plain_px; w * h]),
         Wallpaper::Picture => match with(|s| decoded(s, &look.picture)) {
             Some(img) => Arc::new(place(&img, w, h, look.fit, plain_px)),
-            None => crate::bamboo::grove_shared(w, h, 0x5EED_0B5),
+            None => crate::lake::lake(w, h),
         },
+        Wallpaper::Lake => crate::lake::lake(w, h),
         // the green grove kept for theme switches is the wallpaper itself, not a copy of it
         Wallpaper::Grove => crate::bamboo::grove_shared(w, h, 0x5EED_0B5),
     }
@@ -539,6 +540,8 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     // the rows' words: what is chosen now
     let preset = look.preset_at(hour);
     let kind = |k: Wallpaper| match (k, en) {
+        (Wallpaper::Lake, false) => "ทะเลสาบ",
+        (Wallpaper::Lake, true) => "Moon over a lake",
         (Wallpaper::Grove, false) => "ป่าไผ่",
         (Wallpaper::Grove, true) => "Bamboo grove",
         (Wallpaper::Picture, false) => "ภาพ",
@@ -558,8 +561,8 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     l.set_text("lk_go_col", format!("{mode} · {}  ›", if en { preset.en } else { preset.th }));
     l.value.insert("lk_glass".into(), look.glass as f32 / 100.0);
     // พื้นหลัง
-    l.set_items("lk_kind", if en { vec!["Bamboo grove".into(), "Picture".into(), "Plain colour".into()] } else { vec!["ป่าไผ่".into(), "ภาพ".into(), "สีเรียบ".into()] });
-    l.choose("lk_kind", Some(match look.wallpaper { Wallpaper::Grove => 0, Wallpaper::Picture => 1, Wallpaper::Plain => 2 }));
+    l.set_items("lk_kind", if en { vec!["Lake".into(), "Grove".into(), "Picture".into(), "Plain".into()] } else { vec!["ทะเลสาบ".into(), "ป่าไผ่".into(), "ภาพ".into(), "สีเรียบ".into()] });
+    l.choose("lk_kind", Some(match look.wallpaper { Wallpaper::Lake => 0, Wallpaper::Grove => 1, Wallpaper::Picture => 2, Wallpaper::Plain => 3 }));
     l.set_items("lk_fit", if en { vec!["Fill".into(), "Fit".into(), "Stretch".into(), "Centre".into()] } else { vec!["เต็มจอ".into(), "พอดีจอ".into(), "ยืด".into(), "กลางจอ".into()] });
     l.choose("lk_fit", Some(match look.fit { Fit::Fill => 0, Fit::Fit => 1, Fit::Stretch => 2, Fit::Center => 3 }));
     let plain_now = look.plain.or(preset.plain).or_else(|| sl::palette().map(|p| p.plain));
@@ -666,7 +669,8 @@ fn theme_tile(look: &Look, (w, h): (usize, usize)) -> Vec<u8> {
     let c = pal.plain;
     let wall: Vec<u32> = match look.wallpaper {
         Wallpaper::Plain => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; w * h],
-        _ => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
+        Wallpaper::Grove => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
+        _ => crate::lake::Lake::new_tinted(w, h, pal.tint()).still(),
     };
     rgba_of(&phai_surface::look::tile(&wall, w, h, &pal))
 }
@@ -712,8 +716,9 @@ fn preview_wall(s: &mut State, look: &Look, (w, h): (usize, usize)) -> Vec<u32> 
         Wallpaper::Plain => vec![plain_px; w * h],
         Wallpaper::Picture => match decoded(s, &look.picture) {
             Some(img) => place(&img, w, h, look.fit, plain_px),
-            None => crate::bamboo::grove(w, h, 0x5EED_0B5),
+            None => crate::lake::Lake::new(w, h).still(),
         },
+        Wallpaper::Lake => crate::lake::Lake::new(w, h).still(),
         Wallpaper::Grove => crate::bamboo::grove(w, h, 0x5EED_0B5),
     }
 }
@@ -731,9 +736,10 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
             "lk_glass" => look.glass = (l.value.get("lk_glass").copied().unwrap_or(1.0).clamp(0.0, 1.0) * 100.0).round() as u8,
             "lk_kind" => {
                 look.wallpaper = match l.chosen_index("lk_kind") {
-                    Some(1) => Wallpaper::Picture,
-                    Some(2) => Wallpaper::Plain,
-                    _ => Wallpaper::Grove,
+                    Some(1) => Wallpaper::Grove,
+                    Some(2) => Wallpaper::Picture,
+                    Some(3) => Wallpaper::Plain,
+                    _ => Wallpaper::Lake,
                 };
                 // a picture asked for with none chosen yet: the newest of their folder
                 if look.wallpaper == Wallpaper::Picture && look.picture.is_empty() {
@@ -822,7 +828,7 @@ mod tests {
     #[test]
     fn nothing_chosen_is_the_grove() {
         for l in [Look::default(), Look::parse(""), Look::parse("theme =\nmode = ???\n"), Look::parse("theme = no-such-theme\n")] {
-            assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Grove), "{l:?}");
+            assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Lake), "{l:?}");
             for hour in [0, 12, 23] {
                 let p = l.preset_at(hour);
                 assert_eq!((p.id, p.hue), ("grove", 150.0));

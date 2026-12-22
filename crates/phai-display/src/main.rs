@@ -497,7 +497,7 @@ mod desk {
         fade_in: Option<(Vec<u32>, Instant)>,
         /// The login page's wind; being made in a thread; too slow on this machine (still until restart).
         breeze: Option<Breeze>,
-        breeze_rx: Option<std::sync::mpsc::Receiver<(phai_display::bamboo::Grove, Option<phai_display::bamboo::Card>)>>,
+        breeze_rx: Option<std::sync::mpsc::Receiver<(phai_display::bamboo::Moving, Option<phai_display::bamboo::Card>)>>,
         breeze_off: bool,
         clients: HashMap<u64, Client>,
         next_client: u64,
@@ -845,7 +845,7 @@ mod desk {
     /// แสงฟองอากาศ", "แสงข้างหลังให้เคลื่อนที่", "ไม่ต้องเป็น loop นะ ให้เป็น random"): the grove in
     /// parts (bamboo::Grove), put together again for each frame and frosted for the card's glass.
     struct Breeze {
-        grove: phai_display::bamboo::Grove,
+        grove: phai_display::bamboo::Moving,
         /// Its parts on the graphics card, which then lays each frame (the owner, 2026-12-11: on
         /// both editions); None: the CPU's bands (no card, PHAI_GPU=off, or it failed).
         card: Option<phai_display::bamboo::Card>,
@@ -8810,7 +8810,7 @@ mod desk {
                 let Some(rx) = &self.breeze_rx else {
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
-                        let grove = phai_display::bamboo::Grove::new(w, h, 0x5EED_0B5);
+                        let grove = phai_display::bamboo::Moving::new(w, h, 0x5EED_0B5);
                         // the card, if there is one, takes the parts too
                         let card = grove.on_card();
                         let _ = tx.send((grove, card));
@@ -8837,7 +8837,7 @@ mod desk {
                 let now = Instant::now();
                 match &card {
                     Some(c) => eprintln!("phai-display: the login page's grove in the wind, laid by the graphics card {}", phai_display::bamboo::card_name(c)),
-                    None => eprintln!("phai-display: the login page's grove in the wind, drawn by the processor"),
+                    None => eprintln!("phai-display: the login page's moving wallpaper, drawn by the processor"),
                 }
                 self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
             }
@@ -8860,12 +8860,12 @@ mod desk {
                 Some(None) => {
                     eprintln!("phai-display: the graphics card failed the grove: drawn by the processor from now on");
                     b.card = None;
-                    let wall = b.grove.frame(wind);
+                    let wall = b.grove.frame(t, wind);
                     let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
                     (wall, frost)
                 }
                 None => {
-                    let wall = b.grove.frame(wind);
+                    let wall = b.grove.frame(t, wind);
                     let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
                     (wall, frost)
                 }
@@ -8884,7 +8884,7 @@ mod desk {
             b.due = now + pace.max(typical);
             if b.costs.len() == 12 && b.slow_said != (typical > BREEZE_FRAME) {
                 b.slow_said = typical > BREEZE_FRAME;
-                eprintln!("phai-display: the grove's wind takes {:.0} ms a frame here: {:.0} frames a second", c[6], 1.0 / pace.max(typical).as_secs_f32());
+                eprintln!("phai-display: the login page's wallpaper takes {:.0} ms a frame here: {:.0} frames a second", c[6], 1.0 / pace.max(typical).as_secs_f32());
             }
             self.look.wallpaper = wall.into();
             if let Some(f) = frost {
