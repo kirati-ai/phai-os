@@ -136,6 +136,12 @@ const MOST_BYTES: u64 = 64 << 20;
 /// still answers at once).
 const MOST_LOOKED: usize = 4000;
 
+/// What is worn before anyone chooses: from the CD (`live`: the boot screen, the installer, trying it out)
+/// the bamboo grove, Phai's original (the owner, 2026-12-22: "ติดตั้งก้เป็นป่าไผ่ยุนะ"); installed, the lake.
+pub fn first_look(live: bool) -> Look {
+    Look { wallpaper: if live { Wallpaper::Grove } else { Wallpaper::Lake }, ..Look::default() }
+}
+
 /// The login page and lock screen's look: the machine's (`/etc/phai/look`), else Phai's own.
 pub fn for_machine() {
     with(|s| {
@@ -175,7 +181,7 @@ pub fn for_person() {
 
 /// Reads the look of `s.file` (else the machine's, else Phai's own) and sets it.
 fn load(s: &mut State) {
-    let look = sl::read(&s.file).or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_default();
+    let look = sl::read(&s.file).or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(|| first_look(crate::shell::live_cd()));
     // the follower has seen the file as it is now
     s.follow.seen_now();
     apply(s, look);
@@ -262,7 +268,7 @@ pub fn poll() -> Change {
         let key = |s: &State| (sl::palette().map(|p| (p.hue, p.sat, p.light, p.plain)), s.look.wallpaper, s.look.picture.clone(), s.look.fit);
         let before = key(s);
         if s.follow.poll_with(Instant::now(), local_hour) {
-            let look = s.follow.look().cloned().or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_default();
+            let look = s.follow.look().cloned().or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(|| first_look(crate::shell::live_cd()));
             // set by the follower already (another program wrote it, or the hour turned a look light
             // by day); again here with the picture's colour
             apply(s, look);
@@ -850,6 +856,8 @@ mod tests {
     /// 2026-12-21, came up purple); every id kept from before finds its own family, never another's.
     #[test]
     fn nothing_chosen_is_the_grove() {
+        assert_eq!((first_look(true).wallpaper, first_look(false).wallpaper), (Wallpaper::Grove, Wallpaper::Lake));
+        assert_eq!(first_look(false), Look::default());
         for l in [Look::default(), Look::parse(""), Look::parse("theme =\nmode = ???\n"), Look::parse("theme = no-such-theme\n")] {
             assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Lake), "{l:?}");
             for hour in [0, 12, 23] {
