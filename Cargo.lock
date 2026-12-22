@@ -1162,6 +1162,7 @@ name = "phai-block"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+ "phai-slots",
 ]
 
 [[package]]
@@ -1218,12 +1219,16 @@ name = "phai-cpio"
 version = "0.1.0"
 dependencies = [
  "phai-cpio",
+ "phai-crypto",
  "phai-gzip",
 ]
 
 [[package]]
 name = "phai-cred"
 version = "0.1.0"
+dependencies = [
+ "phai-slots",
+]
 
 [[package]]
 name = "phai-cron"
@@ -1314,10 +1319,16 @@ version = "1.0.0"
 [[package]]
 name = "phai-elf"
 version = "0.1.0"
+dependencies = [
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-evdev"
 version = "0.1.0"
+dependencies = [
+ "phai-input",
+]
 
 [[package]]
 name = "phai-exec"
@@ -1331,11 +1342,17 @@ name = "phai-ext4"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+ "phai-gzip",
+ "phai-slots",
 ]
 
 [[package]]
 name = "phai-fat"
 version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-files"
@@ -1390,6 +1407,9 @@ version = "1.0.0"
 [[package]]
 name = "phai-fuse-dev"
 version = "0.1.0"
+dependencies = [
+ "phai-fuse",
+]
 
 [[package]]
 name = "phai-fuzz"
@@ -1554,6 +1574,9 @@ dependencies = [
 [[package]]
 name = "phai-ip"
 version = "0.1.0"
+dependencies = [
+ "phai-watched",
+]
 
 [[package]]
 name = "phai-ipc"
@@ -1587,6 +1610,7 @@ name = "phai-kms"
 version = "0.1.0"
 dependencies = [
  "phai-cred",
+ "phai-drm",
 ]
 
 [[package]]
@@ -1641,6 +1665,7 @@ name = "phai-netlink"
 version = "0.1.0"
 dependencies = [
  "phai-dhcp",
+ "phai-watched",
 ]
 
 [[package]]
@@ -1672,18 +1697,34 @@ name = "phai-pagecache"
 version = "0.1.0"
 dependencies = [
  "phai-block",
+ "phai-ext4",
 ]
+
+[[package]]
+name = "phai-path"
+version = "0.1.0"
 
 [[package]]
 name = "phai-pci"
 version = "0.1.0"
 dependencies = [
  "phai-acpi",
+ "phai-slots",
 ]
 
 [[package]]
 name = "phai-pe"
 version = "0.1.0"
+dependencies = [
+ "phai-gzip",
+]
+
+[[package]]
+name = "phai-perm"
+version = "0.1.0"
+dependencies = [
+ "phai-cred",
+]
 
 [[package]]
 name = "phai-player"
@@ -1713,6 +1754,10 @@ dependencies = [
 [[package]]
 name = "phai-proc"
 version = "0.1.0"
+dependencies = [
+ "phai-cred",
+ "phai-slots",
+]
 
 [[package]]
 name = "phai-procfs"
@@ -1732,6 +1777,9 @@ version = "0.1.0"
 dependencies = [
  "phai-cpio",
  "phai-gzip",
+ "phai-kmem",
+ "phai-perm",
+ "phai-slots",
  "phai-vfs",
 ]
 
@@ -1781,6 +1829,10 @@ name = "phai-seccomp"
 version = "0.1.0"
 
 [[package]]
+name = "phai-slots"
+version = "0.1.0"
+
+[[package]]
 name = "phai-smb"
 version = "1.0.0"
 dependencies = [
@@ -1799,6 +1851,7 @@ dependencies = [
  "phai-ip",
  "phai-proc",
  "phai-tcp",
+ "phai-watched",
 ]
 
 [[package]]
@@ -1864,6 +1917,9 @@ version = "1.0.0"
 [[package]]
 name = "phai-tcp"
 version = "0.1.0"
+dependencies = [
+ "phai-watched",
+]
 
 [[package]]
 name = "phai-theme"
@@ -1937,7 +1993,9 @@ dependencies = [
 name = "phai-vfs"
 version = "0.1.0"
 dependencies = [
+ "phai-path",
  "phai-ramfs",
+ "phai-slots",
 ]
 
 [[package]]
