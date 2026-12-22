@@ -6708,7 +6708,10 @@ mod desk {
                 };
                 let icon = match self.owner_of(i) {
                     shell::Owner::App(a) => shell::apps()[a].icon,
-                    shell::Owner::Other(_) => "window",
+                    shell::Owner::Other(id) => match shell::own_icon(&id) {
+                        "" => "window",
+                        own => own,
+                    },
                 };
                 cards.push((pic, self.title_of(i), icon, (w.client, w.toplevel)));
             }

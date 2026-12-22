@@ -353,7 +353,9 @@ mod linux {
                     _ => format!("เปิดการ์ดเสียงไม่ได้: {e}"),
                 },
             })?;
-            Ok(Card { pcm: Playing::new(f, rate)?, name: format!("การ์ดเสียง {name}") })
+            let pcm = Playing::new(f, rate)?;
+            crate::mixer::wake_card(c);
+            Ok(Card { pcm, name: format!("การ์ดเสียง {name}") })
         }
     }
 

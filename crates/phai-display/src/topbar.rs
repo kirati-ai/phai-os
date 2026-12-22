@@ -64,7 +64,7 @@ pub fn tabs(tasks: &[shell::Task]) -> Vec<BarTab> {
         .map(|(k, t)| {
             let (words, icon) = match &t.owner {
                 Owner::App(j) => (shell::apps()[*j].name().to_string(), shell::apps()[*j].icon.to_string()),
-                Owner::Other(_) => (t.title.to_string(), String::new()),
+                Owner::Other(id) => (t.title.to_string(), shell::own_icon(id).to_string()),
             };
             BarTab { name: format!("tab{k}"), words, icon, front: t.active, faint: t.minimized }
         })

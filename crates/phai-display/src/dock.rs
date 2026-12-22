@@ -158,7 +158,7 @@ pub fn live(tasks: &[Task], held: Option<(&str, i32, i32)>) -> Live {
     for o in shell::extras(&owners) {
         let it = match &o {
             Owner::App(j) => app(*j),
-            Owner::Other(id) => Item::new(id.clone(), tasks.iter().find(|t| t.owner == o).map(|t| t.title).unwrap_or("")),
+            Owner::Other(id) => Item::new(id.clone(), tasks.iter().find(|t| t.owner == o).map(|t| t.title).unwrap_or("")).icon(shell::own_icon(id)),
         };
         items.push(with(it, &o));
     }
@@ -348,7 +348,10 @@ mod tests {
         assert_eq!(d.programs, shell::pinned().len());
         assert_eq!(d.items.len(), d.programs + 1, "the other program after the pinned");
         assert!(d.items[2].open && d.items[2].front, "ไฟล์ in front: {:?}", d.items[2]);
-        assert_eq!(d.items.last().map(|i| i.words.as_str()), Some("โปรแกรมอื่น"));
+        assert_eq!(d.items.last().map(|i| (i.words.as_str(), i.icon.as_str())), Some(("โปรแกรมอื่น", "")));
+        // เกี่ยวกับเครื่องนี้ is no program, and still has its picture (it showed the letters "กี่", 2026-12-22)
+        let about = super::live(&[Task { title: "เกี่ยวกับเครื่องนี้", active: true, owner: Owner::Other("phai-machine".into()), minimized: false }], None);
+        assert_eq!(about.docks[ID].items.last().map(|i| i.icon.as_str()), Some("help"));
         let (w, h) = (1280, 800);
         let b = bar(&live, w, h);
         assert_eq!(b.y, h - shell::DOCK_GAP - shell::DOCK_H, "where a maximized window ends");

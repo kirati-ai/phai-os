@@ -882,6 +882,12 @@ pub enum Owner {
     Other(String),
 }
 
+/// The picture of a window of Phai's own that is no program's (เกี่ยวกับเครื่องนี้: the one its menu line has); none for a
+/// program Phai does not know.
+pub fn own_icon(id: &str) -> &'static str {
+    if id == "phai-machine" { "help" } else { "" }
+}
+
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
 const OWNERS: [(&str, &str); 31] = [
