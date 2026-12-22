@@ -329,11 +329,15 @@ pub fn server() -> bool {
     SERVER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
-/// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 33] = [
+/// Phai Server's programs: every program of the Desktop, and the services' own, which have a panel of
+/// their own ([`is_service`]; the owner, 2026-12-22: "server จะต่างจาก desktop ตรงที่มัน มีให้บริการในส่วน
+/// server เท่านั้นเอง").
+pub const SERVER_APPS: [App; 38] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
+    // the Server's own panel, beside โปรแกรม: every program of a service (the owner, 2026-12-22: "มันจะมี 2
+    // panel นะ โปรแกรมในเครื่อง กับ ส่วนของ server")
+    App { th: "บริการเซิร์ฟเวอร์", en: "Server Services", cmd: "services", icon: "services" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
     // as Windows Server has File Explorer and Notepad: the machine's files, shares, logs and its
     // settings' files (the owner, 2026-12-07: "Do this list")
@@ -379,12 +383,17 @@ pub const SERVER_APPS: [App; 33] = [
     App { th: "คู่มือไผ่", en: "Phai Guide", cmd: "phai-help", icon: "guide" },
     App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
     App { th: "วิดีโอไผ่", en: "Phai Video", cmd: "phai-player", icon: "media" },
+    // a person's own, as on the Desktop: the Server is the Desktop and its services (2026-12-22)
+    App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
+    App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
+    App { th: "กุญแจ SSH ไผ่", en: "Phai SSH Keys", cmd: "phai-keys", icon: "keys" },
+    App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
 ];
 
 /// The program a menu line starts; None for what phai-display does itself.
 pub fn program_of(cmd: &str) -> Option<&str> {
     match cmd {
-        "programs" | "settings" | "server-manager" | "about" | "lock" | "setup" | "logout" | "screenshot" => None,
+        "programs" | "services" | "settings" | "server-manager" | "about" | "lock" | "setup" | "logout" | "screenshot" => None,
         "admin-terminal" => Some("foot"),
         "admin-keys" => Some("phai-keys"),
         "users" => Some("phai-users"),
@@ -574,9 +583,9 @@ pub fn set_pins(cmds: Option<Vec<String>>) {
 /// The dock's tiles, as indices into `apps()`: ไผ่ (the program panel) always first.
 pub fn pinned() -> Vec<usize> {
     let pins = PINS.read().unwrap_or_else(|e| e.into_inner());
-    // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
+    // ไผ่, แผงควบคุม, บริการเซิร์ฟเวอร์, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
     let list = apps();
-    let mut v = pins_among(list, pins.as_deref(), if server() { 4 } else { desktop_dock() });
+    let mut v = pins_among(list, pins.as_deref(), if server() { 5 } else { desktop_dock() });
     // the Server's browser on its dock, as its design says (เบราว์เซอร์ไผ่ · Phai Browser; Firefox ESR in Phai's
     // frame until Phai Browser comes on the CD): the Desktop's shows by being installed, the Server's dock
     // keeps no installed programs, so it is pinned there by default
@@ -974,6 +983,8 @@ pub struct WinView<'a> {
     pub framed: bool,
     /// The showcase (ไผ่มีอะไรให้), a built-in window (showcase.phf).
     pub showcase: bool,
+    /// เกี่ยวกับเครื่องนี้, a built-in window (about.phf).
+    pub machine: Option<&'a crate::about::Machine>,
     /// แผงควบคุม: the Studio form's Live (control_panel.phf).
     pub control: Option<&'a phai_surface::Live>,
     /// The owner's password asked before something runs as root, a built-in window.
@@ -1122,7 +1133,23 @@ pub fn listed() -> Vec<usize> {
 
 /// [`listed`], from the CD (`live`) or not.
 pub fn listed_for(live: bool) -> Vec<usize> {
-    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs") && (apps()[i].cmd != "setup" || live)).collect()
+    listed_among(apps(), live)
+}
+
+/// [`listed_for`] of a list: the machine's programs, the services' own left to their panel.
+pub fn listed_among(list: &[App], live: bool) -> Vec<usize> {
+    (0..list.len()).filter(|&i| !matches!(list[i].cmd, "lock" | "logout" | "programs") && !is_service(list[i].cmd) && (list[i].cmd != "setup" || live)).collect()
+}
+
+/// Whether `cmd` is a program of the Server's services (each role's own, and จัดการเซิร์ฟเวอร์ over them
+/// all): in the panel บริการเซิร์ฟเวอร์, not among the machine's programs.
+pub fn is_service(cmd: &str) -> bool {
+    cmd == "server-manager" || cmd.starts_with("phai-roles ")
+}
+
+/// What the panel บริการเซิร์ฟเวอร์ lists, in the list's order.
+pub fn services_among(list: &[App]) -> Vec<usize> {
+    (0..list.len()).filter(|&i| is_service(list[i].cmd)).collect()
 }
 
 /// Thai date and time: phai-surface's (the words, the Buddhist year), in the machine's zone.
@@ -1271,7 +1298,7 @@ impl OwnerAsk {
 /// and not the desktop's own actions (a program cannot lock, log out, or call the admin's terminal).
 pub fn open_asked(line: &str, server: bool) -> Option<&'static str> {
     let cmd = line.trim_end_matches(['\n', '\r']).strip_prefix("open\t")?;
-    let action = matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal");
+    let action = matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal");
     apps_for(server).iter().find(|a| a.cmd == cmd && !action).map(|a| a.cmd)
 }
 
@@ -2504,6 +2531,11 @@ fn draw_window(c: &mut Canvas, look: &mut Look, s: &Scene, i: usize) {
         }
         // ไผ่มีอะไรให้: its form (showcase.phf)
         None if win.showcase => crate::showcase::draw(&mut Surface { c, look }, win.rect),
+        // เกี่ยวกับเครื่องนี้ (about.phf), its buttons lit as the pointer lights them
+        None if win.machine.is_some() => {
+            let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+            crate::about::draw(&mut Surface { c, look }, win.rect, win.machine.unwrap_or(&crate::about::Machine::default()), Some(&springs));
+        }
         None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
         // sudo.phf's form, its buttons lit as the pointer lights them
         None if win.sudo.is_some() => {
@@ -3749,6 +3781,25 @@ mod tests {
         assert_eq!((program_of("settings"), program_of("phai-roles dns"), program_of("users")), (None, Some("phai-roles"), Some("phai-users")));
     }
 
+    /// The Server has every program the Desktop has, under the same names and icons, and its services in a
+    /// panel of their own: no service among the machine's programs, none on the Desktop.
+    #[test]
+    fn the_server_is_the_desktop_and_its_services() {
+        for a in APPS.iter().filter(|a| !a.cmd.starts_with("weston-") && !a.cmd.starts_with("wine ")) {
+            let s = SERVER_APPS.iter().find(|s| s.cmd == a.cmd).unwrap_or_else(|| panic!("{} is not on the Server", a.th));
+            assert_eq!((s.th, s.en, s.icon), (a.th, a.en, a.icon));
+        }
+        let (mine, services) = (listed_among(&SERVER_APPS, false), services_among(&SERVER_APPS));
+        assert_eq!(services.len(), 16);
+        assert!(mine.iter().all(|i| !services.contains(i)));
+        assert!(mine.iter().any(|&i| SERVER_APPS[i].cmd == "services"), "the way to the other panel");
+        // what is in neither is an action of the panel's bottom row, or the installer
+        for (i, a) in SERVER_APPS.iter().enumerate() {
+            assert!(mine.contains(&i) || services.contains(&i) || matches!(a.cmd, "programs" | "lock" | "logout" | "setup"), "{}", a.th);
+        }
+        assert!(APPS.iter().all(|a| !is_service(a.cmd) && a.cmd != "services"));
+    }
+
     /// The edition's programs (จัดการเซิร์ฟเวอร์'s pages are its form's: server_manager.rs' tests).
     #[test]
     fn the_server_manager() {
@@ -4195,7 +4246,7 @@ timezone = {tz}
         let list = apps_for(false);
         let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>();
         assert_eq!(pins_among(list, None, DOCK_APPS), (0..DOCK_APPS).collect::<Vec<_>>(), "the edition's own");
-        assert_eq!(pins_among(apps_for(true), None, 4), vec![0, 1, 2, 3]);
+        assert_eq!(pins_among(apps_for(true), None, 5), vec![0, 1, 2, 3, 4]);
         // ไผ่ unpinned by a hand-written file, a program twice, one no longer installed
         let p = pins_among(list, Some(&s(&["foot", "phai-calc", "foot", "gone-program", "phai-files"])), DOCK_APPS);
         let cmds: Vec<&str> = p.iter().map(|&i| list[i].cmd).collect();

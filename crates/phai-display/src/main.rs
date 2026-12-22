@@ -133,6 +133,9 @@ mod desk {
 
     /// The clipboard's owner when an X program holds it (no Wayland client has this key).
     const X_CLIP: u64 = u64::MAX;
+    /// The clipboard's owner when the desktop itself copied words (`Desk::own_clip`).
+    const OWN_CLIP: u64 = u64::MAX - 1;
+    const OWN_MIMES: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
 
     /// The most a clipboard's contents may be when they cross between X and Wayland (phai-x11's
     /// own limit for a fetch); and how long a program has to write them.
@@ -438,6 +441,8 @@ mod desk {
     const SERVER_WIN: u32 = 5;
     /// แผงควบคุม (control_panel.phf), opened by ตั้งค่า.
     const CONTROL_WIN: u32 = 6;
+    /// เกี่ยวกับเครื่องนี้ (about.phf), from ไผ่'s menu and the settings.
+    const MACHINE_WIN: u32 = 7;
     /// The L key (Linux input-event-codes.h), for Win+L.
     const KEY_L: u16 = 38;
     /// The A key, for Win+A.
@@ -499,6 +504,11 @@ mod desk {
         breeze: Option<Breeze>,
         breeze_rx: Option<std::sync::mpsc::Receiver<(phai_display::bamboo::Moving, Option<phai_display::bamboo::Card>)>>,
         breeze_off: bool,
+        /// Too slow to move behind the desktop when last tried: still there, and tried again a while
+        /// after ([`BREEZE_AGAIN`]; the machine may have been busy with something else).
+        breeze_desk_off: Option<Instant>,
+        /// What the last frame drawn took to draw and show, ms.
+        last_draw_ms: f32,
         clients: HashMap<u64, Client>,
         next_client: u64,
         /// XWayland: the X display's sockets waiting (None: none could be made, or Xwayland is not
@@ -526,6 +536,8 @@ mod desk {
         update_clock: phai_display::update_card::Clock,
         /// ปิดเครื่องตอนนี้ไหม, asked (power_ask.rs), and the count last drawn.
         power_ask: Option<phai_display::power_ask::Ask>,
+        /// The shutdown sound, playing (main_goodbye.rs).
+        goodbye: Option<Goodbye>,
         /// The security page, Ctrl+Alt+Delete (secure.phf), and the window that had the keyboard.
         secure: Option<phai_display::secure::Page>,
         focus_before_secure: Option<Key>,
@@ -537,7 +549,7 @@ mod desk {
         children: Vec<Child>,
         runtime: String,
         keymap: (RawFd, u32),
-        about: Vec<String>,
+        machine: phai_display::about::Machine,
         frames: u64,
         draw_ms: f64,
         /// This second's start and its frames; the most frames in one second since the last
@@ -554,6 +566,8 @@ mod desk {
         setup: Setup,
         /// The clipboard: the client that set it, its source, the MIME types.
         selection: Option<(u64, u32, Vec<String>)>,
+        /// What the desktop itself copied (OWN_CLIP).
+        own_clip: std::sync::Arc<str>,
         /// Running from the CD or a USB stick.
         live: bool,
         /// From the CD, trying Phai before installing (desktop/docs/blueprint.md: "เลือก ลองใช้ หรือ
@@ -855,6 +869,8 @@ mod desk {
         due: Instant,
         /// The last frames' cost (the grove and its frost), ms: only the last few are kept.
         costs: Vec<f32>,
+        /// What drawing the desktop over each took, ms: as many.
+        draws: Vec<f32>,
         /// The log told it is slower than the wind's pace here (said again only when it changes).
         slow_said: bool,
         /// The still wallpaper and its frost, put back when the wind stops.
@@ -867,6 +883,10 @@ mod desk {
     const BREEZE_FRAME: Duration = Duration::from_millis(33);
     /// On battery, a frame each 100 ms at most: still moving, a third of the work.
     const BREEZE_BATTERY: Duration = Duration::from_millis(100);
+    /// A desktop too slow for the moving wallpaper tries it again after this long.
+    const BREEZE_AGAIN: Duration = Duration::from_secs(600);
+    /// The desktop's wallpaper rests after this long with nobody at the machine.
+    const BREEZE_IDLE: Duration = Duration::from_secs(120);
     /// The card goes down again after this long with nothing typed.
     const CURTAIN_AFTER: Duration = Duration::from_secs(60);
 
@@ -1200,7 +1220,7 @@ mod desk {
             children: vec![],
             runtime,
             keymap: (kfd, km.len() as u32),
-            about: vec![],
+            machine: Default::default(),
             frames: 0,
             draw_ms: 0.0,
             second: (Instant::now(), 0),
@@ -1212,6 +1232,7 @@ mod desk {
             quit: false,
             setup: Setup::default(),
             selection: None,
+            own_clip: "".into(),
             live: false,
             trying: false,
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
@@ -1226,12 +1247,15 @@ mod desk {
             breeze: None,
             breeze_rx: None,
             breeze_off: false,
+            breeze_desk_off: None,
+            last_draw_ms: 0.0,
             notice: None,
             update: None,
             update_shown: false,
             update_rx: None,
             update_clock: Default::default(),
             power_ask: None,
+            goodbye: None,
             secure: None,
             focus_before_secure: None,
             power_ask_drawn: None,
@@ -1452,6 +1476,8 @@ mod desk {
             let wants = d.full || !d.damage.is_empty();
             let interval = shell::frame_interval(d.screen.mode.vrefresh);
             let timeout = match (wants, flips) {
+                // the shutdown sound: the machine stops as it ends
+                (false, _) if d.goodbye.as_ref().is_some_and(|g| g.then.is_some()) => 20,
                 // the login page's wind: woken for its next frame (or to see whether its grove is made)
                 (false, _) if d.breeze.is_some() || d.breeze_rx.is_some() => d.breeze.as_ref().map_or(20, |b| b.due.saturating_duration_since(Instant::now()).as_millis() as i32),
                 (false, _) => 250,
@@ -2243,9 +2269,14 @@ mod desk {
         /// จับภาพจอ: the screen as it is, a PNG in the person's รูปภาพ folder (theirs, not root's),
         /// a toast to say where.
         fn screenshot(&mut self) {
+            self.picture_of(Rect::new(0, 0, self.w(), self.h()));
+        }
+
+        /// The same of the part `r` of it (a window), at the screen's own pixels.
+        fn picture_of(&mut self, r: Rect) {
             let c = &self.canvas;
-            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-            let png = phai_image::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba });
+            let (rgba, w, h) = phai_display::about::cut(&c.px, c.w, c.h, r, c.scale);
+            let png = phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba });
             let home = std::path::PathBuf::from(self.person.as_ref().map_or("/root", |a| a.home.as_str()));
             let pictures = phai_sys::home::folder(&home, "XDG_PICTURES_DIR");
             let dir = if self.person.is_some() && pictures.is_dir() { pictures } else { home };
@@ -2267,13 +2298,13 @@ mod desk {
             // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
             let installed = phai_display::installed::find(cmd);
             let file = installed.as_ref().map_or(cmd, |p| p.file());
-            if (self.policy.denies(cmd) || self.policy.denies(file)) && !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "about") {
+            if (self.policy.denies(cmd) || self.policy.denies(file)) && !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "about") {
                 eprintln!("phai-display: {cmd}: denied by the office's policy");
                 self.toast("ออฟฟิศไม่ได้เปิดให้ใช้โปรแกรมนี้ ติดต่อผู้ดูแลออฟฟิศ".into());
                 return;
             }
             // รายการล่าสุด: programs, newest first, each once (not the desktop's own actions)
-            if !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
+            if !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
                 self.recent.retain(|c| c != cmd);
                 self.recent.insert(0, cmd.to_string());
                 self.recent.truncate(8);
@@ -2292,8 +2323,8 @@ mod desk {
                 return;
             }
             // ไผ่ in the dock: the program panel, as the bamboo mark on the menu bar opens it
-            if cmd == "programs" {
-                self.toggle_menu();
+            if matches!(cmd, "programs" | "services") {
+                self.toggle_panel(cmd == "services");
                 return;
             }
             if cmd == "logout" {
@@ -2615,7 +2646,7 @@ mod desk {
             }
             let cmd = argv.join(" ");
             if matches!(prog.as_str(), "poweroff" | "reboot") {
-                self.goodbye();
+                self.goodbye_wait();
             }
             match self.command_as(prog, true).args(&argv[1..]).spawn() {
                 Ok(c) => {
@@ -2869,12 +2900,9 @@ mod desk {
                     (a.cmd.to_string(), a.name().to_string(), more, a.icon.to_string())
                 })
                 .collect();
-            // เกี่ยวกับเครื่อง: read only while it shows
-            let about = if page == 14 { phai_display::control_panel::about_lines(&read("/etc/hostname"), &[vendor.as_str(), product.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")) } else { Vec::new() };
             self.cp_view = View {
                 page,
                 server: shell::server(),
-                about,
                 renaming: self.cp_view.renaming,
                 machine_note: self.cp_view.machine_note.clone(),
                 person,
@@ -3241,6 +3269,7 @@ mod desk {
             use phai_display::control_panel::Cp;
             match k {
                 Cp::Page(p) => self.page_open(p),
+                Cp::About => self.open_machine(),
                 Cp::WifiPower => {
                     let on = self.cp_view.wifi_on != Some(true);
                     self.wifi_ask(WifiJob::Power(on));
@@ -4496,6 +4525,10 @@ mod desk {
                         let _ = tx.send((request_id, None));
                         return;
                     };
+                    if owner == OWN_CLIP {
+                        let _ = tx.send((request_id, Some(self.own_clip.as_bytes().to_vec())));
+                        return;
+                    }
                     let Ok((reader, writer)) = std::io::pipe() else {
                         let _ = tx.send((request_id, None));
                         return;
@@ -5043,8 +5076,18 @@ mod desk {
 
         /// The program panel opened (from its start: no search, no category, at the top) or closed.
         fn toggle_menu(&mut self) {
+            self.toggle_panel(false);
+        }
+
+        /// As [`Self::toggle_menu`]; `services`: the Server's other panel, บริการเซิร์ฟเวอร์.
+        fn toggle_panel(&mut self, services: bool) {
             let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
-            self.menu = if self.menu.is_some() { None } else { Some(phai_display::programs::live(&person)) };
+            // the other panel open: this one in its place
+            self.menu = match &self.menu {
+                Some(l) if phai_display::programs::is_services(l) == services => None,
+                _ if services => Some(phai_display::programs::live_services(&person)),
+                _ => Some(phai_display::programs::live(&person)),
+            };
             self.full = true;
         }
 
@@ -5578,25 +5621,59 @@ mod desk {
         }
 
         fn open_about(&mut self) {
-            let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-            let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-            let field = |n: &str| mem.lines().find(|l| l.starts_with(n)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-            let used = field("MemTotal:").saturating_sub(field("MemAvailable:")) / 1024;
-            let ms = if self.frames > 0 { self.draw_ms / self.frames as f64 } else { 0.0 };
-            self.about = vec![
-                "เกี่ยวกับเครื่องนี้".into(),
-                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, shell::version_shown()),
-                format!("Linux {} · จอ {}x{} · ใช้หน่วยความจำ {used} MiB", kernel.trim(), self.w(), self.h()),
-                format!("วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ · เฉลี่ย {ms:.1} ms ต่อภาพ"),
-                "ฟอนต์ Noto Sans Thai และ IBM Plex Sans Thai (OFL)".into(),
-                "ภาษาไทย: น้ำ ที่ ปิ่น ญุ่ง ฤๅษี วางสระวรรณยุกต์ถูกที่".into(),
-            ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
+        }
+
+        /// What เกี่ยวกับเครื่องนี้ says now.
+        fn read_machine(&self) -> phai_display::about::Machine {
+            phai_display::about::Machine::read(shell::server(), self.live, (self.screen.width, self.screen.height, self.screen.mode.vrefresh), self.english())
+        }
+
+        /// เกี่ยวกับเครื่องนี้: opened, or brought to the front.
+        fn open_machine(&mut self) {
+            use phai_display::about::{H, W};
+            self.machine = self.read_machine();
+            let key = (ABOUT, MACHINE_WIN);
+            if let Some(i) = self.index(key) {
+                self.wins[i].minimized = false;
+            } else {
+                let (x, y) = ((self.w() - W) / 2, ((self.h() - H + menubar_h()) / 2).max(menubar_h() + title_h()));
+                self.wins.push(Win { client: ABOUT, toplevel: MACHINE_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+            }
+            self.raise(key);
+            self.set_focus(Some(key));
+            self.full = true;
+        }
+
+        /// A button of เกี่ยวกับเครื่องนี้, the window's inside at `r`.
+        fn machine_click(&mut self, k: phai_display::about::Button, r: Rect) {
+            use phai_display::about::Button as B;
+            match k {
+                B::Copy => {
+                    let words = phai_display::about::words(&self.machine);
+                    self.copy_words(&words);
+                    self.toast(if self.english() { "Copied: paste it anywhere".into() } else { "คัดลอกแล้ว วางที่ไหนก็ได้".to_string() });
+                }
+                B::Picture => self.picture_of(shell::frame(r)),
+            }
+        }
+
+        /// Words the desktop itself puts on the clipboard, for every program.
+        fn copy_words(&mut self, words: &str) {
+            if let Some((old, src, _)) = self.selection.take() {
+                if let Some(oc) = self.clients.get_mut(&old) {
+                    let _ = oc.source_cancelled(src);
+                }
+            }
+            self.own_clip = words.into();
+            self.selection = Some((OWN_CLIP, 0, OWN_MIMES.map(String::from).to_vec()));
+            self.offer_clipboard();
+            self.x_offer();
         }
 
         fn toast(&mut self, t: String) {
@@ -5617,6 +5694,7 @@ mod desk {
                     SUDO_WIN => (SUDO_W, SUDO_H),
                     SERVER_WIN => (shell::SERVER_W, shell::SERVER_H),
                     CONTROL_WIN => (shell::CONTROL_W, shell::CONTROL_H),
+                    MACHINE_WIN => (phai_display::about::W, phai_display::about::H),
                     _ => (SHOWCASE_W, SHOWCASE_H),
                 };
                 // maximized, a window whose layout stretches fills what every maximized window fills
@@ -5864,6 +5942,18 @@ mod desk {
                     // an X program has it: fetched through Xwayland (the fd is taken)
                     Some((X_CLIP, _, _)) if self.x_run.as_ref().is_some_and(|x| x.clip.is_some()) => {
                         self.x_fetch(&mime, fd);
+                        continue;
+                    }
+                    // the desktop's own words: written on a thread (a program slow to read never holds the display)
+                    Some((OWN_CLIP, _, mimes)) if mimes.contains(&mime) => {
+                        use std::os::fd::FromRawFd;
+                        // SAFETY: `fd` came to the display with the client's request and is given to us to own
+                        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+                        let words = self.own_clip.clone();
+                        std::thread::spawn(move || {
+                            use std::io::Write;
+                            let _ = file.write_all(words.as_bytes());
+                        });
                         continue;
                     }
                     Some((owner, src, _)) => {
@@ -6165,6 +6255,9 @@ mod desk {
                         // the password window's buttons (sudo.phf) light as the form lights them
                         if let (Some((r, _)), SUDO_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::sudo::hover_keys(r, &self.sudo, x, y));
+                        }
+                        if let (Some((r, _)), MACHINE_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
+                            keys.extend(phai_display::about::hover_keys(r, &self.machine, x, y));
                         }
                         if let (Some((r, _)), SERVER_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::server_manager_ui::FORM.hover_keys(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y));
@@ -6484,6 +6577,7 @@ mod desk {
                         return shell::app_index(cmd).map(|j| shell::apps()[j].full()).unwrap_or_else(|| cmd.to_string());
                     }
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
+                    MACHINE_WIN => phai_display::about::title(),
                     _ => phai_display::showcase::title(),
                 }
                 .to_string();
@@ -6527,7 +6621,7 @@ mod desk {
             use phai_display::phai_menu::PhaiItem as P;
             self.phai_menu = None;
             match it {
-                P::About => self.launch("about"),
+                P::About => self.open_machine(),
                 P::Settings => self.open_settings(),
                 P::Center => self.launch("phai-center"),
                 P::Recent => {}
@@ -6717,6 +6811,8 @@ mod desk {
                 let cmd = match w.toplevel {
                     SETUP_WIN => "setup",
                     CONTROL_WIN => "settings",
+                    // a window of its own name, no program of the dock's
+                    MACHINE_WIN => "phai-machine",
                     // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
                     SUDO_WIN if self.sudo_host.is_some() => "server-manager",
                     SUDO_WIN => {
@@ -7897,6 +7993,13 @@ mod desk {
                                 }
                             }
                         }
+                        Part::Content if (key.0, key.1) == (ABOUT, MACHINE_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                if let Some(k) = phai_display::about::button_at(r, x, y) {
+                                    self.machine_click(k, r);
+                                }
+                            }
+                        }
                         Part::Content if (key.0, key.1) == (ABOUT, SUDO_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 match phai_display::sudo::controls(r).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k) {
@@ -8152,16 +8255,14 @@ mod desk {
 
         fn power(&mut self) {
             if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
-                self.goodbye();
-                let _ = std::process::Command::new("poweroff").spawn();
+                return self.leave("poweroff");
             }
             self.quit = true;
         }
 
         fn restart(&mut self) {
             if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
-                self.goodbye();
-                let _ = std::process::Command::new("reboot").spawn();
+                return self.leave("reboot");
             }
             self.quit = true;
         }
@@ -8191,6 +8292,13 @@ mod desk {
         fn power_answer(&mut self, ans: Answer) {
             self.power_ask_drawn = None;
             self.full = true;
+            // the sound at the press, not when the programs have closed
+            let session = std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1");
+            match ans {
+                Answer::Go | Answer::Force if session && self.power_ask.is_some() => self.goodbye(),
+                Answer::Cancel => self.goodbye_cancel(),
+                _ => {}
+            }
             if ans == Answer::Go && self.power_ask.as_ref().is_some_and(|a| a.go_asks()) {
                 let ask: Vec<usize> = self.listed().into_iter().filter(|&i| self.wins[i].client != ABOUT).collect();
                 // each window asked once, from the last (closing one moves the others' places)
@@ -8769,7 +8877,26 @@ mod desk {
         /// (`PHAI_WIND=off` in phai-display's environment, the look's wind off or no grove:
         /// แผงควบคุม › ปรับแต่ง › พื้นหลัง) or its parts could not be made.
         fn breeze_wanted(&self) -> bool {
-            self.login.is_some() && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off") && phai_display::personalize::wind()
+            (self.login.is_some() || self.breeze_desk()) && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off") && phai_display::personalize::wind()
+        }
+
+        /// Whether it moves behind a person's desktop too (the owner, 2026-12-22: "ฉันยังอยากจะได้ ป่าไผ่ที่มัน
+        /// โยกๆ อยู่ ส่วนทะเลสาบ ให้ผิวน้ำกระเพรื่อมๆ"): on mains power, where the machine is quick enough.
+        fn breeze_desk(&self) -> bool {
+            self.session_started && self.person.is_some() && !self.breeze_desk_off.is_some_and(|t| t.elapsed() < BREEZE_AGAIN) && !self.battery.is_some_and(|b| !b.plugged && !b.charging)
+        }
+
+        /// The desktop's wallpaper stands still for now, as it is: nobody at the machine for two minutes
+        /// (a server's desk is empty all day), the screen dark, a window over all of it, or something of
+        /// its own moving (a window coming or going has the machine to itself).
+        fn breeze_rests(&self) -> bool {
+            self.login.is_none()
+                && (self.last_input.elapsed() >= BREEZE_IDLE
+                    || self.power.screen_off()
+                    || self.power.dimmed()
+                    || !self.ghosts.is_empty()
+                    || self.goodbye.is_some()
+                    || self.wins.iter().any(|w| !w.minimized && w.placed && (w.full || w.saved.is_some())))
         }
 
         /// The look changed (แผงควบคุม › ปรับแต่ง, the person's file written by another program, the
@@ -8839,11 +8966,20 @@ mod desk {
                     Some(c) => eprintln!("phai-display: the login page's grove in the wind, laid by the graphics card {}", phai_display::bamboo::card_name(c)),
                     None => eprintln!("phai-display: the login page's moving wallpaper, drawn by the processor"),
                 }
-                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
+                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), draws: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
             }
+            let rests = self.breeze_rests();
+            let desk = self.login.is_none();
+            let (scale, draw_ms) = (self.canvas.scale, self.last_draw_ms);
+            // where a frame is felt (over a screen's refresh or so), none while the hand moves or types
+            let busy = desk && self.last_input.elapsed() < Duration::from_millis(300);
             let Some(b) = self.breeze.as_mut() else { return };
             let now = Instant::now();
             if now < b.due {
+                return;
+            }
+            if rests || (busy && draw_ms + b.costs.last().copied().unwrap_or(0.0) > 25.0) {
+                b.due = now + Duration::from_millis(250);
                 return;
             }
             let t = b.born.elapsed().as_secs_f32();
@@ -8880,6 +9016,31 @@ mod desk {
             let mut c = b.costs.clone();
             c.sort_by(f32::total_cmp);
             let typical = Duration::from_secs_f32(c[c.len() / 2] * 2.0 / 1000.0);
+            if desk {
+                // behind the desktop: only what moves drawn again, the glass keeping its still frost
+                if b.draws.len() == 12 {
+                    b.draws.remove(0);
+                }
+                b.draws.push(draw_ms);
+                let mut d = b.draws.clone();
+                d.sort_by(f32::total_cmp);
+                let (ms, top) = (c[c.len() / 2] + d[d.len() / 2], b.grove.top());
+                let still = b.still.1.clone();
+                let pace = phai_display::bamboo::desk_pace(ms);
+                // (judged once the first frames' warming up is over)
+                if pace.is_none() && b.draws.len() == 12 {
+                    eprintln!("phai-display: the wallpaper takes {ms:.0} ms a frame behind the desktop: still there, moving at the login page only");
+                    self.breeze_desk_off = Some(now);
+                    self.calm();
+                    return;
+                }
+                b.due = now + pace.unwrap_or(Duration::from_millis(450));
+                self.look.wallpaper = wall.into();
+                self.look.frosted = still;
+                let y = (top as f32 / scale) as i32;
+                self.damage = self.damage.union(&Rect::new(0, y, self.w(), self.h() - y));
+                return;
+            }
             let pace = if self.battery.is_some_and(|b| !b.plugged && !b.charging) { BREEZE_BATTERY } else { BREEZE_FRAME };
             b.due = now + pace.max(typical);
             if b.costs.len() == 12 && b.slow_said != (typical > BREEZE_FRAME) {
@@ -8910,6 +9071,7 @@ mod desk {
                 }
             }
             self.power_closing();
+            self.goodbye_tick();
             self.look_tick();
             self.power_tick();
             self.login_tick();
@@ -8962,6 +9124,10 @@ mod desk {
             let when = shell::when(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;
+                // how long it has been up, the disk's space: as they are now
+                if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, MACHINE_WIN) && !w.minimized) {
+                    self.machine = self.read_machine();
+                }
                 self.full = true;
             }
             // the login page's clock shows its seconds: drawn again each second (the wind, when
@@ -9069,7 +9235,7 @@ mod desk {
             let full_screen = self.full_front();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let update_card = self.update_card().cloned();
-            let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
+            let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, machine, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
@@ -9083,7 +9249,7 @@ mod desk {
                 }) };
                 let clear = w.client != ABOUT && clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).is_some_and(|p| p.see_through);
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup, p.units()))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: &[], setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), machine: if (w.client, w.toplevel) == (ABOUT, MACHINE_WIN) { Some(&*machine) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
             // the menu bar names the program in front, Thai then English when Phai knows it
@@ -9196,6 +9362,7 @@ mod desk {
                 }
             }
             self.show(clip, t);
+            self.last_draw_ms = t.elapsed().as_secs_f32() * 1000.0;
         }
 
         /// The canvas's `clip` to the screen; the frame counted. With two buffers: into the one not

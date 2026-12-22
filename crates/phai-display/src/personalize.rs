@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
-use phai_surface::look::{self as sl, families, Fit, Look, Mode, Tint, Wallpaper, ACCENTS, PLAINS, WINDOWS};
+use phai_surface::look::{self as sl, families, Fit, Look, Mode, Tint, Wallpaper, ACCENTS, PLAINS, SETS, WINDOWS};
 use phai_surface::Live;
 
 /// The colour of the grove now (the bamboo's own green when no look, or the grove's own theme).
@@ -69,16 +69,18 @@ struct State {
     /// The newest pictures in their รูปภาพ (path, 84 x 50 RGBA), made in a thread.
     thumbs: Vec<(PathBuf, Vec<u8>)>,
     thumbs_rx: Option<std::sync::mpsc::Receiver<Vec<(PathBuf, Vec<u8>)>>>,
-    /// The theme tiles' pictures (each theme's own, made once).
+    /// The sets' pictures on ปรับแต่ง and, smaller, on หน้าแรก: always the same, made once.
+    sets: Vec<Vec<u8>>,
+    home_sets: Vec<Vec<u8>>,
+    /// The theme colours' tiles (สี), each as it would be worn now.
     tiles: Vec<Vec<u8>>,
     /// The preview's picture and the look and wall it was made for.
     preview: Option<(Look, u64, Vec<u8>)>,
-    /// หน้าแรก's: its smaller theme tiles, and the machine's wallpaper small (with what it was made for).
-    home_tiles: Vec<Vec<u8>>,
     /// What the tiles were made of: a light look, the theme, the wallpaper; None: none made yet.
     tiles_light: Option<(bool, String, Wallpaper)>,
     /// Phai's own wallpapers, small, in the colours worn.
     ours: Vec<Vec<u8>>,
+    /// หน้าแรก's picture of the machine's wallpaper (with what it was made for).
     home_wall: Option<(Look, u64, Vec<u8>)>,
 }
 
@@ -112,9 +114,10 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
         picture: None,
         thumbs: Vec::new(),
         thumbs_rx: None,
+        sets: Vec::new(),
+        home_sets: Vec::new(),
         tiles: Vec::new(),
         preview: None,
-        home_tiles: Vec::new(),
         tiles_light: None,
         ours: Vec::new(),
         home_wall: None,
@@ -122,12 +125,13 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(s)
 }
 
-/// The theme tiles' size, the thumbnails', the preview's.
-pub const TILE: (usize, usize) = (142, 74);
+/// A set's size on ปรับแต่ง, a theme colour's on สี, the thumbnails', the preview's.
+pub const SET_TILE: (usize, usize) = (142, 64);
+pub const TILE: (usize, usize) = (112, 58);
 pub const OURS_TILE: (usize, usize) = (106, 74);
 pub const THUMB: (usize, usize) = (84, 50);
 pub const PREVIEW: (usize, usize) = (250, 156);
-/// หน้าแรก's theme tiles (ปรับแต่งเครื่อง) and its picture of the machine's wallpaper.
+/// หน้าแรก's sets (ปรับแต่งเครื่อง) and its picture of the machine's wallpaper.
 pub const HOME_TILE: (usize, usize) = (112, 58);
 pub const HOME_WALL: (usize, usize) = (140, 88);
 /// The most of a picture read (a photo is a few MB; a file of gigabytes is not one to show).
@@ -436,10 +440,9 @@ pub fn newest_pictures(dir: &Path, n: usize) -> Vec<PathBuf> {
 // ---------------------------------------------------------------------------------------------
 // The page (control_panel.phf's lk_* controls)
 
-/// ปรับแต่ง itself: the preview, the six colour families with light, dark or by the time beside them
-/// (twelve themes), the rows that open พื้นหลัง and สี, the glass, the windows' opening and the fonts.
+/// ปรับแต่ง itself: the preview with light, dark or by the time under it, the nine sets, the rows that open พื้นหลัง and สี, the glass, the windows' opening and the fonts.
 pub const MAIN: &[&str] = &[
-    "lk_preview", "lk_shown", "lk_themes", "lk_tmode", "lk_t0", "lk_t1", "lk_t2", "lk_t3", "lk_t4", "lk_t5", "g_look", "t_lk_bg", "lbl_lk_bg", "lk_go_bg", "l_lk0", "t_lk_col", "lbl_lk_col", "lk_go_col", "l_lk1", "t_lk_glass", "lbl_lk_glass", "lk_glass", "l_lk2", "t_look", "lbl_win", "win_anim", "g_fonts", "t_fonts", "lbl_fonts",
+    "lk_preview", "lk_shown", "lk_sets", "lk_set0", "lk_set1", "lk_set2", "lk_set3", "lk_set4", "lk_set5", "lk_set6", "lk_set7", "lk_set8", "lk_tmode", "g_look", "t_lk_bg", "lbl_lk_bg", "lk_go_bg", "l_lk0", "t_lk_col", "lbl_lk_col", "lk_go_col", "l_lk1", "t_lk_glass", "lbl_lk_glass", "lk_glass", "l_lk2", "t_look", "lbl_win", "win_anim", "g_fonts", "t_fonts", "lbl_fonts",
     "open_fonts",
 ];
 /// พื้นหลัง.
@@ -450,7 +453,7 @@ pub const BACKGROUND: &[&str] = &[
 /// สี.
 pub const COLOURS: &[&str] = &[
     "lk_back", "g_lkc", "t_lkc0", "lbl_lk_mode", "lk_mode", "l_lkc0", "t_lkc1", "lbl_lk_accent", "lk_a_auto", "lk_a0", "lk_a1", "lk_a2", "lk_a3", "lk_a4", "lk_a5", "lk_a6", "l_lkc1", "t_lkc2", "lbl_lk_frompic", "lk_frompic", "l_lkc2", "t_lkc3", "lbl_lk_window", "lk_w_auto",
-    "lk_w0", "lk_w1", "lk_w2", "lk_w3",
+    "lk_w0", "lk_w1", "lk_w2", "lk_w3", "lk_themes", "lk_t0", "lk_t1", "lk_t2", "lk_t3", "lk_t4", "lk_t5",
 ];
 
 /// Every control of the page (all three parts).
@@ -518,9 +521,19 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
         Sub::Background => l.set_text("title", format!("{page} › {}", if en { "Background" } else { "พื้นหลัง" })),
         Sub::Colours => l.set_text("title", format!("{page} › {}", if en { "Colours" } else { "สี" })),
     }
-    // the six colour families: each its own picture and the name of the theme it gives now (its light
-    // one on a light desktop, its dark one on a dark), the chosen one ringed; light, dark or by the
-    // time beside them, so the twelve are two clicks away at most
+    // the nine sets: a picture and its colours together, the one worn ringed (none, once mixed by hand)
+    if s.sets.is_empty() {
+        s.sets = SETS.iter().map(|x| theme_tile(&Look::default().wear(x), SET_TILE)).collect();
+    }
+    let worn_set = look.set_worn();
+    for (i, (x, px)) in SETS.iter().zip(&s.sets).enumerate() {
+        let id = format!("lk_set{i}");
+        l.set_image(&id, SET_TILE.0, SET_TILE.1, px.clone());
+        l.set_text(&id, if en { x.en } else { x.th });
+        check(l, &id, worn_set == Some(i));
+    }
+    // the six colour families (on สี): each its own picture and the name of the theme it gives now (its light
+    // one on a light desktop, its dark one on a dark), the chosen one ringed; the picture stays
     tiles_as_now(s);
     let hour = local_hour();
     if s.tiles.is_empty() {
@@ -664,7 +677,7 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     }
 }
 
-/// Light, dark, by the time: the words of ปรับแต่ง's two mode switches (beside the themes, and on สี).
+/// Light, dark, by the time: the words of ปรับแต่ง's two mode switches (under the preview, and on สี).
 fn mode_words(en: bool) -> Vec<String> {
     if en { vec!["Light".into(), "Dark".into(), "By the time".into()] } else { vec!["สว่าง".into(), "มืด".into(), "ตามเวลา".into()] }
 }
@@ -684,7 +697,6 @@ fn tiles_as_now(s: &mut State) {
     if s.tiles_light != now {
         s.tiles_light = now;
         s.tiles.clear();
-        s.home_tiles.clear();
         s.ours.clear();
     }
 }
@@ -701,21 +713,19 @@ fn theme_tile(look: &Look, (w, h): (usize, usize)) -> Vec<u8> {
     rgba_of(&phai_surface::look::tile(&wall, w, h, &pal))
 }
 
-/// หน้าแรก's part of the look (Windows Settings' "Personalize your device"): the six colour families, a
+/// หน้าแรก's part of the look (Windows Settings' "Personalize your device"): the first six sets, a
 /// click on one choosing it as on ปรับแต่ง, and the machine's own wallpaper small beside its name.
 pub fn fill_home(l: &mut Live, en: bool) {
     with(|s| {
-        tiles_as_now(s);
-        if s.home_tiles.is_empty() {
-            s.home_tiles = families().map(|p| theme_tile(&s.look.choose(p.id), HOME_TILE)).collect();
+        if s.home_sets.is_empty() {
+            s.home_sets = SETS.iter().take(6).map(|x| theme_tile(&Look::default().wear(x), HOME_TILE)).collect();
         }
-        let hour = local_hour();
-        for (i, (p, px)) in families().zip(&s.home_tiles).enumerate() {
+        let worn_set = s.look.set_worn();
+        for (i, (x, px)) in SETS.iter().zip(&s.home_sets).enumerate() {
             let id = format!("h_t{i}");
-            let worn = s.look.choose(p.id).preset_at(hour);
             l.set_image(&id, HOME_TILE.0, HOME_TILE.1, px.clone());
-            l.set_text(&id, if en { worn.en } else { worn.th });
-            if s.look.theme == p.id {
+            l.set_text(&id, if en { x.en } else { x.th });
+            if worn_set == Some(i) {
                 l.checked.insert(id);
             } else {
                 l.checked.remove(&id);
@@ -799,8 +809,10 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
             "lk_frompic" => look.accent_from_picture = l.checked.contains("lk_frompic") && look.wallpaper == Wallpaper::Picture,
             "lk_w_auto" => look.window = None,
             _ => {
-                // a theme, from ปรับแต่ง or from หน้าแรก's ปรับแต่งเครื่อง
-                if let Some(p) = num("lk_t").or_else(|| num("h_t")).and_then(|i| families().nth(i)) {
+                // a set, from ปรับแต่ง or from หน้าแรก's ปรับแต่งเครื่อง; a theme's colours alone, from สี
+                if let Some(x) = num("lk_set").or_else(|| num("h_t")).and_then(|i| SETS.get(i)) {
+                    look = look.wear(x);
+                } else if let Some(p) = num("lk_t").and_then(|i| families().nth(i)) {
                     look = look.choose(p.id);
                 } else if let Some(o) = num("lk_g").and_then(|i| crate::scenes::OURS.get(i)) {
                     look.wallpaper = o.0;
@@ -840,8 +852,8 @@ mod tests {
         let shades = |mode| {
             try_on(Look { mode, ..Look::default().choose("ocean") });
             let mut l = Live::default();
-            fill_home(&mut l, false);
-            with(|s| s.home_tiles.iter().map(|t| mean(t)).collect::<Vec<_>>())
+            fill(&mut l, false);
+            with(|s| s.tiles.iter().map(|t| mean(t)).collect::<Vec<_>>())
         };
         let (dark, light) = (shades(Mode::Dark), shades(Mode::Light));
         // all six families follow, the bamboo's too: each its dark theme by night, its light by day
@@ -851,7 +863,6 @@ mod tests {
         }
     }
 
-    /// Twelve themes on ปรับแต่ง: six families, and light, dark or by the time beside them. The tiles
     /// A machine nobody chose a look on wears ป่าไผ่, dark: no file, an empty or a broken one (the owner's Dell,
     /// 2026-12-21, came up purple); every id kept from before finds its own family, never another's.
     #[test]
@@ -879,7 +890,37 @@ mod tests {
         }
     }
 
-    /// say the theme each gives now; a family clicked keeps the mode; the switch changes it.
+    /// Nine sets on ปรับแต่ง, the first six on หน้าแรก too: a click wears the picture, the colours and light
+    /// or dark together; mixed by hand after, none is ringed.
+    #[test]
+    fn a_click_wears_a_whole_set() {
+        let _one = trying();
+        try_on(Look::default());
+        let mut l = Live::default();
+        fill(&mut l, false);
+        assert!((0..9).all(|i| !l.text[&format!("lk_set{i}")].is_empty()));
+        assert!(!l.checked.iter().any(|c| c.starts_with("lk_set")), "the installed machine's lake in green is no set");
+        for (i, x) in SETS.iter().enumerate() {
+            assert!(act(&format!("lk_set{i}"), &mut l, false));
+            assert_eq!((look().set_worn(), look().wallpaper), (Some(i), x.wallpaper), "{}", x.th);
+            let ringed: Vec<&String> = l.checked.iter().filter(|c| c.starts_with("lk_set")).collect();
+            assert_eq!(ringed, [&format!("lk_set{i}")], "{}", x.th);
+        }
+        // blue bamboo from หน้าแรก, then its colours changed by hand
+        assert!(act("h_t2", &mut l, false));
+        fill_home(&mut l, false);
+        assert_eq!((look().wallpaper, look().theme.as_str()), (Wallpaper::Grove, "ocean"));
+        assert!(l.checked.contains("h_t2") && !l.checked.contains("h_t0"));
+        assert_eq!(l.text["h_t2"], "ป่าไผ่สีน้ำเงิน");
+        act("lk_t2", &mut l, false);
+        assert_eq!((look().wallpaper, look().theme.as_str(), look().set_worn()), (Wallpaper::Grove, "sunset", None));
+        assert!(!l.checked.iter().any(|c| c.starts_with("lk_set")));
+        assert!(!act("lk_set9", &mut l, false), "past the nine: nobody's");
+        try_on(Look::default());
+    }
+
+    /// The six colour families on สี, and light, dark or by the time: twelve themes. The tiles say the
+    /// theme each gives now; a family clicked keeps the mode; the switch changes it.
     #[test]
     fn six_families_and_a_mode_make_twelve() {
         let _one = trying();
@@ -900,8 +941,7 @@ mod tests {
         assert!(act("lk_t3", &mut l, false));
         assert_eq!((look().theme.as_str(), look().mode, look().preset_at(12).id), ("royal", Mode::Light, "queen"));
         assert!(l.checked.contains("lk_t3") && !l.checked.contains("lk_t0"));
-        // from หน้าแรก too
-        assert!(act("h_t5", &mut l, false));
+        assert!(act("lk_t5", &mut l, false));
         assert_eq!(look().preset_at(12).id, "bloom");
         // by the time: the family's light one by day, its dark one by night
         l.choose("lk_tmode", Some(2));

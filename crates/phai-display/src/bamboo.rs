@@ -220,6 +220,14 @@ impl Moving {
         }
     }
 
+    /// The first row that moves: a frame's change is from here down.
+    pub fn top(&self) -> usize {
+        match self {
+            Moving::Lake(l) => l.top(),
+            Moving::Grove(_) => 0,
+        }
+    }
+
     /// The picture `t` seconds after the page came up.
     pub fn frame(&mut self, t: f32, wind: Wind) -> Vec<u32> {
         match self {
@@ -243,8 +251,20 @@ impl Moving {
     }
 }
 
+/// The wait to the desktop's next frame of the moving wallpaper, `ms` being what a whole frame costs here
+/// (the picture and the screen drawn over it): ten a second at most, and never more than a quarter of the
+/// time, so programs keep the machine. None: too slow here to look like moving (about two a second).
+pub fn desk_pace(ms: f32) -> Option<std::time::Duration> {
+    let wait = (ms * 4.0).max(100.0);
+    (wait <= 450.0).then(|| std::time::Duration::from_secs_f32(wait / 1000.0))
+}
+
 /// Rows put together at once in each thread (see [`Grove::work`]).
 const PIECE: usize = 16;
+
+/// The grove's own hue in degrees, between its culms (about 125) and the air behind them (about 150): a
+/// theme turns it from here, so a blue theme gives blue bamboo (from 150 it came out teal, and orange pink).
+const HUE: f32 = 132.0;
 
 /// The grove at `w` x `h`, 0x00RRGGBB.
 pub fn grove(w: usize, h: usize, seed: u32) -> Vec<u32> {
@@ -268,6 +288,7 @@ pub fn grove_shared(w: usize, h: usize, seed: u32) -> std::sync::Arc<Vec<u32>> {
 }
 
 fn grove_shared_in(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> std::sync::Arc<Vec<u32>> {
+    let tint = tint.from_hue(HUE);
     use std::sync::{Arc, Mutex};
     type Kept = Option<(usize, usize, u32, Arc<Vec<u32>>)>;
     static KEPT: Mutex<Kept> = Mutex::new(None);
@@ -314,6 +335,7 @@ impl Grove {
 
     /// [`Grove::new`] in the colour of `tint` (a theme's tile shows its own).
     pub fn new_tinted(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> Grove {
+        let tint = tint.from_hue(HUE);
         let mut rng = Rng(seed.max(1));
         let (wf, hf) = (w as f32, h as f32);
         let s = hf / 800.0;
@@ -1095,5 +1117,32 @@ mod tests {
             assert_eq!(g.frame(Wind { t: 1.0, strength: 1.0, seed: 0 }).len(), w * h);
             assert_eq!(frost(&g.still(), w, h).len(), w * h);
         }
+    }
+}
+
+#[cfg(test)]
+mod desk_tests {
+    use super::*;
+
+    /// Behind the desktop the wallpaper takes at most a quarter of the time, ten frames a second at most, and
+    /// stands still where that would be a slide show; a cost nobody expects never stalls or panics.
+    #[test]
+    fn the_desktop_keeps_the_machine() {
+        assert_eq!(desk_pace(0.0).unwrap().as_millis(), 100);
+        assert_eq!(desk_pace(20.0).unwrap().as_millis(), 100);
+        assert_eq!(desk_pace(50.0).unwrap().as_millis(), 200);
+        assert!(desk_pace(120.0).is_none() && desk_pace(f32::INFINITY).is_none());
+        assert_eq!(desk_pace(f32::NAN).unwrap().as_millis(), 100);
+    }
+
+    /// The lake changes nothing above its first moving row: what the desktop does not draw again is right.
+    #[test]
+    fn the_lake_moves_below_its_shore_only() {
+        let l = crate::lake::Lake::new(320, 200);
+        let (a, b) = (l.frame(0.0), l.frame(3.0));
+        let top = l.top();
+        assert!(a[..top * 320] == b[..top * 320]);
+        assert!(top == 0 || top > 80, "{top}");
+        assert!(a[top * 320..] != b[top * 320..], "and moves there");
     }
 }

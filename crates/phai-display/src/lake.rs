@@ -546,6 +546,11 @@ impl Lake {
         });
     }
 
+    /// The first row that moves: the water of the picture made ahead (the drawn one's stars move too).
+    pub fn top(&self) -> usize {
+        self.water.map_or(0, |w| (w.max(0.0) as usize + 1).min(self.h))
+    }
+
     /// The lake `t` seconds later: 0 is the wallpaper itself.
     pub fn frame(&self, t: f32) -> Vec<u32> {
         let (w, h) = (self.w, self.h);

@@ -363,6 +363,29 @@ pub fn stage_words(phai_release: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// The space of the file system holding `dir`: (bytes in all, bytes free for the person), by
+/// statvfs(3); None where it cannot be asked.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+pub fn space(dir: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn statvfs(path: *const std::ffi::c_char, buf: *mut [u64; 16]) -> i32;
+    }
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // struct statvfs on 64-bit Linux: f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, ... 8 bytes
+    // each (112 in all); the buffer of 128 is never too small (as phai-backup's free_bytes)
+    let mut buf = [0u64; 16];
+    // SAFETY: `c` is a NUL-terminated path living through the call; `buf` is larger than the
+    // struct the C library writes.
+    let r = unsafe { statvfs(c.as_ptr(), &mut buf) };
+    (r == 0).then(|| (buf[1].saturating_mul(buf[2]), buf[1].saturating_mul(buf[4])))
+}
+
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+pub fn space(_dir: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
 /// An edition's name as people read it, Thai first (the owner, 2026-12-10: "ให้ขึ้นชื่อไทยก่อน
 /// และค่อยภาษาอังกฤษ"): "Phai Server 0.1.1" is "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.1". Any other name stays.
 pub fn thai_first(name: &str) -> String {

@@ -439,7 +439,7 @@ mod tests {
 
     fn win<'a>(title: &'a str, rect: Rect, px: Option<&'a [u32]>) -> WinView<'a> {
         let whole = Rect::new(0, 0, rect.w, rect.h);
-        WinView { title, rect, pic: px.map(|p| (p, rect.w as usize, whole, whole)), clear: false, active: px.is_none(), lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![] }
+        WinView { title, rect, pic: px.map(|p| (p, rect.w as usize, whole, whole)), clear: false, active: px.is_none(), lines: &[], setup: None, framed: true, showcase: false, machine: None, control: None, sudo: None, server: None, extras: vec![] }
     }
 
     fn scene<'a>(windows: Vec<WinView<'a>>) -> Scene<'a> {

@@ -155,7 +155,7 @@ fn play(e: chime::Event) -> Result<(), String> {
     if !allowed(e.id, on(), switched_on(own_file("startup")), switched_on(own_file("shutdown"))) {
         return Ok(());
     }
-    // at power off the machine waits at most 2 s (phai-display): PipeWire is waited for 1 s, not 6
+    // at power off the machine waits at most 4.5 s (phai-display): PipeWire is waited for 1 s, not 6
     let wait_server = Duration::from_secs(if e.id == "shutdown" { 1 } else { 6 });
     // a notice right after another sound is skipped: a burst is one sound
     let last = std::env::var_os("XDG_RUNTIME_DIR").map(|d| Path::new(&d).join("phai-sound.last"));
@@ -175,7 +175,9 @@ fn play(e: chime::Event) -> Result<(), String> {
         })?;
     phai_sound::set_program("เสียงของระบบ · Phai sounds", "phai-sound");
     // PipeWire where the machine has it (waited for while the session starts), else the card
-    let has_server = Path::new("/usr/bin/pipewire-pulse").exists() || phai_sound::pulse::socket().is_some();
+    // (shutting down from the login page there is no session, so no PipeWire to wait for: the card)
+    let running = phai_sound::pulse::socket().is_some();
+    let has_server = running || (e.id != "shutdown" && Path::new("/usr/bin/pipewire-pulse").exists());
     let mut sink = if has_server {
         loop {
             match phai_sound::open(phai_sound::Out::Server, chime::RATE, e.thai) {

@@ -264,9 +264,10 @@ ask_yes.Text = OK
 ask_no.Text = No, cancel
 # ตัวรับส่งบลูทูธของเครื่องนี้
 sec_bta.Text = This computer's Bluetooth adapter
-# ปรับแต่ง (Personalize)
-lk_shown.Text = On screen
-lk_themes.Text = Choose a theme
+# เลือกชุด
+lk_sets.Text = Choose a set
+# ธีมสี
+lk_themes.Text = Theme colours
 lk_tmode.Text = Light\nDark\nBy the time
 lbl_lk_bg.Text = Background
 lk_go_bg.Text = Lake  ›
@@ -282,7 +283,7 @@ lk_nopics.Text = No PNG or JPEG pictures in the Pictures folder
 lbl_lk_fit.Text = Lay the picture
 lk_fit.Text = Fill\nFit\nStretch\nCentre
 lbl_lk_plain.Text = Plain colour
-lbl_lk_wind.Text = The login page moves
+lbl_lk_wind.Text = The wallpaper moves
 lbl_lk_mode.Text = Mode
 lk_mode.Text = Light\nDark\nBy the time
 lbl_lk_accent.Text = Accent colour
@@ -345,20 +346,6 @@ r_users.Text = Users\nPeople on this computer and passwords
 r_office.Text = Office\nJoin your workplace's Phai Server
 # ‹ ระบบ
 back.Text = ‹ System
-# ชื่อเครื่อง
-ab_k0.Text = Device name
-# รุ่นเครื่อง
-ab_k1.Text = Model
-# หน่วยประมวลผล
-ab_k2.Text = Processor
-# หน่วยความจำ
-ab_k3.Text = Memory
-# ระบบ
-ab_k4.Text = System
-# Linux
-ab_k5.Text = Linux
-# เปิดเครื่องมาแล้ว
-ab_k6.Text = Up for
 # ล็อกหน้าจอหลังจากไม่ได้ใช้
 lbl_lock.Text = Lock the screen after
 # 5 นาที
@@ -420,3 +407,5 @@ ssh_pass.Text = Your password
 ssh_go.Text = Confirm
 # ยกเลิก
 ssh_back.Text = Cancel
+# ที่เห็นบนจอ
+lk_shown.Text = On the screen

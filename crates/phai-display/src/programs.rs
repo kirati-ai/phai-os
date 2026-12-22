@@ -51,6 +51,33 @@ pub fn launcher_for(live_cd: bool, person: &str) -> Launcher {
     }
 }
 
+/// The Server's other panel, บริการเซิร์ฟเวอร์ (the owner, 2026-12-22: "มันจะมี 2 panel นะ"): the services'
+/// own programs among `list`, all in sight, on the same form.
+pub fn services_of(list: &[shell::App], person: &str) -> Launcher {
+    let apps = shell::services_among(list)
+        .into_iter()
+        .map(|i| {
+            let a = &list[i];
+            let app = App::new(a.cmd, a.name()).also(a.th).also(a.en).also(a.cmd).icon(a.icon);
+            if asks_owner(a.cmd) { app.badge("shield") } else { app }
+        })
+        .collect();
+    let title = if phai_surface::words::language() == "en" { "Server Services" } else { "บริการเซิร์ฟเวอร์" };
+    Launcher { apps, person: person.to_string(), title: title.into(), text_k: shell::text_k(), ..Launcher::default() }
+}
+
+/// [`live`], of the services.
+pub fn live_services(person: &str) -> Live {
+    let mut live = live(person);
+    live.launchers.insert(ID.into(), services_of(shell::apps(), person));
+    live
+}
+
+/// Whether the panel open is the services'.
+pub fn is_services(live: &Live) -> bool {
+    live.launchers.get(ID).is_some_and(|l| !l.title.is_empty())
+}
+
 /// The form's state as it opens: no search, no group open, at the top.
 pub fn live(person: &str) -> Live {
     let mut live = Live { css: crate::programs_ui::sheet(), ..Live::default() };
@@ -116,6 +143,27 @@ mod tests {
             }
             assert_eq!(l.groups.len(), shell::CATEGORIES.len());
         }
+    }
+
+    /// บริการเซิร์ฟเวอร์: every service in sight without a scroll on the smallest screen Phai is made for,
+    /// found by both names, a shield on each that asks the owner; the machine's panel is not it.
+    #[test]
+    fn the_services_have_their_own_panel() {
+        let l = services_of(&shell::SERVER_APPS, "รุ่ง");
+        assert_eq!((l.apps.len(), l.apps[0].id.as_str()), (16, "server-manager"));
+        assert!(l.groups.is_empty() && l.pinned.is_empty() && !l.title.is_empty());
+        let mut v = live("");
+        assert!(!is_services(&v));
+        v.launchers.insert(ID.into(), l);
+        assert!(is_services(&v));
+        let r = shell::to_surface(area(&v, 1280, 800));
+        let (_, pr) = FORM.launcher_box(r, &v, r.x + 5, r.y + 5).unwrap();
+        let l = v.launchers.get_mut(ID).unwrap();
+        let m = launcher::places(pr, l, false);
+        let whole = m.items.iter().filter(|(r, it)| matches!(it, Item::App(_)) && r.bottom() <= m.body.bottom()).count();
+        assert_eq!(whole, 16);
+        l.query = "dhcp".into();
+        assert_eq!(launcher::found(l).len(), 1);
     }
 
     /// The form stands on the dock, inside the screen, as wide as its cells, at every size.

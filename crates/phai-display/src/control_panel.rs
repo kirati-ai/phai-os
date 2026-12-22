@@ -11,6 +11,8 @@ use phai_surface::{Control, Live, Rect, Row};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cp {
     Page(usize),
+    /// เกี่ยวกับเครื่องนี้, a window of its own (about.phf).
+    About,
     Size(u16, u16),
     /// The screen's own size, followed when it changes (a VM's window, a monitor plugged in).
     SizeAuto,
@@ -205,7 +207,8 @@ const ON_PAGE: [&[&str]; 21] = [
     PRINT,
     BT,
     &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "l_chime", "t_chime", "lbl_chime", "chimes", "l_startup", "t_startup", "lbl_startup", "startup_sound", "l_shutdown", "t_shutdown", "lbl_shutdown", "shutdown_sound"],
-    &["g_about", "ab_k0", "ab_v0", "ab_k1", "ab_v1", "ab_l1", "ab_k2", "ab_v2", "ab_l2", "ab_k3", "ab_v3", "ab_l3", "ab_k4", "ab_v4", "ab_l4", "ab_k5", "ab_v5", "ab_l5", "ab_k6", "ab_v6", "ab_l6"],
+    // was เกี่ยวกับเครื่อง, a window of its own since 2026-12-22 (about.phf)
+    &[],
     // the groups: their rows (rows()), and ระบบ's way out
     &["lbl_power", "restart", "shutdown", "logout", "bios"],
     &[],
@@ -443,9 +446,6 @@ pub struct View {
     pub page: usize,
     /// Phai Server: no บลูทูธและอุปกรณ์ (its printers in ระบบ).
     pub server: bool,
-    /// เกี่ยวกับเครื่อง, in its rows' order: the name, the model, the processor, the memory, the
-    /// system, Linux, how long it has been up (an empty one's row hidden).
-    pub about: Vec<String>,
     /// หน้าแรก's เปลี่ยนชื่อ open (the box for the new name shown), and what it said.
     pub renaming: bool,
     pub machine_note: String,
@@ -1243,14 +1243,6 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     });
     row_line(l, "r_power", battery.as_deref().unwrap_or(""));
     row_line(l, "r_about", &v.model);
-    // เกี่ยวกับเครื่อง: a row for each thing known
-    for k in 0..7 {
-        let t = v.about.get(k).map(String::as_str).unwrap_or("");
-        l.set_text(&format!("ab_v{k}"), t);
-        if t.is_empty() {
-            l.hidden.extend([format!("ab_k{k}"), format!("ab_v{k}"), format!("ab_l{k}")]);
-        }
-    }
     if page == 0 {
         crate::personalize::fill_home(l, en);
     }
@@ -1384,41 +1376,6 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     }
 }
 
-/// เกี่ยวกับเครื่อง's words, in its rows' order (an empty one's row is hidden): the name, the model, the
-/// processor, the memory, the system, Linux, how long it has been up. Read from the machine's own
-/// files (/proc, /etc); on a machine that is not Linux, the name and the model only.
-pub fn about_lines(name: &str, model: &str) -> Vec<String> {
-    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
-    let memory = phai_sys::parse_meminfo(&read("/proc/meminfo")).map(|m| memory_words(m.total_kib)).unwrap_or_default();
-    let os = phai_sys::parse_release(std::fs::read_to_string("/etc/phai-release").ok().as_deref(), &read("/etc/os-release")).name;
-    let up = phai_sys::parse_uptime(&read("/proc/uptime")).map(phai_sys::duration_th).unwrap_or_default();
-    vec![name.trim().to_string(), model.trim().to_string(), cpu_words(&read("/proc/cpuinfo")), memory, os, read("/proc/sys/kernel/osrelease").trim().to_string(), up]
-}
-
-/// The processor from /proc/cpuinfo: its name (x86's `model name`, else ARM's `Model` or
-/// `Hardware`) and how many it has, "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz · 8 แกน".
-pub fn cpu_words(cpuinfo: &str) -> String {
-    let field = |k: &str| cpuinfo.lines().find_map(|l| l.split_once(':').filter(|(a, _)| a.trim() == k).map(|(_, b)| b.trim().to_string())).filter(|v| !v.is_empty());
-    let cores = cpuinfo.lines().filter(|l| l.split_once(':').is_some_and(|(a, _)| a.trim() == "processor")).count();
-    let name = field("model name").or_else(|| field("Model")).or_else(|| field("Hardware")).unwrap_or_default();
-    match (name.is_empty(), cores) {
-        (true, 0) => String::new(),
-        (true, n) => format!("{n} แกน"),
-        (false, 0) => name.split_whitespace().collect::<Vec<_>>().join(" "),
-        (false, n) => format!("{} · {n} แกน", name.split_whitespace().collect::<Vec<_>>().join(" ")),
-    }
-}
-
-/// The memory, from KiB: "7.7 GB" (GiB, as people read it), under one GB in MB.
-pub fn memory_words(kib: u64) -> String {
-    let gib = kib as f64 / (1024.0 * 1024.0);
-    if gib >= 1.0 {
-        format!("{:.1} GB", gib)
-    } else {
-        format!("{} MB", kib / 1024)
-    }
-}
-
 /// A row's words: its name (the form's first line, in the desktop's language) and under it `more`,
 /// what it is now; none, the form's own second line.
 fn row_line(l: &mut Live, id: &str, more: &str) {
@@ -1494,7 +1451,10 @@ pub fn search(q: &str, server: bool) -> Option<usize> {
     }
     // every page, a group's pages too (ระบบ › เสียง), the same on both editions
     let _ = server;
-    PAGES.iter().position(|(id, name, words)| !(*id == "r_windows" && !crate::shell::wine_here()) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
+    PAGES.iter().position(|(id, name, words)| !(*id == "r_windows" && !crate::shell::wine_here()) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q))).map(|i| {
+        // เกี่ยวกับเครื่อง is a window of its own: its row on ระบบ leads there
+        if PAGES[i].0 == "r_about" { SYSTEM } else { i }
+    })
 }
 
 /// What the form's methods asked for (a click, or a combo's new choice by the keys).
@@ -1518,7 +1478,7 @@ impl ControlPanelEvents for Asked {
         self.0 = Some(Cp::Page(13));
     }
     fn page_about(&mut self, _: &Control) {
-        self.0 = Some(Cp::Page(14));
+        self.0 = Some(Cp::About);
     }
     fn page_apps(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(4));
@@ -1956,22 +1916,6 @@ mod tests {
         assert_eq!(e.text["r_sound"], "Sound\nMuted");
     }
 
-    /// เกี่ยวกับเครื่อง: what it says of the processor and the memory, and an empty row hidden.
-    #[test]
-    fn the_about_page() {
-        let x86 = "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\nprocessor\t: 1\nmodel name\t: Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\n";
-        assert_eq!(cpu_words(x86), "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz · 2 แกน");
-        assert_eq!(cpu_words("processor : 0\nprocessor : 1\nHardware : BCM2835\n"), "BCM2835 · 2 แกน");
-        assert_eq!((cpu_words("processor : 0\n"), cpu_words("")), ("1 แกน".to_string(), String::new()));
-        assert_eq!((memory_words(8_000_000), memory_words(512 * 1024)), ("7.6 GB".to_string(), "512 MB".to_string()));
-        let mut l = Live::default();
-        let about = vec!["phai-desk".into(), String::new(), "Intel · 2 แกน".into(), "7.6 GB".into(), "Phai Desktop 0.1".into(), "6.12".into(), "5 นาที".into()];
-        refresh(&mut l, &View { page: 14, about, ..View::default() });
-        assert_eq!(l.text["title"], "ระบบ › เกี่ยวกับเครื่อง");
-        assert_eq!(l.text["ab_v0"], "phai-desk");
-        assert!(l.hidden.contains("ab_k1") && l.hidden.contains("ab_v1") && !l.hidden.contains("ab_v2"), "no model: its row hidden");
-    }
-
     /// หน้าแรก: เปลี่ยนชื่อ opens a box for the name in its place; what it said under the card; the
     /// network and the update as cards that lead to their pages.
     #[test]
@@ -2011,7 +1955,7 @@ mod tests {
                 continue;
             }
             let b = FORM.rect(r, id).unwrap();
-            assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Page(i)), "{id}");
+            assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(if *id == "r_about" { Cp::About } else { Cp::Page(i) }), "{id}");
             for own in ON_PAGE[i] {
                 assert!(FORM.get(own).is_some(), "{own} is in the form");
             }
@@ -2061,6 +2005,7 @@ mod tests {
         let v = View { page: 4, programs: vec![("calc".into(), "เครื่องคิดเลข".into(), "โปรแกรมของไผ่".into(), "calc".into())], ..View::default() };
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));
+        assert_eq!(search("แรม", false), Some(SYSTEM), "the row that opens เกี่ยวกับเครื่องนี้");
         assert_eq!((search("เกษมณี", false), search("ถอน", false), search("จอ", false), search("", false)), (Some(6), Some(4), Some(1), None));
     }
 
@@ -2091,15 +2036,15 @@ mod tests {
             assert!(l.hidden.contains(id), "{id} not on ปรับแต่ง");
         }
         assert_eq!(l.images.get("lk_t0").map(|i| (i.w, i.h)), Some(p::TILE));
+        assert_eq!(l.images.get("lk_set0").map(|i| (i.w, i.h)), Some(p::SET_TILE));
         assert!(l.images.contains_key("lk_preview"));
-        assert!(l.checked.contains("lk_t0") && !l.checked.contains("lk_t2"), "ป่าไผ่ chosen");
         // light, dark or by the time beside the themes, on the main part only
         assert_eq!(l.chosen_index("lk_tmode"), Some(1));
         // พื้นหลัง and back
         let b = FORM.rect(r, "lk_go_bg").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
         assert_eq!(p::sub(), Sub::Background);
-        assert!(!l.hidden.contains("lk_kind") && l.hidden.contains("lk_t0") && l.hidden.contains("lk_mode"));
+        assert!(!l.hidden.contains("lk_kind") && l.hidden.contains("lk_set0") && l.hidden.contains("lk_mode"));
         assert_eq!(l.text["title"], "ปรับแต่ง › พื้นหลัง");
         assert_eq!(l.chosen_index("lk_kind"), Some(0));
         // Phai's own wallpapers: a click wears one, and a theme chosen later keeps it
@@ -2127,9 +2072,7 @@ mod tests {
         click(r, &mut l, b.x + 5, b.y + 5);
         assert_eq!(p::look().accent, Some(phai_surface::look::ACCENTS[2]));
         assert!(l.checked.contains("lk_a2") && !l.checked.contains("lk_a_auto"));
-        // a theme on the main part: the look, marked, its accent its own again
-        p::open();
-        refresh(&mut l, &v);
+        // a theme's colours: the look, marked, its accent its own again, the picture kept
         // (the second of the six families: blue)
         let b = FORM.rect(r, "lk_t1").unwrap();
         click(r, &mut l, b.x + 5, b.y + 5);
@@ -2137,6 +2080,13 @@ mod tests {
         assert_eq!(p::look().accent, None);
         assert!(l.checked.contains("lk_t1") && !l.checked.contains("lk_t0"));
         assert_eq!(p::look().wallpaper, Wallpaper::Lake);
+        // a set on the main part: the picture and the colours together
+        p::open();
+        refresh(&mut l, &v);
+        let b = FORM.rect(r, "lk_set0").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!((p::look().wallpaper, p::look().theme.as_str()), (Wallpaper::Grove, "grove"));
+        assert!(l.checked.contains("lk_set0"));
         // another page: none of ปรับแต่ง's
         refresh(&mut l, &View { page: 1, ..View::default() });
         for id in p::all() {

@@ -23,21 +23,22 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 |---|---|---|---|---|
 | ไฟล์ไผ่ · Phai Files | `phai-files` | File Explorer, Thunar | D S | `assets/apps/files.svg` |
 | สมุดจดไผ่ · Phai Notes | `phai-notes` | Notepad, Mousepad | D S | `assets/apps/text.svg` |
-| เครื่องคิดเลขไผ่ · Phai Calculator | `phai-calc` | Calculator | D | `assets/apps/calc.svg` |
-| ดูรูปไผ่ · Phai Photos | `phai-view` | Photos, Eye of GNOME | D | `assets/apps/photos.svg` |
-| วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D | `assets/apps/media.svg` |
-| เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | `assets/apps/music.svg` (drawn 2026-12-12) |
-| ฟอนต์ไผ่ · Phai Fonts | `phai-font-manager` | Fonts | D | `assets/apps/fonts.svg` |
-| คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | `assets/apps/guide-logo.svg` (Studio's `ribbon-icons/help.svg`) |
-| ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | `assets/apps/center.svg` (drawn 2026-12-12) |
-| ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | `assets/apps/users-logo.svg` (Studio's `ribbon-icons/recipients.svg`) |
+| เครื่องคิดเลขไผ่ · Phai Calculator | `phai-calc` | Calculator | D S | `assets/apps/calc.svg` |
+| ดูรูปไผ่ · Phai Photos | `phai-view` | Photos, Eye of GNOME | D S | `assets/apps/photos.svg` |
+| วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D S | `assets/apps/media.svg` |
+| เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D S | `assets/apps/music.svg` (drawn 2026-12-12) |
+| ฟอนต์ไผ่ · Phai Fonts | `phai-font-manager` | Fonts | D S | `assets/apps/fonts.svg` |
+| คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D S | `assets/apps/guide-logo.svg` (Studio's `ribbon-icons/help.svg`) |
+| ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D S | `assets/apps/center.svg` (drawn 2026-12-12) |
+| ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D S | `assets/apps/users-logo.svg` (Studio's `ribbon-icons/recipients.svg`) |
 | ตั้งค่าไผ่ · Phai Settings | `settings` (phai-display) | Control Panel, Settings | D S | `assets/apps/settings.svg` |
-| จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D | `assets/apps/screenshot-logo.svg` (Studio's `ribbon-icons/screenshot.svg`) |
+| จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D S | `assets/apps/screenshot-logo.svg` (Studio's `ribbon-icons/screenshot.svg`) |
 | ติดตั้งไผ่ · Phai Setup | `setup` (phai-display) | Windows Setup, setup-alpine | D S | `assets/apps/install.svg` |
 | เกี่ยวกับไผ่ · About Phai | `about` (phai-display) | winver | D S | `assets/mark/phai-os-logo.svg` (flat `bamboo.svg` below 40 px) |
 | เทอร์มินัลไผ่ · Phai Terminal | `foot` today; Phai's own to come | Terminal | D S | `assets/apps/terminal.svg` |
 | เบราว์เซอร์ไผ่ · Phai Browser | phai-browser | a web browser | D S | phai-browser `assets/phai-browser-logo.svg` |
 | จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager | `server-manager` (phai-display) | Server Manager | S | `assets/apps/server.svg` |
+| บริการเซิร์ฟเวอร์ · Server Services | `services` (phai-display: the panel of the services' programs) | Server Manager's Tools menu | S | `assets/apps/services.svg` (drawn 2026-12-22) |
 | แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | `assets/apps/dhcp.svg` (drawn 2026-12-12) |
 | ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | `assets/apps/dns.svg` (drawn 2026-12-12) |
 | เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` |

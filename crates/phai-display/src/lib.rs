@@ -62,6 +62,8 @@ pub mod setup_person_ui;
 pub mod setup_progress;
 pub mod setup_progress_ui;
 pub mod shell;
+pub mod about;
+pub mod about_ui;
 pub mod showcase;
 pub mod showcase_ui;
 pub mod snap;
@@ -203,7 +205,7 @@ const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 /// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
 /// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
 /// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
-const APP_SVGS: [(&str, &str); 37] = [
+const APP_SVGS: [(&str, &str); 38] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -216,6 +218,7 @@ const APP_SVGS: [(&str, &str); 37] = [
     ("slides", include_str!("../../../assets/apps/slides.svg")),
     ("terminal", include_str!("../../../assets/apps/terminal.svg")),
     ("server", include_str!("../../../assets/apps/server.svg")),
+    ("services", include_str!("../../../assets/apps/services.svg")),
     ("web", include_str!("../../../assets/apps/web.svg")),
     ("mail", include_str!("../../../assets/apps/mail.svg")),
     ("window", include_str!("../../../assets/apps/window.svg")),
@@ -301,6 +304,12 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     };
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
     Some((premultiplied(&img.rgba), px, px))
+}
+
+/// Phai's logo in its own colours at `px`, straight RGBA (the About window's).
+pub fn logo_rgba(px: usize) -> Option<Vec<u8>> {
+    let i = phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?;
+    Some(phai_icon::draw::draw(&i, px, px, (255, 255, 255)).rgba)
 }
 
 /// RGBA as premultiplied ARGB.

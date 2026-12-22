@@ -127,9 +127,10 @@ mod tests {
     }
 }
 
-/// The longest the machine waits for the shutdown sound (เสียงตอนปิดเครื่อง, the ranat's, 1.95 s) before it
-/// powers off or restarts (the owner, 2026-12-21).
-pub const GOODBYE_MAX: std::time::Duration = std::time::Duration::from_secs(2);
+/// The longest the machine waits for the shutdown sound (เสียงตอนปิดเครื่อง, the ranat's, 1.95 s), from its
+/// start, before it powers off or restarts. Longer than the sound by what a real sound card asleep takes to
+/// wake (2 s cut it, and on the owner's machine nothing was heard: 2026-12-22).
+pub const GOODBYE_MAX: std::time::Duration = std::time::Duration::from_millis(4500);
 
 /// Waits until `done` says so or `max` has passed, looking every 20 ms: whether it was done in time. A sound
 /// stuck on a device that never answers costs `max`, never more.
@@ -164,6 +165,6 @@ mod goodbye_tests {
         assert!(wait_at_most(|| { n += 1; n >= 3 }, GOODBYE_MAX));
         assert!(t0.elapsed() < Duration::from_millis(500));
         assert!(wait_at_most(|| true, Duration::ZERO));
-        assert_eq!(GOODBYE_MAX, Duration::from_secs(2));
+        assert!(GOODBYE_MAX >= Duration::from_millis(1950 + 2000) && GOODBYE_MAX <= Duration::from_secs(5), "the whole sound, and never long");
     }
 }
