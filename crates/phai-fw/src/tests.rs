@@ -32,10 +32,10 @@ fn phais_ports_come_after_the_base() {
 
 #[test]
 fn the_conf_refuses_what_it_does_not_know() {
-    assert!(conf::parse("tcp 0 x").is_err());
-    assert!(conf::parse("sctp 9 x").is_err());
-    assert!(conf::parse("tcp 70000").is_err());
-    assert_eq!(conf::parse("udp 69").unwrap()[0].comment, "udp 69");
+    assert!(conf::parse("tcp 0 x\n").is_err());
+    assert!(conf::parse("sctp 9 x\n").is_err());
+    assert!(conf::parse("tcp 70000\n").is_err());
+    assert_eq!(conf::parse("udp 69\n").unwrap()[0].comment, "udp 69");
 }
 
 /// Walks netlink attributes: (type without the nested flag, payload).
@@ -54,9 +54,9 @@ fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
 #[test]
 fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
     let p = Port { proto: TCP, port: 22, comment: "SSH".into(), lan_only: false, service: None };
-    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules(), forward: vec![], nat: vec![] }, 100);
+    let (batch, ack) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules(), forward: vec![], nat: vec![] }, 100);
     // BEGIN, newtable, deltable, newtable, 3 chains, 1 rule, END.
-    assert_eq!(seqs, (101..=107).collect::<Vec<_>>());
+    assert_eq!(ack, 107);
     // Walk the messages; the 8th is the rule.
     let mut msgs = Vec::new();
     let mut i = 0;
@@ -90,8 +90,9 @@ fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
     assert_eq!(imm[0], (1, &[0, 0, 0, 0][..]));
     let code = attrs(attrs(imm[1].1)[0].1)[0];
     assert_eq!(code, (1, &[0, 0, 0, 1][..]));
-    // The comment rides as nft's userdata TLV.
-    assert_eq!(top[3], (7, &[0, 4, b'S', b'S', b'H', 0][..]));
+    // The comment rides as nft's userdata TLV, the rule's print in one of phai-fw's own after it.
+    assert_eq!((top[3].0, &top[3].1[..8]), (7, &[0, 4, b'S', b'S', b'H', 0, nft::UDATA_PRINT, 8][..]));
+    assert_eq!(top[3].1[8..], nft::print(&p.rules()[0]).to_be_bytes());
 }
 
 #[test]
@@ -201,7 +202,7 @@ fn forward_and_masquerade_for_the_vpn() {
     assert!(shown.contains("type nat hook postrouting"));
 
     // the batch: a fourth chain, nat at postrouting, priority 100; the clamp as rt, byteorder, exthdr
-    let (batch, seqs) = nft::apply(&rs, 0);
+    let (batch, ack) = nft::apply(&rs, 0);
     let mut i = 0;
     let (mut chains, mut exprs_seen) = (Vec::new(), Vec::new());
     while i < batch.len() {
@@ -223,7 +224,7 @@ fn forward_and_masquerade_for_the_vpn() {
     assert_eq!(chains[3], ("postrouting".into(), vec![0, 0, 0, 4], vec![0, 0, 0, 100], "nat".into()));
     assert!(exprs_seen.iter().any(|e| e == "meta cmp payload bitwise cmp rt byteorder exthdr"), "{exprs_seen:?}");
     assert!(exprs_seen.iter().any(|e| e == "meta cmp meta cmp masq"), "{exprs_seen:?}");
-    assert_eq!(seqs.len(), 6 + rs.len() + 1, "every message acknowledged");
+    assert_eq!(ack as usize, 6 + rs.len() + 1, "the last message is acknowledged");
 
     // no forward line: the forward chain stays empty, no NAT chain at all (no nf_nat needed)
     let plain = Ruleset::new(&conf::default_ports());
@@ -258,10 +259,10 @@ fn on_service_lines_are_read_and_odd_ones_refused() {
     assert_eq!((p[0].service.as_deref(), p[0].lan_only, p[0].port, p[0].comment.as_str()), (Some("phai-ssh"), false, 22, "SSH"));
     assert_eq!((p[1].service.as_deref(), p[1].lan_only, p[1].proto), (Some("my-app"), true, UDP));
     for bad in ["on", "on phai-ssh", "on phai-ssh 22", "on ../x tcp 22", "on a/b tcp 22", "on lan tcp 22 x", "online tcp 1", "lan on x tcp 22"] {
-        assert!(conf::parse(bad).is_err(), "{bad}");
+        assert!(conf::parse(&format!("{bad}\n")).is_err(), "{bad}");
     }
-    assert!(conf::parse("on phai-ssh tcp 22").unwrap()[0].comment == "tcp 22");
-    assert!(conf::parse(&format!("on {} tcp 1", "x".repeat(65))).is_err(), "a name of at most 64");
+    assert!(conf::parse("on phai-ssh tcp 22\n").unwrap()[0].comment == "tcp 22");
+    assert!(conf::read(&format!("on {} tcp 1\n", "x".repeat(65))).is_err(), "a name of at most 64");
 }
 
 #[test]
@@ -342,7 +343,7 @@ fn status_tells_the_kernels_rules_from_the_files() {
     assert!(bad(&|t| t.chains.remove(1).rules.clear()));
 
     // a rule put in, taken out, or a port closed in the file since
-    for f in [&(|t: &mut seen::Table| t.chains[0].rules.insert(0, String::new())) as &dyn Fn(&mut seen::Table), &|t| drop(t.chains[0].rules.pop())] {
+    for f in [&(|t: &mut seen::Table| t.chains[0].rules.insert(0, seen::Held::default())) as &dyn Fn(&mut seen::Table), &|t| drop(t.chains[0].rules.pop())] {
         let mut t = t.clone();
         f(&mut t);
         assert!(matches!(standing(&t, &rs), Standing::Differs(_)));
@@ -393,4 +394,216 @@ fn every_dropping_chain_ends_in_a_drop() {
             assert_eq!(chain.iter().filter(|r| r.matches.is_empty()).count(), 1, "nothing after it, nothing like it before");
         }
     }
+}
+
+/// L38: the same words over another port, protocol or network are not the file's rule.
+#[test]
+fn a_changed_port_under_the_same_words_differs() {
+    use seen::{standing, table, Standing};
+    let set = |t: &str| Ruleset::new(&conf::parse(t).unwrap());
+    let there = table("phai", &as_dumped(&set("tcp 8080 web\n")));
+    assert!(matches!(standing(&there, &set("tcp 8080 web\n")), Standing::AsConf(_)));
+    for other in ["tcp 8081 web\n", "udp 8080 web\n"] {
+        assert!(matches!(standing(&there, &set(other)), Standing::Differs(w) if w.contains("something else")), "{other}");
+    }
+    let lan = |net: u8| {
+        let mut rs = set("lan tcp 8080 web\n");
+        for r in &mut rs.input {
+            for m in &mut r.matches {
+                if let Match::Payload { base: Base::Network, value, .. } = m {
+                    if value[0] == 10 {
+                        value[0] = net;
+                    }
+                }
+            }
+        }
+        rs
+    };
+    assert!(matches!(standing(&table("phai", &as_dumped(&lan(10))), &lan(11)), Standing::Differs(_)));
+
+    // rules an older phai-fw put there: the words alone, so not known to be the file's
+    let mut old = there.clone();
+    old.chains.iter_mut().flat_map(|c| &mut c.rules).for_each(|r| r.print = None);
+    assert!(matches!(standing(&old, &set("tcp 8080 web\n")), Standing::Differs(w) if w.contains("phai-fw apply")));
+}
+
+/// The whole userdata of the longest comment fits what the kernel takes (NFT_USERDATA_MAXLEN).
+#[test]
+fn the_longest_comment_leaves_room_for_the_print() {
+    let rs = Ruleset::new(&conf::parse(&format!("tcp 9 {}\n", "x".repeat(5000))).unwrap());
+    let (batch, _) = nft::apply(&rs, 0);
+    let (mut i, mut longest) = (0, 0);
+    while i < batch.len() {
+        let len = u32::from_ne_bytes(batch[i..i + 4].try_into().unwrap()) as usize;
+        if u16::from_ne_bytes([batch[i + 4], batch[i + 5]]) == (10 << 8) | nft::NFT_MSG_NEWRULE {
+            longest = longest.max(attrs(&batch[i + 20..i + len])[3].1.len());
+        }
+        i += len;
+    }
+    assert_eq!(longest, 253);
+    let t = seen::table("phai", &as_dumped(&rs));
+    assert_eq!(seen::standing(&t, &rs), seen::Standing::AsConf(rs.len()));
+}
+
+/// L40: an answer to each of thousands of rules does not fit the socket. One is asked for, to the last message.
+#[test]
+fn only_the_last_message_asks_for_an_answer() {
+    let many: String = (1..=conf::MOST_PORTS).map(|p| format!("lan tcp {p} x\n")).collect();
+    let links = conf::links("forward wg0\nmasquerade wg0\n").unwrap();
+    for rs in [Ruleset::new(&conf::parse(&many).unwrap()), Ruleset::with_links(&[], &links)] {
+        for (batch, ack) in [nft::apply(&rs, 5), nft::remove("phai", 5)] {
+            let (mut i, mut asked) = (0, Vec::new());
+            while i < batch.len() {
+                let n = |at: usize| u32::from_ne_bytes(batch[i + at..i + at + 4].try_into().unwrap());
+                if u16::from_ne_bytes([batch[i + 6], batch[i + 7]]) & 4 != 0 {
+                    asked.push(n(8));
+                }
+                i += n(0) as usize;
+            }
+            assert_eq!(asked, [ack]);
+        }
+    }
+}
+
+#[test]
+fn a_file_that_opens_too_much_is_refused_before_the_kernel() {
+    let n = |n: usize| (1..=n).map(|p| format!("tcp {p} x\n")).collect::<String>();
+    assert!(conf::read(&n(conf::MOST_PORTS)).is_ok());
+    assert!(conf::read(&n(conf::MOST_PORTS + 1)).unwrap_err().contains("1001 ports"));
+    assert!(conf::read(&"#\n".repeat(conf::MOST_BYTES)).is_err());
+}
+
+/// L41: however a file is cut short, it opens nothing the whole one does not, and is never refused whole for it.
+#[test]
+fn a_file_cut_anywhere_opens_no_other_port() {
+    let cd = include_str!("../../../server/iso/overlay/etc/phai/firewall.conf");
+    let more = "tcp 8080\nlan udp 51820 กล้อง\r\nforward phai-vpn0 the VPN\nmasquerade phai-vpn0\nudp 9000# x\nlan tcp 65535\nlan tcp 9001 [by hand] กล้องหน้าร้าน\ntcp 22   SSH\n";
+    let text = format!("{cd}{more}");
+    let all = conf::read(&text).unwrap();
+    assert_eq!(all.unfinished, None);
+    let same = |a: &Port, b: &Port| (a.proto, a.port, a.lan_only) == (b.proto, b.port, b.lan_only) && (b.service.is_none() || a.service == b.service);
+    let (mut out, mut in_) = (0, 0);
+    for i in 0..text.len() {
+        let c = conf::read_bytes(&text.as_bytes()[..i]).unwrap_or_else(|e| panic!("cut at {i}: {e}"));
+        for p in &c.ports {
+            assert!(all.ports.iter().any(|q| same(p, q)), "cut at {i}: {p:?}");
+        }
+        assert!(c.links.forward.iter().all(|l| all.links.forward.contains(l)) && c.links.masquerade.iter().all(|l| all.links.masquerade.contains(l)), "cut at {i}");
+        if c.unfinished.is_some() {
+            out += 1;
+            assert!(text.get(..i).is_none_or(|t| conf::parse(t).is_err()), "cut at {i}: not to be written to");
+        } else {
+            in_ += 1;
+        }
+    }
+    assert!(out > 100 && in_ > 1000, "{out} {in_}");
+
+    // the very hole: 8080 cut to 80
+    let c = conf::read("tcp 22 SSH\ntcp 80").unwrap();
+    assert_eq!((c.ports.len(), c.unfinished.is_some_and(|w| w.contains("line 2: \"tcp 80\""))), (1, true));
+    // a file on a machine today, its last line never ended by its editor: its port stays open when what follows it says so
+    for whole in ["tcp 8080 the shop", "tcp 8080 ", "tcp 8080\t", "tcp 8080#", "lan tcp 445 x", "forward wg0 x", "# the end", "tcp 80 x\n  "] {
+        assert_eq!(conf::read(whole).unwrap().unfinished, None, "{whole:?}");
+    }
+    // what may be left of `tcp 22 SSH` opens 22 only with the service; other words, always
+    let ssh = |t: &str| conf::read(t).unwrap().ports[0].service.is_some();
+    assert!(["tcp 22 ", "tcp 22   S", "tcp 22 SS", "tcp 22 SSH"].iter().all(|t| ssh(t)));
+    assert!(["tcp 22 # always", "tcp 22 mine", "tcp 22 SS\n", "tcp 22 SSH for me"].iter().all(|t| !ssh(t)));
+    // bytes that are no text are not a cut
+    assert!(conf::read_bytes(b"tcp 80 a\xff\xff").is_err() && conf::read_bytes(b"tcp 80 \xe0\xb8\ntcp 81 x\n").is_err());
+    let links = |n: usize| (0..n).map(|i| format!("forward wg{i}\n")).collect::<String>();
+    assert!(conf::read(&links(conf::MOST_LINKS)).is_ok() && conf::read(&links(conf::MOST_LINKS + 1)).is_err());
+    // a finished line that is wrong is refused whole, as ever
+    assert!(conf::read("tcp eighty x\ntcp 80").is_err());
+}
+
+mod file {
+    use super::*;
+    use crate::file::{hold, File, GONE};
+
+    fn at(name: &str) -> (std::path::PathBuf, File) {
+        let d = std::env::temp_dir().join(format!("phai-fw-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = File { path: d.join("firewall.conf"), lock: d.join("lock") };
+        (d, f)
+    }
+
+    /// L39: a file that is gone is not made again from one role's line, which would close all the others for good.
+    #[test]
+    fn a_missing_file_is_only_restored() {
+        let (d, f) = at("gone");
+        assert_eq!(f.change(|t| Some(format!("{t}tcp 25 mail\n"))), Err(GONE.into()));
+        assert!(!f.path.exists());
+        f.restore().unwrap();
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), conf::DEFAULT);
+        // one of no bytes is no file
+        std::fs::write(&f.path, "").unwrap();
+        assert_eq!(f.change(|t| Some(format!("{t}tcp 25 mail\n"))), Err(GONE.into()));
+        f.restore().unwrap();
+        std::fs::write(&f.path, "tcp 443 mine\n").unwrap();
+        assert!(f.restore().unwrap_err().contains("it is there"));
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), "tcp 443 mine\n");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_cut_or_broken_file_is_not_written_over() {
+        let (d, f) = at("cut");
+        for bad in ["tcp 22 SSH\ntcp 80", "tcp eighty x\n"] {
+            std::fs::write(&f.path, bad).unwrap();
+            assert!(f.change(|t| Some(format!("{t}\ntcp 25 mail\n"))).is_err());
+            assert_eq!(std::fs::read_to_string(&f.path).unwrap(), bad);
+        }
+        std::fs::write(&f.path, "tcp 22 SSH\n").unwrap();
+        assert!(f.change(|_| Some("tcp 0\n".into())).is_err(), "nor is a broken one written");
+        assert_eq!(f.change(|_| None), Ok(false));
+        // what a writer that was cut off left is no hindrance
+        std::fs::write(d.join("firewall.conf.new"), "tcp 8").unwrap();
+        assert_eq!(f.change(|t| Some(format!("{t}tcp 25 mail\n"))), Ok(true));
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), "tcp 22 SSH\ntcp 25 mail\n");
+        assert!(!d.join("firewall.conf.new").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Whoever can open the lock can hold it: nobody but root (run on Linux by phai-fw-try).
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_is_its_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, f) = at("mode");
+        std::fs::write(&f.lock, "").unwrap();
+        std::fs::set_permissions(&f.lock, PermissionsExt::from_mode(0o644)).unwrap();
+        let _held = hold(&f.lock).unwrap();
+        assert_eq!(std::fs::metadata(&f.lock).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Eight writers at once: every one's line is there at the end.
+    #[test]
+    fn writers_at_once_lose_nothing() {
+        let (d, f) = at("many");
+        std::fs::write(&f.path, "tcp 22 SSH\n").unwrap();
+        std::thread::scope(|s| {
+            for w in 0..8 {
+                let f = &f;
+                s.spawn(move || (0..5).for_each(|i| assert_eq!(f.change(|t| Some(format!("{t}udp {} x\n", 1000 + w * 10 + i))), Ok(true))));
+            }
+        });
+        assert_eq!(conf::parse(&std::fs::read_to_string(&f.path).unwrap()).unwrap().len(), 41);
+        drop(hold(&f.lock).unwrap());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// L39: what installs a Server copies the whole of /etc/phai, and the file is in it.
+#[test]
+fn an_installed_server_has_the_file() {
+    let has = |list: &str, what: &str| list.lines().any(|l| l.trim() == what);
+    assert!(has(include_str!("../../../roles/common.list"), "/etc/phai"));
+    assert!(has(include_str!("../../../roles/server.list"), "/usr/local/bin/phai-fw"));
+    assert!(!has(include_str!("../../../roles/desktop.list"), "/usr/local/bin/phai-fw"), "a Desktop with phai-fw needs a firewall.conf of its own");
+    let none = Ruleset::new(&[]);
+    assert!(none.input.iter().all(|r| r.verdict != Verdict::Accept || !r.matches.iter().any(|m| matches!(m, Match::L4proto(TCP)))), "no file: no TCP port");
+    assert_eq!(none.input[0].matches, [Match::IifName("lo".into())], "and the machine itself goes on");
 }

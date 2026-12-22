@@ -27,6 +27,8 @@ phai-beneath = { path = "../phai-beneath" }
 phai-fuse = { path = "../phai-fuse" }
 # the VPN role reads and writes vpn.conf with phai-vpn's own reader (vpn.rs)
 phai-vpn = { path = "../phai-vpn" }
+# firewall.conf is changed by phai-fw's own writer (firewall.rs)
+phai-fw = { path = "../phai-fw" }
 
 # set-hostname reads the DNS role's hosts with its own reader (hostname.rs, Linux only)
 [target.'cfg(unix)'.dependencies]
@@ -37,6 +39,5 @@ phai-dhcp = { path = "../phai-dhcp" }
 [dev-dependencies]
 # the database role's service file and firewall line checked with their own readers (sql.rs)
 phai-init = { path = "../phai-init" }
-phai-fw = { path = "../phai-fw" }
 # the print role's first print-server.conf read by its own reader (print.rs)
 phai-print = { path = "../phai-print" }

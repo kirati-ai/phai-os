@@ -50,6 +50,9 @@ a bare key it does not know. So, for every `etc/phai/services/NAME`, a bare key 
 `run` to `after`) is refused when `usr/local/bin/phai-init` is not in the same update; for `phai-fw` always, since a power cut
 in section 4's step 5 may leave the new file with the old phai-init. Checked when an update is made and when it is read.
 
+**`etc/phai/firewall.conf` is not carried:** its ports are the machine's own people's. An update never takes a file away
+either, so the file stays as it was (with none at all, `phai-fw` keeps every port closed). Checked at the same two places.
+
 ## 3. Keys
 
 - A machine trusts the public keys in `/etc/phai/update-keys/*.pub` (one hex key a file), put there

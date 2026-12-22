@@ -8,7 +8,8 @@
 //! off in จัดการเซิร์ฟเวอร์, never here: closing 80 or 22 by mistake would lock the owner out.
 //!
 //! What it bears:
-//! - No file yet: phai-fw's default is shown, and the first change writes it with the change.
+//! - No file: phai-fw keeps every port closed; the list is empty, said, and the one button brings back the file
+//!   Phai Server comes with.
 //! - A file phai-fw cannot read: shown as it is, the reason said, nothing changed from here.
 //! - The VPN's `forward` and `masquerade` lines, comments, the order: kept as they are; a change
 //!   adds or removes one line only.
@@ -16,6 +17,7 @@
 //!   words that would break the line (`#`, a new line), very long words: refused before writing.
 //! - phai-fw refusing the new file (the kernel says no): the old file put back and applied again,
 //!   so the machine is never left with a file it does not run.
+//! - The file changed by another program since it was read here: said, nothing written over it.
 //! - Hundreds of ports: the list scrolls; at most [`MOST_BY_HAND`] opened by hand.
 //! - Closing is asked twice; one job at a time; another program changing the file: read again
 //!   every two seconds.
@@ -41,18 +43,23 @@ pub const WHO: [&str; 2] = ["เฉพาะวงแลนของออฟฟ
 /// What the window knows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seen {
-    /// firewall.conf, or phai-fw's default when there is none.
+    /// firewall.conf; empty when there is none.
     pub text: String,
-    /// The file is there (false: the default shown).
+    /// The file is there (false: every port is closed).
     pub file: bool,
+    /// It is there and cannot be read: why.
+    pub unread: Option<String>,
 }
 
 impl Seen {
     #[cfg(unix)]
     pub fn read() -> Seen {
         match std::fs::read_to_string(phai_fw::conf::PATH) {
-            Ok(text) => Seen { text, file: true },
-            Err(_) => Seen { text: phai_fw::conf::DEFAULT.into(), file: false },
+            // phai-fw takes one of no bytes for none
+            Ok(text) if text.is_empty() => Seen::default(),
+            Ok(text) => Seen { text, file: true, unread: None },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::default(),
+            Err(e) => Seen { file: true, unread: Some(e.to_string()), ..Seen::default() },
         }
     }
 
@@ -64,11 +71,14 @@ impl Seen {
         text.push_str("udp 51820 the VPN's devices come in, from anywhere: the router sends this port here (phai-vpn)\n");
         text.push_str("forward phai-vpn0 what comes in by the VPN may go on (phai-vpn)\nmasquerade phai-vpn0 (phai-vpn)\n");
         text.push_str(&format!("lan tcp 8080 {HAND} โปรแกรมบัญชีของร้าน\n"));
-        Seen { text, file: true }
+        Seen { text, file: true, unread: None }
     }
 
     fn ports(&self) -> Result<Vec<Port>, String> {
-        phai_fw::conf::parse(&self.text)
+        match &self.unread {
+            Some(why) => Err(why.clone()),
+            None => phai_fw::conf::parse(&self.text),
+        }
     }
 }
 
@@ -137,6 +147,9 @@ pub fn rows(ports: &[Port]) -> Vec<Row> {
 
 /// The line under the title.
 pub fn state_words(s: &Seen) -> String {
+    if !s.file {
+        return "ไม่มีไฟล์ตั้งค่า ทุกช่องจึงปิดหมด กด คืนค่าเริ่มต้น เพื่อเปิดช่องของระบบ".into();
+    }
     match s.ports() {
         Err(e) => format!("อ่านไฟล์ {} ไม่ได้ ({e}) จึงยังเปลี่ยนจากที่นี่ไม่ได้", phai_fw::conf::PATH),
         Ok(ports) => {
@@ -144,9 +157,6 @@ pub fn state_words(s: &Seen) -> String {
             let mut w = format!("เปิด {} ช่อง (รับจากทุกเครือข่าย {all} ช่อง) ช่องอื่นปิดหมด", ports.len());
             if phai_fw::conf::links(&s.text).is_ok_and(|l| !l.forward.is_empty()) {
                 w.push_str(" · ส่งต่อให้ทางเข้าออฟฟิศ");
-            }
-            if !s.file {
-                w.push_str(" · ใช้ค่าเริ่มต้น");
             }
             w
         }
@@ -261,6 +271,7 @@ impl Fw {
         self.live.off.clear();
         let broken = self.seen.ports().is_err();
         let hint = match (self.chosen_row(), self.chosen_hand()) {
+            _ if !self.seen.file => "เครื่องนี้ใช้งานที่หน้าจอได้ตามปกติ",
             _ if broken => "แก้ไฟล์ให้ถูกก่อน แล้วเปิดหน้าต่างนี้ใหม่",
             (None, _) => "เลือกช่องที่เปิดเองในรายการเพื่อปิด",
             (Some(_), None) => "ช่องของระบบปิดได้ด้วยการปิดบริการนั้น",
@@ -270,9 +281,13 @@ impl Fw {
         if broken || self.chosen_hand().is_none() {
             self.live.off.insert("close".into());
         }
-        if broken {
-            self.live.off.extend(["port", "proto", "who", "what", "open"].map(String::from));
+        if broken || !self.seen.file {
+            self.live.off.extend(["port", "proto", "who", "what"].map(String::from));
         }
+        if broken {
+            self.live.off.insert("open".into());
+        }
+        self.live.set_text("open", if self.seen.file { "เปิดช่อง" } else { "คืนค่าเริ่มต้น" });
         self.live.set_text("close", if self.confirm.is_some() { "ยืนยันปิดช่อง" } else { "ปิดช่องนี้" });
     }
 
@@ -290,13 +305,23 @@ impl Fw {
 
     /// The new text written and applied, beside the window: the answer and the text now.
     fn change(&mut self, new: String, done: String) {
-        self.say("กำลังใช้กฎใหม่…");
+        let (real, old) = (self.real, self.seen.text.clone());
+        self.beside("กำลังใช้กฎใหม่…", new, done, move |new| if real { apply(&old, new) } else { Ok(()) });
+    }
+
+    /// The file Phai Server comes with, where there is none.
+    fn bring_back(&mut self) {
+        let real = self.real;
+        self.beside("กำลังคืนค่าเริ่มต้น…", phai_fw::conf::DEFAULT.into(), "คืนค่าเริ่มต้นแล้ว ช่องของระบบเปิดตามเดิม".into(), move |_| if real { restore() } else { Ok(()) });
+    }
+
+    fn beside(&mut self, now: &str, new: String, done: String, work: impl FnOnce(&str) -> Result<(), String> + Send + 'static) {
+        self.say(now);
         let (tx, rx) = std::sync::mpsc::channel();
         self.job = Some(rx);
-        let (real, old) = (self.real, self.seen.text.clone());
+        let old = self.seen.text.clone();
         std::thread::spawn(move || {
-            let r = if real { apply(&old, &new) } else { Ok(()) };
-            let _ = tx.send(match r {
+            let _ = tx.send(match work(&new) {
                 Ok(()) => (Ok(done), new),
                 Err(e) => (Err(e), old),
             });
@@ -311,36 +336,50 @@ impl Fw {
     }
 }
 
-/// `new` written over firewall.conf (whole, then renamed) and phai-fw applied; when phai-fw
+/// phai-fw run; its own words when it did not end well.
+#[cfg(unix)]
+fn run(what: &str) -> Result<(), String> {
+    let o = std::process::Command::new("phai-fw").arg(what).output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
+#[cfg(unix)]
+fn restore() -> Result<(), String> {
+    run("restore").map_err(|e| format!("คืนค่าเริ่มต้นไม่ได้: {e}"))
+}
+
+#[cfg(not(unix))]
+fn restore() -> Result<(), String> {
+    Ok(())
+}
+
+/// `new` written over firewall.conf by phai-fw's own writer, when it still says `old`, and phai-fw applied; when phai-fw
 /// refuses it, `old` is put back and applied again. Err in Thai.
 #[cfg(unix)]
 fn apply(old: &str, new: &str) -> Result<(), String> {
-    use std::io::Write;
-    let write = |text: &str| -> std::io::Result<()> {
-        let path = std::path::Path::new(phai_fw::conf::PATH);
-        std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new("/")))?;
-        let tmp = path.with_extension("conf.new");
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)?;
-        if let Some(d) = path.parent().and_then(|d| std::fs::File::open(d).ok()) {
-            let _ = d.sync_all();
-        }
-        Ok(())
+    let swap = |from: &str, to: &str| {
+        let mut same = true;
+        let change = |now: &str| {
+            same = now == from;
+            same.then(|| to.to_string())
+        };
+        phai_fw::file::File::default().change(change).map(|_| same)
     };
-    let run = || -> Result<(), String> {
-        let o = std::process::Command::new("phai-fw").arg("apply").output().map_err(|e| e.to_string())?;
-        if o.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
-        }
-    };
-    write(new).map_err(|e| format!("บันทึก {} ไม่ได้: {e}", phai_fw::conf::PATH))?;
-    if let Err(e) = run() {
-        let back = write(old).map_err(|e| e.to_string()).and_then(|_| run());
+    match swap(old, new) {
+        Ok(true) => {}
+        Ok(false) => return Err("มีโปรแกรมอื่นแก้ไฟล์นี้ไปแล้ว ดูรายการแล้วลองใหม่".into()),
+        Err(e) => return Err(format!("บันทึกไม่ได้: {e}")),
+    }
+    if let Err(e) = run("apply") {
+        let back = match swap(new, old) {
+            // changed since by another program: that one's own apply tells it
+            Ok(false) => return Err(format!("ใช้กฎใหม่ไม่ได้ ({e}) และมีโปรแกรมอื่นแก้ไฟล์นี้ต่อไปแล้ว ดูรายการแล้วลองใหม่")),
+            r => r.and_then(|_| run("apply")),
+        };
         return Err(match back {
             Ok(()) => format!("ใช้กฎใหม่ไม่ได้ ({e}) จึงกลับไปใช้กฎเดิม"),
             Err(b) => format!("ใช้กฎใหม่ไม่ได้ ({e}) และกลับไปใช้กฎเดิมไม่ได้ ({b})"),
@@ -358,6 +397,9 @@ impl FwEvents for Fw {
     fn open(&mut self, _sender: &Control) {
         if self.job.is_some() {
             return self.say("กำลังทำอยู่ รอสักครู่");
+        }
+        if !self.seen.file {
+            return self.bring_back();
         }
         let p = match typed(&self.text("port"), self.live.chosen_index("proto").unwrap_or(0), self.live.chosen_index("who").unwrap_or(0), &self.text("what")) {
             Ok(p) => p,
@@ -539,6 +581,7 @@ mod tests {
         assert!(with_closed(&s.text, TCP, 9000).unwrap_err().contains("ไม่ได้เปิด"));
         // a file without its last new line
         let t = "tcp 22 SSH";
+        assert!(with_open("tcp 22 SSH\ntcp 80", &p).is_err(), "cut within its port: a new line would finish it");
         assert_eq!(with_open(t, &p).unwrap(), "tcp 22 SSH\nlan tcp 9000 [by hand] กล้องวงจรปิด\n");
         // the limit
         let many: String = (0..MOST_BY_HAND).map(|i| format!("tcp {} {HAND}\n", 10_000 + i)).collect();
@@ -614,8 +657,24 @@ mod tests {
         assert_eq!(f.live.text["said"], "ปิด TCP 9000 แล้ว");
         assert_eq!(f.seen.text, Seen::example().text);
         // a file phai-fw cannot read: shown, nothing changed from here
-        let broken = Fw::new(Seen { text: "tcp eighty x\n".into(), file: true }, false);
+        let broken = Fw::new(Seen { text: "tcp eighty x\n".into(), file: true, unread: None }, false);
         assert!(broken.live.text["state"].starts_with("อ่านไฟล์"));
         assert!(broken.live.off.contains("open"));
+        let unread = Fw::new(Seen { file: true, unread: Some("denied".into()), ..Seen::default() }, false);
+        assert!(unread.live.text["state"].contains("denied") && unread.live.off.contains("open"), "never the default in its place");
+    }
+
+    /// No file: every port closed, said, nothing to open one by one; one press brings the system's back.
+    #[test]
+    fn no_file_is_all_closed_and_brought_back() {
+        let mut f = Fw::new(Seen::default(), false);
+        assert!(f.live.text["state"].contains("ปิดหมด") && f.live.lists["ports"].rows.is_empty());
+        assert!(f.live.off.contains("port") && !f.live.off.contains("open"));
+        assert_eq!(f.live.text["open"], "คืนค่าเริ่มต้น");
+        f.clicked(FORM.get("open").unwrap());
+        wait(&mut f);
+        assert_eq!((f.seen.file, f.seen.text.as_str()), (true, phai_fw::conf::DEFAULT));
+        assert_eq!(f.live.text["open"], "เปิดช่อง");
+        assert!(!f.live.off.contains("port") && !f.live.lists["ports"].rows.is_empty());
     }
 }

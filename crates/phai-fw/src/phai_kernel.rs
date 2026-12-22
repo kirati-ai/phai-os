@@ -122,12 +122,17 @@ pub fn open() -> RuleSet {
 
 /// A set phai-fw put there keeps people out. Not the set the kernel starts with: it is as closed, but lets no ICMP in.
 pub fn keeps_out(c: &Counters) -> bool {
-    c.generation > 0 && c.fingerprint != door::fingerprint(&open())
+    c.generation > 0 && !lets_all_in(c)
+}
+
+/// Known by the policy; a kernel from before it is told says only whether the set is phai-fw's own open one.
+fn lets_all_in(c: &Counters) -> bool {
+    c.policy_in == Some(Action::Accept) || c.fingerprint == door::fingerprint(&open())
 }
 
 pub fn standing(c: &Counters, want: &Ruleset) -> Standing {
-    if c.fingerprint == door::fingerprint(&open()) {
-        return Standing::NotThere("phai-fw off opened Phai's kernel".into());
+    if lets_all_in(c) {
+        return Standing::NotThere(if c.hits.is_empty() { "phai-fw off opened Phai's kernel".into() } else { "the kernel's set lets in what no rule of it decides".into() });
     }
     if c.generation == 0 {
         return Standing::Differs("no rules were given yet; Phai's kernel starts with every port closed".into());

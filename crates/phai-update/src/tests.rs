@@ -139,6 +139,7 @@ fn a_service_file_an_older_phai_init_refuses_is_not_carried() {
     let (fw, init) = ("etc/phai/services/phai-fw", ("usr/local/bin/phai-init", "elf"));
     // the CD's own, alone
     assert!(make(&[(fw, include_str!("../../../server/iso/overlay/etc/phai/services/phai-fw"))]).is_ok());
+    assert!(make(&[("etc/phai/firewall.conf", "tcp 22 SSH\n")]).is_err(), "the machine's own ports");
     // a newer bare key: never in the firewall's; in another's only with phai-init beside it
     let new = "run = a\nonce = yes\nstays = b\n";
     assert!(matches!(make(&[(fw, new)]), Err(Error::Contents(m)) if m.contains("stays")));

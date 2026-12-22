@@ -1,8 +1,9 @@
 //! What the kernel holds now, read back from nf_tables (`phai-fw status`): the table, its chains
-//! and the comment of each rule, set beside what firewall.conf says. A rule is known by its chain,
-//! place and comment; what is inside a rule is not compared.
+//! and each rule's comment and print, set beside what firewall.conf says. A rule is known by its chain,
+//! place, comment and print ([`nft::print`]): what phai-fw said it does when it put it there. The expressions the kernel
+//! gives back are not read, so a rule changed by another program that kept its userdata is not noticed.
 
-use crate::nft::{NFT_MSG_NEWCHAIN, NFT_MSG_NEWRULE, NFT_MSG_NEWTABLE, NF_DROP, NF_INET_FORWARD, NF_INET_LOCAL_IN};
+use crate::nft::{self, NFT_MSG_NEWCHAIN, NFT_MSG_NEWRULE, NFT_MSG_NEWTABLE, NF_DROP, NF_INET_FORWARD, NF_INET_LOCAL_IN};
 use crate::Ruleset;
 use std::io;
 
@@ -11,12 +12,20 @@ const NLMSG_DONE: u16 = 3;
 /// The rules changed while they were being read out: what came is not one whole.
 const NLM_F_DUMP_INTR: u16 = 0x10;
 
+/// A rule as its userdata says it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Held {
+    pub comment: String,
+    /// None: put there by a phai-fw from before the prints, or by another program.
+    pub print: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chain {
     pub name: String,
     pub hook: Option<u32>,
     pub policy: Option<u32>,
-    pub rules: Vec<String>,
+    pub rules: Vec<Held>,
 }
 
 /// One table as the kernel gave it.
@@ -68,20 +77,23 @@ fn be32(v: Option<&[u8]>) -> Option<u32> {
     v?.try_into().ok().map(u32::from_be_bytes)
 }
 
-/// The comment in a rule's userdata (libnftnl's TLVs: type 0 is the comment).
-fn comment(b: &[u8]) -> String {
+/// A rule's userdata (libnftnl's TLVs: type 0 is the comment).
+fn userdata(b: &[u8]) -> Held {
+    let mut h = Held::default();
     let mut i = 0;
     while i + 2 <= b.len() {
         let end = i + 2 + b[i + 1] as usize;
         if end > b.len() {
             break;
         }
-        if b[i] == 0 {
-            return text(Some(&b[i + 2..end]));
+        match b[i] {
+            0 => h.comment = text(Some(&b[i + 2..end])),
+            nft::UDATA_PRINT => h.print = b[i + 2..end].try_into().ok().map(u64::from_be_bytes),
+            _ => {}
         }
         i = end;
     }
-    String::new()
+    h
 }
 
 /// What one read of a dump holds, added to `out` as (NFT_MSG_*, attributes): whether more comes,
@@ -131,7 +143,7 @@ pub fn table(name: &str, messages: &[(u16, Vec<u8>)]) -> Table {
             NFT_MSG_NEWRULE => {
                 let chain = text(get(&a, 2));
                 if let Some(c) = t.chains.iter_mut().find(|c| c.name == chain) {
-                    c.rules.push(comment(get(&a, 7).unwrap_or_default()));
+                    c.rules.push(userdata(get(&a, 7).unwrap_or_default()));
                 }
             }
             _ => {}
@@ -165,12 +177,19 @@ pub fn standing(t: &Table, want: &Ruleset) -> Standing {
     for (name, rules) in [("input", &want.input), ("forward", &want.forward), ("postrouting", &want.nat)] {
         let has = t.chains.iter().find(|c| c.name == name).map(|c| c.rules.as_slice()).unwrap_or_default();
         for i in 0..has.len().max(rules.len()) {
-            // the comment as it was sent (nft::userdata cuts it at 250 bytes)
-            let w = rules.get(i).map(|r| String::from_utf8_lossy(&r.comment.as_bytes()[..r.comment.len().min(250)]).into_owned());
-            if has.get(i) != w.as_ref() {
-                let say = |s: Option<&String>| s.map(|s| format!("\"{s}\"")).unwrap_or("nothing".into());
-                return Standing::Differs(format!("{name} rule {}: the kernel has {}, firewall.conf says {}", i + 1, say(has.get(i)), say(w.as_ref())));
+            // as it was sent
+            let w = rules.get(i).map(|r| Held { comment: String::from_utf8_lossy(nft::comment(&r.comment)).into_owned(), print: Some(nft::print(r)) });
+            let h = has.get(i);
+            if h == w.as_ref() {
+                continue;
             }
+            let say = |s: Option<&Held>| s.map(|s| format!("\"{}\"", s.comment)).unwrap_or("nothing".into());
+            return Standing::Differs(match (h, &w) {
+                (Some(h), Some(w)) if h.comment != w.comment => format!("{name} rule {}: the kernel has {}, firewall.conf says {}", i + 1, say(Some(h)), say(Some(w))),
+                (Some(Held { print: None, .. }), Some(_)) => format!("{name} rule {}, {}: not put there by this phai-fw, so what it does is not known; phai-fw apply puts them in again", i + 1, say(h)),
+                (Some(_), Some(_)) => format!("{name} rule {}, {}: the kernel's lets in something else than firewall.conf says", i + 1, say(h)),
+                _ => format!("{name} rule {}: the kernel has {}, firewall.conf says {}", i + 1, say(h), say(w.as_ref())),
+            });
         }
     }
     Standing::AsConf(want.len())

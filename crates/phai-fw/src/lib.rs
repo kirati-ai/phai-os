@@ -11,6 +11,7 @@
 //! ports Phai opens (/etc/phai/firewall.conf).
 
 pub mod conf;
+pub mod file;
 pub mod nft;
 pub mod phai_kernel;
 pub mod seen;

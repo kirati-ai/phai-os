@@ -22,7 +22,6 @@ pub const USER: &str = "phai-desk";
 pub const DIR: &str = "/etc/phai/desk";
 pub const SECRET: &str = "/etc/phai/desk/agent-secret";
 pub const PORT: u16 = 5601;
-const FIREWALL: &str = "/etc/phai/firewall.conf";
 
 /// The firewall's line (phai-fw's format): open only while the relay is linked in a runlevel.
 pub const PORT_LINES: [(u16, &str); 1] = [(PORT, "on phai-desk-relay tcp 5601  Phai Desk's relay (phai-desk-relay): agents and technicians from anywhere, only while ศูนย์รีโมทไผ่ is turned on")];
@@ -77,15 +76,8 @@ pub fn ready() -> Result<String, String> {
         std::os::unix::fs::chown(SECRET, Some(0), Some(gid)).map_err(|e| format!("{SECRET}: {e}"))?;
         std::fs::set_permissions(SECRET, std::fs::Permissions::from_mode(0o640)).map_err(|e| format!("{SECRET}: {e}"))?;
     }
-    let fw = std::fs::read_to_string(FIREWALL).unwrap_or_default();
-    if let Some(t) = crate::mail::with_lines(&fw, &PORT_LINES) {
-        let tmp = format!("{FIREWALL}.new");
-        std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, FIREWALL)).map_err(|e| format!("{FIREWALL}: {e}"))?;
-        match std::process::Command::new("phai-fw").arg("apply").output() {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => notes.push(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim())),
-            Err(e) => notes.push(format!("phai-fw apply: {e}")),
-        }
+    if let Err(e) = crate::firewall::with(|t| crate::mail::with_lines(t, &PORT_LINES)) {
+        notes.push(e);
     }
     Ok(notes.join("; "))
 }

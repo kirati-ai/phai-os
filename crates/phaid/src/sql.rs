@@ -50,7 +50,6 @@ pub const CONF: &str = "/etc/phai/sql.conf";
 pub const SERVICE: &str = "/etc/phai/services/phai-sql";
 /// The server's certificate chain and key, for the user phai-sql only.
 pub const TLS_DIR: &str = "/etc/phai/sql-tls";
-const FIREWALL: &str = "/etc/phai/firewall.conf";
 const ON: &str = "/etc/runlevels/default/phai-sql";
 /// The database's port, the MySQL protocol's own.
 pub const PORT: u16 = 3306;
@@ -143,20 +142,7 @@ pub fn service_text(office: bool) -> String {
 /// The firewall's text with port 3306 open to the office's networks: None when a line already
 /// opens it (any line, `lan` or not, that is not a comment).
 pub fn with_port(firewall: &str) -> Option<String> {
-    let has = firewall.lines().map(|l| l.split('#').next().unwrap_or("").split_whitespace().collect::<Vec<_>>()).any(|w| {
-        let w: Vec<&str> = if w.first() == Some(&"lan") { w[1..].to_vec() } else { w };
-        w.first() == Some(&"tcp") && w.get(1).and_then(|p| p.parse::<u16>().ok()) == Some(PORT)
-    });
-    if has {
-        return None;
-    }
-    let mut t = firewall.to_string();
-    if !t.is_empty() && !t.ends_with('\n') {
-        t.push('\n');
-    }
-    t.push_str(PORT_LINE);
-    t.push('\n');
-    Some(t)
+    crate::mail::with_lines(firewall, &[(PORT, PORT_LINE)])
 }
 
 /// The chain (the server's certificate, then the authority's) and the key, in PEM.
@@ -265,14 +251,7 @@ mod on_linux {
             std::fs::set_permissions(TLS_DIR, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{TLS_DIR}: {e}"))?;
             changed.certificate |= put(&format!("{TLS_DIR}/chain.pem"), &chain, 0o644, Some(owner))?;
             changed.certificate |= put(&format!("{TLS_DIR}/key.pem"), &key, 0o600, Some(owner))?;
-            let fw = std::fs::read_to_string(FIREWALL).unwrap_or_default();
-            if let Some(t) = with_port(&fw) {
-                put(FIREWALL, &t, 0o644, None)?;
-                let o = std::process::Command::new("phai-fw").arg("apply").output().map_err(|e| format!("phai-fw apply: {e}"))?;
-                if !o.status.success() {
-                    return Err(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim()));
-                }
-            }
+            crate::firewall::with(with_port)?;
         }
         // the file on a machine whose role was never on stays as the CD has it
         let text = service_text(office);

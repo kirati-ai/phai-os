@@ -15,7 +15,6 @@
 
 pub const USER: &str = "phai-mail";
 pub const BOXES: &str = "/var/lib/phai-mail";
-const FIREWALL: &str = "/etc/phai/firewall.conf";
 
 /// The firewall's lines (phai-fw's format), a port each.
 pub const PORT_LINES: [(u16, &str); 5] = [
@@ -105,15 +104,8 @@ pub fn ready() -> Result<String, String> {
     if let Err(e) = crate::https::mail_cert(gid) {
         notes.push(format!("the mail certificate: {e}"));
     }
-    let fw = std::fs::read_to_string(FIREWALL).unwrap_or_default();
-    if let Some(t) = with_ports(&fw) {
-        let tmp = format!("{FIREWALL}.new");
-        std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, FIREWALL)).map_err(|e| format!("{FIREWALL}: {e}"))?;
-        match std::process::Command::new("phai-fw").arg("apply").output() {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => notes.push(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim())),
-            Err(e) => notes.push(format!("phai-fw apply: {e}")),
-        }
+    if let Err(e) = crate::firewall::with(with_ports) {
+        notes.push(e);
     }
     Ok(notes.join("; "))
 }

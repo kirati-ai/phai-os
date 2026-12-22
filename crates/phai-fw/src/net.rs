@@ -17,6 +17,9 @@ const SOCK_RAW: i32 = 3;
 const SOCK_CLOEXEC: i32 = 0o2000000;
 const SOL_SOCKET: i32 = 1;
 const SO_RCVTIMEO: i32 = 20;
+/// Past the machine's own limit, with CAP_NET_ADMIN (which the rules need anyway).
+const SO_SNDBUFFORCE: i32 = 32;
+const SO_RCVBUFFORCE: i32 = 33;
 const NLMSG_ERROR: u16 = 2;
 
 struct Nl(i32);
@@ -49,6 +52,12 @@ impl Nl {
         Ok(nl)
     }
 
+    fn room(&self, which: i32, bytes: usize) {
+        let n = i32::try_from(bytes).unwrap_or(i32::MAX / 2);
+        // SAFETY: the kernel reads the 4 bytes of an int.
+        unsafe { setsockopt(self.0, SOL_SOCKET, which, n.to_ne_bytes().as_ptr(), 4) };
+    }
+
     fn send(&self, b: &[u8]) -> io::Result<()> {
         // SAFETY: the kernel reads `b.len()` bytes.
         if unsafe { send(self.0, b.as_ptr(), b.len(), 0) } < 0 {
@@ -67,22 +76,34 @@ impl Nl {
     }
 }
 
-/// Sends one batch and waits until every message in `seqs` is acknowledged. The first error the
-/// kernel gives back is returned (the kernel then applies nothing of the batch).
-pub fn send_batch(batch: &[u8], seqs: &[u32]) -> io::Result<()> {
-    let nl = Nl::open()?;
-    nl.send(batch)?;
-    let mut left: Vec<u32> = seqs.to_vec();
+/// Why a batch did not go in, or may not have.
+pub enum Failed {
+    /// The kernel took none of it.
+    Refused(io::Error),
+    /// Sent, and its answer did not come: only the table itself tells.
+    Unsure(io::Error),
+}
+
+/// Sends one batch and waits for the answer to its last message, `ack`. An error to any other is the
+/// whole batch's: the kernel then applies nothing of it.
+pub fn send_batch(batch: &[u8], ack: u32) -> Result<(), Failed> {
+    let nl = Nl::open().map_err(Failed::Refused)?;
+    // a batch is one datagram, and thousands of rules are more than a socket's usual room; where the kernel gives no
+    // more, the send itself fails and nothing is changed
+    nl.room(SO_SNDBUFFORCE, batch.len() + 4096);
+    nl.room(SO_RCVBUFFORCE, 1 << 20);
+    nl.send(batch).map_err(Failed::Refused)?;
     let mut buf = vec![0u8; 65536];
-    while !left.is_empty() {
-        for (seq, err) in errors(nl.recv(&mut buf)?) {
+    loop {
+        for (seq, err) in errors(nl.recv(&mut buf).map_err(Failed::Unsure)?) {
             if err != 0 {
-                return Err(io::Error::from_raw_os_error(err));
+                return Err(Failed::Refused(io::Error::from_raw_os_error(err)));
             }
-            left.retain(|s| *s != seq);
+            if seq == ack {
+                return Ok(());
+            }
         }
     }
-    Ok(())
 }
 
 /// Table inet `name` as the kernel holds it now. Changed while it was read: read again.

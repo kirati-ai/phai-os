@@ -258,13 +258,28 @@ pub fn verdict_expr(v: Verdict) -> Attrs {
     }
 }
 
+/// The type of phai-fw's own TLV in a rule's userdata, far from libnftnl's (0 the comment, 1 ebtables' policy): [`print`].
+pub const UDATA_PRINT: u8 = 0x50;
+
+/// The comment as the kernel is given it: the whole userdata has room for 256 bytes (NFT_USERDATA_MAXLEN).
+pub fn comment(c: &str) -> &[u8] {
+    &c.as_bytes()[..c.len().min(240)]
+}
+
+/// A number for what a rule does (FNV-1a, 64 bits, over its expressions as they are sent): `status` knows by it a rule
+/// whose words are the file's and whose port is not. Against a mistake, not an attacker: only root writes rules at all.
+pub fn print(r: &Rule) -> u64 {
+    rule_exprs(r).0.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
 /// The comment as nft's userdata (libnftnl's TLV: type 0 = comment, length, the text with its NUL),
-/// so `nft list ruleset` shows it too.
-fn userdata(comment: &str) -> Vec<u8> {
-    let mut t = comment.as_bytes()[..comment.len().min(250)].to_vec();
-    t.push(0);
-    let mut b = vec![0u8, t.len() as u8];
-    b.extend_from_slice(&t);
+/// so `nft list ruleset` shows it too; then the rule's [`print`].
+fn userdata(r: &Rule) -> Vec<u8> {
+    let t = comment(&r.comment);
+    let mut b = vec![0u8, t.len() as u8 + 1];
+    b.extend_from_slice(t);
+    b.extend_from_slice(&[0, UDATA_PRINT, 8]);
+    b.extend_from_slice(&print(r).to_be_bytes());
     b
 }
 
@@ -288,7 +303,7 @@ fn nft_type(msg: u16) -> u16 {
     (NFNL_SUBSYS_NFTABLES << 8) | msg
 }
 
-fn rule_message(seq: u32, table: &str, chain: &str, r: &Rule) -> Vec<u8> {
+fn rule_exprs(r: &Rule) -> Attrs {
     let mut list = Attrs::default();
     for m in &r.matches {
         for e in match_exprs(m) {
@@ -298,9 +313,13 @@ fn rule_message(seq: u32, table: &str, chain: &str, r: &Rule) -> Vec<u8> {
     for e in verdict_exprs(r.verdict) {
         list.nest(NFTA_LIST_ELEM, e);
     }
+    list
+}
+
+fn rule_message(seq: u32, table: &str, chain: &str, r: &Rule) -> Vec<u8> {
     let mut a = Attrs::default();
-    a.str(NFTA_RULE_TABLE, table).str(NFTA_RULE_CHAIN, chain).nest(NFTA_RULE_EXPRESSIONS, list).put(NFTA_RULE_USERDATA, &userdata(&r.comment));
-    message(nft_type(NFT_MSG_NEWRULE), NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, seq, NFPROTO_INET, 0, &a)
+    a.str(NFTA_RULE_TABLE, table).str(NFTA_RULE_CHAIN, chain).nest(NFTA_RULE_EXPRESSIONS, rule_exprs(r)).put(NFTA_RULE_USERDATA, &userdata(r));
+    message(nft_type(NFT_MSG_NEWRULE), NLM_F_CREATE | NLM_F_APPEND, seq, NFPROTO_INET, 0, &a)
 }
 
 fn chain_message(seq: u32, table: &str, name: &str, hook: u32, policy: u32) -> Vec<u8> {
@@ -312,32 +331,36 @@ fn chain_message_of(seq: u32, table: &str, name: &str, hook: u32, policy: u32, p
     h.be32(NFTA_HOOK_HOOKNUM, hook).be32(NFTA_HOOK_PRIORITY, priority);
     let mut a = Attrs::default();
     a.str(NFTA_CHAIN_TABLE, table).str(NFTA_CHAIN_NAME, name).nest(NFTA_CHAIN_HOOK, h).be32(NFTA_CHAIN_POLICY, policy).str(NFTA_CHAIN_TYPE, kind);
-    message(nft_type(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, seq, NFPROTO_INET, 0, &a)
+    message(nft_type(NFT_MSG_NEWCHAIN), NLM_F_CREATE, seq, NFPROTO_INET, 0, &a)
 }
 
 fn table_message(seq: u32, kind: u16, table: &str) -> Vec<u8> {
     let mut a = Attrs::default();
     a.str(NFTA_TABLE_NAME, table);
-    let flags = if kind == NFT_MSG_NEWTABLE { NLM_F_CREATE | NLM_F_ACK } else { NLM_F_ACK };
+    let flags = if kind == NFT_MSG_NEWTABLE { NLM_F_CREATE } else { 0 };
     message(nft_type(kind), flags, seq, NFPROTO_INET, 0, &a)
 }
 
-fn batch(first_seq: u32, body: Vec<Vec<u8>>) -> (Vec<u8>, Vec<u32>) {
+/// The messages as one batch. Only the last is to be acknowledged: an error comes unasked, and an answer to each of
+/// thousands of rules would not fit the socket. The kernel answers when the whole batch is in or none of it.
+fn batch(first_seq: u32, mut body: Vec<Vec<u8>>) -> (Vec<u8>, u32) {
+    if let Some(m) = body.last_mut() {
+        let flags = u16::from_ne_bytes([m[6], m[7]]) | NLM_F_ACK;
+        m[6..8].copy_from_slice(&flags.to_ne_bytes());
+    }
     let end_seq = first_seq + body.len() as u32 + 1;
     let mut out = message(NFNL_MSG_BATCH_BEGIN, 0, first_seq, 0, NFNL_SUBSYS_NFTABLES, &Attrs::default());
-    let mut seqs = Vec::new();
-    for (i, m) in body.into_iter().enumerate() {
-        seqs.push(first_seq + 1 + i as u32);
+    for m in body {
         out.extend_from_slice(&m);
     }
     out.extend_from_slice(&message(NFNL_MSG_BATCH_END, 0, end_seq, 0, NFNL_SUBSYS_NFTABLES, &Attrs::default()));
-    (out, seqs)
+    (out, end_seq - 1)
 }
 
 /// The batch that puts `rs` in place in one step: the table made if missing and then deleted
 /// (so whatever was in it goes), made again, its three chains, its rules. Returns the bytes and
-/// the sequence numbers of the messages the kernel will acknowledge.
-pub fn apply(rs: &Ruleset, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
+/// the sequence number of the one message the kernel will acknowledge.
+pub fn apply(rs: &Ruleset, first_seq: u32) -> (Vec<u8>, u32) {
     let mut s = first_seq;
     let mut next = || {
         s += 1;
@@ -368,7 +391,7 @@ pub fn apply(rs: &Ruleset, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
 }
 
 /// The batch that takes the table away (the firewall off): made if missing, then deleted.
-pub fn remove(table: &str, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
+pub fn remove(table: &str, first_seq: u32) -> (Vec<u8>, u32) {
     batch(first_seq, vec![table_message(first_seq + 1, NFT_MSG_NEWTABLE, table), table_message(first_seq + 2, NFT_MSG_DELTABLE, table)])
 }
 

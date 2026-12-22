@@ -11,17 +11,20 @@
 //!   phai-fw close                 every port closed, unless rules that keep people out are there
 //!                                 already (phai-init, when `apply` could not be run at the boot)
 //!   phai-fw status [--conf FILE]  what the kernel holds now, beside the file: 0 the file's rules,
-//!                                 1 rules there but not the file's, 3 none, 4 it cannot be asked
+//!                                 1 rules there but not the file's, 3 none, 4 it cannot be asked,
+//!                                 5 there is no file, and every port is closed
+//!   phai-fw restore               write the firewall.conf Phai Server comes with, only where there is
+//!                                 none, and put it in place
 //!
 //! `apply` fails closed: when the file cannot be read or the kernel refuses its rules, the rules
-//! already there stay; with none there (at boot), Alpine's base goes in with no port open. Either
-//! way it says so and ends with an error.
+//! already there stay; with none there (at boot), Alpine's base goes in with no port open. With no
+//! file at all every port is closed, whatever was there. Either way it says so and ends with an error.
 //!   phai-fw show [--conf FILE]    print the rules that `apply` would put in place
 //!   phai-fw scan HOST [--udp] [FIRST-LAST]   what another machine sees: open, closed, filtered
 
 #[cfg(target_os = "linux")]
 use phai_fw::phai_kernel;
-use phai_fw::{conf, Ruleset};
+use phai_fw::{conf, file, Ruleset};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,20 +35,27 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let conf_path = args.iter().position(|a| a == "--conf").and_then(|i| args.get(i + 1)).cloned();
     let r = match args.first().map(String::as_str) {
-        Some("show") => ruleset(conf_path).map(|(rs, shut)| {
-            print!("{}", rs.describe());
-            for p in shut {
+        Some("show") => ruleset(conf_path).map(|s| {
+            print!("{}", s.rules.describe());
+            if let Some(why) = s.wrong {
+                println!("# {why}");
+            }
+            for p in s.shut {
                 println!("# closed now: {} {} (on {}, not turned on)", if p.proto == phai_fw::TCP { "tcp" } else { "udp" }, p.port, p.service.unwrap_or_default());
             }
         }),
-        Some("apply") => ruleset(conf_path).and_then(|(rs, _)| apply(&rs)).map_err(closed),
+        Some("apply") => apply_file(conf_path),
+        Some("restore") => file::File::default().restore().and_then(|()| {
+            println!("phai-fw: {} is back as Phai Server comes with it", conf::PATH);
+            apply_file(None)
+        }),
         Some("refresh") => refresh(args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str), conf_path),
         Some("off") => off().map(|_| println!("phai-fw: Phai's rules are out of the kernel, nothing is filtered; phai-fw apply puts them back")),
         Some("close") => close().map(|said| println!("phai-fw: {said}")),
         Some("status") => return status(conf_path),
         Some("scan") if args.len() > 1 => scan(&args[1], args.iter().any(|a| a == "--udp"), args.iter().skip(2).find(|a| a.contains('-') && !a.starts_with("--"))),
         _ => {
-            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | close | status [--conf FILE] | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
+            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | close | status [--conf FILE] | restore | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
             return ExitCode::from(2);
         }
     };
@@ -58,31 +68,55 @@ fn main() -> ExitCode {
     }
 }
 
-fn read(path: Option<String>) -> Result<(Vec<phai_fw::Port>, conf::Links), String> {
+/// The file; None when firewall.conf itself is gone, or empty. A FILE that was named and is not there is a mistake, not that.
+fn read(path: Option<String>) -> Result<Option<conf::Conf>, String> {
+    let named = path.is_some();
     let path = path.unwrap_or_else(|| conf::PATH.to_string());
-    Ok(match std::fs::read_to_string(&path) {
-        Ok(t) => (conf::parse(&t).map_err(|e| format!("{path}: {e}"))?, conf::links(&t).map_err(|e| format!("{path}: {e}"))?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (conf::default_ports(), conf::Links::default()),
-        // there and not readable: not the default's open ports in its place
-        Err(e) => return Err(format!("{path}: {e}")),
-    })
+    match std::fs::read(&path) {
+        // a file of no bytes is what a full disk or a power cut leaves, not a keeper's choice
+        Ok(b) if b.is_empty() && !named => Ok(None),
+        Ok(b) => conf::read_bytes(&b).map(Some).map_err(|e| format!("{path}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !named => Ok(None),
+        // there and not readable
+        Err(e) => Err(format!("{path}: {e}")),
+    }
 }
 
-/// The rules for the ports open now, and the `on` ports left closed (their service is off).
-fn ruleset(path: Option<String>) -> Result<(Ruleset, Vec<phai_fw::Port>), String> {
-    let (ports, links) = read(path)?;
+/// What the file asks for now.
+struct Set {
+    rules: Ruleset,
+    /// The `on` ports left closed (their service is off).
+    shut: Vec<phai_fw::Port>,
+    /// What of the file is not in the rules: its last line cut short, or all of it.
+    wrong: Option<String>,
+}
+
+fn ruleset(path: Option<String>) -> Result<Set, String> {
+    let c = read(path)?.unwrap_or_else(|| conf::Conf { unfinished: Some(file::GONE.into()), ..Default::default() });
     let on = |s: &str| conf::linked_under(std::path::Path::new(conf::RUNLEVELS), s);
-    let open = conf::open_now(&ports, on);
-    let shut = ports.into_iter().filter(|p| !open.contains(p)).collect();
-    Ok((Ruleset::with_links(&open, &links), shut))
+    let open = conf::open_now(&c.ports, on);
+    let shut = c.ports.into_iter().filter(|p| !open.contains(p)).collect();
+    Ok(Set { rules: Ruleset::with_links(&open, &c.links), shut, wrong: c.unfinished })
+}
+
+/// The file's rules put in the kernel. Err too when they are in place and the file is not whole, or not there.
+fn apply_file(path: Option<String>) -> Result<(), String> {
+    // two at once would else leave the older file's rules; where there is no lock to be had, the rules matter more
+    let held = file::hold(std::path::Path::new(file::LOCK));
+    if let Err(e) = &held {
+        eprintln!("phai-fw: {}: {e}; going on without it", file::LOCK);
+    }
+    let s = ruleset(path).map_err(closed)?;
+    apply(&s.rules).map_err(closed)?;
+    s.wrong.map_or(Ok(()), Err)
 }
 
 fn refresh(service: Option<&str>, path: Option<String>) -> Result<(), String> {
-    let (ports, _) = read(path.clone())?;
+    let ports = read(path.clone())?.map(|c| c.ports).unwrap_or_default();
     if !conf::refresh_wanted(&ports, service, |s| conf::linked_under(std::path::Path::new(conf::RUNLEVELS), s)) {
         return Ok(());
     }
-    ruleset(path).and_then(|(rs, _)| apply(&rs))
+    apply_file(path)
 }
 
 /// Whether the rules go to Phai's own kernel (and not to Linux's nf_tables).
@@ -98,8 +132,19 @@ fn apply(rs: &Ruleset) -> Result<(), String> {
         println!("phai-fw: {} rules in Phai's kernel", rs.len());
         return Ok(());
     }
-    let (batch, seqs) = phai_fw::nft::apply(rs, 1);
-    phai_fw::net::send_batch(&batch, &seqs).map_err(|e| format!("the kernel refused the rules: {e}"))?;
+    use phai_fw::net::{send_batch, table, Failed};
+    use phai_fw::seen::{standing, Standing};
+    let (batch, ack) = phai_fw::nft::apply(rs, 1);
+    match send_batch(&batch, ack) {
+        Ok(()) => {}
+        Err(Failed::Refused(e)) => return Err(format!("the kernel refused the rules: {e}")),
+        // the kernel's own word lost on the way: what it holds says whether it took them
+        Err(Failed::Unsure(e)) => match table(&rs.table).map(|t| standing(&t, rs)) {
+            Ok(Standing::AsConf(_)) => {}
+            Ok(_) => return Err(format!("the kernel did not take the rules, and its answer was lost: {e}")),
+            Err(r) => return Err(format!("the kernel's answer was lost ({e}), and its rules cannot be read: {r}")),
+        },
+    }
     println!("phai-fw: {} rules in table inet {}", rs.len(), rs.table);
     Ok(())
 }
@@ -132,12 +177,12 @@ fn status(path: Option<String>) -> ExitCode {
     let phai = on_phai();
     let asked = match &phai {
         Ok(true) => phai_kernel::counters().map(|c| match ruleset(path) {
-            Ok((rs, _)) => phai_kernel::standing(&c, &rs),
+            Ok(s) => beside(phai_kernel::standing(&c, &s.rules), &s),
             Err(e) if phai_kernel::keeps_out(&c) => Standing::Differs(e),
             Err(_) => phai_kernel::standing(&c, &Ruleset::new(&[])),
         }),
         Ok(false) => phai_fw::net::table("phai").map(|t| match ruleset(path) {
-            Ok((rs, _)) => standing(&t, &rs),
+            Ok(s) => beside(standing(&t, &s.rules), &s),
             Err(e) => open(&t).map(Standing::NotThere).unwrap_or(Standing::Differs(e)),
         }),
         Err(e) => Err(std::io::Error::other(e.clone())),
@@ -154,6 +199,10 @@ fn status(path: Option<String>) -> ExitCode {
             println!("phai-fw: in place: {n} rules in the kernel, as firewall.conf says");
             ExitCode::SUCCESS
         }
+        Standing::Differs(why) if why == file::GONE => {
+            println!("phai-fw: {why}");
+            ExitCode::from(5)
+        }
         Standing::Differs(why) => {
             println!("phai-fw: in place, but not as firewall.conf says: {why}");
             ExitCode::from(1)
@@ -165,13 +214,27 @@ fn status(path: Option<String>) -> ExitCode {
     }
 }
 
+/// The kernel holds what the file asks for, but the file is not whole or not there: said, never "as firewall.conf says".
+#[cfg(target_os = "linux")]
+fn beside(s: phai_fw::seen::Standing, set: &Set) -> phai_fw::seen::Standing {
+    use phai_fw::seen::Standing;
+    match (s, &set.wrong) {
+        (Standing::AsConf(_), Some(w)) => Standing::Differs(w.clone()),
+        (Standing::Differs(why), Some(w)) if w == file::GONE => Standing::Differs(format!("there is no firewall.conf, and the rules from before are still there ({why}); phai-fw apply closes every port, phai-fw restore brings the file back")),
+        (s, _) => s,
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn off() -> Result<(), String> {
     if on_phai()? {
         return phai_kernel::send(&phai_kernel::open()).map_err(|e| e.to_string());
     }
-    let (batch, seqs) = phai_fw::nft::remove("phai", 1);
-    phai_fw::net::send_batch(&batch, &seqs).map_err(|e| e.to_string())
+    let (batch, ack) = phai_fw::nft::remove("phai", 1);
+    phai_fw::net::send_batch(&batch, ack).map_err(|e| match e {
+        phai_fw::net::Failed::Refused(e) => e.to_string(),
+        phai_fw::net::Failed::Unsure(e) => format!("sent, and the kernel's answer was lost ({e}): phai-fw status"),
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

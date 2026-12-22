@@ -21,12 +21,16 @@
 //! program runs this moment, so a restart, a crash or a firewall reloaded halfway through a
 //! restart opens and closes nothing. `phai-fw refresh SERVICE` puts the rules in place again;
 //! phai-rc's `rc-update add|del` and the service's own start run it.
+//!
+//! A file cut short (a power cut, a full disk) must not open another port: `tcp 8080` cut is `tcp 80`. So a last line with
+//! no newline after it is believed only when the port or interface it names is followed by something; else that line alone
+//! is left out and said ([`Conf::unfinished`]). The rest is a whole part of the file, and only opens less.
 
 use crate::{Port, TCP, UDP};
 
 pub const PATH: &str = "/etc/phai/firewall.conf";
 
-/// What Phai Server opens with no file: the same as server/iso/overlay/etc/nftables.d/phai.nft.
+/// The ports of the file Phai Server comes with. With no file nothing is open (`phai-fw restore` brings it back).
 pub fn default_ports() -> Vec<Port> {
     parse(DEFAULT).expect("the default parses")
 }
@@ -72,6 +76,79 @@ pub fn iface_ok(n: &str) -> bool {
     !n.is_empty() && n.len() <= 15 && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b))
 }
 
+/// The most ports the file may open: each `lan` line is six rules. Linux 6.18 took them in one batch (docs/kernel-desk-review.md, L40).
+pub const MOST_PORTS: usize = 1000;
+/// The most interfaces `forward` may name, and `masquerade`: the VPN role uses one.
+pub const MOST_LINKS: usize = 32;
+/// The longest file.
+pub const MOST_BYTES: usize = 1 << 20;
+
+/// What the file says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Conf {
+    pub ports: Vec<Port>,
+    pub links: Links,
+    /// The file was cut short in its last line: why it is thought so, and whether that line is left out.
+    pub unfinished: Option<String>,
+}
+
+/// A last line with no newline: whether it says the same port and interface whatever came after it.
+fn whole(line: &str) -> bool {
+    let says = |l: &str| ports_in(l).ok().map(|p| p.into_iter().map(|p| (p.proto, p.port, p.lan_only)).collect::<Vec<_>>()).zip(links(l).ok());
+    line.split('#').next().unwrap_or("").trim().is_empty() || says(line).is_some_and(|s| Some(s) == says(&format!("{line}0")))
+}
+
+/// The file as phai-fw takes it: Err when a finished line is not understood.
+pub fn read(text: &str) -> Result<Conf, String> {
+    if text.len() > MOST_BYTES {
+        return Err(format!("longer than {MOST_BYTES} bytes"));
+    }
+    let last_at = text.rfind('\n').map_or(0, |i| i + 1);
+    let (text, unfinished) = match &text[last_at..] {
+        last if whole(last) => (text, None),
+        last => (&text[..last_at], Some(format!("line {}: \"{last}\" ends without a new line, so it may be cut short: left out, its port stays closed", text.lines().count()))),
+    };
+    let mut ports = ports_in(text)?;
+    // `tcp 22 SS` may be what is left of the old CDs' `tcp 22 SSH`, which is `on phai-ssh`
+    let words = text[last_at.min(text.len())..].trim_start().strip_prefix("tcp").map(str::trim_start).and_then(|l| l.strip_prefix("22"));
+    if let (Some(rest), Some(p)) = (words, ports.last_mut()) {
+        if p.service.is_none() && p.port == 22 && "SSH".starts_with(rest.trim()) {
+            p.service = Some("phai-ssh".into());
+        }
+    }
+    if ports.len() > MOST_PORTS {
+        return Err(format!("{} ports, more than the {MOST_PORTS} it may open", ports.len()));
+    }
+    Ok(Conf { ports, links: links(text)?, unfinished })
+}
+
+/// [`read`] of the file's bytes. One cut inside a Thai letter is still a file cut in its last line, and is read as such.
+pub fn read_bytes(bytes: &[u8]) -> Result<Conf, String> {
+    let e = match std::str::from_utf8(bytes) {
+        Ok(t) => return read(t),
+        Err(e) => e,
+    };
+    let (good, rest) = bytes.split_at(e.valid_up_to());
+    let text = std::str::from_utf8(good).unwrap_or_default();
+    // only a letter that wants more bytes and gets no more is a cut; anything else is not a file of words
+    if e.error_len().is_some() || rest.contains(&b'\n') {
+        return Err(format!("line {}: not UTF-8 text", good.iter().filter(|b| **b == b'\n').count() + 1));
+    }
+    let mut c = read(text)?;
+    c.unfinished.get_or_insert_with(|| format!("line {}: ends inside a letter, so the file was cut short there; the port the line names is open", text.lines().count()));
+    Ok(c)
+}
+
+/// The file's ports for a program that changes it: one with an unfinished last line is refused, as adding a line after it
+/// would finish it.
+pub fn parse(text: &str) -> Result<Vec<Port>, String> {
+    let c = read(text)?;
+    match c.unfinished {
+        None => Ok(c.ports),
+        Some(why) => Err(why),
+    }
+}
+
 /// The `forward IFACE` and `masquerade IFACE` lines of the file.
 pub fn links(text: &str) -> Result<Links, String> {
     let mut out = Links::default();
@@ -85,6 +162,9 @@ pub fn links(text: &str) -> Result<Links, String> {
         };
         let iface = w.next().filter(|i| iface_ok(i)).ok_or_else(|| format!("line {}: {line}", n + 1))?;
         if !list.iter().any(|i| i == iface) {
+            if list.len() == MOST_LINKS {
+                return Err(format!("line {}: more than {MOST_LINKS} interfaces", n + 1));
+            }
             list.push(iface.to_string());
         }
     }
@@ -125,7 +205,7 @@ pub fn refresh_wanted(ports: &[Port], service: Option<&str>, is_on: impl Fn(&str
 /// Where the runlevels are.
 pub const RUNLEVELS: &str = "/etc/runlevels";
 
-pub fn parse(text: &str) -> Result<Vec<Port>, String> {
+fn ports_in(text: &str) -> Result<Vec<Port>, String> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();

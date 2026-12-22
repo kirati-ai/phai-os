@@ -8,8 +8,6 @@ pub const USER: &str = "phai-print";
 pub const SPOOL: &str = "/var/spool/phai-print";
 #[cfg_attr(not(unix), allow(dead_code))]
 const CONF: &str = "/etc/phai/print-server.conf";
-#[cfg_attr(not(unix), allow(dead_code))]
-const FIREWALL: &str = "/etc/phai/firewall.conf";
 
 pub const PORT_LINES: [(u16, &str); 1] = [(631, "lan tcp 631  the office's printers by IPP (phai-print), from the office's own networks only")];
 
@@ -35,15 +33,8 @@ pub fn ready() -> Result<String, String> {
         std::fs::write(&tmp, FIRST_CONF).and_then(|_| std::fs::rename(&tmp, CONF)).map_err(|e| format!("{CONF}: {e}"))?;
         notes.push("print-server.conf written".to_string());
     }
-    let fw = std::fs::read_to_string(FIREWALL).unwrap_or_default();
-    if let Some(t) = crate::mail::with_lines(&fw, &PORT_LINES) {
-        let tmp = format!("{FIREWALL}.new");
-        std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, FIREWALL)).map_err(|e| format!("{FIREWALL}: {e}"))?;
-        match std::process::Command::new("phai-fw").arg("apply").output() {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => notes.push(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim())),
-            Err(e) => notes.push(format!("phai-fw apply: {e}")),
-        }
+    if let Err(e) = crate::firewall::with(|t| crate::mail::with_lines(t, &PORT_LINES)) {
+        notes.push(e);
     }
     Ok(notes.join("; "))
 }

@@ -269,6 +269,10 @@ const FIRST_KEYS: [&str; 9] = ["run", "before", "env", "wait", "once", "log", "u
 fn services_fit(files: &[(&str, &[u8])]) -> Result<(), Error> {
     let init = files.iter().any(|(p, _)| *p == "usr/local/bin/phai-init");
     for (path, data) in files {
+        // the ports the machine's own people opened and closed: a file carried would take its place
+        if *path == "etc/phai/firewall.conf" {
+            return Err(Error::Contents(format!("{path}: the machine's own ports, no update writes over them")));
+        }
         let Some(name) = path.strip_prefix("etc/phai/services/") else { continue };
         let text = String::from_utf8_lossy(data);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {

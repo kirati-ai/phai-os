@@ -74,6 +74,7 @@ mod disk;
 mod acme;
 mod ca_move;
 mod files;
+mod firewall;
 mod history;
 mod hostname;
 mod link;

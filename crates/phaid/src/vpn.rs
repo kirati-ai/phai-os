@@ -22,7 +22,6 @@ use phai_vpn::conf::Reach;
 
 pub const USER: &str = "phai-vpn";
 pub const CONF: &str = "/etc/phai/vpn.conf";
-const FIREWALL: &str = "/etc/phai/firewall.conf";
 const IFACE: &str = "phai-vpn0";
 /// What marks the firewall's lines phaid wrote for this role (only those are ever taken away).
 const MARK: &str = "(phai-vpn)";
@@ -55,7 +54,9 @@ pub fn with_vpn(firewall: &str, port: u16, office_lan: bool) -> Option<String> {
     let has_port = |proto: &str, p: u16| {
         firewall.lines().any(|l| {
             let w = words(l);
-            let w: &[String] = if w.first().map(String::as_str) == Some("lan") { &w[1..] } else { &w };
+            // `on SERVICE` first (phai-fw's conf.rs), then `lan`
+            let w: &[String] = if w.first().map(String::as_str) == Some("on") { w.get(2..).unwrap_or(&[]) } else { &w };
+            let w: &[String] = if w.first().map(String::as_str) == Some("lan") { &w[1..] } else { w };
             w.first().map(String::as_str) == Some(proto) && w.get(1).and_then(|x| x.parse::<u16>().ok()) == Some(p)
         })
     };
@@ -125,18 +126,11 @@ pub fn ready() -> Result<String, String> {
         notes.push("vpn.conf written".to_string());
     }
     let cfg = VpnConfig::parse(&std::fs::read_to_string(CONF).map_err(|e| format!("{CONF}: {e}"))?).map_err(|e| format!("{CONF} line {}: {}", e.line, e.reason))?;
-    // no file: phai-fw opens its own defaults, which the CD's file repeats; the role's lines alone
-    // would close the rest, so a missing file is left to the keeper
-    let fw = std::fs::read_to_string(FIREWALL).map_err(|e| format!("{FIREWALL}: {e}"))?;
-    if let Some(t) = with_vpn(&fw, cfg.port, cfg.reach == Reach::OfficeLan) {
-        let tmp = format!("{FIREWALL}.new");
-        std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, FIREWALL)).map_err(|e| format!("{FIREWALL}: {e}"))?;
-    }
+    // a missing file is left to the keeper: made of the role's lines alone it would keep the rest closed
+    phai_fw::file::File::default().change(|t| with_vpn(t, cfg.port, cfg.reach == Reach::OfficeLan))?;
     // applied every time: a firewall put in place at boot alone has none of it yet
-    match std::process::Command::new("phai-fw").arg("apply").output() {
-        Ok(o) if o.status.success() => {}
-        Ok(o) => notes.push(format!("phai-fw apply: {}", String::from_utf8_lossy(&o.stderr).trim())),
-        Err(e) => notes.push(format!("phai-fw apply: {e}")),
+    if let Err(e) = crate::firewall::apply() {
+        notes.push(e);
     }
     Ok(notes.join("; "))
 }

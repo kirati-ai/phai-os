@@ -149,6 +149,7 @@ pub fn firewall(code: Option<i32>) -> (bool, Option<&'static str>) {
     match code {
         Some(0) => (true, None),
         Some(1) => (true, Some("กฎไฟร์วอลล์ไม่ตรงกับที่ตั้งไว้")),
+        Some(5) => (true, Some("ไม่มีไฟล์ตั้งค่าไฟร์วอลล์ ทุกพอร์ตปิดอยู่")),
         Some(3) => (false, Some("ไฟร์วอลล์ไม่ทำงาน ทุกพอร์ตเปิดอยู่")),
         _ => (false, Some("ตรวจไฟร์วอลล์ไม่ได้")),
     }
@@ -344,6 +345,7 @@ mod tests {
     fn the_overview_counts_the_firewall_and_what_did_not_start() {
         assert_eq!(firewall(Some(0)), (true, None));
         assert!(firewall(Some(1)).0 && firewall(Some(1)).1.is_some(), "there, and not as set");
+        assert!(firewall(Some(5)).0 && firewall(Some(5)).1.is_some(), "no firewall.conf: closed, and said");
         for c in [Some(3), Some(4), Some(2), None] {
             assert!(!firewall(c).0 && firewall(c).1.is_some(), "{c:?} is never ปกติ");
         }
