@@ -75,8 +75,10 @@ struct State {
     preview: Option<(Look, u64, Vec<u8>)>,
     /// หน้าแรก's: its smaller theme tiles, and the machine's wallpaper small (with what it was made for).
     home_tiles: Vec<Vec<u8>>,
-    /// Whether the tiles are of the light looks; None: none made yet.
-    tiles_light: Option<bool>,
+    /// What the tiles were made of: a light look, the theme, the wallpaper; None: none made yet.
+    tiles_light: Option<(bool, String, Wallpaper)>,
+    /// Phai's own wallpapers, small, in the colours worn.
+    ours: Vec<Vec<u8>>,
     home_wall: Option<(Look, u64, Vec<u8>)>,
 }
 
@@ -114,6 +116,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
         preview: None,
         home_tiles: Vec::new(),
         tiles_light: None,
+        ours: Vec::new(),
         home_wall: None,
     });
     f(s)
@@ -121,6 +124,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 /// The theme tiles' size, the thumbnails', the preview's.
 pub const TILE: (usize, usize) = (142, 74);
+pub const OURS_TILE: (usize, usize) = (106, 74);
 pub const THUMB: (usize, usize) = (84, 50);
 pub const PREVIEW: (usize, usize) = (250, 156);
 /// หน้าแรก's theme tiles (ปรับแต่งเครื่อง) and its picture of the machine's wallpaper.
@@ -332,6 +336,7 @@ pub fn wall(w: usize, h: usize) -> std::sync::Arc<Vec<u32>> {
         Wallpaper::Lake => crate::lake::lake(w, h),
         // the green grove kept for theme switches is the wallpaper itself, not a copy of it
         Wallpaper::Grove => crate::bamboo::grove_shared(w, h, 0x5EED_0B5),
+        ours => crate::scenes::shared(ours, w, h, tint()),
     }
 }
 
@@ -433,7 +438,7 @@ pub const MAIN: &[&str] = &[
 ];
 /// พื้นหลัง.
 pub const BACKGROUND: &[&str] = &[
-    "lk_back", "lk_preview", "g_lkb", "t_lkb0", "lbl_lk_kind", "lk_kind", "l_lkb0", "t_lkb1", "lbl_lk_pics", "lk_p0", "lk_p1", "lk_p2", "lk_p3", "lk_nopics", "l_lkb1", "t_lkb2", "lbl_lk_fit", "lk_fit", "l_lkb2", "t_lkb3", "lbl_lk_plain", "lk_s0", "lk_s1", "lk_s2", "lk_s3", "lk_s4",
+    "lk_back", "lk_preview", "lk_ours", "lk_g0", "lk_g1", "lk_g2", "lk_g3", "g_lkb", "t_lkb0", "lbl_lk_kind", "lk_kind", "l_lkb0", "t_lkb1", "lbl_lk_pics", "lk_p0", "lk_p1", "lk_p2", "lk_p3", "lk_nopics", "l_lkb1", "t_lkb2", "lbl_lk_fit", "lk_fit", "l_lkb2", "t_lkb3", "lbl_lk_plain", "lk_s0", "lk_s1", "lk_s2", "lk_s3", "lk_s4",
     "lk_s5", "l_lkb3", "t_lkb4", "lbl_lk_wind", "lk_wind",
 ];
 /// สี.
@@ -544,6 +549,10 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
         (Wallpaper::Lake, true) => "Moon over a lake",
         (Wallpaper::Grove, false) => "ป่าไผ่",
         (Wallpaper::Grove, true) => "Bamboo grove",
+        (Wallpaper::Dawn, false) => "หมอกเช้า",
+        (Wallpaper::Dawn, true) => "Morning mist",
+        (Wallpaper::Ribbon, false) => "ริ้วแสง",
+        (Wallpaper::Ribbon, true) => "Ribbons of light",
         (Wallpaper::Picture, false) => "ภาพ",
         (Wallpaper::Picture, true) => "Picture",
         (Wallpaper::Plain, false) => "สีเรียบ",
@@ -561,8 +570,19 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     l.set_text("lk_go_col", format!("{mode} · {}  ›", if en { preset.en } else { preset.th }));
     l.value.insert("lk_glass".into(), look.glass as f32 / 100.0);
     // พื้นหลัง
-    l.set_items("lk_kind", if en { vec!["Lake".into(), "Grove".into(), "Picture".into(), "Plain".into()] } else { vec!["ทะเลสาบ".into(), "ป่าไผ่".into(), "ภาพ".into(), "สีเรียบ".into()] });
-    l.choose("lk_kind", Some(match look.wallpaper { Wallpaper::Lake => 0, Wallpaper::Grove => 1, Wallpaper::Picture => 2, Wallpaper::Plain => 3 }));
+    l.set_items("lk_kind", if en { vec!["Phai's".into(), "Yours".into(), "Plain".into()] } else { vec!["ภาพของไผ่".into(), "ภาพของคุณ".into(), "สีเรียบ".into()] });
+    l.choose("lk_kind", Some(match look.wallpaper { Wallpaper::Picture => 1, Wallpaper::Plain => 2, _ => 0 }));
+    // Phai's own, each as it is in the colours worn now
+    if s.sub == Sub::Background && s.ours.is_empty() {
+        let t = sl::palette().unwrap_or_else(|| look.palette(hour, None)).tint();
+        s.ours = crate::scenes::OURS.iter().map(|o| rgba_of(&crate::scenes::still(o.0, OURS_TILE.0, OURS_TILE.1, t))).collect();
+    }
+    for (i, (o, px)) in crate::scenes::OURS.iter().zip(&s.ours).enumerate() {
+        let id = format!("lk_g{i}");
+        l.set_image(&id, OURS_TILE.0, OURS_TILE.1, px.clone());
+        l.set_text(&id, if en { o.2 } else { o.1 });
+        check(l, &id, look.wallpaper == o.0);
+    }
     l.set_items("lk_fit", if en { vec!["Fill".into(), "Fit".into(), "Stretch".into(), "Centre".into()] } else { vec!["เต็มจอ".into(), "พอดีจอ".into(), "ยืด".into(), "กลางจอ".into()] });
     l.choose("lk_fit", Some(match look.fit { Fit::Fill => 0, Fit::Fit => 1, Fit::Stretch => 2, Fit::Center => 3 }));
     let plain_now = look.plain.or(preset.plain).or_else(|| sl::palette().map(|p| p.plain));
@@ -654,11 +674,12 @@ fn mode_index(m: Mode) -> usize {
 
 /// The tiles show what choosing each theme gives now: light ones on a light desktop, dark on a dark.
 fn tiles_as_now(s: &mut State) {
-    let light = Some(s.look.is_light(local_hour()));
-    if s.tiles_light != light {
-        s.tiles_light = light;
+    let now = Some((s.look.is_light(local_hour()), s.look.theme.clone(), s.look.wallpaper));
+    if s.tiles_light != now {
+        s.tiles_light = now;
         s.tiles.clear();
         s.home_tiles.clear();
+        s.ours.clear();
     }
 }
 
@@ -669,8 +690,7 @@ fn theme_tile(look: &Look, (w, h): (usize, usize)) -> Vec<u8> {
     let c = pal.plain;
     let wall: Vec<u32> = match look.wallpaper {
         Wallpaper::Plain => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; w * h],
-        Wallpaper::Grove => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
-        _ => crate::lake::Lake::new_tinted(w, h, pal.tint()).still(),
+        ours => crate::scenes::still(ours, w, h, pal.tint()),
     };
     rgba_of(&phai_surface::look::tile(&wall, w, h, &pal))
 }
@@ -720,6 +740,7 @@ fn preview_wall(s: &mut State, look: &Look, (w, h): (usize, usize)) -> Vec<u32> 
         },
         Wallpaper::Lake => crate::lake::Lake::new(w, h).still(),
         Wallpaper::Grove => crate::bamboo::grove(w, h, 0x5EED_0B5),
+        ours => crate::scenes::still(ours, w, h, tint()),
     }
 }
 
@@ -736,9 +757,9 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
             "lk_glass" => look.glass = (l.value.get("lk_glass").copied().unwrap_or(1.0).clamp(0.0, 1.0) * 100.0).round() as u8,
             "lk_kind" => {
                 look.wallpaper = match l.chosen_index("lk_kind") {
-                    Some(1) => Wallpaper::Grove,
-                    Some(2) => Wallpaper::Picture,
-                    Some(3) => Wallpaper::Plain,
+                    Some(1) => Wallpaper::Picture,
+                    Some(2) => Wallpaper::Plain,
+                    _ if look.wallpaper.is_ours() => look.wallpaper,
                     _ => Wallpaper::Lake,
                 };
                 // a picture asked for with none chosen yet: the newest of their folder
@@ -775,6 +796,8 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
                 // a theme, from ปรับแต่ง or from หน้าแรก's ปรับแต่งเครื่อง
                 if let Some(p) = num("lk_t").or_else(|| num("h_t")).and_then(|i| families().nth(i)) {
                     look = look.choose(p.id);
+                } else if let Some(o) = num("lk_g").and_then(|i| crate::scenes::OURS.get(i)) {
+                    look.wallpaper = o.0;
                 } else if let Some(i) = num("lk_p") {
                     let Some((p, _)) = s.thumbs.get(i) else { return true };
                     look.picture = p.to_string_lossy().into_owned();

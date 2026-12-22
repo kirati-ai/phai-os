@@ -55,6 +55,14 @@ opt-level = 3
 [profile.dev.package.phai-crypto]
 opt-level = 3
 
+# The wallpaper's pictures are JPEGs of 2560x1600, read by many of phai-display's tests, and read at the start
+# of every session: speed over size.
+[profile.dev.package.phai-image]
+opt-level = 3
+
+[profile.release.package.phai-image]
+opt-level = 3
+
 # phai-gzip (Phai Studio's since 2026-12-16): Brotli and Zstandard decoded unoptimized are slow, so it is optimized here too.
 [profile.dev.package.phai-gzip]
 opt-level = 3

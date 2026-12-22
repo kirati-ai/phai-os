@@ -1,15 +1,19 @@
 //! The wallpaper Phai OS comes with (the owner, 2026-12-22: "เปลี่ยนภาพ bg เป็นภาพอื่นซิ", then
-//! "พระจันทร์ทะเลสาบ"): the moon over a still lake, mountains behind it and their picture in the water,
-//! three culms of bamboo at the left. Drawn by the CPU at the screen's own size, never a file enlarged;
-//! by a light look the same place in the morning, the sun where the moon was.
+//! "พระจันทร์ทะเลสาบ", and of the first, flat one "ถ้ามันเสมือนจริงมากกว่นี้น่าจะดี"): the moon over a still lake,
+//! by a light look the same place in the morning.
 //!
-//! [`Lake::still`] is the wallpaper; [`Lake::frame`] the login page's: the moon's road on the water
-//! moves and the stars twinkle, everything else stays (a frame lays only those pixels).
+//! The picture is Phai's own, made ahead by `examples/lake_render.rs` (mountains, clouds, the moon's face
+//! and the water worked out ray by ray: minutes of work) and kept in assets/wallpaper at 2560x1600; a
+//! screen gets it at its own size, in the theme's colour. [`Lake::drawn`] is the simple one drawn in a
+//! moment at any size: the boot screen's blurred ground, and what is there should the file not read.
+//!
+//! [`Lake::still`] is the wallpaper; [`Lake::frame`] the login page's: the water moves, everything above
+//! it stays.
 
-use phai_surface::look::Tint;
+use phai_surface::look::{Tint, Wallpaper};
 use std::sync::{Arc, Mutex};
 
-type Rgb = [f32; 3];
+pub(crate) type Rgb = [f32; 3];
 
 /// Where the water begins, and the moon's middle (of the height; of the width and the height).
 const SHORE: f32 = 0.64;
@@ -91,7 +95,7 @@ fn soften(e: &[f32]) -> Vec<f32> {
     (0..e.len() as i32).map(|x| bell.iter().zip(-R..=R).map(|(b, d)| b * e[(x + d).clamp(0, e.len() as i32 - 1) as usize]).sum::<f32>() / sum).collect()
 }
 
-struct Ridge {
+pub(crate) struct Ridge {
     /// Its edge, and the same softened (the mist lies by it), of the height.
     edge: Vec<f32>,
     soft: Vec<f32>,
@@ -127,22 +131,22 @@ struct Star {
 }
 
 /// The colours of the night and of the morning.
-struct Hours {
-    sky: [Rgb; 4],
-    halo: Rgb,
-    halo_light: f32,
-    orb: Rgb,
-    far: Rgb,
-    near: Rgb,
-    mist: Rgb,
-    water: (f32, Rgb),
-    shore: Rgb,
-    road: Rgb,
-    culm: (Rgb, Rgb),
-    leaf: Rgb,
-    edges: f32,
+pub(crate) struct Hours {
+    pub sky: [Rgb; 4],
+    pub halo: Rgb,
+    pub halo_light: f32,
+    pub orb: Rgb,
+    pub far: Rgb,
+    pub near: Rgb,
+    pub mist: Rgb,
+    pub water: (f32, Rgb),
+    pub shore: Rgb,
+    pub road: Rgb,
+    pub culm: (Rgb, Rgb),
+    pub leaf: Rgb,
+    pub edges: f32,
     /// Its own hue in degrees: a theme turns it from here.
-    hue: f32,
+    pub hue: f32,
 }
 
 const NIGHT: Hours = Hours {
@@ -179,30 +183,30 @@ const MORNING: Hours = Hours {
     hue: 158.0,
 };
 
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(crate) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
-fn plus(a: &mut Rgb, b: Rgb, k: f32) {
+pub(crate) fn plus(a: &mut Rgb, b: Rgb, k: f32) {
     for (a, b) in a.iter_mut().zip(b) {
         *a += b * k;
     }
 }
 
-fn px(c: Rgb) -> u32 {
+pub(crate) fn px(c: Rgb) -> u32 {
     let b = |v: f32| v.clamp(0.0, 255.0) as u32;
     b(c[0]) << 16 | b(c[1]) << 8 | b(c[2])
 }
 
 /// A little unevenness, -0.5 to 0.5, always the same at a place: a slow gradient shows no bands.
-fn grain(x: usize, y: usize) -> f32 {
+pub(crate) fn grain(x: usize, y: usize) -> f32 {
     let mut n = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     n = (n ^ (n >> 15)).wrapping_mul(0x2C1B_3C6D);
     ((n ^ (n >> 13)) & 0xFFFF) as f32 / 65535.0 - 0.5
 }
 
 /// `f` run on `px`'s rows in bands on every core (at most eight): the first row's number and its pixels.
-fn bands(px: &mut [u32], w: usize, f: impl Fn(usize, &mut [u32]) + Sync) {
+pub(crate) fn bands(px: &mut [u32], w: usize, f: impl Fn(usize, &mut [u32]) + Sync) {
     if w == 0 || px.is_empty() {
         return;
     }
@@ -231,33 +235,71 @@ pub struct Lake {
     stars: Vec<Star>,
     tint: Tint,
     hours: &'static Hours,
+    /// The row the water begins at when this is the picture made ahead; None: the drawn one.
+    water: Option<f32>,
+}
+
+const REAL_NIGHT: &[u8] = include_bytes!("../../../assets/wallpaper/lake-night.jpg");
+const REAL_MORNING: &[u8] = include_bytes!("../../../assets/wallpaper/lake-morning.jpg");
+/// Where the water begins in the pictures made ahead, of the height.
+const REAL_SHORE: f32 = 0.612;
+/// Their hues in degrees.
+const REAL_HUE: (f32, f32) = (195.0, 190.0);
+/// A picture this wide or less is made from the small copy: the settings ask for a dozen at once.
+const SMALL: usize = 320;
+
+fn read(light: bool) -> Option<phai_image::Image> {
+    phai_image::decode(if light { REAL_MORNING } else { REAL_NIGHT }).ok()
+}
+
+/// The picture made ahead at `w` x `h`, the whole screen covered, and the row its water begins at.
+fn real(w: usize, h: usize, light: bool) -> Option<(Vec<u32>, f32)> {
+    static LITTLE: [std::sync::OnceLock<Option<phai_image::Image>>; 2] = [const { std::sync::OnceLock::new() }; 2];
+    let lay = |img: &phai_image::Image| {
+        let k = (w as f32 / img.width as f32).max(h as f32 / img.height as f32);
+        let shore = h as f32 / 2.0 + (REAL_SHORE - 0.5) * img.height as f32 * k;
+        (crate::personalize::place(img, w, h, phai_surface::look::Fit::Fill, 0), shore)
+    };
+    if w <= SMALL && h <= SMALL * 5 / 8 {
+        return LITTLE[light as usize].get_or_init(|| read(light).map(|i| phai_image::resize(&i, SMALL, SMALL * 5 / 8))).as_ref().map(lay);
+    }
+    read(light).as_ref().map(lay)
+}
+
+/// `n` mountains one before another, the first `far`, the last `near`: from `top` of the height down by `down`.
+pub(crate) fn ridges(seed: u32, n: usize, top: f32, down: f32, mist: f32, hours: &Hours) -> Vec<Ridge> {
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / (n - 1).max(1) as f32;
+            let (y, amp) = (top + down * t.powf(1.15), 0.10 - 0.03 * t);
+            let edge: Vec<f32> = wander(seed + i as u32, 2.2 + 1.3 * i as f32).into_iter().map(|n| y + n * amp).collect();
+            Ridge { soft: soften(&edge), edge, colour: mix(hours.far, hours.near, t), mist: mist * (1.0 - t * 0.75) }
+        })
+        .collect()
 }
 
 /// What the picture is made of, at a size.
-struct Place {
-    w: f32,
-    h: f32,
+pub(crate) struct Place<'a> {
+    pub w: f32,
+    pub h: f32,
     s: f32,
-    hours: &'static Hours,
+    hours: &'a Hours,
     ridges: Vec<Ridge>,
     culms: Vec<Culm>,
     leaves: Vec<Leaf>,
 }
 
-impl Place {
-    fn new(w: usize, h: usize, hours: &'static Hours) -> Place {
-        let ridges = (0..RIDGES)
-            .map(|i| {
-                let t = i as f32 / (RIDGES - 1) as f32;
-                let (y, amp) = (0.40 + 0.20 * t.powf(1.15), 0.10 - 0.03 * t);
-                let edge: Vec<f32> = wander(31 + i as u32, 2.2 + 1.3 * i as f32).into_iter().map(|n| y + n * amp).collect();
-                Ridge { soft: soften(&edge), edge, colour: mix(hours.far, hours.near, t), mist: 0.55 * (1.0 - t * 0.75) }
-            })
-            .collect();
-        let mut r = Twister::new(9);
-        let culms: Vec<Culm> = [(0.04, 54.0, 0.03), (0.12, 30.0, -0.015), (0.17, 18.0, 0.02)]
-            .into_iter()
-            .map(|(x, width, lean)| {
+impl<'a> Place<'a> {
+    fn new(w: usize, h: usize, hours: &'a Hours) -> Place<'a> {
+        Place::with(w, h, hours, ridges(31, RIDGES, 0.40, 0.20, 0.55, hours), 9, &[(0.04, 54.0, 0.03), (0.12, 30.0, -0.015), (0.17, 18.0, 0.02)])
+    }
+
+    /// `culms`: where each stands (of the width), its width in the design's pixels, how it leans.
+    pub fn with(w: usize, h: usize, hours: &'a Hours, ridges: Vec<Ridge>, seed: u32, culms: &[(f32, f32, f32)]) -> Place<'a> {
+        let mut r = Twister::new(seed);
+        let culms: Vec<Culm> = culms
+            .iter()
+            .map(|&(x, width, lean)| {
                 let seg = r.range(0.17, 0.22);
                 Culm { x, width, lean, seg, phase: r.next() * seg }
             })
@@ -292,7 +334,7 @@ impl Place {
     /// Above the water, `x` and `y` in pixels: the sky, the moon (left out of the water's picture: its
     /// road is drawn there) and the mountains, their edges `soft` pixels wide.
     fn above(&self, x: f32, y: f32, moon: bool, soft: f32) -> Rgb {
-        let (u, v) = (x / self.w, y / self.h);
+        let v = y / self.h;
         let t = |a: f32, b: f32| ((v - a) / (b - a)).clamp(0.0, 1.0);
         let k = &self.hours.sky;
         let mut c = if v < 0.35 { mix(k[0], k[1], t(0.0, 0.35)) } else { mix(k[1], k[2], t(0.35, 0.6)) };
@@ -311,6 +353,12 @@ impl Place {
                 c = mix(c, orb, m);
             }
         }
+        self.mountains(c, x, y, soft)
+    }
+
+    /// The mountains over `c`.
+    pub fn mountains(&self, mut c: Rgb, x: f32, y: f32, soft: f32) -> Rgb {
+        let (u, v) = (x / self.w, y / self.h);
         for r in &self.ridges {
             let e = Self::at(&r.edge, u);
             let m = ((v - e) * self.h / soft + 0.5).clamp(0.0, 1.0);
@@ -335,7 +383,7 @@ impl Place {
     }
 
     /// The culms over `c`.
-    fn bamboo(&self, x: f32, y: f32, mut c: Rgb) -> Rgb {
+    pub fn bamboo(&self, x: f32, y: f32, mut c: Rgb) -> Rgb {
         let v = y / self.h;
         let (dark, lit) = self.hours.culm;
         for b in &self.culms {
@@ -361,7 +409,7 @@ impl Place {
     }
 
     /// How much of a leaf is at each pixel of row `y`, laid into `row` (the strongest there wins).
-    fn leaves(&self, y: f32, row: &mut [f32]) {
+    pub fn leaves(&self, y: f32, row: &mut [f32]) {
         for l in &self.leaves {
             let dy = y - l.y;
             if dy < -0.2 * l.len || dy > 1.15 * l.len {
@@ -383,7 +431,7 @@ impl Place {
         }
     }
 
-    fn edges(&self, x: f32, y: f32) -> f32 {
+    pub fn edges(&self, x: f32, y: f32) -> f32 {
         1.0 - self.hours.edges * (((x / self.w - 0.5).powi(2) + (y / self.h - 0.5).powi(2)) * 1.7).min(1.0)
     }
 
@@ -408,6 +456,17 @@ impl Lake {
 
     /// [`Lake::new`] in the colour of `tint` (a theme's tile shows its own).
     pub fn new_tinted(w: usize, h: usize, tint: Tint) -> Lake {
+        let light = tint.is_light();
+        let Some((mut base, water)) = real(w, h, light) else { return Lake::drawn(w, h, tint) };
+        let tint = tint.from_hue(if light { REAL_HUE.1 } else { REAL_HUE.0 });
+        if !tint.is_none() {
+            bands(&mut base, w, |_, b| b.iter_mut().for_each(|p| *p = tint.turn_px(*p)));
+        }
+        Lake { w, h, base, tinted: None, stars: vec![], tint, hours: if light { &MORNING } else { &NIGHT }, water: Some(water) }
+    }
+
+    /// The simple lake, drawn in a moment.
+    pub fn drawn(w: usize, h: usize, tint: Tint) -> Lake {
         let hours = if tint.is_light() { &MORNING } else { &NIGHT };
         let tint = tint.from_hue(hours.hue);
         let p = Place::new(w, h, hours);
@@ -435,7 +494,8 @@ impl Lake {
         let mut stars = Vec::new();
         if !tint.is_light() {
             let mut r = Twister::new(3);
-            for _ in 0..520 {
+            // a small picture has fewer, or it would be all stars
+            for _ in 0..(520.0 * (p.s / 0.6).min(1.0)) as usize {
                 let (x, y, l) = (r.next() * p.w, r.next() * p.h * 0.5, r.next().powi(3));
                 let (turn, pace) = (r.next() * std::f32::consts::TAU, r.range(0.5, 1.9));
                 let clear = p.moon_far(x, y) > (MOON_R + 0.02) * p.h && p.ridges.iter().all(|e| y / p.h < Place::at(&e.edge, x / p.w) - 0.004) && x > 0.23 * p.w;
@@ -449,7 +509,7 @@ impl Lake {
             bands(&mut t, w, |_, b| b.iter_mut().for_each(|p| *p = tint.turn_px(*p)));
             t
         });
-        Lake { w, h, base, tinted, stars, tint, hours }
+        Lake { w, h, base, tinted, stars, tint, hours, water: None }
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -461,11 +521,40 @@ impl Lake {
         self.frame(0.0)
     }
 
+    /// The water of the picture made ahead, `t` seconds on: each row sways a little, more toward us.
+    fn ripple(&self, out: &mut [u32], water: f32, t: f32) {
+        let (w, s) = (self.w, self.h as f32 / DESIGN);
+        let first = (water.max(0.0) as usize + 1).min(self.h);
+        if t == 0.0 {
+            return;
+        }
+        bands(&mut out[first * w..], w, |at, band| {
+            for (i, row) in band.chunks_mut(w).enumerate() {
+                let y = first + at + i;
+                let k = (y as f32 - water) / s;
+                let sway = |t: f32| (k * 0.42 + (k * 0.11 + t * 0.35).sin() * 2.6 - t * 1.5).sin();
+                let by = (sway(t) - sway(0.0)) * (0.3 + k * 0.012).min(5.0) * s;
+                let (whole, part) = (by.floor() as i32, ((by - by.floor()) * 256.0) as u32);
+                let from = &self.base[y * w..(y + 1) * w];
+                let g = |x: i32| from[x.clamp(0, w as i32 - 1) as usize];
+                for (x, o) in row.iter_mut().enumerate() {
+                    let (a, b) = (g(x as i32 + whole), g(x as i32 + whole + 1));
+                    let m = |sh: u32| ((a >> sh & 255) * (256 - part) + (b >> sh & 255) * part) >> 8;
+                    *o = m(16) << 16 | m(8) << 8 | m(0);
+                }
+            }
+        });
+    }
+
     /// The lake `t` seconds later: 0 is the wallpaper itself.
     pub fn frame(&self, t: f32) -> Vec<u32> {
         let (w, h) = (self.w, self.h);
         let mut out = self.tinted.as_ref().unwrap_or(&self.base).clone();
         if w == 0 || h == 0 {
+            return out;
+        }
+        if let Some(water) = self.water {
+            self.ripple(&mut out, water, t);
             return out;
         }
         let p = Place { w: w as f32, h: h as f32, s: h as f32 / DESIGN, hours: self.hours, ridges: vec![], culms: vec![], leaves: vec![] };
@@ -509,22 +598,24 @@ impl Lake {
     }
 }
 
-/// The lake at `w` x `h` in `tint`, the last one kept and shared (the wallpaper and the settings'
-/// pictures ask again and again).
-pub fn lake_in(w: usize, h: usize, tint: Tint) -> Arc<Vec<u32>> {
-    type Kept = Option<(usize, usize, Tint, std::sync::Weak<Vec<u32>>)>;
+/// What `make` draws, the last one kept and shared (the wallpaper and the settings' pictures ask again
+/// and again).
+pub(crate) fn kept(which: Wallpaper, w: usize, h: usize, tint: Tint, make: impl FnOnce() -> Vec<u32>) -> Arc<Vec<u32>> {
+    type Kept = Option<((Wallpaper, usize, usize, Tint), std::sync::Weak<Vec<u32>>)>;
     static KEPT: Mutex<Kept> = Mutex::new(None);
+    let key = (which, w, h, tint);
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((kw, kh, kt, px)) = &*k {
-        if (*kw, *kh) == (w, h) && *kt == tint {
-            if let Some(px) = px.upgrade() {
-                return px;
-            }
-        }
+    if let Some(px) = k.as_ref().filter(|(was, _)| *was == key).and_then(|(_, px)| px.upgrade()) {
+        return px;
     }
-    let px = Arc::new(Lake::new_tinted(w, h, tint).still());
-    *k = Some((w, h, tint, Arc::downgrade(&px)));
+    let px = Arc::new(make());
+    *k = Some((key, Arc::downgrade(&px)));
     px
+}
+
+/// The lake at `w` x `h` in `tint`, kept while it is used.
+pub fn lake_in(w: usize, h: usize, tint: Tint) -> Arc<Vec<u32>> {
+    kept(Wallpaper::Lake, w, h, tint, || Lake::new_tinted(w, h, tint).still())
 }
 
 /// [`lake_in`] in the person's look now.
@@ -555,8 +646,9 @@ mod tests {
     #[test]
     fn any_size_is_drawn() {
         for (w, h) in [(0, 0), (0, 5), (5, 0), (1, 1), (2, 3), (40, 700), (700, 40), (320, 200)] {
-            let l = Lake::new_tinted(w, h, Tint::NONE);
+            for l in [Lake::new_tinted(w, h, Tint::NONE), Lake::drawn(w, h, Tint::NONE)] {
             assert_eq!((l.size(), l.still().len(), l.frame(1.0e6).len()), ((w, h), w * h, w * h), "{w}x{h}");
+            }
         }
     }
 
@@ -564,7 +656,7 @@ mod tests {
     #[test]
     fn only_the_light_moves() {
         let (w, h) = (480, 300);
-        let l = Lake::new_tinted(w, h, Tint::NONE);
+        let l = Lake::drawn(w, h, Tint::NONE);
         let (a, b) = (l.still(), l.frame(2.5));
         assert_eq!(a, l.frame(0.0));
         let moved: Vec<usize> = (0..w * h).filter(|&i| a[i] != b[i]).collect();
@@ -575,6 +667,20 @@ mod tests {
         }
     }
 
+    /// The picture made ahead is there, and only its water moves.
+    #[test]
+    fn only_the_water_moves() {
+        for tint in [Tint::NONE, Look::of(PRESETS.iter().find(|p| p.light).unwrap()).palette(12, None).tint()] {
+            let (w, h) = (640, 400);
+            let l = Lake::new_tinted(w, h, tint);
+            let water = l.water.expect("the picture reads") as usize;
+            assert!((240..250).contains(&water), "{water}");
+            let (a, b) = (l.still(), l.frame(2.5));
+            assert_eq!(a[..water * w], b[..water * w]);
+            assert!((water * w..w * h).filter(|&i| a[i] != b[i]).count() > w * h / 10);
+        }
+    }
+
     /// Every theme: the moon the brightest of the night, a light look a light picture, the hue the theme's.
     #[test]
     fn every_theme_has_its_lake() {
@@ -582,7 +688,7 @@ mod tests {
         for p in PRESETS.iter() {
             let tint = Look::of(p).palette(if p.light { 12 } else { 0 }, None).tint();
             let px = Lake::new_tinted(w, h, tint).still();
-            let moon = light(px[(h / 4) * w + w * 7 / 10]);
+            let moon = (h / 8 * w..h * 3 / 8 * w).map(|i| light(px[i])).max().unwrap();
             let all = mean(&px);
             if p.light {
                 assert!(all > 150 && moon > 220, "{}: {all} {moon}", p.id);

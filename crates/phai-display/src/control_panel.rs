@@ -2102,6 +2102,17 @@ mod tests {
         assert!(!l.hidden.contains("lk_kind") && l.hidden.contains("lk_t0") && l.hidden.contains("lk_mode"));
         assert_eq!(l.text["title"], "ปรับแต่ง › พื้นหลัง");
         assert_eq!(l.chosen_index("lk_kind"), Some(0));
+        // Phai's own wallpapers: a click wears one, and a theme chosen later keeps it
+        assert!(l.checked.contains("lk_g0") && !l.hidden.contains("lk_g3"));
+        assert_eq!(l.text["lk_g2"], "หมอกเช้า");
+        let b = FORM.rect(r, "lk_g2").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!(p::look().wallpaper, Wallpaper::Dawn);
+        assert!(l.checked.contains("lk_g2") && !l.checked.contains("lk_g0"));
+        assert_eq!(p::look().choose("ocean").wallpaper, Wallpaper::Dawn);
+        let b = FORM.rect(r, "lk_g0").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!(p::look().wallpaper, Wallpaper::Lake);
         let b = FORM.rect(r, "lk_back").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
         assert_eq!(p::sub(), Sub::Main);
