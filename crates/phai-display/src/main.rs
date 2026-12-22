@@ -9130,6 +9130,10 @@ mod desk {
                 snap_menu: snap_menu_win,
                 phai_menu: self.phai_menu.as_ref(),
             };
+            // glass over a window shows it: a change under it is a change of the glass, blurred wider
+            let glass = shell::glass_over(&scene, canvas.logical(), canvas.scale);
+            look.behind.wake(glass.is_empty(), Instant::now());
+            let clip = look.behind.reach(&look.behind.wanted(glass), clip, canvas.logical(), canvas.scale);
             canvas.clip = clip;
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
             let lg = canvas.logical();
@@ -9146,6 +9150,10 @@ mod desk {
                 shell::draw(canvas, look, &scene);
             }
             drop(scene);
+            if self.look.behind.judge(Instant::now()) {
+                eprintln!("phai-display: the glass over windows was too slow here; the wallpaper alone behind it for a while");
+                self.full = true;
+            }
             if ghosting {
                 // keep the screen without the fading windows, then draw them over it
                 match &mut self.backdrop {

@@ -235,6 +235,18 @@ impl Canvas {
         r.intersect(&self.phys_clip())
     }
 
+    /// Copies the rows `band` (logical) of `from`, a canvas of the same size, whatever the clip.
+    pub fn copy_band(&mut self, from: &Canvas, band: Rect) {
+        if (from.w, from.h, from.px.len()) != (self.w, self.h, self.px.len()) {
+            return;
+        }
+        let b = self.phys(band).intersect(&self.full());
+        for y in b.y..b.bottom() {
+            let a = y as usize * self.w + b.x as usize;
+            self.px[a..a + b.w as usize].copy_from_slice(&from.px[a..a + b.w as usize]);
+        }
+    }
+
     /// Copies `src` (a picture of the same size) inside the clip.
     pub fn copy_from(&mut self, src: &[u32]) {
         let c = self.phys_clip();

@@ -4,6 +4,7 @@
 
 pub mod account;
 pub mod bamboo;
+pub mod behind;
 pub mod boot;
 pub mod bt;
 pub mod xwayland;
@@ -471,7 +472,7 @@ pub fn boot_ground(w: usize, h: usize) -> Vec<u32> {
 /// first picture quickly.
 pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: Default::default(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale, faces: Default::default() }
+    Look { behind: Default::default(), sheet: None, apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: Default::default(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale, faces: Default::default() }
 }
 
 /// Everything to draw with, for a screen of `w` x `h`.
@@ -510,7 +511,7 @@ pub fn look(w: usize, h: usize) -> Look {
 pub fn look_scaled(w: usize, h: usize, scale: f32) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let (wallpaper, frosted) = wallpaper(w, h);
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons_at(scale), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale, faces: Default::default() }
+    Look { behind: Default::default(), sheet: None, apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons_at(scale), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale, faces: Default::default() }
 }
 
 #[cfg(test)]

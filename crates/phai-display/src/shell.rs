@@ -1412,6 +1412,10 @@ pub struct Look {
     /// Shared with the band painters' looks ([`Look::worker`]): made once per screen size.
     pub wallpaper: std::sync::Arc<Vec<u32>>,
     pub frosted: std::sync::Arc<Vec<u32>>,
+    /// What is behind the glass that lies over windows, kept between redraws ([`crate::behind`]).
+    pub behind: crate::behind::Behind,
+    /// The frost of glass over a window, this painter's, kept from one step of a redraw to the next.
+    pub sheet: Option<std::sync::Arc<Vec<u32>>>,
     /// Program icons in colour, drawn once per size: (name, px).
     pub apps: HashMap<(String, i32), (Vec<u32>, usize, usize)>,
     /// Lines already shaped: (text, size, bold).
@@ -1618,7 +1622,7 @@ impl Look {
     /// again from their bytes), icons, wallpaper and glass; caches of its own.
     pub fn worker(&self) -> Look {
         let again = |v: &[Font]| v.iter().filter_map(|f| Font::parse(f.data().to_vec()).ok()).collect();
-        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None, scale: self.scale, faces: Default::default() }
+        Look { behind: Default::default(), sheet: None, regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None, scale: self.scale, faces: Default::default() }
     }
 }
 
@@ -1639,21 +1643,17 @@ pub fn bands(clip: Rect, n: usize) -> Vec<Rect> {
 pub fn draw_bands(c: &mut Canvas, look: &mut Look, workers: &mut Vec<(Look, Canvas)>, s: &Scene) {
     let clip = c.clip;
     let parts = bands(clip, workers.len() + 1);
-    std::thread::scope(|scope| {
-        for ((wl, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
-            if (wc.w, wc.h, wc.scale) != (c.w, c.h, c.scale) {
-                *wc = Canvas::scaled(c.w, c.h, c.scale);
-            }
-            wc.clip = *band;
-            // a new screen size made a new wallpaper
-            if !std::sync::Arc::ptr_eq(&wl.wallpaper, &look.wallpaper) {
-                (wl.wallpaper, wl.frosted) = (look.wallpaper.clone(), look.frosted.clone());
-            }
-            scope.spawn(move || draw(wc, wl, s));
+    for ((wl, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
+        if (wc.w, wc.h, wc.scale) != (c.w, c.h, c.scale) {
+            *wc = Canvas::scaled(c.w, c.h, c.scale);
         }
-        c.clip = parts[0];
-        draw(c, look, s);
-    });
+        wc.clip = *band;
+        // a new screen size made a new wallpaper
+        if !std::sync::Arc::ptr_eq(&wl.wallpaper, &look.wallpaper) {
+            (wl.wallpaper, wl.frosted) = (look.wallpaper.clone(), look.frosted.clone());
+        }
+    }
+    draw_steps(c, look, workers, &parts, s);
     c.clip = clip;
     for ((_, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
         let b = c.visible(*band);
@@ -2284,7 +2284,154 @@ fn window_sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
 
 /// Draws the whole scene (inside the canvas's clip).
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
+    let clip = c.clip;
+    draw_steps(c, look, &mut [], &[clip], s);
+}
+
+/// The glass of `s` that lies over a window: a window's own (all of it, or its title bar when its
+/// program covers the inside), and the cards and menus over the windows.
+pub fn glass_over(s: &Scene, screen: Rect, scale: f32) -> Vec<crate::behind::Need> {
+    // PHAI_GLASS=wall: the glass over the wallpaper alone, as before 2026-12-22 (to measure one against the other)
+    static WALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if s.login.is_some() || s.secure.is_some() || s.live || s.windows.is_empty() || *WALL.get_or_init(|| std::env::var("PHAI_GLASS").is_ok_and(|v| v == "wall")) {
+        return vec![];
+    }
+    let mut below: Vec<Rect> = Vec::with_capacity(s.windows.len());
+    let mut needs = Vec::new();
+    for (i, win) in s.windows.iter().enumerate() {
+        let f = outline(win.rect, win.framed);
+        if win.framed {
+            let area = if win.pic.is_some() && !win.clear { Rect::new(f.x, f.y, f.w, title_h() + 2) } else { f };
+            needs.extend(crate::behind::Need::new(i, 0, area, &below, screen, scale));
+        }
+        below.push(f);
+    }
+    let (w, h) = (screen.w, screen.h);
+    let notice = s.notice.is_some_and(|f| !f.is_empty());
+    let cards = [
+        notice.then(|| crate::notice::area(w)),
+        s.update.map(|_| crate::update_card::area(w, notice)),
+        s.programs.map(|l| crate::programs::area(l, w, h)),
+        s.toast.map(|_| Rect::new(0, 0, w, 160)),
+        s.snap_target.map(|z| crate::snap::target_area(w, h, z)),
+        s.snap_menu.map(|r| crate::snap::area(r, w)),
+        s.switcher.map(|(c, _)| crate::switcher::area(w, h, c.len())),
+        s.power_ask.map(|a| crate::power_ask::area_of(w, h, a)),
+        // menus with menus of their own, and the panel drawn at its own scale: anywhere
+        (s.quick.is_some() || s.phai_menu.is_some() || s.ctx.is_some()).then_some(screen),
+    ];
+    for (k, area) in cards.into_iter().enumerate() {
+        needs.extend(area.and_then(|a| crate::behind::Need::new(s.windows.len(), k as u8, a, &below, screen, scale)));
+    }
+    needs
+}
+
+/// [`draw`] on this thread (the band `parts[0]`) and each worker's (the next ones), in steps: before
+/// glass that lies over a window is drawn, all the bands under it are done, and its frost is made from
+/// them ([`crate::behind`]). With no glass over a window it is one step.
+fn draw_steps(c: &mut Canvas, look: &mut Look, workers: &mut [(Look, Canvas)], parts: &[Rect], s: &Scene) {
+    let clip = parts.iter().fold(Rect::default(), |a, b| a.union(b));
+    let needs = look.behind.wanted(glass_over(s, c.logical(), c.scale));
+    let mut took = std::time::Duration::ZERO;
+    let mut behind = std::mem::take(&mut look.behind);
+    behind.keep(&needs);
+    let plain = look.frosted.clone();
+    let count = s.windows.len();
+    let mut from = 0;
+    let mut begin = true;
+    loop {
+        // the glass drawn first in this step, when it lies over something
+        let here: Vec<crate::behind::Need> = if begin { vec![] } else { needs.iter().filter(|n| n.at == from).cloned().collect() };
+        let first = if here.is_empty() {
+            vec![]
+        } else {
+            let t = std::time::Instant::now();
+            for ((_, wc), band) in workers.iter().zip(parts.iter().skip(1)) {
+                c.copy_band(wc, *band);
+            }
+            let panes = behind.panes(&here, &look.wallpaper, c, clip);
+            took += t.elapsed();
+            panes
+        };
+        let to = needs.iter().map(|n| n.at).find(|&at| at > from || (begin && at == from)).unwrap_or(count + 1);
+        let step = DrawStep { begin, from, to, first, plain: plain.clone() };
+        let own = parts.first().copied().unwrap_or_default();
+        std::thread::scope(|scope| {
+            for (wl, wc) in workers.iter_mut().take(parts.len().saturating_sub(1)) {
+                let step = &step;
+                scope.spawn(move || draw_step(wc, wl, s, step));
+            }
+            c.clip = own;
+            took += draw_step(c, look, s, &step);
+        });
+        if to > count {
+            break;
+        }
+        (from, begin) = (to, false);
+    }
+    c.clip = clip;
+    for (wl, _) in workers.iter_mut() {
+        wl.sheet = None;
+    }
+    look.sheet = None;
+    behind.took = took;
+    look.behind = behind;
+}
+
+/// A step of [`draw_steps`]: the ground first (`begin`), then the windows `from..to`, and past the last
+/// (`to` over their count) the cards and menus; `first` is what is behind the glass at `from`.
+struct DrawStep {
+    begin: bool,
+    from: usize,
+    to: usize,
+    first: Vec<crate::behind::Pane>,
+    plain: std::sync::Arc<Vec<u32>>,
+}
+
+/// Draws `step` within the canvas's clip; answers how long the frost of its glass took to make.
+fn draw_step(c: &mut Canvas, look: &mut Look, s: &Scene, step: &DrawStep) -> std::time::Duration {
     SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
+    let mut took = std::time::Duration::ZERO;
+    if step.begin && !draw_ground(c, look, s) {
+        return took;
+    }
+    let mut glass = |c: &Canvas, look: &mut Look| {
+        if step.first.is_empty() {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let mut sheet = look.sheet.take();
+        if let Some(f) = crate::behind::frost(&step.first, &look.wallpaper, &step.plain, c, &mut sheet) {
+            look.frosted = f;
+        }
+        look.sheet = sheet;
+        took += t.elapsed();
+    };
+    let count = s.windows.len();
+    for i in step.from..step.to.min(count) {
+        if i == step.from {
+            glass(c, look);
+        }
+        draw_window(c, look, s, i);
+        look.frosted = step.plain.clone();
+    }
+    // the bar in the step that ends the windows; the cards, the dock and the menus over it
+    if step.to >= count && (step.from < count || step.begin) && !draw_bars(c, look, s) {
+        return took;
+    }
+    if step.to > count {
+        if step.from == count {
+            glass(c, look);
+        }
+        draw_cards(c, look, s);
+        look.frosted = step.plain.clone();
+    }
+    took
+}
+
+/// The wallpaper, and the pages that stand alone on it (the login page, the security page): false when
+/// one of those was drawn and nothing more is.
+fn draw_ground(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
     let (w, h) = (c.logical().w, c.logical().h);
     let wallpaper = look.wallpaper.clone();
     c.copy_from(&wallpaper);
@@ -2301,7 +2448,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // the pointer, on the login page too (it was left out: the mouse worked unseen; the owner,
         // 2026-12-13: "ใช้เมาส์ไม่ได้ ไม่เห็นเม้าส์น่ะ")
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
-        return;
+        return false;
     }
     // Ctrl+Alt+Delete: the grove dimmed under the page, nothing of the desktop (secure.phf); ปิดเครื่อง
     // asked from it over it
@@ -2312,7 +2459,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), Some(&springs));
         }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
-        return;
+        return false;
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
     // the desktop's icons (desktop.phf's list `icons`, hidden as the owner asked: DESK_ICONS_SHOWN)
@@ -2320,60 +2467,69 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         crate::desktop::draw_icons(&mut Surface { c, look }, &crate::desktop::icons(s.live, s.icon_px), w, h, Some(&springs));
     }
-    // windows, bottom to top
-    for (i, win) in s.windows.iter().enumerate() {
-        if !win.framed {
-            // the program's own frame: a shadow and its picture, nothing stacked on it
-            c.shadow(win.rect, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
-            if let Some((px, pw, src, bsrc)) = win.pic {
-                c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), 0.0);
-                draw_extras(c, &win.extras);
-            }
-            continue;
+    true
+}
+
+/// The scene's window `i`: its frame, then its picture or its built-in page.
+fn draw_window(c: &mut Canvas, look: &mut Look, s: &Scene, i: usize) {
+    let win = &s.windows[i];
+    if !win.framed {
+        // the program's own frame: a shadow and its picture, nothing stacked on it
+        c.shadow(win.rect, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
+        if let Some((px, pw, src, bsrc)) = win.pic {
+            c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), 0.0);
+            draw_extras(c, &win.extras);
         }
-        // the installer from the CD is locked and fills the screen under the menu bar, no frame: no lights,
-        // title or rim (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"; main.rs's `content`
-        // gives it the whole screen, its page in the middle: setup.rs, Studio's Live::centred)
-        let whole = s.live && win.setup.is_some();
-        // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
-        let f = if whole { win.rect } else { frame(win.rect) };
-        let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
-        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: whole, whole };
-        let css = window_sheet();
-        phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), if whole { 0 } else { title_h() }, &fr, css.as_deref());
-        match win.pic {
-            Some((px, pw, src, bsrc)) => {
-                c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);
-                draw_extras(c, &win.extras);
-            }
-            // the installer's page (setup.rs: setup_*.phf's forms), its buttons lit as the pointer lights them
-            None if win.setup.is_some() => {
-                let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
-                crate::setup::draw(&mut Surface { c, look }, win.rect, win.setup.unwrap_or(&Setup::default()), Some(&springs));
-            }
-            // ไผ่มีอะไรให้: its form (showcase.phf)
-            None if win.showcase => crate::showcase::draw(&mut Surface { c, look }, win.rect),
-            None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
-            // sudo.phf's form, its buttons lit as the pointer lights them
-            None if win.sudo.is_some() => {
-                let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
-                crate::sudo::draw(&mut Surface { c, look }, win.rect, win.sudo.unwrap_or(&Sudo::default()), Some(&springs));
-            }
-            None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
-            None => {
-                let r = win.rect;
-                let mut y = r.y + crate::shell::tx(32);
-                // in the person's look: the fixed pale words were not read on a light one
-                let t = phai_surface::look::theme(phai_surface::Theme { text: TEXT, dim: DIM, ..phai_surface::Theme::PHAI });
-                for (n, l) in win.lines.iter().enumerate() {
-                    let (size, col, bold) = if n == 0 { (18.0, t.text, true) } else { (13.0, t.dim, false) };
-                    text(c, look, l, size, r.x + 20, y, col, bold);
-                    y += crate::shell::tx(if n == 0 { 32 } else { 23 });
-                }
-            }
-        }
-        phai_surface::window::draw_over(&mut Surface { c, look }, to_surface(f), &fr, css.as_deref());
+        return;
     }
+    // the installer from the CD is locked and fills the screen under the menu bar, no frame: no lights,
+    // title or rim (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"; main.rs's `content`
+    // gives it the whole screen, its page in the middle: setup.rs, Studio's Live::centred)
+    let whole = s.live && win.setup.is_some();
+    // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
+    let f = if whole { win.rect } else { frame(win.rect) };
+    let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
+    let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: whole, whole };
+    let css = window_sheet();
+    phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), if whole { 0 } else { title_h() }, &fr, css.as_deref());
+    match win.pic {
+        Some((px, pw, src, bsrc)) => {
+            c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);
+            draw_extras(c, &win.extras);
+        }
+        // the installer's page (setup.rs: setup_*.phf's forms), its buttons lit as the pointer lights them
+        None if win.setup.is_some() => {
+            let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+            crate::setup::draw(&mut Surface { c, look }, win.rect, win.setup.unwrap_or(&Setup::default()), Some(&springs));
+        }
+        // ไผ่มีอะไรให้: its form (showcase.phf)
+        None if win.showcase => crate::showcase::draw(&mut Surface { c, look }, win.rect),
+        None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
+        // sudo.phf's form, its buttons lit as the pointer lights them
+        None if win.sudo.is_some() => {
+            let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+            crate::sudo::draw(&mut Surface { c, look }, win.rect, win.sudo.unwrap_or(&Sudo::default()), Some(&springs));
+        }
+        None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
+        None => {
+            let r = win.rect;
+            let mut y = r.y + crate::shell::tx(32);
+            // in the person's look: the fixed pale words were not read on a light one
+            let t = phai_surface::look::theme(phai_surface::Theme { text: TEXT, dim: DIM, ..phai_surface::Theme::PHAI });
+            for (n, l) in win.lines.iter().enumerate() {
+                let (size, col, bold) = if n == 0 { (18.0, t.text, true) } else { (13.0, t.dim, false) };
+                text(c, look, l, size, r.x + 20, y, col, bold);
+                y += crate::shell::tx(if n == 0 { 32 } else { 23 });
+            }
+        }
+    }
+    phai_surface::window::draw_over(&mut Surface { c, look }, to_surface(f), &fr, css.as_deref());
+}
+
+/// Over the windows: those on their way out, the menu bar. False when nothing more is drawn (the
+/// installer from the CD).
+fn draw_bars(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
+    let (w, h) = (c.logical().w, c.logical().h);
     // windows on their way out, over the others
     draw_ghosts(c, &s.ghosts);
     // the menu bar: the form topbar.phf (ไผ่, the windows as tabs, the drives, the battery, the
@@ -2405,8 +2561,14 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), None);
         }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
-        return;
+        return false;
     }
+    true
+}
+
+/// The cards, the dock, the menus and the pointer, over everything.
+fn draw_cards(c: &mut Canvas, look: &mut Look, s: &Scene) {
+    let (w, h) = (c.logical().w, c.logical().h);
     // what did not start at this boot (notice.phf, desktop.css), its button under the pointer lit
     if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });

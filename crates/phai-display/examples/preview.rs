@@ -689,6 +689,28 @@ fn main() {
         phai_display::dock::set_dropped(h.offset());
         scene.live = false;
     }
+    // `behind=PNG` / `behind=page`: a program's window under those of the scene (a picture of one, or a
+    // white page with a dark head and lines of words), to see the glass over it
+    let page: Option<(Vec<u32>, usize, usize)> = a.iter().find_map(|v| v.strip_prefix("behind=")).map(|v| {
+        if v != "page" {
+            let bytes = std::fs::read(v).unwrap_or_else(|e| panic!("behind={v}: {e}"));
+            let im = phai_image::png::decode(&bytes).unwrap_or_else(|e| panic!("behind={v}: {e:?}"));
+            return (im.rgba.chunks_exact(4).map(|p| 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect(), im.width, im.height);
+        }
+        let (pw, ph) = (w * 6 / 10, h * 7 / 10);
+        let px = (0..pw * ph).map(|i| {
+            let (x, y) = (i % pw, i / pw);
+            let d = ((x as f32 - pw as f32 * 0.6).powi(2) + (y as f32 - ph as f32 * 0.4).powi(2)).sqrt();
+            if y < 60 { 0xFF2B_2A33 } else if d < 90.0 { 0xFFFF_7139 } else if y % 26 < 8 && x > 40 && x < pw - 40 && (x / 9) % 7 != 0 { 0xFF20_2020 } else { 0xFFFF_FFFF }
+        }).collect();
+        (px, pw, ph)
+    });
+    if let Some((px, pw, ph)) = &page {
+        let whole = Rect::new(0, 0, *pw as i32, *ph as i32);
+        let rect = Rect::new(24, 80, (*pw as f32 / sc) as i32, (*ph as f32 / sc) as i32);
+        scene.windows.insert(0, WinView { title: "Mozilla Firefox", rect, pic: Some((px, *pw, Rect::new(0, 0, rect.w, rect.h), whole)), active: false, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false });
+        scene.live = false;
+    }
     let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();
     draw(&mut c, &mut look, &scene);
@@ -722,6 +744,35 @@ fn main() {
             let diff = b.px.iter().zip(&c.px).filter(|(x, y)| x != y).count();
             eprintln!("{n} painters: {ms:.1} ms (best of 5), {diff} pixels differ");
             assert_eq!(diff, 0, "{n} painters drew another picture");
+        }
+    }
+    // `glass`: what the glass over windows costs by itself (behind.rs), the best of 40: the whole of it on
+    // one core, and a small change under it (a caret, a line of words)
+    if a.iter().any(|v| v == "glass") {
+        let needs = phai_display::shell::glass_over(&scene, c.logical(), c.scale);
+        let (wall, frosted) = (look.wallpaper.clone(), look.frosted.clone());
+        for (what, clip, turns) in [("all of it changing", c.logical(), true), ("all of it, nothing changed", c.logical(), false), ("a small change", Rect::new(300, 300, 120, 20), true)] {
+            let clip = look.behind.reach(&needs, clip, c.logical(), c.scale);
+            let (mut p, mut f) = (f64::MAX, f64::MAX);
+            let mut q = Canvas::scaled(w, h, sc);
+            q.px.copy_from_slice(&c.px);
+            q.clip = clip;
+            let mut sheet = None;
+            for n in 0..40u32 {
+                if turns {
+                    let v = q.phys(clip).intersect(&q.full());
+                    for y in v.y..v.bottom() {
+                        q.px[y as usize * w + v.x as usize..y as usize * w + v.right() as usize].iter_mut().for_each(|p| *p ^= 0x0010_1010 << (n % 2));
+                    }
+                }
+                let t = std::time::Instant::now();
+                let panes = look.behind.panes(&needs, &wall, &q, clip);
+                p = p.min(t.elapsed().as_secs_f64() * 1000.0);
+                let t = std::time::Instant::now();
+                std::hint::black_box(phai_display::behind::frost(&panes, &wall, &frosted, &q, &mut sheet));
+                f = f.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            eprintln!("the glass, {what} ({} x {}): {p:.2} ms to see what is behind, {f:.2} ms to lay it on (one core)", clip.w, clip.h);
         }
     }
     // the drafts of desktop/docs/windows-like.md (decision 45), over the desktop drawn above
