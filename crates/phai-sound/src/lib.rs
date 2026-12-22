@@ -24,7 +24,6 @@ pub mod mix;
 
 /// The card's own mixer, for a sound before anybody signs in.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod mixer;
 
 /// เสียงของระบบ: Phai OS's own sounds (signing in, locking, notices), made, written and played.
 pub mod chime;

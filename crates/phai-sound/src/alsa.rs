@@ -354,7 +354,6 @@ mod linux {
                 },
             })?;
             let pcm = Playing::new(f, rate)?;
-            crate::mixer::wake_card(c);
             Ok(Card { pcm, name: format!("การ์ดเสียง {name}") })
         }
     }

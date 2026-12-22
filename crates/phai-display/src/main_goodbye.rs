@@ -18,6 +18,9 @@ impl Desk {
         if self.goodbye.is_some() || !std::path::Path::new(SOUND).exists() {
             return;
         }
+        for l in phai_display::mixer::init_once() {
+            eprintln!("phai-display: sound: {l}");
+        }
         let mut c = self.command(SOUND);
         c.args(["play", "shutdown"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         match c.spawn() {

@@ -7,10 +7,12 @@
 //! (mdev, and PipeWire's sinks written by `sound::pipewire_cards`), so before this nothing was ever
 //! heard (found 2026-12-11 on QEMU: เพลงไผ่ played into a card whose Master was `[0x80 0x80]`).
 //!
-//! What it does, at each start of a session (phai-display, as root): every playback switch on, every
+//! What it does, at each start of a session and before the shutdown sound of a machine nobody signed in to (phai-display, as root): every playback switch on, every
 //! playback volume at 0 dB (from the control's dB table; the highest step below or at 0 dB), or at its
 //! top when the control has no table. Never a capture, boost, beep or loopback control (a microphone
 //! turned up by itself, or feedback). The volume people move is PipeWire's (the menu bar's, wpctl).
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The control element's name and kind, as the kernel gives them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,10 +194,22 @@ pub mod abi {
     }
 }
 
+/// The cards were set since this program started (each sign-in sets them).
+static SET: AtomicBool = AtomicBool::new(false);
+
+/// [`init_cards`] unless they were set already: for a sound from the login page before anybody signed in, when the kernel's
+/// silent start still holds (2026-12-22: the shutdown sound was played to nobody). After a sign-in the volume and the mute
+/// are what that person left, and stay.
+#[cfg(unix)]
+pub fn init_once() -> Vec<String> {
+    if SET.load(Ordering::Relaxed) { Vec::new() } else { init_cards() }
+}
+
 /// Sets every card's mixer (`/dev/snd/controlC0`..): what was set, as "card: name = value" lines,
 /// for the log. A card that cannot be opened or a control the kernel refuses is skipped.
 #[cfg(unix)]
 pub fn init_cards() -> Vec<String> {
+    SET.store(true, Ordering::Relaxed);
     let mut said = Vec::new();
     for card in 0..32 {
         let path = format!("/dev/snd/controlC{card}");
