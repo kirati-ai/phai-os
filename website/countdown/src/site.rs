@@ -274,6 +274,67 @@ fn doubtful(s: &str) -> bool {
     WORDS.iter().any(|w| b.contains(&bare(w)))
 }
 
+/// The AI crawlers and the programs' own browsers that say who they are (public/robots.txt asks them too). One that
+/// calls itself a person's browser is not known by this: what it can send is held down by the Gate.
+/// What makes the card of a shared link (facebookexternalhit, Line) is let in.
+const AI: &[&str] = &[
+    "gptbot",
+    "chatgpt-user",
+    "oai-searchbot",
+    "claudebot",
+    "claude-user",
+    "claude-searchbot",
+    "claude-web",
+    "anthropic-ai",
+    "ccbot",
+    "perplexitybot",
+    "perplexity-user",
+    "bytespider",
+    "amazonbot",
+    "meta-externalagent",
+    "meta-externalfetcher",
+    "facebookbot",
+    "cohere-ai",
+    "cohere-training-data-crawler",
+    "diffbot",
+    "duckassistbot",
+    "mistralai-user",
+    "youbot",
+    "ai2bot",
+    "imagesiftbot",
+    "omgilibot",
+    "omgili",
+    "timpibot",
+    "petalbot",
+    "deepseekbot",
+    "grokbot",
+    "xai-bot",
+    "google-cloudvertexbot",
+    "googleother",
+    "gemini-deep-research",
+    "iaskspider",
+    "pangubot",
+    "kangaroo",
+    "webzio-extended",
+    "icc-crawler",
+    "scrapy",
+    "python-requests",
+    "python-httpx",
+    "aiohttp",
+    "headlesschrome",
+    "phantomjs",
+];
+
+pub fn is_ai(agent: Option<&str>) -> bool {
+    let a = agent.unwrap_or("").to_ascii_lowercase();
+    a.trim().is_empty() || AI.iter().any(|n| a.contains(n))
+}
+
+/// Before anything is read or kept: no AI here (the owner, 2026-12-22), answered as if there were no page.
+pub fn people_only(req: &Request) -> Result<()> {
+    if is_ai(req.header("user-agent")) { Err(not_found()) } else { Ok(()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,6 +347,22 @@ mod tests {
     }
     fn ip(n: u32) -> Option<IpAddr> {
         Some(IpAddr::V4(n.into()))
+    }
+
+    #[test]
+    fn ai_is_turned_away_and_people_are_not() {
+        for a in ["Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "CLAUDEBOT/1.0", "python-requests/2.31", "", " "] {
+            assert!(is_ai(Some(a)), "{a}");
+        }
+        assert!(is_ai(None));
+        for a in [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1 Line/14.0",
+            "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+            "facebookexternalhit/1.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        ] {
+            assert!(!is_ai(Some(a)), "{a}");
+        }
     }
 
     #[test]

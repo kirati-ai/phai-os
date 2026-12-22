@@ -8,6 +8,7 @@ pub struct Page {
 }
 
 pub fn load(req: &Request, db: &Db) -> Result<Page> {
+    people_only(req)?;
     let told = match req.query("sent") {
         Some("shown") => Some(Got::Shown),
         Some("held") => Some(Got::Held),
@@ -41,6 +42,7 @@ pub struct Told {
 phs::impl_json!(Told { ok, words, said });
 
 pub fn post_say(req: &Request, db: &Db, f: Say) -> Result<Reply> {
+    people_only(req)?;
     // `site` is a field no person sees: what fills it is a program, told that all is well
     let got = if f.site.is_some_and(|s| !s.is_empty()) {
         Got::Held
