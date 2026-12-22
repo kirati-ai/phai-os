@@ -140,10 +140,10 @@ const MOST_BYTES: u64 = 64 << 20;
 /// still answers at once).
 const MOST_LOOKED: usize = 4000;
 
-/// What is worn before anyone chooses: from the CD (`live`: the boot screen, the installer, trying it out)
-/// the bamboo grove, Phai's original (the owner, 2026-12-22: "ติดตั้งก้เป็นป่าไผ่ยุนะ"); installed, the lake.
-pub fn first_look(live: bool) -> Look {
-    Look { wallpaper: if live { Wallpaper::Grove } else { Wallpaper::Lake }, ..Look::default() }
+/// What is worn before anyone chooses, on the CD and installed: the bamboo grove, Phai's original, swaying
+/// (the owner, 2026-12-23: "เปลี่ยนเป็นป่าไผ่เลย"). The lake and the others are there to choose.
+pub fn first_look() -> Look {
+    Look::default()
 }
 
 /// The login page and lock screen's look: the machine's (`/etc/phai/look`), else Phai's own.
@@ -185,7 +185,7 @@ pub fn for_person() {
 
 /// Reads the look of `s.file` (else the machine's, else Phai's own) and sets it.
 fn load(s: &mut State) {
-    let look = sl::read(&s.file).or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(|| first_look(crate::shell::live_cd()));
+    let look = sl::read(&s.file).or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(first_look);
     // the follower has seen the file as it is now
     s.follow.seen_now();
     apply(s, look);
@@ -272,7 +272,7 @@ pub fn poll() -> Change {
         let key = |s: &State| (sl::palette().map(|p| (p.hue, p.sat, p.light, p.plain)), s.look.wallpaper, s.look.picture.clone(), s.look.fit);
         let before = key(s);
         if s.follow.poll_with(Instant::now(), local_hour) {
-            let look = s.follow.look().cloned().or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(|| first_look(crate::shell::live_cd()));
+            let look = s.follow.look().cloned().or_else(|| sl::read(Path::new(sl::MACHINE))).unwrap_or_else(first_look);
             // set by the follower already (another program wrote it, or the hour turned a look light
             // by day); again here with the picture's colour
             apply(s, look);
@@ -776,7 +776,7 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
                     Some(1) => Wallpaper::Picture,
                     Some(2) => Wallpaper::Plain,
                     _ if look.wallpaper.is_ours() => look.wallpaper,
-                    _ => Wallpaper::Lake,
+                    _ => Wallpaper::Grove,
                 };
                 // a picture asked for with none chosen yet: the newest of their folder
                 if look.wallpaper == Wallpaper::Picture && look.picture.is_empty() {
@@ -867,10 +867,10 @@ mod tests {
     /// 2026-12-21, came up purple); every id kept from before finds its own family, never another's.
     #[test]
     fn nothing_chosen_is_the_grove() {
-        assert_eq!((first_look(true).wallpaper, first_look(false).wallpaper), (Wallpaper::Grove, Wallpaper::Lake));
-        assert_eq!(first_look(false), Look::default());
+        assert_eq!(first_look().wallpaper, Wallpaper::Grove);
+        assert!(first_look().wind, "it sways");
         for l in [Look::default(), Look::parse(""), Look::parse("theme =\nmode = ???\n"), Look::parse("theme = no-such-theme\n")] {
-            assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Lake), "{l:?}");
+            assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Grove), "{l:?}");
             for hour in [0, 12, 23] {
                 let p = l.preset_at(hour);
                 assert_eq!((p.id, p.hue), ("grove", 150.0));
@@ -899,7 +899,8 @@ mod tests {
         let mut l = Live::default();
         fill(&mut l, false);
         assert!((0..9).all(|i| !l.text[&format!("lk_set{i}")].is_empty()));
-        assert!(!l.checked.iter().any(|c| c.starts_with("lk_set")), "the installed machine's lake in green is no set");
+        assert_eq!(look().set_worn(), Some(0), "a new machine wears the first set, ป่าไผ่");
+        assert!(l.checked.contains("lk_set0"), "and it is marked");
         for (i, x) in SETS.iter().enumerate() {
             assert!(act(&format!("lk_set{i}"), &mut l, false));
             assert_eq!((look().set_worn(), look().wallpaper), (Some(i), x.wallpaper), "{}", x.th);

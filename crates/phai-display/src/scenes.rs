@@ -160,7 +160,7 @@ pub fn ribbon(w: usize, h: usize, tint: Tint) -> Vec<u32> {
 
 /// Phai's own wallpapers, in the order the settings show them, with their Thai and English names.
 pub const OURS: [(Wallpaper, &str, &str); 4] =
-    [(Wallpaper::Lake, "ทะเลสาบ", "Lake"), (Wallpaper::Grove, "ป่าไผ่", "Grove"), (Wallpaper::Dawn, "หมอกเช้า", "Dawn"), (Wallpaper::Ribbon, "ริ้วแสง", "Ribbons")];
+    [(Wallpaper::Grove, "ป่าไผ่", "Grove"), (Wallpaper::Lake, "ทะเลสาบ", "Lake"), (Wallpaper::Dawn, "หมอกเช้า", "Dawn"), (Wallpaper::Ribbon, "ริ้วแสง", "Ribbons")];
 
 /// One of [`OURS`] at `w` x `h` in `tint`; a picture of the person's or a plain colour gives the lake.
 pub fn still(which: Wallpaper, w: usize, h: usize, tint: Tint) -> Vec<u32> {

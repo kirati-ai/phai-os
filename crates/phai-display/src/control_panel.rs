@@ -2057,7 +2057,7 @@ mod tests {
         assert_eq!(p::look().choose("ocean").wallpaper, Wallpaper::Dawn);
         let b = FORM.rect(r, "lk_g0").unwrap();
         click(r, &mut l, b.x + 5, b.y + 5);
-        assert_eq!(p::look().wallpaper, Wallpaper::Lake);
+        assert_eq!(p::look().wallpaper, Wallpaper::Grove);
         let b = FORM.rect(r, "lk_back").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
         assert_eq!(p::sub(), Sub::Main);
@@ -2079,10 +2079,13 @@ mod tests {
         assert_eq!(p::look().theme, "ocean");
         assert_eq!(p::look().accent, None);
         assert!(l.checked.contains("lk_t1") && !l.checked.contains("lk_t0"));
-        assert_eq!(p::look().wallpaper, Wallpaper::Lake);
+        assert_eq!(p::look().wallpaper, Wallpaper::Grove);
         // a set on the main part: the picture and the colours together
         p::open();
         refresh(&mut l, &v);
+        let b = FORM.rect(r, "lk_set3").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!((p::look().wallpaper, p::look().theme.as_str()), (Wallpaper::Lake, "ocean"));
         let b = FORM.rect(r, "lk_set0").unwrap();
         click(r, &mut l, b.x + 5, b.y + 5);
         assert_eq!((p::look().wallpaper, p::look().theme.as_str()), (Wallpaper::Grove, "grove"));

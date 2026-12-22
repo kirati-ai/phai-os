@@ -450,16 +450,12 @@ pub fn icons_at(scale: f32) -> Icons {
 }
 
 /// The boot screen's ground, design C (the owner's choice, 2026-12-05): the desktop's own wallpaper (the
-/// lake; from the CD the grove, as the installer),
-/// frosted and darkened. Made fast for the boot: it is drawn at a quarter of the size, blurred there,
+/// bamboo grove, as on the CD), frosted and darkened. Made fast for the boot: it is drawn at a quarter of the size, blurred there,
 /// then enlarged smoothly (a blur loses nothing by it). The same for phai-splash and phai-display,
 /// so the fade from one to the other has no step.
 pub fn boot_ground(w: usize, h: usize) -> Vec<u32> {
     let (qw, qh) = ((w / 4).max(2), (h / 4).max(2));
-    let wall = match personalize::first_look(shell::live_cd()).wallpaper {
-        phai_surface::look::Wallpaper::Grove => bamboo::grove(qw, qh, 0x5EED_0B5),
-        _ => lake::Lake::drawn(qw, qh, personalize::tint()).still(),
-    };
+    let wall = bamboo::grove(qw, qh, 0x5EED_0B5);
     let small = canvas::blur(&wall, qw, qh, 4);
     let mut out = vec![0u32; w * h];
     for y in 0..h {
