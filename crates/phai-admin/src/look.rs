@@ -88,7 +88,8 @@ form.inline{display:inline;margin:0}form.row{display:flex;flex-wrap:wrap;gap:.4e
 main input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([name=pin]):not([name=hostname]),main select{font:inherit;padding:.35em .8em;border-radius:8px;color:var(--ink);
 background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.16);outline:none;min-width:0;max-width:100%}
 main select option{background:#062b19;color:var(--ink)}
-main input:focus,main select:focus{border-color:rgba(43,255,138,.6)}
+main textarea{display:block;width:100%;max-width:30em;min-height:5.5em;margin:.2em 0 .8em;box-sizing:border-box;font:inherit;font-size:.9em;padding:.5em .8em;border-radius:8px;color:var(--ink);background:rgba(0,0,0,.35);border:1px solid var(--line);outline:none;resize:vertical;overflow-wrap:anywhere}
+main textarea:focus,main input:focus,main select:focus{border-color:rgba(43,255,138,.6)}
 a.button{padding:.42em 1.2em;border-radius:999px;border:1px solid rgba(255,255,255,.14);text-decoration:none}
 h2{margin-top:1.6em}h3{margin:1.2em 0 .3em}
 main button.danger:hover{background:linear-gradient(180deg,rgba(255,90,90,.24),rgba(255,90,90,.14))}

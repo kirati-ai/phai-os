@@ -57,7 +57,7 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
         for id in ["why", "l_code", "code", "by_password"] {
             live.hidden.remove(id);
         }
-        live.set_text("why", "ใส่รหัส 6 หลักที่แอปยืนยันตัวตนในมือถือแสดงอยู่ตอนนี้");
+        live.set_text("why", "ใส่รหัส 6 หลักจากแอปในมือถือที่ใช้สแกนตอนตั้ง (Google Authenticator หรือ Microsoft Authenticator)");
         // one line on a phone at 200 %: the whole of it is the tooltip
         live.set_text("by_password", "เริ่มใหม่");
         live.set_tooltip("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");

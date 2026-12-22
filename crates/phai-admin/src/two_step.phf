@@ -1,5 +1,6 @@
 # ตั้งรหัส 6 หลัก (the second step of signing in, docs/decisions.md 2026-12-16): an admin who signed in with their
-# password and has no code yet scans the QR with the phone's authenticator app (TOTP, RFC 6238; it works with no
+# password and has no code yet is told which app to
+# install (Google Authenticator or Microsoft Authenticator), scans the QR with it (TOTP, RFC 6238; it works with no
 # network) and types the first code it shows. A form for Phai OS, designed in Phai Studio, answered as plain HTML by
 # phaid (phai_surface::html); two_step.rs fills it.
 format = 1
@@ -7,7 +8,7 @@ format = 1
 [form]
 name = "TwoStep"
 title = "ตั้งรหัส 6 หลัก"
-size = [420, 640]
+size = [420, 836]
 platform = "phai"
 
 [[control]]
@@ -36,43 +37,79 @@ bounds = [16, 82, 388, 60]
 [[control]]
 kind = "label"
 id = "step1"
-text = "1. เปิดแอปยืนยันตัวตนในมือถือ แล้วสแกน QR นี้"
+text = "1. ลงแอปนี้ในมือถือ (ฟรี เลือกแอปเดียว)"
 class = "wrap"
-bounds = [16, 148, 388, 40]
+bounds = [16, 148, 388, 24]
+
+[[control]]
+kind = "label"
+id = "apps"
+text = "Google Authenticator หรือ Microsoft Authenticator"
+class = "subheading wrap"
+bounds = [16, 176, 388, 28]
+
+[[control]]
+kind = "label"
+id = "store"
+text = "ค้นชื่อนี้ใน Play Store (Android) หรือ App Store (iPhone)"
+class = "muted wrap"
+bounds = [16, 206, 388, 24]
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2. เปิดแอปนั้น กด + แล้วเลือกสแกน QR ส่องที่รูปนี้"
+class = "wrap"
+bounds = [16, 240, 388, 24]
 
 [[control]]
 kind = "picture"
 id = "qr"
-text = "QR สำหรับแอปยืนยันตัวตน"
-bounds = [110, 192, 200, 200]
+text = "QR สำหรับ Google Authenticator หรือ Microsoft Authenticator"
+bounds = [110, 270, 200, 200]
+
+[[control]]
+kind = "label"
+id = "camera"
+text = "กล้องธรรมดาและ LINE สแกนแล้วใช้ไม่ได้ ต้องสแกนจากในแอป"
+class = "muted wrap"
+bounds = [16, 478, 388, 24]
 
 [[control]]
 kind = "label"
 id = "l_secret"
-text = "สแกนไม่ได้: พิมพ์รหัสนี้ในแอปแทน"
-class = "muted"
-bounds = [16, 400, 388, 20]
+text = "สแกนไม่ได้: ในแอปเลือกใส่คีย์เอง แล้วพิมพ์รหัสนี้"
+class = "muted wrap"
+bounds = [16, 508, 388, 24]
 
 [[control]]
 kind = "label"
 id = "secret"
 text = ""
 class = "mono"
-bounds = [16, 422, 388, 24]
+bounds = [16, 534, 388, 24]
 
 [[control]]
 kind = "label"
-id = "step2"
-text = "2. พิมพ์รหัส 6 หลักที่แอปแสดงตอนนี้"
+id = "keep"
+text = "QR และรหัสนี้เป็นความลับ อย่าส่งให้ใคร"
+class = "danger wrap"
+image = "warning"
+bounds = [16, 566, 388, 24]
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3. พิมพ์เลข 6 หลักที่แอปแสดง (เปลี่ยนทุก 30 วินาที ไม่ทันใช้เลขใหม่ได้)"
 class = "wrap"
-bounds = [16, 456, 388, 40]
+bounds = [16, 602, 388, 40]
 
 [[control]]
 kind = "edit"
 id = "code"
 text = ""
 class = "numeric one-time-code"
-bounds = [16, 500, 388, 32]
+bounds = [16, 648, 388, 32]
 
 [[control]]
 kind = "button"
@@ -80,7 +117,7 @@ id = "confirm"
 text = "ยืนยัน"
 class = "primary"
 image = "key"
-bounds = [16, 544, 180, 40]
+bounds = [16, 692, 180, 40]
 on_click = "confirm"
 
 [[control]]
@@ -89,4 +126,4 @@ id = "note"
 text = "มือถือหาย: ตั้งรหัสผ่านใหม่ด้วย PIN ที่จอของเครื่อง แล้วตั้งรหัส 6 หลักใหม่"
 class = "muted note wrap"
 font_size = 9
-bounds = [16, 592, 388, 40]
+bounds = [16, 740, 388, 40]

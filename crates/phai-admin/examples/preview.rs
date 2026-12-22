@@ -1,5 +1,6 @@
 //! The admin pages on this computer with made-up data, to look at the design (Windows too):
 //! `cargo run -p phai-admin --example preview`, then http://127.0.0.1:8099/phai/ (PIN 123456).
+//! `PREVIEW_ADMIN=1` signs in as an admin with no code yet: the page ตั้งรหัส 6 หลัก.
 //! `PREVIEW_CD=1` shows them as on the CD (the installer), with an install halfway.
 
 use phai_admin::{Admin, BackupDone, BackupFile, Disk, Power, Progress, Status, Work};
@@ -56,6 +57,24 @@ impl Work for Fake {
     fn random(&self) -> [u8; 16] {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         t.to_le_bytes()
+    }
+    /// SSH off and no key; `PREVIEW_CODE_KEPT=1` skips ตั้งรหัส 6 หลัก to see the pages behind it (code: any app with the
+    /// secret 20 zero bytes).
+    fn ssh(&self, _cmd: &str, _login: &str, _args: Vec<(String, phai_json::Value)>) -> Result<phai_json::Value, String> {
+        phai_json::parse(r#"{"on":false,"password":false,"host":"","keys":[],"max":16,"drives":[]}"#).map_err(|e| format!("{e:?}"))
+    }
+    fn two_step(&self, _login: &str) -> Option<(Vec<u8>, Option<u64>)> {
+        std::env::var("PREVIEW_CODE_KEPT").ok().map(|_| (vec![0; 20], None))
+    }
+    fn two_step_keep(&self, _login: &str, _kept: Option<(&[u8], u64)>) -> Result<(), String> {
+        Ok(())
+    }
+    /// `PREVIEW_ADMIN=1`: an installed machine's sign-in; any name and password go on to ตั้งรหัส 6 หลัก.
+    fn admins(&self) -> Vec<(String, String)> {
+        if std::env::var("PREVIEW_ADMIN").is_ok() { vec![("preview".into(), "preview".into())] } else { Vec::new() }
+    }
+    fn sign_in(&self, login: &str, _password: &str) -> Result<phai_admin::Signed, phai_admin::Refused> {
+        Ok(phai_admin::Signed { login: login.into(), display: login.into(), admin: true })
     }
     fn pause(&self, _: Duration) {}
     fn log(&self, line: &str) {
