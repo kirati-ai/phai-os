@@ -209,21 +209,49 @@ pub fn size_of(dir: &Path) -> u64 {
         .sum()
 }
 
-/// The Windows programs installed under `home`, by name.
-pub fn windows_apps(home: &Path) -> Vec<WinApp> {
-    let Ok(rd) = std::fs::read_dir(home.join(WIN_APPS)) else { return Vec::new() };
-    let mut v: Vec<WinApp> = rd
+/// Whether Wine is on the machine under `root`, as phai-display looks (`shell::wine_here`): it is on neither
+/// CD since 2026-12-14, and what needs it shows again where someone installed it.
+pub fn wine_here(root: &Path) -> bool {
+    ["usr/bin/wine", "usr/local/bin/wine"].iter().any(|p| root.join(p).is_file())
+}
+
+/// The Windows programs installed under `home`, by name, not sized yet (a box may hold thousands of files).
+/// Without Wine, a box that no program names is listed too, by its own name: nothing can be installing into
+/// it, and `phai-win remove` takes it by its folder's name.
+fn windows_names(home: &Path, wine: bool) -> Vec<WinApp> {
+    let mut v: Vec<WinApp> = std::fs::read_dir(home.join(WIN_APPS))
+        .into_iter()
+        .flatten()
         .flatten()
         .filter_map(|e| {
             let id = e.file_name().to_string_lossy().strip_suffix(".app")?.to_string();
             let text = std::fs::read_to_string(e.path()).ok()?;
             let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).map(|v| v.trim().to_string());
-            let boxed = get("box")?;
-            let size = size_of(&home.join(WIN_BOXES).join(&boxed));
-            Some(WinApp { id, name: get("name")?, boxed, icon: get("icon").filter(|i| !i.is_empty()), size })
+            Some(WinApp { id, name: get("name")?, boxed: get("box")?, icon: get("icon").filter(|i| !i.is_empty()), size: 0 })
         })
         .collect();
+    if !wine {
+        let named: std::collections::HashSet<String> = v.iter().map(|a| a.boxed.clone()).collect();
+        for e in std::fs::read_dir(home.join(WIN_BOXES)).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let id = e.file_name().to_string_lossy().into_owned();
+            // the names phai-win takes for a box
+            if named.contains(&id) || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                continue;
+            }
+            let name = std::fs::read_to_string(e.path().join("name")).map(|n| n.trim().to_string()).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
+            v.push(WinApp { name, boxed: id.clone(), id, icon: None, size: 0 });
+        }
+    }
     v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+/// The same with each box's size.
+pub fn windows_apps(home: &Path, wine: bool) -> Vec<WinApp> {
+    let mut v = windows_names(home, wine);
+    for a in &mut v {
+        a.size = size_of(&home.join(WIN_BOXES).join(&a.boxed));
+    }
     v
 }
 
@@ -257,6 +285,11 @@ pub struct Center {
     /// `winlist`: it draws the rows and takes clicks, ↑ ↓ Home End and the wheel itself).
     pub windows: Vec<WinApp>,
     pub chosen: Option<usize>,
+    /// Wine is on this machine, and the person's home (where phai-win keeps its boxes).
+    pub wine: bool,
+    pub home: PathBuf,
+    /// The page is in the side list: with Wine, or while an earlier Wine's boxes are left to remove.
+    has_windows: bool,
     /// The opening asked of the desktop, its answer awaited, and the program's name.
     asked: Option<(phai_ui::drawn::OwnerAsked, String)>,
 }
@@ -286,13 +319,16 @@ pub fn places() -> Vec<PathBuf> {
 
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, looks: false, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None, asked: None };
+        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), offer: None, work: Work::Idle, looks: false, job: None, installed: None, said: String::new(), windows: Vec::new(), chosen: None, wine: wine_here(Path::new("/")), home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(), has_windows: false, asked: None };
         c.state("กด หาอัปเดต เพื่อดูว่ามีรุ่นใหม่ไหม", &format!("ดูที่ {} และแฟลชไดรฟ์ที่เสียบอยู่", phai_update::web::Site::of_machine().map(|s| s.host).unwrap_or_default()));
         c.show(0);
         c
     }
 
     pub fn show(&mut self, page: usize) {
+        // looked at again at each page, not while on it: after the last box is removed the page stays to say so
+        self.has_windows = self.wine || !windows_names(&self.home, self.wine).is_empty();
+        let page = if page == 2 && !self.has_windows { 0 } else { page };
         self.page = page;
         let id = ["installed", "updates", "windows"][page];
         if page == 2 {
@@ -323,6 +359,8 @@ impl Center {
         let mut rows = vec![Row::new("system", self.system.0.as_str()).more(format!("โปรแกรมของไผ่ {} ตัว", here.len())).icon("ok")];
         rows.extend(here.iter().map(|(file, th, what, size)| {
             let size = if *size == 0 { String::new() } else { format!(" · {}", size_words(*size)) };
+            // without Wine it installs nothing: it only says that such a file does not open
+            let what = if file == "phai-win" && !self.wine { "บอกเมื่อไฟล์เป็นโปรแกรมของ Windows ที่ไผ่เปิดไม่ได้" } else { what };
             let row = Row::new(file.as_str(), th.as_str()).more(format!("{file} · {what}{size}"));
             match crate::icons::of(file, root) {
                 Some((w, h, rgba)) => row.picture(w, h, rgba),
@@ -358,8 +396,7 @@ impl Center {
 
     /// The Windows programs read again (after one is removed, or when the page opens).
     pub fn load_windows(&mut self) {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let apps = windows_apps(&home);
+        let apps = windows_apps(&self.home, self.wine);
         self.set_windows(apps);
     }
 
@@ -388,7 +425,7 @@ impl Center {
         let on_updates = self.page == 1;
         let working = self.work != Work::Idle;
         let on_windows = self.page == 2;
-        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0), ("open", self.page == 0 && self.picked().is_some_and(|p| p.1.is_some())), ("open_note", self.page == 0)] {
+        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("windows", self.has_windows), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0), ("open", self.page == 0 && self.picked().is_some_and(|p| p.1.is_some())), ("open_note", self.page == 0)] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -638,6 +675,7 @@ impl Program for Center {
         if id == "ours" {
             let note = match self.picked() {
                 Some((_, Some(_))) => "",
+                Some((r, None)) if r.id == "phai-win" => "เปิดเองเมื่อดับเบิลคลิกไฟล์ .exe",
                 Some((r, None)) if PROGRAMS.iter().any(|p| p.0 == r.id) => "ทำงานอยู่เบื้องหลัง ไม่มีหน้าต่างให้เปิด",
                 _ => "",
             };
@@ -677,7 +715,9 @@ impl Center {
         let t = phai_surface::look::theme(self.live.theme);
         if self.windows.is_empty() {
             p.text("ยังไม่มีโปรแกรมของ Windows ในเครื่อง", 14.0, r.x, r.y + 18, t.text, false);
-            p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, t.dim, false);
+            if self.wine {
+                p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, t.dim, false);
+            }
         }
         if !self.said.is_empty() {
             p.text(&self.said, 13.0, r.x, r.y + r.h - 12, t.accent, false);
@@ -801,7 +841,7 @@ mod tests {
         std::os::unix::fs::symlink("/", home.join(WIN_BOXES).join("7-zip/wine/z:")).unwrap();
         std::fs::write(home.join(WIN_APPS).join("7-zip.app"), "name=7-Zip File Manager\nbox=7-zip\nexe=C:\\x.lnk\n").unwrap();
         std::fs::write(home.join(WIN_APPS).join("putty.app"), "name=PuTTY\nbox=putty\nexe=/p/putty.exe\nicon=/nowhere.png\n").unwrap();
-        let v = windows_apps(&home);
+        let v = windows_apps(&home, true);
         assert_eq!(v.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["7-Zip File Manager", "PuTTY"]);
         assert_eq!(v[0].size, 3000, "the box's files, the link to / not followed");
         assert_eq!(v[1].icon.as_deref(), Some("/nowhere.png"));
@@ -829,6 +869,68 @@ mod tests {
         phai_ui::drawn::key(&mut c, phai_ui::drawn::Key::Delete, None);
         assert!(c.live().dialog.as_ref().is_some_and(|d| d.message.contains("7-Zip")));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Without Wine there is no โปรแกรม Windows page: not in the side list, not by a click where it was, by Tab and
+    /// Enter, or by its name; with Wine it is back; an earlier Wine's boxes keep it until they are removed.
+    #[test]
+    fn the_windows_page_only_where_it_can_do_something() {
+        use phai_ui::drawn::{click, key, Key};
+        let base = std::env::temp_dir().join(format!("phai-center-nowine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join(WIN_APPS)).unwrap();
+        std::fs::create_dir_all(home.join(WIN_BOXES)).unwrap();
+        assert!(!wine_here(&base));
+        std::fs::create_dir_all(base.join("usr/bin/wine")).unwrap();
+        assert!(!wine_here(&base), "a folder of that name is not Wine");
+        std::fs::create_dir_all(base.join("usr/local/bin")).unwrap();
+        std::fs::write(base.join("usr/local/bin/wine"), "x").unwrap();
+        assert!(wine_here(&base));
+
+        let mut c = Center::new("VARIANT_ID=server\n");
+        (c.wine, c.home) = (false, home.clone());
+        c.set_ours(edition_programs("server"), 0);
+        c.show(2);
+        assert_eq!(c.page, 0, "asked for by name: the first page");
+        assert!(c.live().hidden.contains("windows") && c.live().hidden.contains("winlist"));
+        let nav = FORM.rect(Rect::new(0, 0, 760, 520), "windows").unwrap();
+        click(&mut c, nav.x + 20, nav.y + 10);
+        assert_eq!(c.page, 0);
+        for _ in 0..12 {
+            key(&mut c, Key::Tab, None);
+            key(&mut c, Key::Enter, None);
+            assert_ne!(c.page, 2, "Tab and Enter do not reach it");
+        }
+        // phai-win's row promises nothing, and no เปิด
+        c.show(0);
+        c.set_ours(edition_programs("server"), 0);
+        let i = c.live().lists["ours"].rows.iter().position(|r| r.id == "phai-win").expect("on both CDs");
+        assert!(!c.live().lists["ours"].rows[i].more.contains("ติดตั้ง"));
+        c.live.lists.get_mut("ours").unwrap().chosen = Some(i);
+        Program::chose(&mut c, "ours", i);
+        assert!(c.live().hidden.contains("open") && c.live().text["open_note"].contains(".exe"));
+
+        // a box no program names, one phai-win would not take, a stray file: the first alone is listed
+        std::fs::create_dir_all(home.join(WIN_BOXES).join("putty")).unwrap();
+        std::fs::write(home.join(WIN_BOXES).join("putty/name"), "PuTTY\n").unwrap();
+        std::fs::create_dir_all(home.join(WIN_BOXES).join("a b")).unwrap();
+        std::fs::write(home.join(WIN_BOXES).join("note"), "x").unwrap();
+        c.show(2);
+        assert!(c.page == 2 && !c.live().hidden.contains("windows"), "an earlier Wine's box: kept");
+        assert_eq!(c.windows.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect::<Vec<_>>(), [("putty", "PuTTY")]);
+        assert!(windows_apps(&home, true).is_empty(), "with Wine it may be one being installed");
+        // removed: the page stays to say so, and is gone from the list when another is opened
+        std::fs::remove_dir_all(home.join(WIN_BOXES).join("putty")).unwrap();
+        c.load_windows();
+        assert!(c.page == 2 && c.windows.is_empty() && !c.live().hidden.contains("windows"));
+        c.show(1);
+        assert!(c.live().hidden.contains("windows"));
+        // Wine installed: back, with nothing in it yet
+        c.wine = true;
+        c.show(2);
+        assert!(c.page == 2 && !c.live().hidden.contains("windows"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Files on a flash drive and the website's list: the newest for this machine is offered, what is new in every

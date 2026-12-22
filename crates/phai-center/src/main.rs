@@ -32,6 +32,8 @@ fn main() {
         c.show(1);
     }
     if args.iter().any(|a| a == "windows") {
+        // a picture of the page as a machine with Wine has it; a window without Wine opens on the first page
+        c.wine |= out.is_some();
         c.show(2);
     }
     if let Some(out) = out {
