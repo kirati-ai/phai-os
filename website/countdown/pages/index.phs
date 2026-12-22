@@ -63,6 +63,10 @@
 <section class="card"><h2><?t "ตอนนี้ในป่าไผ่" | "In the grove right now" ?></h2><ul id="now"></ul><p class="small"><?t "สถานะในกล่องนี้เป็นมุกนะครับ" | "The status in this box is a joke" ?> 😄</p></section>
 <section class="card" id="say-card"><h2><?t "แสดงความคิดเห็น" | "Leave a comment" ?> <span class="small" id="count"></span></h2>
 <form method="post" action="?say" id="f">
+<fieldset><legend><?t "เชียร์ฝั่งไหน" | "Whose side are you on?" ?></legend>
+<label class="side"><input type="radio" name="side" value="boss" checked><span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?> <b id="boss"><?= page.said.boss ?></b></span></label>
+<label class="side"><input type="radio" name="side" value="ai"><span>🤖 AI <b id="ai"><?= page.said.ai ?></b></span></label>
+</fieldset>
 <label for="say"><?t "อยากบอกอะไรกับป่าไผ่" | "What would you like to tell the grove?" ?></label><textarea id="say" name="say" maxlength="500" required></textarea>
 <div class="trap" aria-hidden="true"><label for="site">site</label><input id="site" name="site" tabindex="-1" autocomplete="off"></div>
 <button id="send"><?t "ส่งความเห็น" | "Send" ?></button>
@@ -71,7 +75,7 @@
 </form>
 <div id="list" data-count="<?= page.said.count ?>" data-more="<?= page.said.more ?>">
 <?phs for x in &page.said.items { ?>
-<div class="said" data-id="<?= x.id ?>"><time data-at="<?= x.at ?>"></time><p><?= x.say ?></p></div>
+<div class="said" data-id="<?= x.id ?>"><?phs if x.side == "boss" { ?><i>🧑‍💻 <?t "เชียร์เจ้านาย" | "Cheers for the boss" ?></i><?phs } else if x.side == "ai" { ?><i>🤖 <?t "เชียร์ AI" | "Cheers for the AI" ?></i><?phs } ?><time data-at="<?= x.at ?>"></time><p><?= x.say ?></p></div>
 <?phs } ?>
 </div>
 <button type="button" id="more" hidden><?t "ดูเพิ่ม" | "Show more" ?></button>

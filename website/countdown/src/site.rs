@@ -34,17 +34,30 @@ pub fn now_ms() -> u64 {
 pub struct Said {
     pub id: i64,
     pub at: i64,
+    /// Whom they cheer for: one of [`SIDES`], or nothing.
+    pub side: String,
     pub say: String,
 }
-phs::impl_json!(Said { id, at, say });
+phs::impl_json!(Said { id, at, side, say });
+
+/// The owner or the AI (the owner, 2026-12-22: who comments says whose side they cheer for).
+pub const SIDES: [&str; 2] = ["boss", "ai"];
+
+/// What the form sent, only if it is a side.
+pub fn side(sent: &str) -> &'static str {
+    SIDES.into_iter().find(|s| *s == sent).unwrap_or("")
+}
 
 #[derive(Clone)]
 pub struct Some_ {
     pub count: i64,
+    /// Comments shown that cheer for each side.
+    pub boss: i64,
+    pub ai: i64,
     pub items: Vec<Said>,
     pub more: bool,
 }
-phs::impl_json!(Some_ { count, items, more });
+phs::impl_json!(Some_ { count, boss, ai, items, more });
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Got {
@@ -106,9 +119,10 @@ fn open_at(path: &Path) -> Result<Db> {
     // another connection writing (or the newer version of this program) is waited for, not an error
     db.set_busy_timeout(5000);
     db.execute(
-        // `who`: a name people could leave until 2026-12-22; empty since
+        // `who`: whom they cheer for (SIDES), empty: neither
         "CREATE TABLE IF NOT EXISTS said (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, state INTEGER NOT NULL, who TEXT NOT NULL, say TEXT NOT NULL);
-         CREATE INDEX IF NOT EXISTS said_state ON said (state, id);",
+         CREATE INDEX IF NOT EXISTS said_state ON said (state, id);
+         CREATE INDEX IF NOT EXISTS said_side ON said (state, who);",
         &[],
     )?;
     Ok(Db(db))
@@ -127,21 +141,27 @@ impl Db {
     pub fn some(&self, before: Option<i64>) -> Result<Some_> {
         // phs-audit: ok one constant text, every value a parameter
         let q = self.0.query(
-            "SELECT id, at, say FROM said WHERE state = 1 AND id < ? ORDER BY id DESC LIMIT ?",
+            "SELECT id, at, who, say FROM said WHERE state = 1 AND id < ? ORDER BY id DESC LIMIT ?",
             &[before.unwrap_or(i64::MAX).into(), (STEP as i64 + 1).into()],
         )?;
         let mut items: Vec<Said> = Vec::new();
         for r in q.rows.iter() {
             let int = |i: usize| if let Value::Integer(n) = &r[i] { *n } else { 0 };
             let text = |i: usize| if let Value::Text(s) = &r[i] { s.to_string() } else { String::new() };
-            items.push(Said { id: int(0), at: int(1), say: text(2) });
+            items.push(Said { id: int(0), at: int(1), side: side(&text(2)).into(), say: text(3) });
         }
         let more = items.len() > STEP;
         items.truncate(STEP);
-        Ok(Some_ { count: self.number("SELECT count(*) FROM said WHERE state = 1")?, items, more })
+        Ok(Some_ {
+            count: self.number("SELECT count(*) FROM said WHERE state = 1")?,
+            boss: self.number("SELECT count(*) FROM said WHERE state = 1 AND who = 'boss'")?,
+            ai: self.number("SELECT count(*) FROM said WHERE state = 1 AND who = 'ai'")?,
+            items,
+            more,
+        })
     }
 
-    pub fn add(&self, gate: &Mutex<Gate>, now: Instant, from: Option<IpAddr>, say: &str) -> Result<Got> {
+    pub fn add(&self, gate: &Mutex<Gate>, now: Instant, from: Option<IpAddr>, for_: &str, say: &str) -> Result<Got> {
         let say = clean(say, SAY);
         if say.is_empty() {
             return Ok(Got::Empty);
@@ -160,7 +180,7 @@ impl Db {
         let state: i64 = if held { 0 } else { 1 };
         self.0.execute(
             "INSERT INTO said (at, state, who, say) VALUES (?, ?, ?, ?)",
-            &[(now_ms() as i64).into(), state.into(), "".into(), say.as_str().into()],
+            &[(now_ms() as i64).into(), state.into(), side(for_).into(), say.as_str().into()],
         )?;
         Ok(if held { Got::Held } else { Got::Shown })
     }
@@ -182,8 +202,8 @@ pub fn newest(db: &Db) -> Result<Some_> {
     Ok(s)
 }
 
-pub fn leave(db: &Db, from: Option<IpAddr>, say: &str) -> Result<Got> {
-    let got = db.add(&GATE, Instant::now(), from, say)?;
+pub fn leave(db: &Db, from: Option<IpAddr>, for_: &str, say: &str) -> Result<Got> {
+    let got = db.add(&GATE, Instant::now(), from, for_, say)?;
     // the one who sent it sees it on the next page
     *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(got)
@@ -390,22 +410,22 @@ mod tests {
         let g = Mutex::new(Gate::default());
         let t = Instant::now();
         let odd = "'); DROP TABLE said; --\n<b>\\สอง";
-        assert_eq!(b.add(&g, t, ip(1), odd).unwrap(), Got::Shown);
-        assert_eq!(b.add(&g, t, ip(1), "ดู https://x.example").unwrap(), Got::Held);
-        assert_eq!(b.add(&g, t, ip(1), " \n ").unwrap(), Got::Empty);
+        assert_eq!(b.add(&g, t, ip(1), "ai", odd).unwrap(), Got::Shown);
+        assert_eq!(b.add(&g, t, ip(1), "boss", "ดู https://x.example").unwrap(), Got::Held);
+        assert_eq!(b.add(&g, t, ip(1), "", " \n ").unwrap(), Got::Empty);
         let c = open_at(&p).unwrap();
         let s = c.some(None).unwrap();
-        assert_eq!((s.count, s.items[0].say.as_str(), s.more), (1, odd, false));
+        assert_eq!((s.count, s.boss, s.ai, s.items[0].side.as_str(), s.items[0].say.as_str(), s.more), (1, 0, 1, "ai", odd, false));
         c.0.execute("UPDATE said SET state = 1 WHERE id = 2; UPDATE said SET state = 2 WHERE id = 1;", &[]).unwrap();
         assert_eq!(b.some(None).unwrap().items.iter().map(|x| x.id).collect::<Vec<_>>(), [2]);
         c.0.execute("UPDATE said SET state = 2", &[]).unwrap();
         for i in 0..70 {
-            assert_eq!(b.add(&g, t, ip(100 + i), &format!("ความเห็น {i}")).unwrap(), Got::Shown);
+            assert_eq!(b.add(&g, t, ip(100 + i), ["boss", "ai", "<b>", ""][i as usize % 4], &format!("ความเห็น {i}")).unwrap(), Got::Shown);
         }
         let (mut seen, mut before) = (0, None);
         loop {
             let s = b.some(before).unwrap();
-            assert_eq!(s.count, 70);
+            assert_eq!((s.count, s.boss, s.ai), (70, 18, 18));
             seen += s.items.len();
             before = s.items.last().map(|x| x.id);
             if !s.more {
@@ -448,7 +468,7 @@ mod tests {
                     let g = Mutex::new(Gate::default());
                     let db = open_at(p).unwrap();
                     for i in 0..50 {
-                        assert_eq!(db.add(&g, t, ip(i), &format!("{w} {i}")).unwrap(), Got::Shown);
+                        assert_eq!(db.add(&g, t, ip(i), "boss", &format!("{w} {i}")).unwrap(), Got::Shown);
                         db.some(None).unwrap();
                     }
                 });

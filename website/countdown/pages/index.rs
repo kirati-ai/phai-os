@@ -31,7 +31,7 @@ pub fn words(req: &Request, g: Got) -> &'static str {
 }
 
 form! {
-    pub struct Say { say: Option<String>, site: Option<String> }
+    pub struct Say { side: Option<String>, say: Option<String>, site: Option<String> }
 }
 
 pub struct Told {
@@ -48,7 +48,7 @@ pub fn post_say(req: &Request, db: &Db, f: Say) -> Result<Reply> {
         Got::Held
     } else {
         let from = req.ip().map(phs::guard::bucket);
-        leave(db, from, f.say.as_deref().unwrap_or(""))?
+        leave(db, from, f.side.as_deref().unwrap_or(""), f.say.as_deref().unwrap_or(""))?
     };
     if req.header("x-say").is_some() {
         return Ok(Reply::json(&Told { ok: matches!(got, Got::Shown | Got::Held), words: words(req, got).into(), said: db.some(None)? }));
