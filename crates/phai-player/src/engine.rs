@@ -882,11 +882,16 @@ fn sound_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: Option<Track>, mut o
     // the time (ns) of the end of what was written to the device
     let mut written_end = 0u64;
     let mut held = false;
+    // a packet come while held, kept until the sound goes on
+    let mut kept: Option<Item> = None;
     loop {
-        let item = match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(i) => Some(i),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return,
+        let item = match kept.take() {
+            Some(i) => Some(i),
+            None => match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(i) => Some(i),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
         };
         if sh.stop.load(Ordering::Relaxed) {
             return;
@@ -898,6 +903,13 @@ fn sound_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: Option<Track>, mut o
             if let Some(s) = &mut sink {
                 s.pause(paused);
             }
+        }
+        // held: nothing written (the write would wait for this very thread to let the device go on);
+        // a jump still goes through, as the packets of before it are of another generation
+        if paused && matches!(&item, Some(Item::Packet(g, _)) if *g == sh.gen.load(Ordering::SeqCst)) {
+            kept = item;
+            std::thread::sleep(Duration::from_millis(15));
+            continue;
         }
         // the clock, from the device (while it plays at the film's own speed)
         if let Some(s) = &sink {
@@ -1140,5 +1152,109 @@ mod tests {
         c.set(0);
         std::thread::sleep(Duration::from_millis(20));
         assert!(c.now() >= 38_000_000, "{}", c.now());
+    }
+
+    /// A device as PipeWire's corked stream or a paused card is with nothing free in it: a write while held waits until
+    /// the sound goes on. (held, frames heard, times a write waited)
+    #[derive(Clone, Default)]
+    struct Corked(Arc<Mutex<(bool, u64, u64)>>);
+    impl Sink for Corked {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+        fn write(&mut self, frames: &[f32]) -> Result<(), String> {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let mut m = self.0.lock().unwrap();
+                if !m.0 {
+                    m.1 += (frames.len() / 2) as u64;
+                    return Ok(());
+                }
+                m.2 += 1;
+                drop(m);
+                if Instant::now() > until {
+                    return Err("stuck".into());
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        fn pause(&mut self, held: bool) {
+            self.0.lock().unwrap().0 = held;
+        }
+        fn flush(&mut self) {}
+        fn delay(&self) -> f64 {
+            0.0
+        }
+        fn name(&self) -> String {
+            String::new()
+        }
+    }
+
+    /// Held, the sound thread gives its device nothing (a write there waits for the very thread that would let it go
+    /// on); a jump while held goes through; going on, the sound goes on.
+    #[test]
+    fn the_sound_goes_on_after_a_pause() {
+        let sh = Arc::new(Shared {
+            gen: AtomicU64::new(1),
+            paused: AtomicBool::new(false),
+            clock: Mutex::new(Clock { base: 0, at: Instant::now(), running: true, speed: 1.0 }),
+            sound_clock: AtomicBool::new(false),
+            frames: Default::default(),
+            target: Mutex::new((0, 0)),
+            volume: AtomicU32::new(1f32.to_bits()),
+            cues: Default::default(),
+            notes: Default::default(),
+            read_all: AtomicBool::new(false),
+            video_done: AtomicBool::new(false),
+            dropped: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+        });
+        // MPEG-1 Layer III, 128 kbit/s, 48 kHz, stereo: silent frames of 384 bytes, 24 ms each
+        let mut mp3 = vec![0u8; 384];
+        mp3[..4].copy_from_slice(&[0xFF, 0xFB, 0x94, 0x00]);
+        let track = Track { id: 1, kind: Kind::Audio, codec: "A_MPEG/L3".into(), private: vec![], language: String::new(), width: 0, height: 0, rate: 48_000, channels: 2 };
+        let packet = |gen: u64, i: u64| Item::Packet(gen, Packet { track: 1, pts_ns: i * 24_000_000, data: mp3.clone(), duration_ns: None, keyframe: true, offset: 0 });
+        let dev = Corked::default();
+        let (tx, rx) = mpsc::sync_channel::<Item>(AUDIO_DEPTH);
+        let (s2, d2) = (sh.clone(), dev.clone());
+        let t = std::thread::spawn(move || sound_thread(s2, rx, Some(track), Box::new(move |_, _| Ok(Box::new(d2.clone()))), String::new()));
+        let heard = || dev.0.lock().unwrap().1;
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(3);
+            while !ok() {
+                assert!(Instant::now() < until, "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        (0..10).for_each(|i| tx.send(packet(1, i)).unwrap());
+        wait("it plays", &|| heard() >= 9 * 1152);
+        // held, with more of the film coming
+        sh.paused.store(true, Ordering::Relaxed);
+        wait("the device is held", &|| dev.0.lock().unwrap().0);
+        (10..20).for_each(|i| tx.send(packet(1, i)).unwrap());
+        std::thread::sleep(Duration::from_millis(150));
+        let before = heard();
+        assert_eq!(dev.0.lock().unwrap().2, 0, "a held device was written to");
+        sh.paused.store(false, Ordering::Relaxed);
+        wait("the sound goes on after the pause", &|| heard() >= before + 9 * 1152);
+        // held, and a jump
+        sh.paused.store(true, Ordering::Relaxed);
+        wait("held again", &|| dev.0.lock().unwrap().0);
+        (20..30).for_each(|i| tx.send(packet(1, i)).unwrap());
+        sh.gen.store(2, Ordering::SeqCst);
+        tx.send(Item::Flush(2, 0)).unwrap();
+        (0..10).for_each(|i| tx.send(packet(2, i)).unwrap());
+        std::thread::sleep(Duration::from_millis(150));
+        let before = heard();
+        sh.paused.store(false, Ordering::Relaxed);
+        wait("the sound goes on after a jump while held", &|| heard() >= before + 9 * 1152);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(heard() <= before + 10 * 1152, "nothing of before the jump");
+        // the film closed while held: the thread ends
+        sh.paused.store(true, Ordering::Relaxed);
+        tx.send(packet(2, 10)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        sh.stop.store(true, Ordering::Relaxed);
+        wait("it ends", &|| t.is_finished());
     }
 }
