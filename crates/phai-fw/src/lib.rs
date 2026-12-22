@@ -5,11 +5,14 @@
 //! over netlink (NETLINK_NETFILTER, linux/netfilter/nfnetlink.h and nf_tables.h, the kernel's
 //! own interface), so the whole set changes at once or not at all.
 //!
+//! On Phai's own kernel the same rules go to its `/dev/phai-filter` instead ([`phai_kernel`]).
+//!
 //! [`base`] is the ruleset Alpine ships in /etc/nftables.nft, rule for rule; [`conf`] adds the
 //! ports Phai opens (/etc/phai/firewall.conf).
 
 pub mod conf;
 pub mod nft;
+pub mod phai_kernel;
 pub mod seen;
 #[cfg(target_os = "linux")]
 pub mod net;

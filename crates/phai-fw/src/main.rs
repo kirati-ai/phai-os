@@ -19,6 +19,8 @@
 //!   phai-fw show [--conf FILE]    print the rules that `apply` would put in place
 //!   phai-fw scan HOST [--udp] [FIRST-LAST]   what another machine sees: open, closed, filtered
 
+#[cfg(target_os = "linux")]
+use phai_fw::phai_kernel;
 use phai_fw::{conf, Ruleset};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
@@ -83,8 +85,19 @@ fn refresh(service: Option<&str>, path: Option<String>) -> Result<(), String> {
     ruleset(path).and_then(|(rs, _)| apply(&rs))
 }
 
+/// Whether the rules go to Phai's own kernel (and not to Linux's nf_tables).
+#[cfg(target_os = "linux")]
+fn on_phai() -> Result<bool, String> {
+    phai_kernel::here().map_err(|e| format!("{}: {e}", phai_kernel::DOOR))
+}
+
 #[cfg(target_os = "linux")]
 fn apply(rs: &Ruleset) -> Result<(), String> {
+    if on_phai()? {
+        phai_kernel::send(&phai_kernel::set(rs)?).map_err(|e| format!("Phai's kernel refused the rules: {e}"))?;
+        println!("phai-fw: {} rules in Phai's kernel", rs.len());
+        return Ok(());
+    }
     let (batch, seqs) = phai_fw::nft::apply(rs, 1);
     phai_fw::net::send_batch(&batch, &seqs).map_err(|e| format!("the kernel refused the rules: {e}"))?;
     println!("phai-fw: {} rules in table inet {}", rs.len(), rs.table);
@@ -102,7 +115,12 @@ fn closed(why: String) -> String {
 
 #[cfg(target_os = "linux")]
 fn close() -> Result<&'static str, String> {
-    if phai_fw::net::table("phai").is_ok_and(|t| phai_fw::seen::open(&t).is_none()) {
+    let there = if on_phai()? {
+        phai_kernel::counters().is_ok_and(|c| phai_kernel::keeps_out(&c))
+    } else {
+        phai_fw::net::table("phai").is_ok_and(|t| phai_fw::seen::open(&t).is_none())
+    };
+    if there {
         return Ok("the rules from before stay");
     }
     apply(&Ruleset::new(&[])).map(|_| "no rules were there, so every port is closed until phai-fw apply works")
@@ -111,16 +129,25 @@ fn close() -> Result<&'static str, String> {
 #[cfg(target_os = "linux")]
 fn status(path: Option<String>) -> ExitCode {
     use phai_fw::seen::{open, standing, Standing};
-    let t = match phai_fw::net::table("phai") {
-        Ok(t) => t,
+    let phai = on_phai();
+    let asked = match &phai {
+        Ok(true) => phai_kernel::counters().map(|c| match ruleset(path) {
+            Ok((rs, _)) => phai_kernel::standing(&c, &rs),
+            Err(e) if phai_kernel::keeps_out(&c) => Standing::Differs(e),
+            Err(_) => phai_kernel::standing(&c, &Ruleset::new(&[])),
+        }),
+        Ok(false) => phai_fw::net::table("phai").map(|t| match ruleset(path) {
+            Ok((rs, _)) => standing(&t, &rs),
+            Err(e) => open(&t).map(Standing::NotThere).unwrap_or(Standing::Differs(e)),
+        }),
+        Err(e) => Err(std::io::Error::other(e.clone())),
+    };
+    let s = match asked {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("phai-fw: cannot ask the kernel for its rules: {e}");
             return ExitCode::from(4);
         }
-    };
-    let s = match ruleset(path) {
-        Ok((rs, _)) => standing(&t, &rs),
-        Err(e) => open(&t).map(Standing::NotThere).unwrap_or(Standing::Differs(e)),
     };
     match s {
         Standing::AsConf(n) => {
@@ -140,6 +167,9 @@ fn status(path: Option<String>) -> ExitCode {
 
 #[cfg(target_os = "linux")]
 fn off() -> Result<(), String> {
+    if on_phai()? {
+        return phai_kernel::send(&phai_kernel::open()).map_err(|e| e.to_string());
+    }
     let (batch, seqs) = phai_fw::nft::remove("phai", 1);
     phai_fw::net::send_batch(&batch, &seqs).map_err(|e| e.to_string())
 }

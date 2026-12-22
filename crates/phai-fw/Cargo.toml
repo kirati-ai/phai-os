@@ -8,3 +8,5 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+# Phai's own kernel's rules and their bytes (a workspace of its own)
+phai-filter = { path = "../../kernel/crates/phai-filter" }

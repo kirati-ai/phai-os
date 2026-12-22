@@ -1349,6 +1349,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-filter"
+version = "0.1.0"
+dependencies = [
+ "phai-fw",
+ "phai-watched",
+]
+
+[[package]]
 name = "phai-font"
 version = "1.0.0"
 dependencies = [
@@ -1459,6 +1467,9 @@ dependencies = [
 [[package]]
 name = "phai-fw"
 version = "1.0.0"
+dependencies = [
+ "phai-filter",
+]
 
 [[package]]
 name = "phai-gpu"
@@ -1967,6 +1978,10 @@ dependencies = [
  "phai-sys",
  "phai-tls",
 ]
+
+[[package]]
+name = "phai-watched"
+version = "0.1.0"
 
 [[package]]
 name = "phai-wayland"
