@@ -35,6 +35,11 @@ fn main() {
         if a.iter().any(|v| v == "plain") {
             l.wallpaper = phai_surface::look::Wallpaper::Plain;
         }
+        // `wall=lake|grove|dawn|ribbon`: one of Phai's own pictures
+        if let Some(n) = a.iter().find_map(|v| v.strip_prefix("wall=")) {
+            use phai_surface::look::Wallpaper as W;
+            l.wallpaper = match n { "grove" => W::Grove, "dawn" => W::Dawn, "ribbon" => W::Ribbon, _ => W::Lake };
+        }
         if a.iter().any(|v| v == "light") {
             l.mode = phai_surface::look::Mode::Light;
         } else if a.iter().any(|v| v == "dark") {
