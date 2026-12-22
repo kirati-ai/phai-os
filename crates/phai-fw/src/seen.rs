@@ -194,3 +194,25 @@ pub fn standing(t: &Table, want: &Ruleset) -> Standing {
     }
     Standing::AsConf(want.len())
 }
+
+/// What `phai-fw renew` does, after an update brought another phai-fw.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Renew {
+    /// The file's rules go in again.
+    PutIn,
+    /// Nothing to do: why.
+    AsItIs(String),
+    /// The rules from before stay: what is wrong with the file.
+    Kept(String),
+}
+
+/// `file` is what is wrong with firewall.conf, if anything. An update turns no firewall on that a keeper turned off, and
+/// puts in no file that is not whole: what is open by the rules there now stays open until somebody has looked at it.
+pub fn renew(now: &Standing, file: Result<(), String>) -> Renew {
+    match (now, file) {
+        (Standing::NotThere(_), _) => Renew::AsItIs("the firewall is off, and is left off".into()),
+        (_, Err(why)) => Renew::Kept(why),
+        (Standing::AsConf(n), Ok(())) => Renew::AsItIs(format!("in place already: {n} rules")),
+        (Standing::Differs(_), Ok(())) => Renew::PutIn,
+    }
+}

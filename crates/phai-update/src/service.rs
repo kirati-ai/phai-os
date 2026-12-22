@@ -33,6 +33,12 @@ pub fn serve() -> std::io::Result<()> {
         Ok(None) => {}
         Err(e) => eprintln!("phai-update: finishing a stopped update: {e}"),
     }
+    // under the lock, as an install is: phaid may be at one
+    if let Ok(held) = std::fs::create_dir_all(STATE_DIR).and_then(|()| std::fs::File::create(Path::new(STATE_DIR).join("lock"))) {
+        if held.lock().is_ok() {
+            crate::firewall::renew(Path::new(STATE_DIR));
+        }
+    }
     let _ = std::fs::remove_file(SOCKET);
     let l = UnixListener::bind(SOCKET)?;
     // anyone may knock; who they are is asked of the kernel below

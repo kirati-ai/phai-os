@@ -6,6 +6,7 @@
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+pub mod firewall;
 pub mod releases;
 #[cfg(unix)]
 pub mod service;
@@ -404,6 +405,7 @@ pub fn install(data: &[u8], said: &dyn Fn(Doing)) -> Result<(Update, String, pha
     let before = phai_backup::backup(&o).map_err(|e| Error::Backup(e.to_string()))?;
     said(Doing::Applying);
     apply(&u, Path::new("/"), state, None)?;
+    firewall::renew(state);
     Ok((u, now, before))
 }
 

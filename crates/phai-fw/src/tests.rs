@@ -607,3 +607,22 @@ fn an_installed_server_has_the_file() {
     assert!(none.input.iter().all(|r| r.verdict != Verdict::Accept || !r.matches.iter().any(|m| matches!(m, Match::L4proto(TCP)))), "no file: no TCP port");
     assert_eq!(none.input[0].matches, [Match::IifName("lo".into())], "and the machine itself goes on");
 }
+
+/// After an update: rules by another phai-fw are put in again by this one, and nothing else is changed.
+#[test]
+fn renew_puts_in_only_a_whole_file_where_the_firewall_is_on() {
+    use seen::{renew, standing, table, Renew, Standing};
+    let rs = Ruleset::new(&conf::default_ports());
+    let now = table("phai", &as_dumped(&rs));
+    let mut old = now.clone();
+    old.chains.iter_mut().flat_map(|c| &mut c.rules).for_each(|r| r.print = None);
+    assert_eq!(renew(&standing(&old, &rs), Ok(())), Renew::PutIn);
+    assert!(matches!(renew(&standing(&now, &rs), Ok(())), Renew::AsItIs(_)));
+    let cut = || Err("line 3: cut".to_string());
+    assert_eq!(renew(&standing(&old, &rs), cut()), Renew::Kept("line 3: cut".into()));
+    assert_eq!(renew(&standing(&now, &rs), cut()), Renew::Kept("line 3: cut".into()));
+    // turned off by the keeper: an update does not turn it on, whatever the file
+    let off = standing(&table("phai", &[]), &rs);
+    assert!(matches!(off, Standing::NotThere(_)));
+    assert!(matches!((renew(&off, Ok(())), renew(&off, cut())), (Renew::AsItIs(_), Renew::AsItIs(_))));
+}

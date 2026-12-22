@@ -13,6 +13,9 @@
 //!   phai-fw status [--conf FILE]  what the kernel holds now, beside the file: 0 the file's rules,
 //!                                 1 rules there but not the file's, 3 none, 4 it cannot be asked,
 //!                                 5 there is no file, and every port is closed
+//!   phai-fw renew                 after an update brought another phai-fw (phai-update runs it): the file's
+//!                                 rules put in again by this one, when the firewall is on and the file
+//!                                 is whole; else what is there stays, and that is said
 //!   phai-fw restore               write the firewall.conf Phai Server comes with, only where there is
 //!                                 none, and put it in place
 //!
@@ -45,6 +48,7 @@ fn main() -> ExitCode {
             }
         }),
         Some("apply") => apply_file(conf_path),
+        Some("renew") => renew(conf_path).map(|said| println!("phai-fw: {said}")),
         Some("restore") => file::File::default().restore().and_then(|()| {
             println!("phai-fw: {} is back as Phai Server comes with it", conf::PATH);
             apply_file(None)
@@ -55,7 +59,7 @@ fn main() -> ExitCode {
         Some("status") => return status(conf_path),
         Some("scan") if args.len() > 1 => scan(&args[1], args.iter().any(|a| a == "--udp"), args.iter().skip(2).find(|a| a.contains('-') && !a.starts_with("--"))),
         _ => {
-            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | close | status [--conf FILE] | restore | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
+            eprintln!("usage: phai-fw apply [--conf FILE] | refresh [SERVICE] | off | close | status [--conf FILE] | renew | restore | show [--conf FILE] | scan HOST [--udp] [FIRST-LAST]");
             return ExitCode::from(2);
         }
     };
@@ -171,22 +175,42 @@ fn close() -> Result<&'static str, String> {
     apply(&Ruleset::new(&[])).map(|_| "no rules were there, so every port is closed until phai-fw apply works")
 }
 
+/// What the kernel holds, beside `rs`.
+#[cfg(target_os = "linux")]
+fn kernels(rs: &Ruleset) -> std::io::Result<phai_fw::seen::Standing> {
+    if on_phai().map_err(std::io::Error::other)? {
+        phai_kernel::counters().map(|c| phai_kernel::standing(&c, rs))
+    } else {
+        phai_fw::net::table(&rs.table).map(|t| phai_fw::seen::standing(&t, rs))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn renew(path: Option<String>) -> Result<String, String> {
+    use phai_fw::seen::{renew, Renew};
+    let _held = file::hold(std::path::Path::new(file::LOCK)).map_err(|e| format!("{}: {e}; the rules from before stay", file::LOCK))?;
+    let (rules, wrong) = match ruleset(path) {
+        Ok(s) => (s.rules, s.wrong),
+        Err(e) => (Ruleset::new(&[]), Some(e)),
+    };
+    let now = kernels(&rules).map_err(|e| format!("cannot ask the kernel for its rules: {e}; they stay as they are"))?;
+    match renew(&now, wrong.map_or(Ok(()), Err)) {
+        Renew::AsItIs(why) => Ok(why),
+        Renew::Kept(why) => Err(format!("{why}; the rules from before stay")),
+        Renew::PutIn => apply(&rules).map(|()| "put in again by this phai-fw".into()).map_err(|e| format!("{e}; the rules from before stay")),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn status(path: Option<String>) -> ExitCode {
-    use phai_fw::seen::{open, standing, Standing};
-    let phai = on_phai();
-    let asked = match &phai {
-        Ok(true) => phai_kernel::counters().map(|c| match ruleset(path) {
-            Ok(s) => beside(phai_kernel::standing(&c, &s.rules), &s),
-            Err(e) if phai_kernel::keeps_out(&c) => Standing::Differs(e),
-            Err(_) => phai_kernel::standing(&c, &Ruleset::new(&[])),
-        }),
-        Ok(false) => phai_fw::net::table("phai").map(|t| match ruleset(path) {
-            Ok(s) => beside(standing(&t, &s.rules), &s),
-            Err(e) => open(&t).map(Standing::NotThere).unwrap_or(Standing::Differs(e)),
-        }),
-        Err(e) => Err(std::io::Error::other(e.clone())),
-    };
+    use phai_fw::seen::Standing;
+    let file = ruleset(path);
+    let none = Ruleset::new(&[]);
+    let asked = kernels(file.as_ref().map_or(&none, |s| &s.rules)).map(|now| match (now, file) {
+        (now, Ok(s)) => beside(now, &s),
+        (Standing::NotThere(why), Err(_)) => Standing::NotThere(why),
+        (_, Err(e)) => Standing::Differs(e),
+    });
     let s = match asked {
         Ok(s) => s,
         Err(e) => {
@@ -256,6 +280,11 @@ fn close() -> Result<&'static str, String> {
 fn status(_: Option<String>) -> ExitCode {
     eprintln!("phai-fw: the rules are in Linux's kernel");
     ExitCode::from(4)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn renew(_: Option<String>) -> Result<String, String> {
+    apply(&Ruleset::new(&[])).map(|()| String::new())
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -77,6 +77,9 @@ either, so the file stays as it was (with none at all, `phai-fw` keeps every por
 5. Put each staged file in place with `rename` (atomic: a file is the old one or the new one, never
    half), flushing each directory.
 6. Write the journal `done <version>`, remove the staged files.
+7. When `phai-fw` is another than before, run `phai-fw renew`: the file's rules go in again by the new one, if the firewall
+   is on and `firewall.conf` is whole; else the rules from before stay, and the log says why. `phai-update serve` asks
+   this at its start too, for an update that an older updater or a power cut left at step 6.
 
 A power cut before step 4 leaves the old system untouched (staged files are thrown away at the
 next update). A power cut after step 4 leaves some files new and some old: every one of them is a
