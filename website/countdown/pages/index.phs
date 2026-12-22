@@ -62,10 +62,15 @@
 <p class="when"><?t "เที่ยงคืนวันที่ 25 ธันวาคม 2569 เวลาไทย" | "Midnight, 25 December 2026, Thai time" ?> 🎄</p>
 <section class="card"><h2><?t "ตอนนี้ในป่าไผ่" | "In the grove right now" ?></h2><ul id="now"></ul><p class="small"><?t "สถานะในกล่องนี้เป็นมุกนะครับ" | "The status in this box is a joke" ?> 😄</p></section>
 <section class="card" id="say-card"><h2><?t "แสดงความคิดเห็น" | "Leave a comment" ?> <span class="small" id="count"></span></h2>
+<?phs let most = page.said.boss.max(page.said.ai).max(1); ?>
+<div id="score" role="group" aria-label="<?t "คะแนนเชียร์" | "The score" ?>">
+<span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?></span><progress id="boss" value="<?= page.said.boss ?>" max="<?= most ?>" aria-label="<?t "เจ้านาย" | "The boss" ?>"></progress><b id="bossn"><?= page.said.boss ?></b>
+<span>🤖 AI</span><progress id="ai" value="<?= page.said.ai ?>" max="<?= most ?>" aria-label="AI"></progress><b id="ain"><?= page.said.ai ?></b>
+</div>
 <form method="post" action="?say" id="f">
 <fieldset><legend><?t "เชียร์ฝั่งไหน" | "Whose side are you on?" ?></legend>
-<label class="side"><input type="radio" name="side" value="boss" checked><span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?> <b id="boss"><?= page.said.boss ?></b></span></label>
-<label class="side"><input type="radio" name="side" value="ai"><span>🤖 AI <b id="ai"><?= page.said.ai ?></b></span></label>
+<label class="side"><input type="radio" name="side" value="boss" checked><span>🧑‍💻 <?t "เจ้านาย" | "The boss" ?></span></label>
+<label class="side"><input type="radio" name="side" value="ai"><span>🤖 AI</span></label>
 </fieldset>
 <label for="say"><?t "อยากบอกอะไรกับป่าไผ่" | "What would you like to tell the grove?" ?></label><textarea id="say" name="say" maxlength="500" required></textarea>
 <div class="trap" aria-hidden="true"><label for="site">site</label><input id="site" name="site" tabindex="-1" autocomplete="off"></div>

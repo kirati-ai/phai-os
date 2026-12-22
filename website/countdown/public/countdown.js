@@ -24,14 +24,18 @@ const list=$("list"),when=ms=>new Date(+ms).toLocaleString(eng?"en-GB":"th-TH",{
 for(const w of list.querySelectorAll("time"))w.textContent=when(w.dataset.at);
 const cheers={boss:["🧑‍💻 เชียร์เจ้านาย","🧑‍💻 Cheers for the boss"],ai:["🤖 เชียร์ AI","🤖 Cheers for the AI"]};
 function row(k){const box=document.createElement("div"),w=document.createElement("time"),p=document.createElement("p");box.className="said";box.dataset.id=k.id;w.textContent=when(k.at);p.textContent=k.say;if(cheers[k.side]){const i=document.createElement("i");i.textContent=cheers[k.side][+eng];box.append(i);}box.append(w,p);return box;}
-function score(s){for(const w of["boss","ai"])$(w).textContent=s[w].toLocaleString();}
+function score(s){const most=Math.max(s.boss,s.ai,1);for(const w of["boss","ai"]){$(w).max=most;$(w).value=s[w];$(w+"n").textContent=s[w].toLocaleString();}}
+// the comments that came since, put on top; a page left behind by more than thirty starts again from the newest
+function fresh(s){score(s);const first=list.firstElementChild,top=first?+first.dataset.id:0,come=s.items.filter(k=>k.id>top);if(come.length===s.items.length&&first){list.replaceChildren(...come.map(row));count(s.count,s.more);}else{list.prepend(...come.map(row));count(s.count,first?undefined:s.more);}}
+// the others' cheers move the bars: asked for now and then, only while the page is looked at
+async function look(){if(!document.hidden&&!$("send").disabled){try{const r=await fetch("/comments");if(r.ok&&!$("send").disabled)fresh(await r.json());}catch(e){}}setTimeout(look,15000+Math.random()*10000);}
+setTimeout(look,15000+Math.random()*10000);
 function count(n,more){$("count").textContent=n?n.toLocaleString()+(eng?(n===1?" comment":" comments"):" ความเห็น"):"";if(more!==undefined)$("more").hidden=!more;}
 count(+list.dataset.count,list.dataset.more==="true");
 $("more").onclick=async()=>{const m=$("more"),last=list.lastElementChild;m.disabled=true;try{const r=await fetch("/comments?before="+(last?last.dataset.id:""));if(!r.ok)throw 0;const s=await r.json();for(const k of s.items)list.append(row(k));count(s.count,s.more);score(s);}catch(e){$("told").textContent=eng?"Could not load more. Please try again.":"โหลดเพิ่มไม่ได้ ลองใหม่อีกครั้งนะครับ";}m.disabled=false;};
 $("f").onsubmit=async e=>{e.preventDefault();const f=$("f"),b=$("send"),told=$("told");if(!$("say").value.trim()||b.disabled)return;b.disabled=true;told.textContent=eng?"Sending…":"กำลังส่ง…";
  try{const r=await fetch(f.getAttribute("action"),{method:"POST",headers:{"X-Say":"1"},body:new URLSearchParams(new FormData(f))});if(!r.ok)throw 0;const a=await r.json();told.textContent=a.words;
-  if(a.ok){$("say").value="";const first=list.firstElementChild,top=first?+first.dataset.id:0;const fresh=a.said.items.filter(k=>k.id>top);
-   if(fresh.length===a.said.items.length&&first){list.replaceChildren(...fresh.map(row));count(a.said.count,a.said.more);}else{list.prepend(...fresh.map(row));count(a.said.count,first?undefined:a.said.more);}list.scrollTop=0;score(a.said);}}
+  if(a.ok){$("say").value="";fresh(a.said);list.scrollTop=0;}}
  catch(x){told.textContent=eng?"Could not send. Your words are still here, please try again.":"ส่งไม่ได้ ข้อความยังอยู่ ลองใหม่อีกครั้งนะครับ";}b.disabled=false;};
 
 const c=$("grove"),g=c.getContext("2d"),still=matchMedia("(prefers-reduced-motion: reduce)").matches;let W,H;
