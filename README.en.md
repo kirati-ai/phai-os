@@ -1,0 +1,168 @@
+<p align="center">
+<img src="assets/mark/phai-os-logo.svg" width="128" height="128" alt="Phai OS logo">
+</p>
+
+<h1 align="center">ระบบปฏิบัติการไผ่ · Phai OS</h1>
+
+<p align="center">
+<a href="README.md">ภาษาไทย</a> · <b>English</b>
+</p>
+
+<p align="center">
+<img alt="stage" src="https://img.shields.io/badge/stage-1.0%20Preview-orange">
+<img alt="licence" src="https://img.shields.io/badge/licence-GPL--2.0--or--later-blue">
+<img alt="arch" src="https://img.shields.io/badge/arch-x86--64%20%C2%B7%20ARM64%20(Server%2C%20in%20progress)-lightgrey">
+</p>
+
+Phai OS is a Thai-first operating system. This repository holds its two editions:
+
+- **เซิร์ฟเวอร์ไผ่ · Phai Server**, the office's server: installs from one CD with no internet, run from a graphical
+  Server Manager on its screen or from a Thai web page at `/phai/`.
+- **เดสก์ท็อปไผ่ · Phai Desktop**, the computer for homes, schools and offices: Thai typing and Thai text from the first boot.
+
+Both run the Linux kernel on Alpine Linux 3.24. Everything of Phai's own (the installer, the daemon, the server's services,
+the display server, the programs) is written in Rust from the specifications. It works with no internet connection and keeps
+data on the machine. How the editions differ: [docs/editions.md](docs/editions.md).
+
+> **Preview** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
+> Stages: Preview → Alpha → Beta → RC → 1.0.
+
+| Phai Server: Server Manager | Phai Desktop: window switcher | The installer |
+|---|---|---|
+| ![Phai Server](website/public/shots/server-overview-grove.webp) | ![Phai Desktop](website/public/shots/desktop-alttab-grove.webp) | ![Installer](website/public/shots/install-1-disk.webp) |
+
+Pictures from earlier test CDs in QEMU.
+
+## Status
+
+**Done** here means tried in a virtual machine (QEMU or VirtualBox).
+
+### Phai Server
+
+| Part | Status |
+|---|---|
+| ISO boots BIOS and UEFI, offline install to disk, survives a power cut during install | done |
+| `phaid` daemon, the `/phai/` web pages, the graphical Server Manager | done |
+| Encrypted backups and restore (a backup is always made before a restore) | done (to the same disk for now) |
+| Ed25519-signed updates that resume after a power cut | done |
+| DHCP, DNS | done |
+| Web server | done |
+| Database: ฐานข้อมูลไผ่ · Phai SQL (MySQL protocol) | done |
+| Firewall (every port closed except the services turned on), time, cron, Phai's SSH | done |
+| SMB 2/3 file sharing | partial: tried with Linux's cifs; never yet with a real Windows client |
+| Directory (people, groups, rights) | partial: Phai Desktop signs in with office accounts |
+| Mail: SMTP, IMAP, DKIM, SPF, DMARC | partial: no web mail yet; not yet tried against outside mail providers |
+| Shared printing (IPP), the office's certificate authority (ACME, CRL) | partial: not yet tried with a real printer |
+| LUKS2 disk encryption, unlocked by TPM 2.0 | in the code, from the specifications ([docs/disk-encryption.md](docs/disk-encryption.md)) |
+| ARM64 | partial: every program builds for aarch64; the ARM Preview CD waits for Alpine's aarch64 packages |
+
+### Phai Desktop
+
+| Part | Status |
+|---|---|
+| Phai's display server from the Wayland specification, screen through DRM/KMS | done (other people's Wayland programs such as foot work) |
+| Thai text: vowels and tone marks placed right, Thai word breaks (Phai's own OpenType GSUB/GPOS) | done |
+| Kedmanee and Pattachote layouts, switched with ~ | done |
+| Thai installer | done |
+| Every Desktop screen is a form designed in สตูดิโอไผ่ · Phai Studio | done |
+| Phai's programs: files, pictures, notes, calculator, fonts, help, program centre, users, music, video | partial |
+| Wi-Fi, sound, Bluetooth, sleep | partial: tried in QEMU only |
+| 12 themes (6 colours, light and dark) | in the code; not yet tried on a CD |
+| Drawing with the graphics card | partial: the Preview CD draws with the CPU |
+
+Web and documents: the CD carries Alpine's Firefox ESR and LibreOffice for now.
+Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk) are being added to the CDs and come with the next Preview build.
+
+### Known limits
+
+- Phai Server has been tried on one real machine (a laptop, Intel Core i3-6100U, 8 GB RAM). Phai Desktop has not yet been tried on a real machine.
+- The boot loader is not signed yet: Secure Boot must be off.
+- No Windows client has connected to Phai's SMB server yet.
+- The Preview CDs use Alpine's kernel and packages, so Alpine's vulnerabilities are theirs too until an update is shipped.
+
+## Security
+
+- **Closed by default:** the firewall opens ports only for services that are turned on. SSH does not run unless a key was given
+  at install (port 22 opens only while SSH is on). Accounts with an empty password are locked on the live CD, and root takes no
+  password on an installed disk.
+- Network services run without root, backups are encrypted, updates must be signed.
+- Reporting a vulnerability: [SECURITY.md](SECURITY.md) · each network-facing part's test results: [docs/cert](docs/cert/README.md)
+- Known issues on the Preview CDs (including FFmpeg CVE-2026-156404, still open on Desktop): [SECURITY.md](SECURITY.md)
+- **Report vulnerabilities privately** with "Report a vulnerability" in the Security tab, never in a public issue ([SECURITY.md](SECURITY.md)).
+
+## Try it
+
+**Download:** [download link] (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso`, with `SHA256SUMS`)
+
+**Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 16 GB disk, BIOS or UEFI boot (Secure Boot off).
+Installing erases the whole disk chosen.
+
+**On a real machine:** write the ISO to a USB stick (Rufus in DD mode, or `dd`) and boot from it; the Thai installer opens by itself.
+
+**In QEMU on Linux** (an example):
+
+```sh
+qemu-img create -f qcow2 phai.qcow2 20G
+qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -device virtio-vga \
+  -cdrom phai-desktop-1.0.0-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
+  -nic user,model=virtio-net-pci
+```
+
+The project's own test scripts (Git Bash on Windows with WHPX): `desktop/tools/qemu-vm.sh`, `server/tools/iso-test.sh`.
+
+## Build from source
+
+A clone of this repository alone builds: the crates of other Phai projects that Phai OS uses are copied in [vendor/](vendor/README.md).
+
+```sh
+git clone https://github.com/kirati-ai/phai-os && cd phai-os
+sh tools/fork-setup.sh        # puts vendor/'s copies beside phai-os
+cargo fetch                   # once: the crates.io crates (listed with licences in vendor/CRATES-IO.txt)
+cargo build --offline
+cargo test --offline
+```
+
+Measured on a fresh clone on Windows (debug, with other builds running): `cargo build --offline` 10 min 47 s.
+
+- **Linux programs** (static, musl, no C toolchain): `cargo build --offline --release --target x86_64-unknown-linux-musl`
+  (or `aarch64-unknown-linux-musl`)
+- **The Desktop's screen as a picture, on any computer:** `cargo run -p phai-display --example preview -- desktop.png`
+- **Both ISOs:** `PHAI_STAGE=preview PHAI_OFFLINE=1 sh tools/iso-build-all.sh`, which needs an Alpine build machine in QEMU
+  (`desktop/tools/qemu-build.sh`); out to `desktop/out/` and `server/out/` with `SHA256SUMS`.
+
+## Repository map
+
+| Where | What |
+|---|---|
+| `crates/` | Rust crates: shared (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...) |
+| `server/`, `desktop/` | each edition's ISO, build and test tools, plan and HANDOFF |
+| `roles/` | the file lists of each edition's CD |
+| `vendor/` | copies of crates from Phai Studio, Phai SQL and PHS ([vendor/README.md](vendor/README.md)) |
+| `assets/` | icons, the Phai mark, fonts (OFL) |
+| `docs/` | file formats, protocols, how each part works |
+| `website/` | the source of phai-os.monrak.net |
+| `tools/` | build both CDs, fork setup, vendor/ copy |
+
+## Contributing
+
+Issues and pull requests are welcome. This repository is GPL-2.0-or-later, so contributions come under the same licence.
+
+- Phai's parts are written from the specifications, not wrapped around other programs; each has tests against the spec or a reference program.
+- Desktop and Server screens are Phai Studio `.phf` forms; `*_ui.rs` is written by Studio, never by hand.
+- Words people read are Thai; console text is English; files that run on Linux use LF.
+- `vendor/` is never edited by hand (`sh tools/vendor-sync.sh` copies it again from the source repositories).
+- Vulnerabilities: report privately as [SECURITY.md](SECURITY.md) says.
+
+## Licence
+
+Phai OS (Phai Server and Phai Desktop) is under the GNU General Public License version 2 or later
+(GPL-2.0-or-later, [LICENSE](LICENSE)). A build with phai-display's `gpu` feature is given out under GPL version 3
+([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). The crates of other Phai projects in `vendor/` are under the Phai License 1.1
+or GPL-2.0-or-later, at your choice; parts by others keep their own licences ([NOTICE](NOTICE)).
+
+The GPL grants the code, not the name: "ไผ่" / "Phai", "Phai OS" and the Phai mark stay with their owner. A changed version given
+out takes another name and mark ("based on Phai OS" is fine). Details in [NOTICE](NOTICE).
+
+Phai OS is part of the [ตระกูลไผ่ · Phai family](https://github.com/kirati-ai).
+
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)

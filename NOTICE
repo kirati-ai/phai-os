@@ -1,0 +1,96 @@
+ระบบปฏิบัติการไผ่ · Phai OS
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
+
+ใบอนุญาต: ตั้งแต่ 2026-12-21 ระบบปฏิบัติการไผ่ทั้งหมดในที่เก็บนี้ (Phai Server และ Phai Desktop)
+อยู่ภายใต้ GNU General Public License version 2 หรือรุ่นใหม่กว่า แล้วแต่ผู้รับเลือก (GPL-2.0-or-later) เหมือนโลกของ Linux
+และ Alpine เพื่อให้ทุกคนมาช่วยเขียนได้ ไฟล์ LICENSE คือข้อความของรุ่น 2 (ข้อ 9 ของมันคือทางไปรุ่นใหม่กว่า) และ
+LICENSES/GPL-3.0.txt คือข้อความของรุ่น 3; Phai OS ที่ build ตามปกติแจกภายใต้ GPL รุ่น 2 หรือใหม่กว่า ส่วนที่ build ด้วย
+feature `gpu` ของ phai-display แจกภายใต้ GPL รุ่น 3 (ข้างล่าง) สิ่งที่ออกไปก่อนหน้านั้นยังเป็นใบอนุญาตที่มันมาด้วย:
+ช่วงแรกของ 2026-12-21 GPL-2.0-only; 2026-12-18 ถึง 2026-12-21 ใบอนุญาตไผ่ 1.1
+(LICENSES/Phai-License-1.1.md) 2026-12-17 ถึง 2026-12-18 ใบอนุญาตไผ่ 1.0 (LICENSES/Phai-License-1.0.md) ก่อน 2026-12-17
+(ยังไม่มีรุ่นที่ออกอย่างเป็นทางการ) MIT License (LICENSES/MIT.txt)
+Licence: from 2026-12-21 all of Phai OS in this repository (Phai Server and Phai Desktop)
+is under the GNU General Public License version 2 or (at your option) any later version (GPL-2.0-or-later), as the
+Linux and Alpine world is, so that anyone may come and help. The file LICENSE is version 2's text (its section 9 is the
+door to a later version) and LICENSES/GPL-3.0.txt is version 3's. Phai OS as it builds by default is given out under
+the GPL version 2 or later; a build with phai-display's feature `gpu` is given out under the GPL version 3 (below).
+What came out before keeps the licence it came with: earlier on 2026-12-21, GPL-2.0-only; 2026-12-18 to
+2026-12-21 the Phai License 1.1 (LICENSES/Phai-License-1.1.md); 2026-12-17 to 2026-12-18 the Phai License 1.0
+(LICENSES/Phai-License-1.0.md); before 2026-12-17 (no formal release yet) the MIT License (LICENSES/MIT.txt).
+
+ส่วนของโครงการไผ่อื่นที่ Phai OS compile เข้ามา / Parts of other Phai projects compiled into Phai OS
+-------------------------------------------------------------------------------------------------
+ส่วนเหล่านี้อยู่ภายใต้ใบอนุญาตไผ่ 1.1 หรือ GPL-2.0-or-later แล้วแต่ผู้รับเลือก (ใช้ใน Phai OS และที่อื่นได้) ตามที่เจ้าของลิขสิทธิ์
+ให้ไว้ใน NOTICE ของแต่ละที่เก็บ; ส่วนอื่นของโครงการเหล่านั้นยังเป็นใบอนุญาตไผ่ 1.1
+These are under the Phai License 1.1 or GPL-2.0-or-later, at your choice (for use in Phai OS and anywhere else), as
+the copyright holder grants in each repository's NOTICE; the rest of those projects stays under the Phai License 1.1.
+- Phai Studio (สตูดิโอไผ่, phai-studio): the crates phai-av1, phai-chart, phai-counter, phai-data, phai-gpu, phai-gzip,
+  phai-hevc, phai-icon, phai-image, phai-surface, phai-theme, phai-ui, phai-webview.
+- Phai SQL (ฐานข้อมูลไผ่, phai-sql): the crate phai-sql.
+- ภาษาไผ่ · PHS (phai-phs): the crates phs, phs-db, phs-form, phs-keep, phai-alloc (the dashboard site
+  server/sites/phai-admin). PHS adds the PHS Runtime Exception (phai-phs LICENSES/PHS-runtime-exception.txt, copied to
+  vendor/phai-phs/LICENSES/): the sites people make with PHS and link with its runtime are theirs under any terms;
+  ข้อยกเว้นตัวรันของ PHS: เว็บที่คนสร้างด้วย PHS และ link กับตัวรันของมัน เป็นของคนสร้าง ภายใต้เงื่อนไขที่เขาเลือก
+สำเนาของ crate เหล่านี้อยู่ใน vendor/ (vendor/SOURCES บอกที่เก็บ commit และใบอนุญาตของแต่ละตัว) เพื่อให้ clone phai-os อย่างเดียว
+compile ได้ ใน Phai OS รับมาภายใต้ใบอนุญาตเดียวกับ Phai OS; crate จาก crates.io ไม่ได้คัดลอกมา cargo ดึงเอง ใบอนุญาตของแต่ละตัว
+อยู่ใน vendor/CRATES-IO.txt (MIT, Apache-2.0, BSD และอื่นๆ)
+A copy of these crates is in vendor/ (vendor/SOURCES names each one's repository, commit and licence), so a clone
+of phai-os alone compiles; inside Phai OS they are taken under Phai OS's own licence. The crates from crates.io are
+not copied (cargo fetches them); each one's licence is listed in vendor/CRATES-IO.txt (MIT, Apache-2.0, BSD and the like).
+
+รุ่นที่เปิด gpu / The gpu build: phai-display's feature `gpu` (off by default; desktop/tools/display-gpu.sh turns it on)
+brings wgpu, whose naga takes codespan-reporting and spirv, both Apache-2.0 only. Apache-2.0 fits the GPL version 3, not
+version 2; as Phai OS is GPL-2.0-or-later, a build with `gpu` is given out under the GPL version 3 (LICENSES/GPL-3.0.txt),
+and may now go on people's CDs (docs/decisions.md 2026-12-21). ส่วนที่ build ด้วย `gpu` ดึง crate ที่เป็น Apache-2.0 อย่างเดียว
+ซึ่งเข้ากับ GPL รุ่น 3 ได้ รุ่นนั้นจึงแจกภายใต้ GPL รุ่น 3 และใส่ลงแผ่นสำหรับคนได้แล้ว
+
+ชื่อ / The name
+---------------
+GPL ให้สิทธิ์ในโค้ด ไม่ได้ให้ชื่อ: ชื่อ "ไผ่" / "Phai", "ระบบปฏิบัติการไผ่" / "Phai OS" และเครื่องหมายไผ่ (assets/mark)
+เป็นของ Phai Family by Monrak Net ฉบับที่แก้แล้วแจกจ่ายต้องใช้ชื่ออื่นและเครื่องหมายอื่น และไม่บอกว่าเป็นของไผ่ (ยกเว้นบอกว่า
+"สร้างจาก Phai OS") การแจกฉบับที่ไผ่ปล่อยเองโดยไม่แก้ ใช้ชื่อได้
+The GPL grants the code, not the name: "ไผ่" / "Phai", "Phai OS" and the Phai mark (assets/mark) belong to Phai
+Family by Monrak Net. A changed version given out takes another name and mark and does not present itself as
+Phai's (saying "based on Phai OS" is fine); Phai's own releases passed on unchanged may keep the name.
+
+ส่วนที่คนอื่นทำ ใช้ใบอนุญาตของมันเอง ไม่ใช่ใบอนุญาตไผ่ / Parts by others keep their own licences
+-------------------------------------------------------------------------------------------------
+
+Fonts (assets/fonts, each with its licence beside it; assets/fonts/README.md says where each came from)
+- Noto Sans Thai: SIL Open Font License 1.1. Copyright 2022 The Noto Project Authors.
+- IBM Plex Sans Thai (its Latin part): SIL Open Font License 1.1 (IBMPlexSansThai-LICENSE.txt). Copyright 2019 IBM Corp.
+- google-thai/* (Sarabun, Kanit, Prompt, Mitr, Noto Serif Thai and the rest): SIL Open Font License 1.1, OFL.txt in each folder.
+- office/carlito, office/caladea, office/liberation: SIL Open Font License 1.1 (OFL.txt, LICENSE beside each).
+- gpl/th-sarabun-psk (TH Sarabun PSK, SIPA): GNU GPL v2 or later with the font exception (COPYING,
+  gpl/README.md); separate files carried beside the programs, never read into Phai's code.
+
+Data and code by others
+- crates/phai-font/src/thaidict.txt: ICU's Thai word list, Unicode License V3 (thaidict-LICENSE.txt).
+- crates/phai-font/tests/unicode/IndicSyllabicCategory-18.txt and IndicPositionalCategory-18.txt: Unicode 18.0.0's
+  files, unchanged, Unicode License V3 (crates/phai-font/src/ucd-LICENSE.txt), fetched 2026-12-18 at the owner's word from
+  https://www.unicode.org/Public/18.0.0/ucd/ (sha256 a2b3aacf6b3e7bad4ca351ef985d9543825e20280ff280c25f646d9bc4ce304c and
+  c9ad44d267c317ee0e1ec66cbd4d15033c2964f905d11fc8905915f9a5a9ae52); test data only.
+- desktop/protocol/*.xml: Wayland protocol files, MIT, each file with its copyright (desktop/protocol/README.md).
+- crates/phai-font/src/indic_table.rs: Indic shaping categories and positions from HarfRust 0.15's generated table,
+  MIT (Copyright (c) HarfBuzz developers, Copyright (c) 2020 Yevhenii Reizner; LICENSES/MIT.txt), made from Unicode 18's data.
+- crates/phai-font/src/use_table.rs: the Universal Shaping Engine's categories from HarfRust 0.15's generated table,
+  MIT (Copyright (c) HarfBuzz developers, Copyright (c) 2020 Yevhenii Reizner; LICENSES/MIT.txt), made from Unicode 18's
+  data and Microsoft's USE additions.
+- crates/phai-font/src/morx.rs, FEATURE_MAP: OpenType feature tags and the AAT feature types and settings they map to,
+  HarfBuzz's table by way of HarfRust 0.15, MIT (Copyright (c) HarfBuzz developers, Copyright (c) 2020 Yevhenii Reizner;
+  LICENSES/MIT.txt).
+
+Test data (read only by tests: separate files, never compiled into a program, so their licences, Apache-2.0 among
+them, sit beside the GPL code and are not joined to it)
+- crates/phai-crypto/testdata/wycheproof: Project Wycheproof test vectors, Apache License 2.0 (its LICENSE).
+- crates/phai-input/testdata/xkb-symbols-th: xkeyboard-config's symbols/th, MIT (authors named inside).
+- crates/phai-font/tests/fonts: Scheherazade (SIL International) and Noto Sans Devanagari (Google), SIL Open Font
+  License 1.1, OFL.txt beside each; copied from web-platform-tests in phai-browser's Servo checkout.
+- crates/phai-font/tests/cff: Rochester (Font Diner, Apache License 2.0), Noto Sans JP's subset (Adobe) and Exo 2
+  (Natanael Gama), CSS Full-Width Orientation Test (Adobe), SIL Open Font License 1.1, Ahem (public domain), FontWithFeatures2 (web-platform-tests, 3-Clause
+  BSD); copied unchanged from web-platform-tests in phai-browser's Servo checkout; README.md and the licence texts there.
+- crates/phai-tls/testdata: public certificate chains as servers sent them (crates/phai-tls/testdata/README.md).
+- crates/phai-audio/tests/data, crates/phai-crypto/testdata: made for the tests (their README.md).
+
+The programs Phai OS's discs carry from Alpine Linux (the Linux kernel, musl, busybox and the rest) keep
+their own licences; Phai Server's page "ขอบคุณ" lists every one installed, with its licence.
