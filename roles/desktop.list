@@ -4,7 +4,6 @@
 # others' programs until Phai's own come through Studio (decision 38)
 apk mpv
 apk thunar
-apk weston-clients
 # apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
 
 # LibreOffice for now (the owner, 2026-12-19, docs/decisions.md; Firefox ESR is in common.list): until

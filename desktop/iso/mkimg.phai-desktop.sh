@@ -48,7 +48,7 @@ profile_phai_desktop() {
 	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs e2fsprogs-extra"
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
-	apks="$apks weston-clients font-noto-thai"
+	apks="$apks font-noto-thai"
 	# The graphics card's drivers (the owner, 2026-12-11: the login page's grove laid by the card on
 	# both editions): installed on the disk (crates/phai-install's CARD_PACKAGES, which a test keeps
 	# the same); no card, or none of these: the processor draws

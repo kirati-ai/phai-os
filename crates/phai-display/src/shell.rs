@@ -832,7 +832,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 26] = [
+pub const APPS: [App; 22] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
@@ -850,10 +850,6 @@ pub const APPS: [App; 26] = [
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
-    App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
-    App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
-    App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
-    App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
     App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
     App { th: "คู่มือไผ่", en: "Phai Guide", cmd: "phai-help", icon: "guide" },
     App { th: "ศูนย์โปรแกรมไผ่", en: "Phai Software", cmd: "phai-center", icon: "center" },
@@ -3749,7 +3745,7 @@ mod tests {
     fn search_finds_thai_and_english() {
         let at = |c: &str| app_index(c).unwrap();
         assert!(find("firefox").is_empty() && find("thunder").is_empty() && find("office").is_empty(), "no entries of Phai's own: installed, they come by their desktop entries (2026-12-19)");
-        assert_eq!(find("คลิก"), vec![at("weston-clickdot")]);
+        assert!(find("คลิก").is_empty() && apps().iter().all(|a| !a.cmd.starts_with("weston-")), "no test program of the workshop's on people's machines (2026-12-23)");
         assert_eq!(find("ล็อก"), vec![at("lock")]);
         assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal"), at("admin-keys")]);
         assert_eq!(find("ssh"), vec![at("phai-keys"), at("admin-keys")]);
@@ -3778,7 +3774,7 @@ mod tests {
     fn every_menu_line_has_its_program() {
         let common = include_str!("../../../roles/common.list");
         for (list, apps) in [(include_str!("../../../roles/server.list"), &SERVER_APPS[..]), (include_str!("../../../roles/desktop.list"), &APPS[..])] {
-            let has = |p: &str| common.lines().chain(list.lines()).any(|l| l == format!("/usr/local/bin/{p}") || l == format!("apk {p}") || (p.starts_with("weston-") && l == "apk weston-clients"));
+            let has = |p: &str| common.lines().chain(list.lines()).any(|l| l == format!("/usr/local/bin/{p}") || l == format!("apk {p}"));
             for a in apps {
                 // Wine's line shows only where it is installed (`present`)
                 assert!(program_of(a.cmd).is_none_or(|p| p == "wine" || has(p)), "{}: nothing to open", a.th);
@@ -3791,7 +3787,7 @@ mod tests {
     /// panel of their own: no service among the machine's programs, none on the Desktop.
     #[test]
     fn the_server_is_the_desktop_and_its_services() {
-        for a in APPS.iter().filter(|a| !a.cmd.starts_with("weston-") && !a.cmd.starts_with("wine ")) {
+        for a in APPS.iter().filter(|a| !a.cmd.starts_with("wine ")) {
             let s = SERVER_APPS.iter().find(|s| s.cmd == a.cmd).unwrap_or_else(|| panic!("{} is not on the Server", a.th));
             assert_eq!((s.th, s.en, s.icon), (a.th, a.en, a.icon));
         }

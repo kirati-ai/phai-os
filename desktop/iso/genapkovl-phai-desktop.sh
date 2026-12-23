@@ -119,7 +119,6 @@ mpv
 pipewire
 pipewire-pulse
 thunar
-weston-clients
 wireplumber
 xkbcomp
 xkeyboard-config
