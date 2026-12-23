@@ -5,6 +5,8 @@ answered by `phaid` itself: no PHP, one CSS file, and everything works with no J
 phone opens them. The look is Phai's (blueprint 2.6): water-drop glass on black and
 emerald. `/phai/glass.js` (WebGL, where the device has a GPU) only adds the moving light, the lens
 at the glass's edges and the rim that follows the phone's tilt; without it the CSS glass stays.
+Behind the glass is a misty bamboo grove, drawn by us: live in glass.js, still in `/phai/grove.svg`. A device that cannot
+draw it in time gets a coarser picture, twice, then the still one. The status page's facts are cards, three to a row, one on a phone.
 The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/phai-http`
 (RFC 9110/9112); `phaid` does the work behind them. Version 1, 2026-12-02.
 
