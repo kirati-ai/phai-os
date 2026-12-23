@@ -38,7 +38,20 @@ Pictures from earlier test CDs in QEMU.
 
 ## Status
 
+Updated 23 December 2026
+
 **Done** here means tried in a virtual machine (QEMU or VirtualBox).
+
+### Tried on a real machine
+
+A Dell Vostro 14-5459 laptop (Intel Core i3-6100U, 8 GB RAM), both editions installed from USB on 23 December 2026. This one machine only.
+
+| Edition | What was seen |
+|---|---|
+| Phai Desktop | installs and works normally; 198 of 7830 MiB of RAM with the desktop open and idle; every service up 10.3 seconds after the kernel starts; 2.2 GB of disk; a helper can come in from another machine when allowed |
+| Phai Server | installs (that morning's CD); its `/phai/` pages open from another computer on the LAN; 248 of 7830 MiB of RAM |
+
+Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetooth, printers, other makes of computer.
 
 ### Phai Server
 
@@ -50,7 +63,7 @@ Pictures from earlier test CDs in QEMU.
 | Ed25519-signed updates that resume after a power cut | done |
 | DHCP, DNS | done |
 | Web server | done |
-| Database: ฐานข้อมูลไผ่ · Phai SQL (MySQL protocol) | done |
+| Database: ฐานข้อมูลไผ่ · Phai SQL (MySQL protocol) | done, but not on the CD |
 | Firewall (every port closed except the services turned on), time, cron, Phai's SSH | done |
 | SMB 2/3 file sharing | partial: tried with Linux's cifs; never yet with a real Windows client |
 | Directory (people, groups, rights) | partial: Phai Desktop signs in with office accounts |
@@ -69,8 +82,9 @@ Pictures from earlier test CDs in QEMU.
 | Thai installer | done |
 | Every Desktop screen is a form designed in สตูดิโอไผ่ · Phai Studio | done |
 | Phai's programs: files, pictures, notes, calculator, fonts, help, program centre, users, music, video | partial |
-| Wi-Fi, sound, Bluetooth, sleep | partial: tried in QEMU only |
-| 12 themes (6 colours, light and dark) | in the code; not yet tried on a CD |
+| Firewall, every port closed (22 opens only while a helper is let in) | done (tried in QEMU) |
+| Wi-Fi, sound, Bluetooth, sleep | partial: on the real machine the Wi-Fi and sound cards are recognised, not everything has been tried |
+| Colour themes, light and dark, and sets with wallpapers | partial: some tried in QEMU |
 | Drawing with the graphics card | partial: the Preview CD draws with the CPU |
 
 Web and documents: the CD carries Alpine's Firefox ESR and LibreOffice for now.
@@ -78,7 +92,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ### Known limits
 
-- Phai Server has been tried on one real machine (a laptop, Intel Core i3-6100U, 8 GB RAM). Phai Desktop has not yet been tried on a real machine.
+- Tried on one real machine only (the table above). Other machines may show problems we have not seen.
 - The boot loader is not signed yet: Secure Boot must be off.
 - No Windows client has connected to Phai's SMB server yet.
 - The Preview CDs use Alpine's kernel and packages, so Alpine's vulnerabilities are theirs too until an update is shipped.
