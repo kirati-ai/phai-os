@@ -1,4 +1,4 @@
-# Copied from phai-studio@18d38cd crates/phai-theme by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@b16867e crates/phai-theme by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-theme"
 version = "0.2.29"

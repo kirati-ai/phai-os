@@ -1,4 +1,4 @@
-# Copied from phai-studio@18d38cd crates/phai-data by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@b16867e crates/phai-data by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-data"
 version = "0.2.29"

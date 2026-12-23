@@ -3276,11 +3276,17 @@ fn person_look() {
 /// A picture of the program's window at the window's scale ([`scale`]: 1.5 for a screen at
 /// 150 %), its pixels that many times the form's size.
 pub fn picture_scaled(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
+    let size = first_size(prog);
+    picture_sized(prog, springs, size)
+}
+
+/// [`picture_scaled`] of the window at `[w, h]` (the form's units) instead of the size it opens at: a
+/// window made bigger or maximized, its controls where their anchors and shares put them.
+pub fn picture_sized(prog: &mut dyn Program, springs: Option<&Springs>, [w, h]: [i32; 2]) -> Canvas {
     person_look();
     // as Phai Desktop shows it: the frosted bamboo behind the window
     set_ground(Ground::Frost);
     let s = scale();
-    let [w, h] = first_size(prog);
     let (pw, ph) = (((w.max(1) as f32) * s).round() as usize, ((h.max(1) as f32) * s).round() as usize);
     let mut c = Canvas::new(pw, ph);
     let mut look = phai_display::look(pw, ph);

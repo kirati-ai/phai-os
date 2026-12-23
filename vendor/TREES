@@ -7,9 +7,9 @@ phai-studio crates/phai-gzip 63006cb00b27971556242c13ede94d32a01e56f9
 phai-studio crates/phai-hevc 8e3154a5ec43dc368f5177c32d042a091852fc65
 phai-studio crates/phai-icon a61d9377c161f616dc6f5fcc07841cbcfa370205
 phai-studio crates/phai-image 5f7b9d7b8ca102e377644ee961f11bad0a73104f
-phai-studio crates/phai-surface 8d7aeeca6e9583a3efabf9d789faa8f436b691e4
-phai-studio crates/phai-theme 69ab303600ad931057bb74c3317b6f289a7903a9
-phai-studio crates/phai-ui 3d47ccedaa9bd84eb511d26acf062539893f79c3
+phai-studio crates/phai-surface 0e17aba0667b60fcde7941195e7caf1bd990b886
+phai-studio crates/phai-theme 5a637b87f90531f4a40c7dc41b82747ecd64b720
+phai-studio crates/phai-ui 3f3ace5e757b2e237716ff85ced3842b57569db9
 phai-studio crates/phai-webview 60c8a1071d86b1114447e4605011dc06c75f69b0
 phai-studio crates/phai-3d/src/scene.wgsl 129660e6483a99af20896d55aa373a3b7e17fe35
 phai-studio crates/phai-web/src/events.rs 3239b1923f37c49b09ae7938004e634a62f26a23

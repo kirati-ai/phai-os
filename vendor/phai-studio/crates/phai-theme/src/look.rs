@@ -100,6 +100,34 @@ pub fn families() -> impl Iterator<Item = &'static Preset> {
     PRESETS.iter().filter(|p| p.id == p.family)
 }
 
+/// A set: one of Phai's own pictures with the theme that goes with it, worn together by one click (the
+/// owner, 2026-12-22: "มันควรจะมี select theme หรือ ชุด bg เพราะฉันอยากให้ไผ่ยังอยุ่ แล้วมีชุดนั้น ชุดนี้ หลายๆ ชุด").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Set {
+    pub th: &'static str,
+    pub en: &'static str,
+    /// The ready theme's id, a light one's for a light set.
+    pub theme: &'static str,
+    pub wallpaper: Wallpaper,
+}
+
+const fn set_of(th: &'static str, en: &'static str, theme: &'static str, wallpaper: Wallpaper) -> Set {
+    Set { th, en, theme, wallpaper }
+}
+
+/// The ready sets, in the order they are shown: the bamboo grove, Phai's original, first.
+pub const SETS: [Set; 9] = [
+    set_of("ป่าไผ่", "Bamboo Grove", "grove", Wallpaper::Grove),
+    set_of("ป่าไผ่ยามเช้า", "Bamboo Morning", "morning", Wallpaper::Grove),
+    set_of("ป่าไผ่สีน้ำเงิน", "Blue Bamboo", "ocean", Wallpaper::Grove),
+    set_of("จันทร์ทะเลสาบ", "Moonlit Lake", "ocean", Wallpaper::Lake),
+    set_of("ทะเลสาบยามเช้า", "Lake Morning", "sky", Wallpaper::Lake),
+    set_of("อาทิตย์ตกริมน้ำ", "Lake Sunset", "sunset", Wallpaper::Lake),
+    set_of("หมอกเช้า", "Morning Mist", "dawn", Wallpaper::Dawn),
+    set_of("ริ้วแสงราชา", "Royal Ribbons", "royal", Wallpaper::Ribbon),
+    set_of("บัวราตรี", "Night Lotus", "lotus", Wallpaper::Ribbon),
+];
+
 /// The theme of family `family` (a family's id, or any theme of it) that is light or dark.
 pub fn variant(family: &str, light: bool) -> &'static Preset {
     let f = preset(family).family;
@@ -144,13 +172,26 @@ pub enum Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Wallpaper {
-    /// The bamboo grove, drawn at the screen's size in the theme's colour.
+    /// The moon over a lake, drawn at the screen's size in the theme's colour (morning in a light look).
     #[default]
+    Lake,
+    /// The bamboo grove, drawn the same way.
     Grove,
+    /// Mountains in the morning's mist, drawn the same way.
+    Dawn,
+    /// Ribbons of light, drawn the same way.
+    Ribbon,
     /// A picture of the person's (PNG or JPEG), laid as [`Fit`] says.
     Picture,
     /// One colour.
     Plain,
+}
+
+impl Wallpaper {
+    /// Drawn by Phai in the theme's colour: not a person's picture, not a plain colour.
+    pub fn is_ours(self) -> bool {
+        !matches!(self, Wallpaper::Picture | Wallpaper::Plain)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -182,7 +223,7 @@ pub struct Look {
     pub fit: Fit,
     /// The plain wallpaper's colour (and round a picture that does not cover); None: the theme's.
     pub plain: Option<Color>,
-    /// Whether the grove sways in the wind.
+    /// Whether the lake's light or the grove moves on the login page.
     pub wind: bool,
     /// How see-through the glass is, 0 to 100.
     pub glass: u8,
@@ -231,7 +272,28 @@ impl Look {
             _ => Mode::Light,
         };
         let q = variant(p.family, mode == Mode::Light || (mode == Mode::Auto && p.light));
-        Look { mode, picture: self.picture.clone(), fit: self.fit, wind: self.wind, ..Look::of(q) }
+        let mut l = Look { mode, picture: self.picture.clone(), fit: self.fit, wind: self.wind, ..Look::of(q) };
+        // one of Phai's own wallpapers stays the chosen one, in the new theme's colour
+        if l.wallpaper.is_ours() && self.wallpaper.is_ours() {
+            l.wallpaper = self.wallpaper;
+        }
+        l
+    }
+
+    /// This look with `set` worn: its picture, its colours, light or dark as the set is (also from a look
+    /// that follows the time); the person's own picture, how it is laid and the login page's wind kept.
+    pub fn wear(&self, set: &Set) -> Look {
+        Look { wallpaper: set.wallpaper, picture: self.picture.clone(), fit: self.fit, wind: self.wind, ..Look::of(preset(set.theme)) }
+    }
+
+    /// The place in [`SETS`] of the set worn; none when the look was mixed by hand. The glass is not
+    /// part of a set: dragged, the set is still the one worn.
+    pub fn set_worn(&self) -> Option<usize> {
+        let own = self.accent.is_some() || self.accent_from_picture || self.window.is_some();
+        SETS.iter().position(|s| {
+            let p = preset(s.theme);
+            !own && self.wallpaper == s.wallpaper && self.preset().family == p.family && self.mode == if p.light { Mode::Light } else { Mode::Dark }
+        })
     }
 
     /// The ready theme it starts from: its family's dark one (the id its file keeps).
@@ -275,7 +337,7 @@ impl Look {
                 "mode" => l.mode = match v { "light" => Mode::Light, "dark" => Mode::Dark, "auto" => Mode::Auto, _ => l.mode },
                 "accent" => l.accent = colour(v),
                 "accent_from_picture" => l.accent_from_picture = v == "yes",
-                "wallpaper" => l.wallpaper = match v { "grove" => Wallpaper::Grove, "picture" => Wallpaper::Picture, "plain" => Wallpaper::Plain, _ => l.wallpaper },
+                "wallpaper" => l.wallpaper = match v { "lake" => Wallpaper::Lake, "grove" => Wallpaper::Grove, "dawn" => Wallpaper::Dawn, "ribbon" => Wallpaper::Ribbon, "picture" => Wallpaper::Picture, "plain" => Wallpaper::Plain, _ => l.wallpaper },
                 "picture" if v.len() <= MOST_PATH && !v.contains('\0') => l.picture = v.to_string(),
                 "fit" => l.fit = match v { "fill" => Fit::Fill, "fit" => Fit::Fit, "stretch" => Fit::Stretch, "center" => Fit::Center, _ => l.fit },
                 "plain" => l.plain = colour(v),
@@ -285,7 +347,7 @@ impl Look {
                 _ => {}
             }
         }
-        // a picture with no path is the grove
+        // a picture with no path is the bamboo grove, as a look nobody chose
         if l.wallpaper == Wallpaper::Picture && l.picture.is_empty() {
             l.wallpaper = Wallpaper::Grove;
         }
@@ -297,7 +359,7 @@ impl Look {
             "# Phai OS: this person's look, written by แผงควบคุม › ปรับแต่ง\ntheme = {}\nmode = {}\nwallpaper = {}\nfit = {}\nwind = {}\nglass = {}\n",
             self.preset().family,
             match self.mode { Mode::Auto => "auto", Mode::Light => "light", Mode::Dark => "dark" },
-            match self.wallpaper { Wallpaper::Grove => "grove", Wallpaper::Picture => "picture", Wallpaper::Plain => "plain" },
+            match self.wallpaper { Wallpaper::Lake => "lake", Wallpaper::Grove => "grove", Wallpaper::Dawn => "dawn", Wallpaper::Ribbon => "ribbon", Wallpaper::Picture => "picture", Wallpaper::Plain => "plain" },
             match self.fit { Fit::Fill => "fill", Fit::Fit => "fit", Fit::Stretch => "stretch", Fit::Center => "center" },
             if self.wind { "yes" } else { "no" },
             self.glass
@@ -546,11 +608,13 @@ pub struct Tint {
     m: [[f32; 3]; 3],
     light: bool,
     plain: bool,
+    hue: f32,
+    sat: f32,
 }
 
 impl Tint {
     /// The grove's own green on dark: nothing to change.
-    pub const NONE: Tint = Tint { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], light: false, plain: true };
+    pub const NONE: Tint = Tint { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], light: false, plain: true, hue: 150.0, sat: 1.0 };
 
     pub fn new(hue: f32, sat: f32, light: bool) -> Tint {
         let turn = (hue - 150.0).to_radians();
@@ -571,7 +635,33 @@ impl Tint {
                 *v = (0..3).map(|t| (lum[t] * (1.0 - k) + if i == t { k } else { 0.0 }) * r[t][j]).sum::<f32>();
             }
         }
-        Tint { m, light, plain: false }
+        Tint { m, light, plain: false, hue, sat }
+    }
+
+    /// Whether it is a light look's (a picture painted for the day is then taken).
+    pub fn is_light(&self) -> bool {
+        self.light
+    }
+
+    /// The same theme for a picture whose own hue is `own` degrees, not the grove's 150; the theme of
+    /// the grove's own green leaves such a picture in its own hue.
+    pub fn from_hue(&self, own: f32) -> Tint {
+        if self.plain {
+            return *self;
+        }
+        let hue = if (self.hue - 150.0).abs() < 0.5 { 150.0 } else { self.hue + 150.0 - own };
+        Tint { hue: self.hue, ..Tint::new(hue, self.sat, self.light) }
+    }
+
+    /// Only the hue and how much colour is kept, each pixel as light as it was: for a picture that has
+    /// a night and a day of its own (the lake), where the grove is turned over instead.
+    pub fn turn_px(&self, p: u32) -> u32 {
+        if self.plain {
+            return p;
+        }
+        let c = [(p >> 16 & 0xff) as f32, (p >> 8 & 0xff) as f32, (p & 0xff) as f32];
+        let [r, g, b] = self.m.map(|r| (r[0] * c[0] + r[1] * c[1] + r[2] * c[2] + 0.5).clamp(0.0, 255.0) as u32);
+        r << 16 | g << 8 | b
     }
 
     /// Whether it changes nothing (the grove's own green on dark).
@@ -761,8 +851,10 @@ mod tests {
         assert_eq!(l.mode, Mode::Dark);
         assert_eq!(l.accent, None);
         assert_eq!(l.glass, 100);
-        // a picture with no path is the grove
+        // a picture with no path is the grove; a file that says the lake keeps it
         assert_eq!(l.wallpaper, Wallpaper::Grove);
+        let g = Look::parse("theme = ocean\nwallpaper = lake\n");
+        assert_eq!((g.wallpaper, Look::parse(&g.to_text()).wallpaper), (Wallpaper::Lake, Wallpaper::Lake));
         assert_eq!(Look::parse("theme = nobody's").theme, "grove");
         assert_eq!(Look::parse(""), Look::default());
         // a path past the most is not taken
@@ -791,6 +883,55 @@ mod tests {
         // graphite's glass is opaque
         let p = g.palette(12, None);
         assert_eq!((p.glass.a, p.glass_clear.a), (255, 255));
+    }
+
+    /// Each wallpaper of Phai's is kept in the file and through a change of theme; a plain theme is plain.
+    #[test]
+    fn a_wallpaper_chosen_stays_through_the_themes() {
+        for w in [Wallpaper::Lake, Wallpaper::Grove, Wallpaper::Dawn, Wallpaper::Ribbon] {
+            let l = Look { wallpaper: w, ..Look::default() };
+            assert_eq!(Look::parse(&l.to_text()).wallpaper, w);
+            assert_eq!(l.choose("ocean").wallpaper, w);
+            assert_eq!(l.choose("graphite").wallpaper, Wallpaper::Plain);
+        }
+    }
+
+    /// A picture of another hue than the grove's (phai-os's lake, 185) comes to the theme's own, as light as it was.
+    #[test]
+    fn a_picture_of_its_own_hue_takes_the_themes() {
+        let teal = 0x20_70_78;
+        let g = Look::default().palette(0, None).tint();
+        assert_eq!(g.from_hue(185.0).turn_px(teal), teal, "the bamboo's theme leaves it");
+        assert_eq!(Tint::NONE.from_hue(185.0).turn_px(teal), teal);
+        let sea = Look::default().choose("ocean").palette(0, None).tint().from_hue(185.0).turn_px(teal);
+        let c = [sea >> 16 & 255, sea >> 8 & 255, sea & 255];
+        assert!(c[2] > c[1] && c[1] >= c[0], "blue in the ocean's: {c:?}");
+        let l = |p: u32| luma(&[(p >> 16 & 255) as f32, (p >> 8 & 255) as f32, (p & 255) as f32]);
+        assert!((l(sea) - l(teal)).abs() < 4.0);
+    }
+
+    /// Each set is worn whole, known again as itself after a file, and keeps the person's own picture.
+    #[test]
+    fn a_set_is_a_picture_and_its_colours_together() {
+        assert_eq!((SETS[0].theme, SETS[0].wallpaper), ("grove", Wallpaper::Grove), "the bamboo first");
+        let mine = Look { picture: "/home/a/แมว.png".into(), wallpaper: Wallpaper::Picture, accent: Some(ACCENTS[2]), accent_from_picture: true, window: Some(WINDOWS[1]), mode: Mode::Auto, wind: false, ..Look::default() };
+        for (i, s) in SETS.iter().enumerate() {
+            let p = PRESETS.iter().find(|p| p.id == s.theme).unwrap_or_else(|| panic!("{}: no theme {}", s.th, s.theme));
+            let l = mine.wear(s);
+            assert_eq!((l.wallpaper, l.preset_at(0).id, l.preset_at(12).id), (s.wallpaper, p.id, p.id), "{}", s.th);
+            assert_eq!((l.picture.as_str(), l.wind, l.accent, l.window), ("/home/a/แมว.png", false, None, None));
+            assert_eq!(l.set_worn(), Some(i), "{}", s.th);
+            assert_eq!(Look::parse(&l.to_text()).set_worn(), Some(i), "{}: from its file", s.th);
+            assert_eq!(Look { glass: 40, ..l.clone() }.set_worn(), Some(i), "the glass is the person's");
+            // mixed by hand: no set
+            assert_eq!(Look { accent: Some(ACCENTS[1]), ..l.clone() }.set_worn(), None);
+            assert_eq!(Look { mode: Mode::Auto, ..l }.set_worn(), None);
+        }
+        assert_eq!(mine.set_worn(), None);
+        let mut names: Vec<&str> = SETS.iter().flat_map(|s| [s.th, s.en]).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), SETS.len() * 2);
     }
 
     /// Twelve themes: six colour families, each dark and light, each wearing its pack's colours.

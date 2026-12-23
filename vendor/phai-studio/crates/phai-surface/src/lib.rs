@@ -649,7 +649,26 @@ pub struct Control<'a> {
     pub on_click: &'a str,
 }
 
+/// What a whole window's growth is in a control's [`Control::share`]: sixtieths, so halves, thirds,
+/// quarters, fifths, sixths, tenths and twelfths are exact.
+pub const SHARE_WHOLE: i32 = 60;
+
 impl Control<'_> {
+    /// How much of the window's growth each of its edges follows, left, top, right, bottom, in
+    /// [`SHARE_WHOLE`]ths (the form's `share = "0 0 1/2 1"`, written by Studio as the class
+    /// `share-0-0-30-60`): the cards of a row each take their part of a wider window, as a grid's
+    /// columns do. None: its anchors say.
+    pub fn share(&self) -> Option<[i32; 4]> {
+        let t = self.class.split_whitespace().find_map(|c| c.strip_prefix("share-"))?;
+        let mut v = [0i32; 4];
+        let mut parts = t.split('-');
+        for k in v.iter_mut() {
+            *k = parts.next()?.parse::<i32>().ok().filter(|n| (0..=SHARE_WHOLE).contains(n))?;
+        }
+        // an edge never follows less than the one before it: a control never turns inside out
+        (parts.next().is_none() && v[0] <= v[2] && v[1] <= v[3]).then_some(v)
+    }
+
     /// Whether it has class `name`.
     pub fn is(&self, name: &str) -> bool {
         self.class.split_whitespace().any(|c| c == name)
@@ -786,6 +805,11 @@ pub struct Live {
     /// default) for a form taller than the window it may be shown in; it is laid out at its designed
     /// height and moved by the wheel, its bar and Tab. None: the form fills its window, as before.
     pub scroll_form: Option<scrollform::ScrollForm>,
+    /// The form at the size it was designed, in the middle of a larger window (an installer that fills
+    /// the screen: phai-os's ติดตั้งไผ่ on the CD): its controls keep their places among themselves, the rest
+    /// of the window around them. A window smaller than the form: the form fills it as its anchors say.
+    /// False: the form fills its window, as before.
+    pub centred: bool,
     /// Each split container's state, by id (a panel of class `split`, [`split`]): which way it splits,
     /// where its bar is, the controls in each pane, a pane collapsed. The controls in its panes are laid
     /// out in them ([`Form::layout_live`]); its bar is dragged ([`Form::split_at`]).
@@ -803,6 +827,15 @@ pub struct Live {
     pub owned: HashMap<String, own::Owned>,
     /// What the program drew itself in a panel or a picture (its Paint), by id ([`painted`]).
     pub painted: HashMap<String, painted::Painted>,
+}
+
+/// A form designed `size` big in the middle of `area` ([`Live::centred`]): each way, its designed
+/// length in the middle when `area` is longer, else `area`'s own.
+fn centred(area: Rect, size: [i32; 2]) -> Rect {
+    let along = |at: i32, have: i32, want: i32| if want > 0 && have > want { (at.saturating_add((have - want) / 2), want) } else { (at, have) };
+    let (x, w) = along(area.x, area.w, size[0]);
+    let (y, h) = along(area.y, area.h, size[1]);
+    Rect::new(x, y, w, h)
 }
 
 /// The least and most a text box's words are zoomed ([`Live::zoom`]), as Outlook's reading pane.
@@ -1044,6 +1077,13 @@ impl<'a> Form<'a> {
     fn place(&self, c: &Control, area: Rect) -> Rect {
         let (dw, dh) = (area.w - self.size[0], area.h - self.size[1]);
         let [x, y, w, h] = c.bounds;
+        // a share of the growth for each edge (the form's `share`): cards side by side share the width
+        if let Some([l, t, r, b]) = c.share() {
+            let part = |d: i32, k: i32| (d as i64 * k as i64 / SHARE_WHOLE as i64) as i32;
+            let (x0, x1) = (x + part(dw, l), x + w + part(dw, r));
+            let (y0, y1) = (y + part(dh, t), y + h + part(dh, b));
+            return Rect::new(area.x + x0, area.y + y0, (x1 - x0).max(0), (y1 - y0).max(0));
+        }
         let a = if c.anchor == 0 { LEFT | TOP } else { c.anchor };
         let (x, w) = match (a & LEFT != 0, a & RIGHT != 0) {
             (true, true) => (x, w + dw),
@@ -1443,6 +1483,7 @@ impl<'a> Form<'a> {
     /// The area the form is laid out in, in the window's `area`: `area` itself, or for a form that
     /// scrolls ([`Live::scroll_form`]) and does not fit, as tall as designed and moved up.
     pub fn page(&self, area: Rect, live: &Live) -> Rect {
+        let area = if live.centred { centred(area, self.size) } else { area };
         live.scroll_form.map_or(area, |s| s.page(self.size[1], area))
     }
 
@@ -3754,6 +3795,7 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
         }
     });
     let inner = bar.grow(-3);
+    let (deep, bright, bubble) = liquid_colours(crate::look::palette().map(|p| (p.accent.r, p.accent.g, p.accent.b)));
     let edge = inner.x as f32 + (inner.w as f32 * k.clamp(0.0, 1.0)).max(inner.h as f32);
     let (top, h) = (inner.y as f32, inner.h as f32);
     let sweep = inner.x as f32 + ((phase * 0.6).fract() * 1.6 - 0.3) * inner.w as f32;
@@ -3775,7 +3817,8 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
         let gloss = (1.0 - (v / 0.45).min(1.0)).powi(2) * 0.55;
         let band = (1.0 - ((xf - sweep) / 46.0).abs()).max(0.0).powi(2) * 0.45;
         let lit = gloss + band;
-        let base = (16.0 + 40.0 * t, 140.0 + 75.0 * t, 98.0 + 55.0 * t);
+        let mix = |i: usize| deep[i] + (bright[i] - deep[i]) * t;
+        let base = (mix(0), mix(1), mix(2));
         let ch = |b: f32| (b + (255.0 - b) * lit).min(255.0) as u8;
         rgba(ch(base.0), ch(base.1), ch(base.2), (255.0 * cover).round() as u8)
     });
@@ -3785,13 +3828,77 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
         let by = inner.bottom() as f32 - ((phase * (0.7 + i as f32 * 0.13) + i as f32 * 0.29).fract()) * h;
         if bx + 4.0 < edge {
             let b = Rect::new(bx as i32, by as i32 - 2, 4, 4);
-            p.round(b, 2.0, &mut |_, _, _| rgba(220, 255, 236, 120));
+            p.round(b, 2.0, &mut |_, _, _| rgba(bubble.0, bubble.1, bubble.2, 120));
         }
+    }
+}
+
+/// The liquid's colours: its deep end, its bright front and its bubbles, of the person's accent (แผงควบคุม ›
+/// ปรับแต่ง: an ocean look's liquid blue, a royal look's purple); Look 2's emerald when none. Until 2026-12-21 it
+/// was emerald in every look (the installer's bar green on a purple desktop).
+fn liquid_colours(accent: Option<Rgb>) -> ([f32; 3], [f32; 3], (u8, u8, u8)) {
+    let Some((r, g, b)) = accent else {
+        return ([16.0, 140.0, 98.0], [56.0, 215.0, 153.0], (220, 255, 236));
+    };
+    let a = [r as f32, g as f32, b as f32];
+    // as emerald's: the deep end two thirds of the accent, the front the accent itself
+    let deep = a.map(|c| c * 0.66);
+    let bubble = |c: f32| (c + (255.0 - c) * 0.8) as u8;
+    (deep, a, (bubble(a[0]), bubble(a[1]), bubble(a[2])))
+}
+
+#[cfg(test)]
+mod liquid_tests {
+    use super::*;
+
+    /// The installer's liquid takes the look's accent: purple in a royal look, blue in an ocean one, emerald
+    /// with none; its front brighter than its deep end, its bubbles near white of the same hue.
+    #[test]
+    fn the_liquid_is_the_accent() {
+        let (deep, bright, bubble) = liquid_colours(None);
+        assert_eq!((deep, bright, bubble), ([16.0, 140.0, 98.0], [56.0, 215.0, 153.0], (220, 255, 236)), "no look: emerald as before");
+        let (deep, bright, bubble) = liquid_colours(Some((167, 139, 250)));
+        assert!(bright[2] > bright[1] && deep[2] > deep[1], "purple, not green");
+        assert!(deep.iter().zip(&bright).all(|(d, b)| d < b), "deep darker than the front");
+        assert!(bubble.0 > 220 && bubble.2 > bubble.1, "bubbles near white, of the accent");
+        let (_, bright, _) = liquid_colours(Some((56, 189, 248)));
+        assert!(bright[2] > bright[0] && bright[2] > bright[1], "blue");
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// A form shown at its designed size in the middle of a larger window ([`Live::centred`]: phai-os's installer
+    /// filling the screen): its controls in their designed places around the middle, a button anchored to the
+    /// bottom right where it was designed and not at the screen's corner; what it hits is where it is drawn; a
+    /// window smaller than the form one way: that way filled as the anchors say; off, as before.
+    #[test]
+    fn a_centred_form_keeps_its_designed_size_in_the_middle() {
+        let c = |kind, id, bounds, anchor| Control { kind, id, text: "", bounds, anchor, class: "", image: "", font_size: 0, bold: false, on_click: "" };
+        let controls = [c(Kind::Label, "title", [20, 20, 300, 24], LEFT | TOP), c(Kind::Button, "next", [400, 300, 140, 34], RIGHT | BOTTOM)];
+        let form = Form { name: "F", title: "", size: [560, 360], controls: &controls };
+        let mut live = Live { centred: true, ..Live::default() };
+        let screen = Rect::new(0, 28, 1280, 772);
+        let (x0, y0) = ((1280 - 560) / 2, 28 + (772 - 360) / 2);
+        let r = form.layout_live(screen, &live);
+        assert_eq!(r[0], Rect::new(x0 + 20, y0 + 20, 300, 24));
+        assert_eq!(r[1], Rect::new(x0 + 400, y0 + 300, 140, 34), "the button where it was designed, not at the corner");
+        assert_eq!(form.page(screen, &live), Rect::new(x0, y0, 560, 360));
+        // the window as designed: the same as without
+        let own = Rect::new(100, 100, 560, 360);
+        assert_eq!(form.layout_live(own, &live), form.layout(own));
+        // narrower than the form, taller: the width filled, the height in the middle
+        let narrow = Rect::new(0, 0, 400, 800);
+        assert_eq!(form.page(narrow, &live), Rect::new(0, 220, 400, 360));
+        // odd and empty windows do not panic or go negative
+        for a in [Rect::new(0, 0, 0, 0), Rect::new(-50, -50, 561, 361), Rect::new(i32::MAX - 10, 0, 5, 5)] {
+            let p = form.page(a, &live);
+            assert!(p.w >= 0 && p.h >= 0 && p.w <= a.w.max(0) && p.h <= a.h.max(0), "{a:?} -> {p:?}");
+        }
+        live.centred = false;
+        assert_eq!(form.layout_live(screen, &live), form.layout(screen));
+    }
+
     /// A form held inside a panel of another (Linux's `create_in`, Studio's Output in its bottom panel): its
     /// controls kept to the panel's edges as they are to their own form's, the panel resized with the window;
     /// cut at its edges; nothing of them where it is hidden, has no room, or the held form is hidden; a form
@@ -4671,6 +4778,39 @@ mod tests {
         assert_eq!(FORM.rect(area, "page"), Some(Rect::new(280, 100, 410, 300)), "all: wider and taller");
         assert_eq!(FORM.rect(area, "ok"), Some(Rect::new(590, 406, 100, 34)), "right bottom: follows the corner");
         assert_eq!(FORM.rect(area, "line"), Some(Rect::new(270, 60, 1, 380)), "top bottom: taller");
+    }
+
+    /// `share`: a 2 x 2 of cards in a form 400 wide, the room for them from 20 to 380 (gaps of 20):
+    /// at 800 x 600 and at 1920 x 1080 the four together fill the room within the same margins, each
+    /// half of it, and what is inside a card goes with it; a broken share is the anchors' again.
+    #[test]
+    fn shared_cards_fill_a_wider_window() {
+        let card = |id: &'static str, x: i32, y: i32, class: &'static str| Control { kind: Kind::Panel, id, text: "", bounds: [x, y, 170, 120], anchor: 3, class, image: "", font_size: 0, bold: false, on_click: "" };
+        let controls = [
+            card("a", 20, 20, "card share-0-0-30-30"),
+            card("b", 210, 20, "card share-30-0-60-30"),
+            card("c", 20, 160, "card share-0-30-30-60"),
+            card("d", 210, 160, "card share-30-30-60-60"),
+            // a value at a card's right, a graph across it
+            Control { kind: Kind::Label, id: "a_now", text: "", bounds: [130, 30, 50, 20], anchor: 3, class: "right share-30-0-30-0", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Chart, id: "a_graph", text: "", bounds: [30, 60, 150, 70], anchor: 3, class: "share-0-0-30-30", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Label, id: "odd", text: "", bounds: [5, 5, 10, 10], anchor: 3, class: "share-40-0-20-0 share-x", image: "", font_size: 0, bold: false, on_click: "" },
+        ];
+        let f = Form { name: "Cards", title: "", size: [400, 300], controls: &controls };
+        for (w, h) in [(800, 600), (1920, 1080), (400, 300)] {
+            let area = Rect::new(0, 0, w, h);
+            let r = |id| f.rect(area, id).unwrap();
+            let (a, b, c, d) = (r("a"), r("b"), r("c"), r("d"));
+            assert_eq!((a.x, b.right(), c.x, d.right()), (20, w - 20, 20, w - 20), "{w}: the room's width filled");
+            assert_eq!((a.y, c.bottom(), b.y, d.bottom()), (20, h - 20, 20, h - 20), "{w}: and its height");
+            assert_eq!(b.x - a.right(), 20, "the gap kept");
+            assert!((a.w - b.w).abs() <= 1 && (a.h - c.h).abs() <= 1, "each half: {a:?} {b:?}");
+            assert_eq!(r("a_now").right(), a.right() - 10, "the value at its card's right");
+            assert_eq!((r("a_graph").x, r("a_graph").right(), r("a_graph").bottom()), (a.x + 10, a.right() - 10, a.bottom() - 10), "the graph across its card");
+            assert_eq!(r("odd"), Rect::new(5, 5, 10, 10), "a share turned inside out is not one: left top");
+        }
+        assert_eq!(controls[0].share(), Some([0, 0, 30, 30]));
+        assert_eq!(controls[6].share(), None);
     }
 
     /// A click finds the button under it, and only buttons; a hidden one is not there.

@@ -1,4 +1,4 @@
-# Copied from phai-phs@dd87105 crates/phs-keep by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@f89af3d crates/phs-keep by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs-keep"
 description = "Children and pipes kept while a program is replaced by its newer self in the same process (phs serve upgrade)"

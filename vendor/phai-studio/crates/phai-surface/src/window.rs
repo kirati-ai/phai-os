@@ -30,6 +30,12 @@ pub struct Frame<'a> {
     pub lights: [f32; 3],
     /// The program's picture covers its inside (not see-through): the glass only on the title bar.
     pub opaque: bool,
+    /// A window that may not be closed, made small or made large (the installer from the CD, which
+    /// is left only by its own Cancel): no lights; its title stays in the middle.
+    pub locked: bool,
+    /// A window that fills the screen with no frame (the installer from the CD while installing): its
+    /// glass edge to edge, no shadow, corners, rim, title or lights; `f` is its whole inside.
+    pub whole: bool,
 }
 
 /// The light `k` (0 close, 1 maximize, 2 minimize) of the frame `f`, from the right.
@@ -50,6 +56,10 @@ fn style(css: Option<&Sheet>, active: bool) -> sheet::Style {
 /// The frame `f` of a window whose inside starts `title_h` below its top: its shadow, its glass
 /// (the desktop's frost), its rim, its title and its lights; the program's picture is drawn after.
 pub fn draw(p: &mut dyn Painter, f: Rect, title_h: i32, w: &Frame, css: Option<&Sheet>) {
+    if w.whole {
+        p.frost_in(f, 0.0, 0.5, f);
+        return;
+    }
     let st = style(css, w.active);
     let radius = st.border_radius.map_or(RADIUS, |v| v as f32);
     p.shadow_soft(f, radius, 22.0, 8, if w.active { 0.55 } else { 0.38 });
@@ -67,6 +77,9 @@ pub fn draw(p: &mut dyn Painter, f: Rect, title_h: i32, w: &Frame, css: Option<&
     let ink = st.color.map_or(if w.active { (232, 255, 243) } else { (150, 205, 175) }, |c| (c.r, c.g, c.b));
     p.text(&title, size, tx, f.y + title_h * 2 / 3, ink, true);
     for (k, col) in LIGHTS.iter().enumerate() {
+        if w.locked {
+            break;
+        }
         let b0 = light(f, k);
         let g = (w.lights[k] * 2.0).round() as i32;
         let b = Rect::new(b0.x - g, b0.y - g, b0.w + 2 * g, b0.h + 2 * g);
@@ -100,7 +113,7 @@ pub fn draw(p: &mut dyn Painter, f: Rect, title_h: i32, w: &Frame, css: Option<&
 /// Over the program's picture, the window in front: a rim of light (`window:focus`'s
 /// `accent-color`, else emerald).
 pub fn draw_over(p: &mut dyn Painter, f: Rect, w: &Frame, css: Option<&Sheet>) {
-    if !w.active {
+    if !w.active || w.whole {
         return;
     }
     let st = style(css, true);
@@ -149,6 +162,34 @@ mod tests {
     /// The frame as phai-display drew it: the frost over all of it, or the title bar alone when the
     /// program covers its inside; the title in the middle, clear of the lights; the lights where a
     /// press finds them, lit in front, showing what they do under the pointer.
+    /// A locked window (the installer from the CD) has no lights: nothing round but its rim, no marks
+    /// under the pointer, its title where an unlocked one has it.
+    #[test]
+    fn a_locked_window_has_no_lights() {
+        let f = Rect::new(100, 50, 400, 300);
+        let mut open = Rec::default();
+        draw(&mut open, f, 28, &Frame { title: "ติดตั้ง", active: true, hovered: true, ..Frame::default() }, None);
+        let mut shut = Rec::default();
+        draw(&mut shut, f, 28, &Frame { title: "ติดตั้ง", active: true, hovered: true, locked: true, ..Frame::default() }, None);
+        assert_eq!(open.rounds.len(), 1 + 3, "the rim and three lights");
+        assert_eq!(shut.rounds.len(), 1, "the rim alone");
+        assert_eq!(shut.fills, 0, "no ×, + or − under the pointer");
+        assert_eq!(shut.words[0].1, open.words[0].1, "the title in the same place");
+    }
+
+    /// A whole window (the installer filling the screen): its glass edge to edge and nothing else, no rim
+    /// of light over it either.
+    #[test]
+    fn a_whole_window_is_glass_alone() {
+        let f = Rect::new(0, 28, 1280, 772);
+        let mut p = Rec::default();
+        let w = Frame { title: "ติดตั้ง", active: true, hovered: true, locked: true, whole: true, ..Frame::default() };
+        draw(&mut p, f, 0, &w, None);
+        draw_over(&mut p, f, &w, None);
+        assert_eq!(p.frost, [(f, 0.5, f)]);
+        assert!(p.shadow.is_empty() && p.words.is_empty() && p.rounds.is_empty() && p.fills == 0);
+    }
+
     #[test]
     fn a_window_s_frame_as_phai_desktop_drew_it() {
         let f = Rect::new(100, 50, 400, 300);

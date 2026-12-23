@@ -68,6 +68,9 @@ pub struct Launcher {
     pub chosen: usize,
     /// Who is signed in, at the bottom.
     pub person: String,
+    /// The heading over the panel's programs in ทั้งหมด's place (บริการเซิร์ฟเวอร์: a panel of one kind of
+    /// program); empty: ทั้งหมด.
+    pub title: String,
     /// How much larger the words are than Phai's own (the desktop's text size over 13 px, as
     /// phai-display's แผงควบคุม > หน้าตา > ขนาดตัวอักษร sets it); 0 or 1: Phai's own. What holds
     /// words grows with them: the search field, the cells, the headings, the bottom row.
@@ -223,7 +226,8 @@ pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
             y += tx(l, 26);
             grid(&mut items, &mut y, &pinned);
         }
-        heads.push((Rect::new(x0 + 6, y + 4, 200, tx(l, 22)), w[1].into()));
+        let all = if l.title.is_empty() { w[1].into() } else { l.title.clone() };
+        heads.push((Rect::new(x0 + 6, y + 4, 200, tx(l, 22)), all));
         y += tx(l, 30);
         if l.groups.is_empty() {
             // no groups: every program in one grid

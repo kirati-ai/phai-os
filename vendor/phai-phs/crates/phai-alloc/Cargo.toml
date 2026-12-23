@@ -1,4 +1,4 @@
-# Copied from phai-phs@dd87105 crates/phai-alloc by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@f89af3d crates/phai-alloc by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-alloc"
 description = "A memory allocator for many threads: small blocks kept in shards, in front of the system's (musl's one locked heap was most of a page's time)"

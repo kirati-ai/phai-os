@@ -1,4 +1,4 @@
-# Copied from phai-studio@18d38cd crates/phai-icon by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@b16867e crates/phai-icon by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-icon"
 description = "Phai's icons: a subset of SVG Tiny 1.2 read and checked line by line, then drawn to pixels and PNG (phai-os docs/icons.md). Moved from phai-os on 2026-12-04 so Phai Studio can show and import icons; every Phai program shares it."

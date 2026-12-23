@@ -73,6 +73,18 @@ pub struct Item {
 /// Each item's place in a container of `size`, all at 96 DPI. `design` is the container's size
 /// the bounds were given for. `padding` is kept clear inside the container's edges for docking.
 pub fn arrange(design: (i32, i32), size: (i32, i32), padding: i32, items: &[Item]) -> Vec<Rect> {
+    arrange_shared(design, size, padding, items, &[])
+}
+
+/// What a whole container's growth is in a [`share`](arrange_shared): sixtieths, as phai-surface's
+/// `SHARE_WHOLE` (a form's `share = "0 0 1/2 1"`, the same on every backend).
+pub const SHARE_WHOLE: i32 = 60;
+
+/// [`arrange`], with `shares[i]` (when there, and `Some`) item i's share of the growth, edge by edge
+/// (left, top, right, bottom, in [`SHARE_WHOLE`]ths) over its anchors: the cards of a row each take their
+/// part of a wider window. A share turned inside out (an edge following less than the one before it)
+/// is not one: its anchors say.
+pub fn arrange_shared(design: (i32, i32), size: (i32, i32), padding: i32, items: &[Item], shares: &[Option<[i32; 4]>]) -> Vec<Rect> {
     let (dw, dh) = (size.0 - design.0, size.1 - design.1);
     // What docking has left, in the current size.
     let mut free = Rect::new(padding, padding, (size.0 - 2 * padding).max(0), (size.1 - 2 * padding).max(0));
@@ -80,8 +92,16 @@ pub fn arrange(design: (i32, i32), size: (i32, i32), padding: i32, items: &[Item
     // then a status bar docked to the bottom keeps its status bar.
     let edges = items.iter().map(|it| if it.dock == Dock::Fill { Item { dock: Dock::None, ..*it } } else { *it });
     let mut places: Vec<Rect> = edges
-        .map(|it| {
+        .enumerate()
+        .map(|(i, it)| {
             let b = it.bounds;
+            let share = shares.get(i).copied().flatten().filter(|[l, t, r, bo]| l <= r && t <= bo && [*l, *t, *r, *bo].iter().all(|k| (0..=SHARE_WHOLE).contains(k)));
+            if let (Dock::None, Some([l, t, r, bo])) = (it.dock, share) {
+                let part = |d: i32, k: i32| (d as i64 * k as i64 / SHARE_WHOLE as i64) as i32;
+                let (x0, x1) = (b.x + part(dw, l), b.x + b.w + part(dw, r));
+                let (y0, y1) = (b.y + part(dh, t), b.y + b.h + part(dh, bo));
+                return Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0));
+            }
             match it.dock {
                 Dock::Top => {
                     let h = b.h.min(free.h);
@@ -155,11 +175,13 @@ pub struct Layout {
     pub items: Vec<(HWND, Item)>,
     /// Split containers: the split, its bar's design distance, the controls in each pane.
     pub splits: Vec<(HWND, i32, Vec<HWND>, Vec<HWND>)>,
+    /// The controls given a share of the growth ([`Layout::share`]).
+    pub shares: Vec<(HWND, [i32; 4])>,
 }
 
 impl Layout {
     pub fn new(design: (i32, i32)) -> Layout {
-        Layout { design, padding: 0, items: Vec::new(), splits: Vec::new() }
+        Layout { design, padding: 0, items: Vec::new(), splits: Vec::new(), shares: Vec::new() }
     }
 
     /// `split` (a [`crate::split::split`] already added) holds `first` in its first pane and
@@ -203,6 +225,14 @@ impl Layout {
         self
     }
 
+    /// `h` (added) takes `share` of the growth, left, top, right, bottom in [`SHARE_WHOLE`]ths, over its
+    /// anchors (the form's `share`): as a form for Phai OS does.
+    pub fn share(&mut self, h: HWND, share: [i32; 4]) -> &mut Self {
+        self.shares.retain(|(x, _)| *x != h);
+        self.shares.push((h, share));
+        self
+    }
+
     /// Places every window for `parent`'s client size now. Call from `WM_SIZE` and after a DPI
     /// change. Design pixels are scaled to the parent's DPI after arranging, so an anchored
     /// control keeps its distance in design pixels at any scale.
@@ -229,7 +259,8 @@ impl Layout {
         }
         let (ox, oy) = if scrolls { crate::form::update_scrollbars(parent, (scale(size.0, dpi), scale(size.1, dpi))) } else { (0, 0) };
         let items: Vec<Item> = self.items.iter().map(|(_, i)| *i).collect();
-        let rects = self.in_panes(arrange(self.design, size, self.padding, &items));
+        let shares: Vec<Option<[i32; 4]>> = self.items.iter().map(|(h, _)| self.shares.iter().find(|(x, _)| x == h).map(|(_, s)| *s)).collect();
+        let rects = self.in_panes(arrange_shared(self.design, size, self.padding, &items, &shares));
         let mut combos = Vec::new();
         unsafe {
             let Ok(mut batch) = wm::BeginDeferWindowPos(rects.len() as i32) else { return };
@@ -294,6 +325,23 @@ mod tests {
 
     fn item(x: i32, y: i32, w: i32, h: i32, dock: Dock, anchor: Anchor) -> Item {
         Item { bounds: Rect::new(x, y, w, h), dock, anchor }
+    }
+
+    /// `share` on Windows as on Phai OS: a 2 x 2 of cards in a 400 x 300 design fills the room within the
+    /// same margins at 800 x 600 and 1920 x 1080, each a half; a share turned inside out keeps its anchors.
+    #[test]
+    fn shared_cards_fill_a_wider_window() {
+        let card = |x, y| item(x, y, 170, 120, Dock::None, Anchor::TOP_LEFT);
+        let items = [card(20, 20), card(210, 20), card(20, 160), card(210, 160), item(5, 5, 10, 10, Dock::None, Anchor::TOP_LEFT)];
+        let shares = [Some([0, 0, 30, 30]), Some([30, 0, 60, 30]), Some([0, 30, 30, 60]), Some([30, 30, 60, 60]), Some([40, 0, 20, 0])];
+        for (w, h) in [(800, 600), (1920, 1080), (400, 300)] {
+            let r = arrange_shared((400, 300), (w, h), 0, &items, &shares);
+            assert_eq!((r[0].x, r[1].x + r[1].w, r[2].y + r[2].h, r[3].y + r[3].h), (20, w - 20, h - 20, h - 20), "{w}");
+            assert_eq!(r[1].x - (r[0].x + r[0].w), 20, "the gap kept");
+            assert!((r[0].w - r[1].w).abs() <= 1 && (r[0].h - r[2].h).abs() <= 1);
+            assert_eq!(r[4], Rect::new(5, 5, 10, 10), "inside out: its anchors");
+        }
+        assert_eq!(arrange_shared((400, 300), (800, 600), 0, &items, &[]), arrange((400, 300), (800, 600), 0, &items), "no shares: the anchors");
     }
 
     #[test]

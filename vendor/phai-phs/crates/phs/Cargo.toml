@@ -1,4 +1,4 @@
-# Copied from phai-phs@dd87105 crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-phs@f89af3d crates/phs by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phs"
 version = "0.3.2"
