@@ -164,6 +164,19 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
             fixed_note = e;
         }
     }
+    if *role == "dhcp" && !on {
+        // the card we turned static for the DHCP server goes back to DHCP, now the server is off
+        match unfix_address() {
+            Ok(n) if !n.is_empty() => {
+                if !fixed_note.is_empty() {
+                    fixed_note.push_str("; ");
+                }
+                fixed_note.push_str(&n);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("phaid: DHCP off, card back to DHCP: {e}"),
+        }
+    }
     let note = [fixed_note, note].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
     if *role == "vpn" && !on {
         // phai-vpn has stopped: the forwarding it turned on goes with it
@@ -330,6 +343,10 @@ pub const SQL_USER: &str = "phai-sql";
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const SQL_DIR: &str = "/var/lib/phai-sql";
 
+/// The card `fix_address` turned from DHCP to a fixed address when the DHCP role was turned on, so
+/// `unfix_address` can turn only that card back when the role is turned off (persistent, in /etc).
+const DHCP_FIXED: &str = "/etc/phai/dhcp-fixed";
+
 /// The interface the DHCP role serves made fixed when its address came from DHCP: the
 /// stanza in /etc/network/interfaces written `inet static` with the address and gateway it has
 /// now (for the next boot), then `phai-dhcp keep` (the client stops without giving the address
@@ -349,18 +366,47 @@ fn fix_address() -> Result<String, String> {
     let Some((addr, _, prefix, _)) = here.v4.iter().find(|v| v.3 == iface).cloned() else { return Ok(String::new()) };
     let path = "/etc/network/interfaces";
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    if let Some(new) = fixed(&text, &iface, addr, prefix, gw) {
+    let converted = fixed(&text, &iface, addr, prefix, gw);
+    if let Some(new) = &converted {
         std::fs::write(format!("{path}.phaid"), new).and_then(|_| std::fs::rename(format!("{path}.phaid"), path)).map_err(|e| format!("{path}: {e}"))?;
     }
     let out = std::process::Command::new("phai-dhcp").args(["keep", &iface]).output().map_err(|e| format!("phai-dhcp keep: {e}"))?;
     if !out.status.success() {
         return Err(format!("phai-dhcp keep {iface}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
+    // remember the card we turned from DHCP to static, so turning the role off can turn it back:
+    // only when we actually converted it (a card the owner set static themselves gets no mark, and
+    // so is left alone on off).
+    if converted.is_some() {
+        let _ = std::fs::write(DHCP_FIXED, &iface);
+    }
     Ok(format!("{iface} fixed at {addr}/{prefix}"))
 }
 
 #[cfg(not(unix))]
 fn fix_address() -> Result<String, String> {
+    Ok(String::new())
+}
+
+/// The card the DHCP role turned static (if any) put back on DHCP, now the role is off: `ifaces::set`
+/// to `inet dhcp` and a fresh lease, through [`crate::net::to_dhcp`]. Only the card marked in
+/// [`DHCP_FIXED`] by `fix_address` is touched, and the mark is cleared; a card the owner set static
+/// themselves carries no mark and is never changed. Says what it did ("" when there was nothing).
+#[cfg(unix)]
+fn unfix_address() -> Result<String, String> {
+    let Ok(raw) = std::fs::read_to_string(DHCP_FIXED) else { return Ok(String::new()) };
+    let iface = raw.trim();
+    if iface.is_empty() {
+        let _ = std::fs::remove_file(DHCP_FIXED);
+        return Ok(String::new());
+    }
+    crate::net::to_dhcp(iface).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(DHCP_FIXED);
+    Ok(format!("{iface} back to DHCP"))
+}
+
+#[cfg(not(unix))]
+fn unfix_address() -> Result<String, String> {
     Ok(String::new())
 }
 
@@ -534,6 +580,21 @@ mod tests {
         assert_eq!(fixed(&done, "eth0", a, 24, None), None);
         assert_eq!(fixed(ifs, "wlan0", a, 24, None), None);
         assert!(!done.contains("hostname"), "the DHCP-only line went");
+    }
+
+    /// Turning the DHCP role off reverses turning it on, at the interfaces-text level: `fixed`
+    /// writes the card `inet static`, and `net::to_dhcp` (through `ifaces::set` with `Way::Dhcp`)
+    /// writes it back `inet dhcp` with the address dropped. The two pure halves are inverse.
+    #[test]
+    fn a_fixed_card_goes_back_to_dhcp() {
+        let ifs = "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\thostname phai\n";
+        let a = std::net::Ipv4Addr::new(192, 168, 1, 10);
+        let g = std::net::Ipv4Addr::new(192, 168, 1, 1);
+        let fixed_text = fixed(ifs, "eth0", a, 24, Some(g)).unwrap();
+        assert!(fixed_text.contains("iface eth0 inet static") && fixed_text.contains("address 192.168.1.10/24"));
+        let back = phai_sys::ifaces::set(&fixed_text, "eth0", &phai_sys::ifaces::Way::Dhcp);
+        assert!(back.contains("iface eth0 inet dhcp"), "eth0 back on dhcp: {back}");
+        assert!(!back.contains("address 192.168.1.10") && !back.contains("gateway"), "the fixed address is dropped: {back}");
     }
 
     #[test]

@@ -131,6 +131,15 @@ fn set(_card: &str, _way: &Way) -> Result<Value, Fault> {
     Err(Fault::new(Code::Failed, "net-set: only on Linux"))
 }
 
+/// Put `card` back on DHCP, undoing a fix the DHCP role made when it was turned on: the same path a
+/// person choosing DHCP takes (`ifaces::set` to `inet dhcp`, then a fresh lease). The caller turns
+/// the DHCP role off first, so `set`'s guard against setting DHCP on a card the role serves lets it
+/// through.
+#[cfg(unix)]
+pub(crate) fn to_dhcp(card: &str) -> Result<(), Fault> {
+    set(card, &Way::Dhcp).map(|_| ())
+}
+
 /// The DHCP role is on and gives addresses on `card` (its settings' card, else the one with the
 /// default route, as the role takes it).
 #[cfg(unix)]
