@@ -20,6 +20,15 @@ const ADMIN_FROM: &str = "/etc/phai/admin-from";
 /// docs/admin.md 4.
 const MAX_CONNECTIONS: usize = 32;
 const REQUEST_SECONDS: u64 = 10;
+/// After the one answer is written, how long and how many bytes a closing socket will still
+/// read from the client before it is dropped. A client sending a huge request that a 414 or 431
+/// cuts short is still writing when the answer comes; a hard close (shutdown both at once) can RST
+/// away the bytes just written, so the client never sees why it was refused. `polite_close` sends
+/// FIN, then drains what the client is still sending so the stack closes cleanly and the answer is
+/// read. Bounded both ways (a short read timeout and a cap on the bytes drained), so it opens no
+/// way to hold a connection: whatever is left after the cap or the timeout is dropped.
+const LINGER_MS: u64 = 1000;
+const LINGER_MAX: usize = 64 * 1024;
 
 /// 16 random bytes (the PIN, session tokens, password salts). Without the kernel's random bytes
 /// phaid stops (supervise-daemon starts it again) rather than make a PIN or a token anyone can
@@ -420,6 +429,23 @@ fn peer_of(s: &TcpStream) -> IpAddr {
     s.peer_addr().map(|a| a.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
+/// Close a connection whose one answer is already written, letting a client that is still
+/// sending read that answer first (see [`LINGER_MS`]). Send FIN on our side, then drain what the
+/// client keeps sending until it stops, [`LINGER_MAX`] bytes are gone, or the short read timeout
+/// fires; then the socket is dropped (a full close). Never blocks longer than that.
+fn polite_close(mut s: TcpStream) {
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_millis(LINGER_MS)));
+    let mut sink = [0u8; 4096];
+    let mut left = LINGER_MAX;
+    while left > 0 {
+        match s.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
+}
+
 fn answer(s: TcpStream, admin: &Admin<Machine>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
@@ -430,7 +456,7 @@ fn answer(s: TcpStream, admin: &Admin<Machine>) {
     if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin, peer, false) {
         let _ = res.write_to(&mut w, now(), head);
     }
-    let _ = w.shutdown(std::net::Shutdown::Both);
+    polite_close(w);
 }
 
 /// The same over TLS 1.3 (ร7): the handshake, one request, its answer, close_notify.
@@ -450,7 +476,7 @@ fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::Serv
     }
     let t = r.into_inner().inner;
     let _ = t.close();
-    let _ = raw.shutdown(std::net::Shutdown::Both);
+    polite_close(raw);
 }
 
 /// The admin pages over HTTPS on `addr` (ร7), as `serve_http` does over HTTP (port 443 given up
@@ -800,3 +826,33 @@ pub fn start(http: Option<&str>, mdns: bool) {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::Shutdown;
+
+    /// A client still sending when the answer comes (what a 414/431 meets) reads that answer:
+    /// `polite_close` drains the client's bytes so the socket closes cleanly, not with an RST that
+    /// would discard the answer the client has not read yet.
+    #[test]
+    fn polite_close_lets_a_still_sending_client_read_the_answer() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let answer: &[u8] =
+            b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.write_all(answer).unwrap();
+            polite_close(s);
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.write_all(&[b'A'; 8 * 1024]).unwrap();
+        let _ = c.shutdown(Shutdown::Write);
+        let mut got = Vec::new();
+        c.read_to_end(&mut got).unwrap();
+        h.join().unwrap();
+        assert!(got.starts_with(b"HTTP/1.1 431"), "the client read {} bytes, not the 431", got.len());
+    }
+}
