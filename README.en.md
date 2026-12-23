@@ -38,18 +38,18 @@ Pictures from earlier test CDs in QEMU.
 
 ## Status
 
-Updated 23 December 2026
+Updated 24 December 2026
 
 **Done** here means tried in a virtual machine (QEMU or VirtualBox).
 
 ### Tried on a real machine
 
-A Dell Vostro 14-5459 laptop (Intel Core i3-6100U, 8 GB RAM), both editions installed from USB on 23 December 2026. This one machine only.
+A Dell Vostro 14-5459 laptop (Intel Core i3-6100U, 8 GB RAM), both editions installed from USB. This one machine only.
 
 | Edition | What was seen |
 |---|---|
-| Phai Desktop | installs and works normally; 198 of 7830 MiB of RAM with the desktop open and idle; every service up 10.3 seconds after the kernel starts; 2.2 GB of disk; a helper can come in from another machine when allowed |
-| Phai Server | installs (that morning's CD); its `/phai/` pages open from another computer on the LAN; 248 of 7830 MiB of RAM |
+| Phai Desktop 1.0.0 Preview (24 December 2026) | installs and reaches the desktop; 195 of 7830 MiB of RAM two minutes after starting; every service up 10.4 seconds after the kernel starts; 2.2 GB of disk; Wi-Fi connects; the firewall is on; a helper can come in from another machine when allowed |
+| Phai Server (23 December 2026) | installs; its `/phai/` pages open from another computer on the LAN; 248 of 7830 MiB of RAM |
 
 Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetooth, printers, other makes of computer.
 
@@ -82,8 +82,8 @@ Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetoot
 | Thai installer | done |
 | Every Desktop screen is a form designed in สตูดิโอไผ่ · Phai Studio | done |
 | Phai's programs: files, pictures, notes, calculator, fonts, help, program centre, users, music, video | partial |
-| Firewall, every port closed (22 opens only while a helper is let in) | done (tried in QEMU) |
-| Wi-Fi, sound, Bluetooth, sleep | partial: on the real machine the Wi-Fi and sound cards are recognised, not everything has been tried |
+| Firewall, every port closed (22 opens only while a helper is let in) | done (running on the real machine) |
+| Wi-Fi, sound, Bluetooth, sleep | partial: on the real machine Wi-Fi connects, and the sound card and Bluetooth are recognised, not everything has been tried; Bluetooth headphones and speakers do not work yet |
 | Colour themes, light and dark, and sets with wallpapers | partial: some tried in QEMU |
 | Drawing with the graphics card | partial: the Preview CD draws with the CPU |
 
@@ -95,6 +95,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 - Tried on one real machine only (the table above). Other machines may show problems we have not seen.
 - The boot loader is not signed yet: Secure Boot must be off.
 - No Windows client has connected to Phai's SMB server yet.
+- Phai's updates do not replace the kernel yet, and on the Desktop the boot partition (252 MB) has about 43 MB left.
 - The Preview CDs use Alpine's kernel and packages, so Alpine's vulnerabilities are theirs too until an update is shipped.
 
 ## Security
