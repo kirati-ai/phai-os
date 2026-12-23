@@ -174,7 +174,7 @@ Issues and pull requests are welcome. This repository is GPL-2.0-or-later, so co
 ## Support us
 
 Phai OS is free and stays free; nothing in it is locked waiting for money. If you would like to help the work go on, you can give through
-PromptPay, from any Thai bank. Before you send, check that the name matches the one in the picture.
+PromptPay, from any Thai bank, or to the bank account below. Before you send, check that the name is นาย กีรติ กิจติคุณ (Kirati Kittikhun).
 
 <details>
 <summary>Show the PromptPay QR code</summary>
@@ -182,6 +182,10 @@ PromptPay, from any Thai bank. Before you send, check that the name matches the 
 <img src="docs/support/promptpay.png" width="300" alt="PromptPay QR code, account name Mr Kirati Kittikhun">
 
 </details>
+
+| Bank | Account name | Account number |
+|---|---|---|
+| Krungsri (Bank of Ayudhya), savings | นาย กีรติ กิจติคุณ (Kirati Kittikhun) | 510-1-20415-4 |
 
 Help without money counts as much: give this repository a star, try installing and tell us where it stops, or send code. Thank you.
 
