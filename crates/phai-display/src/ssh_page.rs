@@ -208,7 +208,7 @@ enum Job {
 #[derive(Default)]
 pub struct Ssh {
     pub shown: Shown,
-    rx: Option<std::sync::mpsc::Receiver<Result<(Seen, String), String>>>,
+    rx: Option<std::sync::mpsc::Receiver<Result<(Seen, [String; 2]), String>>>,
 }
 
 /// Every password box of the page emptied.
@@ -374,7 +374,8 @@ impl Ssh {
                 self.shown.seen = Some(seen);
                 if was_busy {
                     self.shown.step = Step::Start;
-                    self.shown.note = said;
+                    let [th, eng] = said;
+                    self.shown.note = if en { eng } else { th };
                 }
             }
             Err(e) => {
@@ -387,21 +388,24 @@ impl Ssh {
     }
 }
 
-/// What the person is told after a change.
-fn said(job: &Job, v: &Value) -> String {
+/// What the person is told after a change, in Thai and in English.
+fn said(job: &Job, v: &Value) -> [String; 2] {
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match job {
-        Job::Switch(true) => "เปิดแล้ว ผู้ช่วยตรวจลายนิ้วมือของเครื่องให้ตรงก่อนเข้าครั้งแรก".into(),
-        Job::Switch(false) => "ปิดแล้ว พอร์ต 22 ปิด".into(),
-        Job::Make { .. } => format!("สร้างแล้ว {} บันทึกลง {} ส่ง USB ให้ผู้ช่วยพร้อมรหัสผ่านของกุญแจแยกกัน แล้วเก็บ USB ไว้ให้ดี", s("fingerprint"), s("private")),
-        Job::AddFile(_) => format!("เพิ่มแล้ว {} {}", s("name"), s("fingerprint")),
-        Job::Remove(_) => format!("เอาออกแล้ว {} {}", s("name"), s("fingerprint")),
-        Job::State => String::new(),
+        Job::Switch(true) => ["เปิดแล้ว ผู้ช่วยตรวจลายนิ้วมือของเครื่องให้ตรงก่อนเข้าครั้งแรก".into(), "Turned on. The helper checks this computer's fingerprint before coming in the first time".into()],
+        Job::Switch(false) => ["ปิดแล้ว พอร์ต 22 ปิด".into(), "Turned off, port 22 closed".into()],
+        Job::Make { .. } => [
+            format!("สร้างแล้ว {} บันทึกลง {} ส่ง USB ให้ผู้ช่วยพร้อมรหัสผ่านของกุญแจแยกกัน แล้วเก็บ USB ไว้ให้ดี", s("fingerprint"), s("private")),
+            format!("Made {}, written to {}. Give the helper the USB drive and the key's passphrase separately, and keep the drive safe", s("fingerprint"), s("private")),
+        ],
+        Job::AddFile(_) => [format!("เพิ่มแล้ว {} {}", s("name"), s("fingerprint")), format!("Added {} {}", s("name"), s("fingerprint"))],
+        Job::Remove(_) => [format!("เอาออกแล้ว {} {}", s("name"), s("fingerprint")), format!("Removed {} {}", s("name"), s("fingerprint"))],
+        Job::State => [String::new(), String::new()],
     }
 }
 
 /// One job, asked of phaid where it runs, else done here; the state after it.
-fn work(job: Job, login: &str, password: &str) -> Result<(Seen, String), String> {
+fn work(job: Job, login: &str, password: &str) -> Result<(Seen, [String; 2]), String> {
     let (cmd, mut args): (&str, Vec<(String, Value)>) = match &job {
         Job::State => ("ssh-state", vec![]),
         Job::Switch(true) => ("ssh-on", vec![]),
@@ -539,6 +543,18 @@ mod tests {
         ssh.act(SshAct::Remove, &mut l, "rung");
         assert_eq!(ssh.shown.step, Step::Remove);
         assert!(!ssh.shown.ask_password && page(&ssh.shown).hidden.contains("ssh_pass"));
+    }
+
+    /// Every answer has its English (2026-12-23: an English machine said "เปิดแล้ว" after SSH was turned on).
+    #[test]
+    fn every_answer_in_both_languages() {
+        let v = phai_json::parse(r#"{"fingerprint":"SHA256:x","private":"/media/u/k","name":"a"}"#).unwrap();
+        let thai = |s: &str| s.chars().any(|c| ('\u{0E01}'..='\u{0E5B}').contains(&c));
+        let make = Job::Make { drive: "/media/u".into(), passphrase: "x".into() };
+        for j in [Job::Switch(true), Job::Switch(false), make, Job::AddFile("f".into()), Job::Remove("SHA256:x".into())] {
+            let [th, en] = said(&j, &v);
+            assert!(thai(&th) && !en.is_empty() && !thai(&en), "{th} | {en}");
+        }
     }
 
     #[test]
