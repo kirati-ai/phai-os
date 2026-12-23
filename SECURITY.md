@@ -46,7 +46,6 @@ Checked against the packages on the CDs and Alpine's package index on 2026-12-21
 
 แผ่นรุ่น Preview ใช้ Linux kernel และแพ็กเกจของ Alpine Linux: ช่องโหว่ของ Alpine เป็นของแผ่นเราด้วยจนกว่าจะได้อัปเดต ·
 The Preview CDs run Alpine Linux's kernel and packages: Alpine's vulnerabilities are ours too until an update is shipped.
-รายการการโจมตีที่ทดสอบกับโค้ดของไผ่เอง / attacks tested against Phai's own code: docs/known-attacks.md.
 
 ## สิ่งที่ทำอยู่แล้ว / What is already done
 

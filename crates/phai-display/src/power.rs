@@ -592,7 +592,8 @@ pub struct Now {
     pub battery: Option<Reading>,
     /// A window fills the screen (a film, a presentation).
     pub full_screen: bool,
-    /// Installing from the CD: nothing sleeps or shuts down by itself.
+    /// Installing from the CD: nothing sleeps, shuts down or turns the screen off by itself (a dark screen half way through
+    /// an install looks like a machine that died).
     pub installing: bool,
     /// Another screen is plugged in (a laptop on a desk): the lid closed does nothing.
     pub external: bool,
@@ -829,7 +830,7 @@ impl Engine {
         if kept {
             return out;
         }
-        if each.screen_off > 0 {
+        if each.screen_off > 0 && !now.installing {
             let off_ms = each.screen_off as u64 * 60_000;
             if self.set.dim_first && !self.dimmed && !self.off && now.idle_ms + DIM_MS >= off_ms && off_ms > DIM_MS {
                 self.dimmed = true;
@@ -1061,6 +1062,16 @@ mod tests {
         assert_eq!((r.percent, r.plugged, r.minutes), (100, true, None));
         assert_eq!(status_words(&r, false, false), "เสียบปลั๊กอยู่ · ชาร์จเต็มแล้ว");
         assert_eq!((minutes_words(0, "ไม่ปิด", false), minutes_words(45, "", false), minutes_words(120, "", true), minutes_words(60, "", true)), ("ไม่ปิด".to_string(), "45 นาที".to_string(), "2 hours".to_string(), "1 hour".to_string()));
+    }
+
+    /// From the CD the screen stays on however long an install takes (seen dark at 88 % on 2026-12-23).
+    #[test]
+    fn installing_keeps_the_screen_on() {
+        let mut e = Engine::new(Settings::default(), caps());
+        for min in [0, 10, 15, 30, 600] {
+            let d = e.tick(&Now { ms: 3_600_000, idle_ms: min * 60_000, installing: true, ..Now::default() }, false);
+            assert!(d.iter().all(|d| matches!(d, Do::Mode(_))), "{min} min: {d:?}");
+        }
     }
 
     /// Idle: the screen dims 15 seconds before it turns off, then the machine sleeps; a key

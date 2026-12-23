@@ -85,7 +85,6 @@ CLAUDE.md
 /desktop/iso/overlay/usr/share/licenses/phai-desk/
 /desktop/iso/overlay/usr/local/bin/phai-sql-server
 /desktop/iso/overlay/usr/local/bin/phs
-/kernel/tools/*/target/
 # What a stage's build writes (server/tools/iso-build.sh, desktop/tools/iso-build.sh)
 /server/iso/STAGE
 /desktop/iso/STAGE

@@ -1,0 +1,9 @@
+[package]
+name = "phai-slots"
+description = "A table of values under keys that are never used twice, for Phai's own kernel: grown a page at a time, refused when memory is out, nothing in one piece that grows with the count; no_std with alloc, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"
+

@@ -1,0 +1,5 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-fat"
+about = "ระบบไฟล์ FAT32 (และ FAT12/16) ของเคอร์เนลไผ่: ตรวจ boot sector ทุกช่อง ตาม chain ของ FAT จับวนและหลุดช่วง ชื่อ 8.3 และชื่อยาว อ่าน เขียน สร้าง ย้าย ลบ บนอุปกรณ์บล็อก ไม่มี unsafe"
+cargo = "Cargo.toml"
+open = "src/lib.rs"

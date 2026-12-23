@@ -1,0 +1,15 @@
+[package]
+name = "phai-filter"
+description = "The packet filter of Phai's own kernel, as plain logic: closed by default, rules as a table compiled to a plan by destination port, connection tracking (RFC 9293 states) with a cap and timeouts, the reject answers (RFC 9293 RST, RFC 792 and 4443 port unreachable), and the reader of Phai's own door format (docs/kernel-filter.md) by which phai-fw gives the kernel its rules; no_std with alloc, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"
+
+[dependencies]
+
+[dev-dependencies]
+phai-watched = { path = "../phai-watched" }
+# tests/phai-fw.rs: every rule set phai-fw builds from conf.rs today, turned into Phai's format (Phai's own crate, by path).
+phai-fw = { path = "../phai-fw" }

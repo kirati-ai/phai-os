@@ -1,0 +1,5 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-block"
+about = "ชั้นบล็อกของเคอร์เนลไผ่: cache ของดิสก์ที่เขียนทีหลัง จำบล็อกที่ยังไม่ลงดิสก์ คั่นลำดับให้ journal กินหน่วยความจำมีเพดาน อ่านล่วงหน้า และอ่านตาราง GPT ไม่มี unsafe"
+cargo = "Cargo.toml"
+open = "src/lib.rs"

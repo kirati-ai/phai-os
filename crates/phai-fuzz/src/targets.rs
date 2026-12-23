@@ -550,11 +550,5 @@ pub fn all() -> Vec<Target> {
     v.extend(crate::media::targets());
     v.extend(crate::system::targets());
     v.extend(crate::bt::targets());
-    // the kernel trial's readers (2026-12-20: ACPI tables, ELF programs), after the others for the same reason
-    v.extend(crate::kernel::targets());
-    // the kernel trial's core crates (2026-12-20: cpio, pe, kmem, vm, sched, ramfs), after the others
-    v.extend(crate::kernel_core::targets());
-    // the kernel trial's storage, bus, process and network crates (2026-12-20, Gemini)
-    v.extend(crate::kernel_ext::targets());
     v
 }

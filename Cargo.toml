@@ -6,7 +6,7 @@ resolver = "2"
 # build's own folders. Their crates have workspaces of their own, or none (PHS's phs-db): without this, cargo took this
 # file as phs-db's workspace and its phs failed to inherit `license-file` (the Preview build, 2026-12-21)
 exclude = ["desktop/iso/overlay", "server/iso/overlay", "target", "vendor"]
-members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai-json", "crates/phai-ipc", "crates/phaid", "crates/phai-install", "crates/phai-crypto", "crates/phai-tar", "crates/phai-backup", "crates/phai-http", "crates/phai-qr", "crates/phai-discover", "crates/phai-admin", "crates/phai-update", "crates/phai-xml", "crates/phai-drm", "crates/phai-font", "crates/phai-input", "crates/phai-display", "crates/phai-calc", "crates/phai-notes", "crates/phai-files", "crates/phai-view", "crates/phai-font-manager", "crates/phai-help", "crates/phai-center", "crates/phai-video", "crates/phai-audio", "crates/phai-tls", "crates/phai-ntp", "crates/phai-dhcp", "crates/phai-dns", "crates/phai-web", "crates/phai-roles", "crates/phai-fw", "crates/phai-fs", "crates/phai-ssh", "crates/phai-cron", "crates/phai-print", "crates/phai-init", "crates/phai-rc", "crates/phai-win", "crates/phai-users", "crates/phai-initramfs", "crates/phai-clean", "crates/phai-fuzz", "crates/phai-splash", "crates/phai-dbus", "crates/phai-wifi", "crates/phai-smb", "crates/phai-link", "crates/phai-directory", "crates/phai-box", "crates/phai-fuse", "crates/phai-beneath", "crates/phai-music", "crates/phai-sound", "crates/phai-player", "crates/phai-bluetooth", "crates/phai-bt-sim", "crates/phai-x11", "crates/phai-mail-server", "crates/phai-vpn", "crates/phai-keys", "crates/phai-luks", "crates/phai-tpm"]
+members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai-json", "crates/phai-ipc", "crates/phaid", "crates/phai-install", "crates/phai-crypto", "crates/phai-tar", "crates/phai-backup", "crates/phai-http", "crates/phai-qr", "crates/phai-discover", "crates/phai-admin", "crates/phai-update", "crates/phai-xml", "crates/phai-drm", "crates/phai-font", "crates/phai-input", "crates/phai-display", "crates/phai-calc", "crates/phai-notes", "crates/phai-files", "crates/phai-view", "crates/phai-font-manager", "crates/phai-help", "crates/phai-center", "crates/phai-video", "crates/phai-audio", "crates/phai-tls", "crates/phai-ntp", "crates/phai-dhcp", "crates/phai-dns", "crates/phai-web", "crates/phai-roles", "crates/phai-fw", "crates/phai-fs", "crates/phai-ssh", "crates/phai-cron", "crates/phai-print", "crates/phai-init", "crates/phai-rc", "crates/phai-win", "crates/phai-users", "crates/phai-initramfs", "crates/phai-clean", "crates/phai-fuzz", "crates/phai-splash", "crates/phai-dbus", "crates/phai-wifi", "crates/phai-smb", "crates/phai-link", "crates/phai-directory", "crates/phai-box", "crates/phai-fuse", "crates/phai-beneath", "crates/phai-music", "crates/phai-sound", "crates/phai-player", "crates/phai-bluetooth", "crates/phai-bt-sim", "crates/phai-x11", "crates/phai-mail-server", "crates/phai-vpn", "crates/phai-keys", "crates/phai-luks", "crates/phai-tpm", "crates/phai-ext4", "crates/phai-fat", "crates/phai-block", "crates/phai-filter", "crates/phai-netlink", "crates/phai-slots", "crates/phai-watched"]
 
 [workspace.package]
 version = "1.0.0"
@@ -54,6 +54,17 @@ opt-level = 3
 # times, minutes unoptimized (AGENTS.md: a part's tests within 10 seconds).
 [profile.dev.package.phai-crypto]
 opt-level = 3
+
+# The disk readers (from the kernel's workspace, 2026-12-23): their tests read whole disk images and time thousands of
+# blocks; as optimized as they were there.
+[profile.dev.package.phai-block]
+opt-level = 1
+[profile.dev.package.phai-ext4]
+opt-level = 1
+[profile.dev.package.phai-fat]
+opt-level = 1
+[profile.dev.package.phai-filter]
+opt-level = 1
 
 # The wallpaper's pictures are JPEGs of 2560x1600, read by many of phai-display's tests, and read at the start
 # of every session: speed over size.

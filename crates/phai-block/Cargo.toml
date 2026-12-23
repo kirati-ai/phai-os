@@ -1,0 +1,12 @@
+[package]
+name = "phai-block"
+description = "The block layer of Phai's own kernel: a device trait, a block cache with write-back, dirty tracking, barriers that keep a journal's order, bounded memory with O(1) eviction, read-ahead, and the GPT reader (UEFI 2.10 chapter 5); no_std with alloc, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"
+
+[dependencies]
+phai-slots = { path = "../phai-slots" }
+phai-crypto = { path = "../phai-crypto", default-features = false }

@@ -1,4 +1,4 @@
-//! The rules on Phai's own kernel (docs/kernel-filter.md): the same [`Ruleset`] turned into Phai's set and written whole to
+//! The rules on Phai's own kernel: the same [`Ruleset`] turned into Phai's set and written whole to
 //! `/dev/phai-filter`, the door that stands there in place of nf_tables. That kernel starts closed; what it does not do
 //! (forwarding, NAT, MSS clamping) is refused whole, so the rules from before stay.
 
@@ -9,7 +9,7 @@ use phai_filter::rules::{ct, ifname, Ports, Prefix, TCP};
 use phai_filter::{Action, Dir, Family, Rule, RuleSet};
 
 pub const DOOR: &str = "/dev/phai-filter";
-/// Its device number (kernel/src/fs/dev.rs): devices.txt's range for local use.
+/// Its device number: devices.txt's range for local use.
 pub const MAJOR_MINOR: (u64, u64) = (240, 0);
 
 fn prefix_len(mask: &[u8]) -> Option<u8> {

@@ -76,7 +76,7 @@ pub fn iface_ok(n: &str) -> bool {
     !n.is_empty() && n.len() <= 15 && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b))
 }
 
-/// The most ports the file may open: each `lan` line is six rules. Linux 6.18 took them in one batch (docs/kernel-desk-review.md, L40).
+/// The most ports the file may open: each `lan` line is six rules. Linux 6.18 took them in one batch.
 pub const MOST_PORTS: usize = 1000;
 /// The most interfaces `forward` may name, and `masquerade`: the VPN role uses one.
 pub const MOST_LINKS: usize = 32;

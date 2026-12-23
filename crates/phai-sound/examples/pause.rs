@@ -1,6 +1,6 @@
 //! Whether the sound card itself (ALSA, no PipeWire) holds and goes on without losing what it was
 //! given: one second of a 440 Hz tone, held in the middle for a second. For a VM or a real machine;
-//! the step is in docs/kernel-real-runs.md, part ก. Ends with 0 when nothing was lost.
+//! Ends with 0 when nothing was lost.
 
 fn main() {
     let r = run();

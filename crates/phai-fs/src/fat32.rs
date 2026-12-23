@@ -38,6 +38,10 @@ pub fn fat_sectors(sectors: u64, spc: u8) -> u32 {
     phai_fat::mkfs::fat_sectors(sectors, 32, 0, spc, 2, true)
 }
 
+const NO_NAME: &[u8; 11] = b"NO NAME    ";
+
+/// The name as FAT keeps it: 11 bytes, capitals. A name with no letter FAT can take (all Thai) is FAT's own word for a
+/// disk without a name: eleven spaces would show as a disk whose name is blank.
 fn label11(label: &str) -> [u8; 11] {
     let mut l = [b' '; 11];
     for (i, c) in label
@@ -48,7 +52,21 @@ fn label11(label: &str) -> [u8; 11] {
     {
         l[i] = c.to_ascii_uppercase();
     }
-    l
+    if l == [b' '; 11] { *NO_NAME } else { l }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{NO_NAME, label11};
+
+    #[test]
+    fn a_name_fat_cannot_take_is_no_name() {
+        for n in ["", "ไผ่", "ข้อมูล ๑", "   ", "*?/"] {
+            assert_eq!(&label11(n), NO_NAME, "{n:?}");
+        }
+        assert_eq!(&label11("ไผ่ usb-1"), b"USB-1      ");
+        assert_eq!(&label11("abcdefghijklmn"), b"ABCDEFGHIJK");
+    }
 }
 
 struct FatDev<'a> {
@@ -108,10 +126,13 @@ pub fn make(d: &mut dyn Device, o: &Options) -> io::Result<Made> {
         let label = label11(&o.label);
         write_at(dev.inner, 71, &label)?;
         write_at(dev.inner, 6 * SECTOR + 71, &label)?;
-        let mut vol = [0u8; 32];
-        vol[0..11].copy_from_slice(&label);
-        vol[11] = 0x08;
-        write_at(dev.inner, u64::from(g.first_data_sector) * SECTOR, &vol)?;
+        // a disk without a name has no name's entry in its root, as mkfs.fat leaves it
+        if label != *NO_NAME {
+            let mut vol = [0u8; 32];
+            vol[0..11].copy_from_slice(&label);
+            vol[11] = 0x08;
+            write_at(dev.inner, u64::from(g.first_data_sector) * SECTOR, &vol)?;
+        }
         dev.inner.flush()?;
     }
     Ok(Made {

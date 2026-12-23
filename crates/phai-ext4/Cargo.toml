@@ -1,0 +1,21 @@
+[package]
+name = "phai-ext4"
+description = "ext4 for Phai's own kernel (milestone ค5): the on-disk format read and written from the ext4 documentation (superblock, 64-bit group descriptors, inodes with extent trees, directories linear and hashed, symbolic links, crc32c metadata checksums) with every metadata change through a jbd2 journal (descriptor, revoke, commit with checksum v3) replayed at mount; plain logic over a block device trait, every disk structure distrusted; no_std with alloc, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"
+
+[dependencies]
+phai-slots = { path = "../phai-slots" }
+phai-crypto = { path = "../phai-crypto", default-features = false }
+
+[dev-dependencies]
+# ค5.7's reference images are kept gzip'd (tests/images); Phai's one gzip reads them.
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
