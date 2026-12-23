@@ -1,6 +1,6 @@
 # The guide's pictures: python website/try/pics.py SHOTS_DIR OUT_DIR
 # SHOTS_DIR holds the installer's own screens (1280 x 800, taken as a CD was tried): lang, disk, person, progress, end,
-# login, manager .png. Each is cut to its part and what a person must choose is underlined.
+# login, desktop (the program panel open), manager .png. Each is cut to its part and what a person must choose is underlined.
 import os, sys
 from PIL import Image, ImageDraw
 
@@ -21,6 +21,7 @@ PICS = {
     "progress": ("progress.png", CARD, []),
     "end": ("end.png", CARD, [(832, 918, 609)]),
     "login": ("login.png", None, []),
+    "desktop": ("desktop.png", None, []),
     "manager": ("manager.png", None, []),
 }
 os.makedirs(out, exist_ok=True)

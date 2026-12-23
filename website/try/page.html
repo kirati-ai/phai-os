@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>เซิร์ฟเวอร์ไผ่ · Phai Server · รุ่นทดสอบ</title>
-<meta name="description" content="แผ่นติดตั้งเซิร์ฟเวอร์ไผ่ รุ่นทดสอบ ให้ลองติดตั้ง ยังไม่ใช้กับงานจริง">
-<meta property="og:title" content="เซิร์ฟเวอร์ไผ่ · Phai Server · รุ่นทดสอบ"><meta property="og:description" content="ให้ลองติดตั้งบนเครื่องว่าง หลายส่วนข้างในยังไม่เข้าที่ ยังไม่ใช้กับงานจริง">
+<title>ระบบปฏิบัติการไผ่ · Phai OS · รุ่นทดสอบ</title>
+<meta name="description" content="แผ่นติดตั้งเดสก์ท็อปไผ่และเซิร์ฟเวอร์ไผ่ รุ่นทดสอบ ให้ลองติดตั้ง ยังไม่ใช้กับงานจริง">
+<meta property="og:title" content="ระบบปฏิบัติการไผ่ · Phai OS · รุ่นทดสอบ"><meta property="og:description" content="ให้ลองติดตั้งบนเครื่องว่าง หลายส่วนข้างในยังไม่เข้าที่ ยังไม่ใช้กับงานจริง">
 <style>
 :root{--bg:#0d1f17;--card:#132b21;--line:#24483a;--text:#e6f2ec;--dim:#a8c4b6;--accent:#34c38f;--warn:#f2c94c}
 *{box-sizing:border-box} body{margin:0;font-family:'Noto Sans Thai','Leelawadee UI','Sarabun',sans-serif;background:var(--bg);color:var(--text);line-height:1.65}
@@ -20,6 +20,8 @@ u{text-decoration:underline;text-decoration-color:var(--accent);text-decoration-
 .must{color:var(--warn);font-size:15px;white-space:nowrap} .tip{color:var(--dim);border-left:3px solid var(--line);padding-left:12px;margin-top:12px} .key{margin-top:10px}
 figure{margin:14px 0 0} figure img{display:block;width:100%;height:auto;max-width:640px;margin:0 auto;border-radius:10px;border:1px solid var(--line)} #s2 img{max-width:420px} figcaption{color:var(--dim);font-size:14px;text-align:center;margin-top:6px}
 dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0 0;color:var(--dim)}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:0 0 12px} .pick>div{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--bg)} .pick h3{margin:0 0 6px;font-size:17px} .pick .size{display:block}
+@media (max-width:600px){.pick{grid-template-columns:1fr}}
 </style></head><body><main>
 <section class="warn"><h2>นี่คือรุ่นทดสอบ</h2>
 <ul><li>ระบบภายในหลายส่วน<b>ยังไม่เข้าที่</b> จะเจอของที่ยังไม่ทำงานหรือทำงานผิด</li>
@@ -27,35 +29,40 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 <li>การติดตั้ง<b>ลบทุกอย่างในดิสก์</b>ที่เลือก ใช้เครื่องว่างหรือเครื่องเสมือนเท่านั้น</li>
 <li>ใช้ในบ้านหรือในออฟฟิศ อย่าต่อออกอินเทอร์เน็ตให้คนนอกเข้าถึง</li></ul></section>
 
-<h1>เซิร์ฟเวอร์ไผ่ · Phai Server</h1>
+<h1>ระบบปฏิบัติการไผ่ · Phai OS</h1>
 <p class="sub">รุ่นทดสอบ 1.0.0 Preview · {{DAY}} · ใช้ฟรี</p>
 
-<section><h2>ดาวน์โหลด</h2>
-<p>แผ่นเดียว ติดตั้งได้โดยไม่ต้องต่อเน็ต ภาษาไทยหรืออังกฤษ</p>
+<section id="get"><h2>ดาวน์โหลด · เลือกแผ่นเดียว</h2>
+<p>ติดตั้งได้โดยไม่ต้องต่อเน็ต ภาษาไทยหรืออังกฤษ วิธีติดตั้งเหมือนกันทั้งสองแผ่น</p>
 <p class="once">รุ่นทดสอบ: ติดตั้งแล้วข้อมูลเดิมในดิสก์หายหมด</p>
-<a class="get" href="{{ISO}}" download>ดาวน์โหลดรุ่นทดสอบ</a><span class="size">{{SIZE}} · {{ISO}}</span>
+<div class="pick"><div><h3>เดสก์ท็อปไผ่ · Phai Desktop</h3><p>คอมไว้ใช้เอง: ไฟล์ สมุดจด รูป เพลง เว็บ และเอกสาร</p>
+<a class="get" href="{{ISO_D}}" download>โหลด Desktop</a><span class="size">{{SIZE_D}} · {{ISO_D}}</span></div>
+<div><h3>เซิร์ฟเวอร์ไผ่ · Phai Server</h3><p>เครื่องกลางของออฟฟิศ: แชร์ไฟล์ เว็บ ฐานข้อมูล และเมล</p>
+<a class="get" href="{{ISO}}" download>โหลด Server</a><span class="size">{{SIZE}} · {{ISO}}</span></div></div>
+<p>ยังไม่มีในรุ่นนี้: รีโมทไผ่ช่วยเครื่องอื่นได้ แต่ยังให้คนอื่นช่วยเครื่องนี้ไม่ได้</p>
+<p>แค่อยากเห็นหน้าตา เลือก Desktop แล้วกด <u>ลองใช้ก่อน</u> ใน<a href="#s6">ข้อ 6</a> ยังไม่แตะดิสก์ในเครื่อง</p>
 <p><a href="#s1">ดูวิธีติดตั้งทีละขั้น ›</a></p>
-<p class="sum">ตรวจว่าไฟล์มาครบ (SHA-256): <code>{{SHA}}</code><br>บน Windows เปิด PowerShell ในโฟลเดอร์ที่เก็บไฟล์ แล้วพิมพ์ <code>Get-FileHash {{ISO}}</code></p></section>
+<p class="sum">ตรวจว่าไฟล์มาครบ (SHA-256)<br>Desktop: <code>{{SHA_D}}</code><br>Server: <code>{{SHA}}</code><br>บน Windows เปิด PowerShell ในโฟลเดอร์ที่เก็บไฟล์ แล้วพิมพ์ <code>Get-FileHash *.iso</code></p></section>
 
 <section><h2>เตรียมให้ครบก่อน</h2>
-<table><tr><td>เครื่องที่จะติดตั้ง</td><td>คอมที่<u>ไม่มีข้อมูลสำคัญ</u> ซีพียู Intel หรือ AMD 64 บิต แรม 2 GB ขึ้นไป ดิสก์ 20 GB ขึ้นไป</td></tr>
+<table><tr><td>เครื่องที่จะติดตั้ง</td><td>คอมที่<u>ไม่มีข้อมูลสำคัญ</u> ซีพียู Intel หรือ AMD 64 บิต แรม 4 GB ขึ้นไป (Server 2 GB) ดิสก์ 20 GB ขึ้นไป</td></tr>
 <tr><td>USB</td><td>ขนาด 4 GB ขึ้นไป <u>ข้อมูลใน USB จะหายหมด</u></td></tr>
 <tr><td>คอมอีกเครื่อง</td><td>Windows ไว้ดาวน์โหลดและเขียน USB (ใช้เครื่องเดียวกับที่จะติดตั้งก็ได้)</td></tr>
 <tr><td>เวลา</td><td>ราว 30 นาทีถึง 1 ชั่วโมง</td></tr></table>
 <p class="once">ติดตั้งแล้ว Windows และไฟล์เดิมในดิสก์นั้นหายทั้งหมด เอากลับมาไม่ได้</p>
-<p>ไม่มีเครื่องว่าง ลองในเครื่องเสมือนได้: ใช้ไฟล์ .iso เป็นแผ่นซีดี ให้แรม 2 GB และดิสก์ใหม่ 20 GB แล้วข้ามไป<a href="#s6">ข้อ 6</a></p>
+<p>ไม่มีเครื่องว่าง ลองในเครื่องเสมือนได้: ใช้ไฟล์ .iso เป็นแผ่นซีดี ให้แรม 4 GB และดิสก์ใหม่ 20 GB แล้วข้ามไป<a href="#s6">ข้อ 6</a></p>
 <p class="key">ในหน้านี้ <u>ขีดเส้นใต้</u> คือสิ่งที่ต้องเลือกหรือต้องกด ในรูปขีดเส้นสีแดงไว้ให้</p></section>
 
 <h2 class="part">ช่วงที่ 1 · ทำ USB</h2>
 <section class="step" id="s1"><h2><span class="n">1</span>ดาวน์โหลดไฟล์และโปรแกรม</h2>
-<ol><li>กดปุ่ม <u>ดาวน์โหลดรุ่นทดสอบ</u> ข้างบน รอจนโหลดครบ ไฟล์ชื่อ <code>{{ISO}}</code></li>
+<ol><li>กดปุ่ม <u>โหลด Desktop</u> หรือ <u>โหลด Server</u> <a href="#get">ข้างบน</a> รอจนโหลดครบ จะได้ไฟล์ .iso หนึ่งไฟล์</li>
 <li>ดาวน์โหลดโปรแกรม Rufus (ฟรี) ไว้เขียน USB กดปุ่มนี้ได้เลย เปิดใช้ได้ทันที ไม่ต้องติดตั้ง<br><a class="get two" href="https://github.com/pbatard/rufus/releases/download/v4.16/rufus-4.16p.exe" rel="noopener noreferrer">ดาวน์โหลด Rufus</a><span class="size">จากผู้ทำ Rufus โดยตรง · รุ่น 4.16 Portable สำหรับ Windows · หน้าเว็บ <a href="https://rufus.ie/th/" rel="noopener noreferrer">rufus.ie</a></span></li></ol>
 <p class="tip">ไฟล์ .iso ไม่ต้องแตก ไม่ต้องดับเบิลคลิก และห้ามลากไปวางใน USB เฉยๆ จะเปิดเครื่องไม่ขึ้น</p>
 </section>
 <section class="step" id="s2"><h2><span class="n">2</span>ตั้งค่าใน Rufus</h2>
 <ol><li>เสียบ USB ถอด USB และฮาร์ดดิสก์ภายนอกตัวอื่นออกก่อน จะได้ไม่เลือกผิด</li>
 <li>เปิด Rufus ช่อง <b>Device</b> เลือก <u>USB ของคุณ</u> ดูขนาดให้ตรง</li>
-<li>กด <u>SELECT</u> แล้วเลือกไฟล์ <code>{{ISO}}</code></li>
+<li>กด <u>SELECT</u> แล้วเลือกไฟล์ <u>.iso ที่โหลดมา</u></li>
 <li>ช่องอื่นไม่ต้องแก้ กด <u>START</u></li></ol>
 <figure><img src="shots/rufus.webp" width="936" height="1050" alt="Rufus: ช่อง Device ปุ่ม SELECT และปุ่ม START" loading="lazy"><figcaption>สามจุดที่ต้องดู: Device, SELECT และ START (ชื่อไฟล์ในรูปเป็นรุ่นก่อน)</figcaption></figure></section>
 <section class="step" id="s3"><h2><span class="n">3</span>เลือก DD Image <span class="must">สำคัญที่สุด</span></h2>
@@ -108,8 +115,8 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 <ol><li>ขึ้นว่า <b>ติดตั้งเสร็จแล้ว</b> ให้<u>ถอด USB ออก</u></li><li>กด <u>เริ่มเครื่องใหม่</u></li></ol>
 <figure><img src="shots/end.webp" width="720" height="450" alt="ติดตั้งเสร็จแล้ว" loading="lazy"><figcaption>ถอด USB ก่อน แล้วกด เริ่มเครื่องใหม่</figcaption></figure></section>
 <section class="step" id="s11"><h2><span class="n">11</span>เข้าระบบครั้งแรก</h2>
-<ol><li>เห็นนาฬิกากับป่าไผ่ กด <u>Enter</u> แล้วใส่<u>รหัสผ่าน</u>ที่ตั้งไว้ในข้อ 8 กด Enter</li><li>หน้าต่าง <b>จัดการเซิร์ฟเวอร์ไผ่</b> เปิดขึ้นเอง ขึ้นว่า ปกติ แปลว่าพร้อมใช้</li><li>จะเปิดเว็บ แชร์ไฟล์ หรือบริการอื่น กด <u>เพิ่มบริการ</u> ทางซ้าย</li></ol>
-<figure><img src="shots/login.webp" width="1280" height="800" alt="หน้าเข้าระบบ" loading="lazy"><figcaption>หน้าแรกหลังเปิดเครื่อง กด Enter</figcaption></figure><figure><img src="shots/manager.webp" width="1280" height="800" alt="จัดการเซิร์ฟเวอร์ไผ่" loading="lazy"><figcaption>เข้าระบบแล้ว</figcaption></figure></section>
+<ol><li>เห็นนาฬิกากับป่าไผ่ กด <u>Enter</u> แล้วใส่<u>รหัสผ่าน</u>ที่ตั้งไว้ในข้อ 8 กด Enter</li><li><b>Desktop:</b> โปรแกรมอยู่ในแถบล่าง กดรูป<u>ต้นไผ่</u>ซ้ายสุดเพื่อดูทั้งหมด</li><li><b>Server:</b> หน้าต่าง จัดการเซิร์ฟเวอร์ไผ่ เปิดขึ้นเอง ขึ้นว่า ปกติ แปลว่าพร้อมใช้ จะเปิดบริการ กด <u>เพิ่มบริการ</u> ทางซ้าย</li></ol>
+<figure><img src="shots/login.webp" width="1280" height="800" alt="หน้าเข้าระบบ" loading="lazy"><figcaption>หน้าแรกหลังเปิดเครื่อง กด Enter</figcaption></figure><figure><img src="shots/desktop.webp" width="1280" height="800" alt="เดสก์ท็อปไผ่ เปิดแผงโปรแกรม" loading="lazy"><figcaption>Desktop: กดรูปต้นไผ่ เห็นโปรแกรมทั้งหมด</figcaption></figure><figure><img src="shots/manager.webp" width="1280" height="800" alt="จัดการเซิร์ฟเวอร์ไผ่" loading="lazy"><figcaption>Server: จัดการเซิร์ฟเวอร์ไผ่</figcaption></figure></section>
 <h2 class="part">ถ้าติดตรงไหน</h2>
 <section><dl>
 <dt>เปิดจาก USB แล้วค้างที่จอดำ มีคำว่า SYSLINUX</dt><dd>USB เขียนผิดแบบ กลับไป<a href="#s2">ข้อ 2</a> เขียนใหม่ และเลือก <u>DD Image</u></dd>
@@ -122,6 +129,6 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 </dl></section>
 
 <section><h2>เจออะไรผิด บอกเราได้</h2>
-<p>ถ่ายรูปหน้าจอ จดยี่ห้อและรุ่นเครื่อง บอกว่าติดที่ข้อไหน (1 ถึง 11) แล้วตอบใต้โพสต์ใน Facebook ก่อนส่งรูป ดูว่าไม่มีรหัสผ่านหรือ QR ติดไปด้วย</p></section>
+<p>ถ่ายรูปหน้าจอ จดยี่ห้อและรุ่นเครื่อง บอกว่าแผ่นไหน (Desktop หรือ Server) และติดที่ข้อไหน (1 ถึง 11) แล้วตอบใต้โพสต์ใน Facebook ก่อนส่งรูป ดูว่าไม่มีรหัสผ่านหรือ QR ติดไปด้วย</p></section>
 <footer>Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)</footer>
 </main></body></html>
