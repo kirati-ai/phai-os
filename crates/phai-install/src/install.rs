@@ -1102,8 +1102,7 @@ mod tests {
         assert!(!apk_of(Edition::Desktop).contains("php85"));
     }
 
-    /// Firefox ESR and LibreOffice (the owner, 2026-12-19): installed with the Desktop; on the Server
-    /// Firefox is installed, LibreOffice is on its CD and not. Both CDs carry what the lists name.
+    /// Firefox ESR and LibreOffice (docs/decisions.md 2026-12-23): installed with both editions, on both CDs.
     #[test]
     fn the_web_and_office_for_now() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1117,16 +1116,14 @@ mod tests {
         };
         let (desktop, server) = (role(Edition::Desktop), role(Edition::Server));
         assert!(cd("desktop/iso/mkimg.phai-desktop.sh").iter().all(|p| desktop.apk.contains(&p.as_str())) && desktop.apk.contains(&"firefox-esr") && desktop.apk.contains(&"libreoffice-writer"));
-        let mut choice = server.choice.clone();
-        choice.sort_unstable();
-        assert_eq!(cd("server/iso/mkimg.phai-server.sh"), choice);
-        assert!(choice.iter().all(|p| !server.apk.contains(p)) && desktop.choice.is_empty());
+        assert!(cd("server/iso/mkimg.phai-server.sh").iter().all(|p| server.apk.contains(&p.as_str())) && server.apk.contains(&"firefox-esr") && server.apk.contains(&"libreoffice-writer"));
+        assert!(server.choice.is_empty() && desktop.choice.is_empty());
         let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
         let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         let person = apk_of(Edition::Desktop);
         assert!(person.contains(" firefox-esr") && person.contains(" libreoffice-writer "), "{person}");
         let server = apk_of(Edition::Server);
-        assert!(server.contains(" firefox-esr ") && server.contains(" font-noto-thai") && !server.contains("libreoffice"), "{server}");
+        assert!(server.contains(" firefox-esr ") && server.contains(" font-noto-thai") && server.contains(" libreoffice-writer "), "{server}");
     }
 
     #[test]

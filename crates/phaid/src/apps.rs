@@ -1,8 +1,8 @@
-//! โปรแกรมสำนักงาน, for now (the owner, 2026-12-19; docs/decisions.md): LibreOffice put on the server
-//! when the person in charge presses it in เพิ่มบริการ, and taken off again, until Phai Office is
-//! finished. Firefox ESR comes installed, and stays when these are taken off.
+//! โปรแกรมสำนักงาน, for now (docs/decisions.md): LibreOffice comes installed with the Server (2026-12-23), until Phai
+//! Office is finished; the person in charge may take it off in เพิ่มบริการ, and put it back.
+//! Firefox ESR stays when it is taken off.
 //!
-//! The packages are the `choice` lines of roles/server.list, never a name a request gives. They come
+//! The packages are roles/common.list's `apk libreoffice-` lines, never a name a request gives. They come
 //! from Phai's CD or USB stick when one is in the machine (found mounted, or mounted here read-only),
 //! else from Alpine over the internet; apk checks every package against the keys in /etc/apk/keys
 //! either way. It takes minutes, so it runs behind: `services` says what it is doing and how it ended.
@@ -33,9 +33,9 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The packages: roles/server.list's `choice` lines.
+/// The packages: roles/common.list's LibreOffice lines.
 pub fn packages() -> Vec<&'static str> {
-    include_str!("../../../roles/server.list").lines().filter_map(|l| l.split('#').next()?.trim().strip_prefix("choice ")).map(str::trim).collect()
+    include_str!("../../../roles/common.list").lines().filter_map(|l| l.split('#').next()?.trim().strip_prefix("apk ")).map(str::trim).filter(|p| p.starts_with("libreoffice-")).collect()
 }
 
 pub fn installed() -> bool {
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn its_packages_are_the_lists() {
         let p = packages();
-        assert!(!p.contains(&"firefox-esr") && p.contains(&"libreoffice-writer") && p.contains(&"libreoffice-lang-th"), "{p:?}");
+        assert!(p.len() == 5 && !p.contains(&"firefox-esr") && p.contains(&"libreoffice-writer") && p.contains(&"libreoffice-lang-th"), "{p:?}");
         assert!(p.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c)) && !n.starts_with('-')), "names only, never an option: {p:?}");
     }
 

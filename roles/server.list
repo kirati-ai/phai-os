@@ -49,14 +49,6 @@ apk php85-zip
 apk php85-curl
 apk php85-fileinfo
 
-# โปรแกรมสำนักงาน for now (the owner, 2026-12-19, docs/decisions.md): on the CD, installed only when
-# the person in charge presses it in เพิ่มบริการ (crates/phaid's apps.rs reads these lines)
-choice libreoffice-writer
-choice libreoffice-calc
-choice libreoffice-impress
-choice libreoffice-lang-th
-choice libreoffice-gtk
-
 # mini PCs' and servers' LAN, and graphics
 firmware linux-firmware-rtl_nic
 firmware linux-firmware-bnx2

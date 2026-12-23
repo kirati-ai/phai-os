@@ -132,6 +132,13 @@ apk xkbcomp
 apk xkeyboard-config
 apk xwayland
 apk firefox-esr
+# LibreOffice until Phai Office is finished, installed on both (docs/decisions.md 2026-12-23); the Server's person in
+# charge may take it off in เพิ่มบริการ, and put it back (crates/phaid's apps.rs reads these lines)
+apk libreoffice-writer
+apk libreoffice-calc
+apk libreoffice-impress
+apk libreoffice-lang-th
+apk libreoffice-gtk
 
 # the versions of the family's programs the CD carries (`phai versions`; server/tools/family.sh)
 /usr/share/phai

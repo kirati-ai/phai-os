@@ -76,6 +76,10 @@ profile_phai_server() {
 		php85-session php85-sodium php85-xml php85-pdo php85-pdo_mysql php85-mysqli
 		php85-dom php85-zip php85-curl php85-fileinfo"
 	apks="$apks $phai_php"
+	# LibreOffice until Phai Office is finished, installed with the Server as with the Desktop (docs/decisions.md
+	# 2026-12-23), on every architecture, as roles/common.list names it
+	phai_apps="libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk"
+	apks="$apks $phai_apps"
 	# syslinux and grub-bios exist only on x86, for legacy BIOS boot,
 	# plus CPU microcode updates for Intel/AMD
 	case "$ARCH" in
@@ -86,11 +90,6 @@ profile_phai_server() {
 		# CARD_PACKAGES, which a test keeps the same); no card, or none of these: the processor draws
 		phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
 		apks="$apks $phai_card"
-		# LibreOffice for now (the owner, 2026-12-19; docs/decisions.md): on the CD, not
-		# installed; the person in charge presses them in เพิ่มบริการ (crates/phaid's apps.rs). The same as
-		# roles/server.list's `choice` lines (a test of crates/phai-install)
-		phai_apps="libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk"
-		apks="$apks $phai_apps"
 		boot_addons="amd-ucode intel-ucode"
 		initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"
 		;;

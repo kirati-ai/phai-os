@@ -6,15 +6,6 @@ apk mpv
 apk thunar
 # apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
 
-# LibreOffice for now (the owner, 2026-12-19, docs/decisions.md; Firefox ESR is in common.list): until
-# Phai Office is finished; Phai's own are opened first wherever they are installed. Alpine's newer ones
-# come every week (/etc/periodic/weekly/phai-apps)
-apk libreoffice-writer
-apk libreoffice-calc
-apk libreoffice-impress
-apk libreoffice-lang-th
-apk libreoffice-gtk
-
 # graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound
 firmware linux-firmware-i915
 firmware linux-firmware-xe
