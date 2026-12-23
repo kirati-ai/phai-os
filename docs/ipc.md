@@ -123,6 +123,7 @@ by `code`.
 | `ssh-key-make` | `login`, `passphrase`, `to` (a USB drive): required; `password` or `confirmed` | a new Ed25519 key, its private half sealed on the drive only: `{"fingerprint", "private", "public"}` |
 | `ssh-key-add` | `login` required; `password` or `confirmed`; `file` (a .pub on a USB drive) or `text` | one key added to root's keys: `{"fingerprint", "name"}` |
 | `ssh-key-remove` | `login`, `fingerprint`: required (no password: it only closes the door) | that key taken out: `{"fingerprint", "name"}` |
+| `ssh-door` | `do`: `state` (or nothing), `open`, `allow`, `refuse`, `shut`; `login` for all but `state` and `shut`; `id` (the request) for `allow` and `refuse`; for `allow` `password` or `confirmed` | a helper let in at the screen (docs/ssh-access.md): `{"open", "left", "ask": {"id", "from", "code", "left"}, "guest": {"from", "left"}}`, `ask` and `guest` only when there are |
 
 `update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
 made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`

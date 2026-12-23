@@ -333,3 +333,40 @@ fn the_calendar() {
     assert_eq!(file_part("../../etc"), "etc");
     assert_eq!(file_part("ไผ่"), "phai");
 }
+
+/// The door to a helper (door.rs): phai-ssh runs for it alone when SSH access is off, and goes when it shuts.
+#[test]
+fn the_door_starts_phai_ssh_for_itself_alone_and_stops_it() {
+    let (m, _) = machine("door");
+    let linked = |m: &Machine| std::fs::symlink_metadata(m.root.join("etc/runlevels/default/phai-ssh")).is_ok();
+    ran();
+    door_start(&m, &rung(&m)).unwrap();
+    assert!(linked(&m) && door_only(&m) && !state(&m).on, "it runs, but SSH access is still off: no key, no password");
+    assert_eq!(ran(), ["phai-init reload", "phai-fw refresh phai-ssh"]);
+    door_start(&m, &rung(&m)).unwrap();
+    assert!(ran().is_empty(), "opened again: it runs already");
+    door_end(&m, "rung");
+    assert!(!linked(&m) && !state(&m).on);
+    assert_eq!(ran(), ["phai-fw refresh phai-ssh", "phai-init reload"], "22 closed first, then phai-ssh stops itself");
+    // SSH access already on: the door neither changes it nor turns it off
+    switch(&m, &rung(&m), true).unwrap();
+    assert!(!door_only(&m) && state(&m).on, "on for good takes the mark away");
+    ran();
+    door_start(&m, &rung(&m)).unwrap();
+    door_end(&m, "rung");
+    assert!(state(&m).on && ran().is_empty());
+    // turned on for good while a helper is in: it stays when the door shuts
+    switch(&m, &rung(&m), false).unwrap();
+    door_start(&m, &rung(&m)).unwrap();
+    switch(&m, &rung(&m), true).unwrap();
+    door_end(&m, "rung");
+    assert!(state(&m).on);
+    // no phai-ssh: said, nothing left behind
+    switch(&m, &rung(&m), false).unwrap();
+    std::fs::remove_file(m.root.join("usr/local/bin/phai-ssh")).unwrap();
+    assert_eq!(door_start(&m, &rung(&m)).unwrap_err(), Denied::NoProgram);
+    assert!(!linked(&m));
+    let log = std::fs::read_to_string(m.root.join("var/log/phai-ssh-access.log")).unwrap();
+    assert!(log.contains("rung the door is open to a helper") && log.contains("rung the door is shut"), "{log}");
+    std::fs::remove_dir_all(&m.root).unwrap();
+}

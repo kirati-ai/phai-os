@@ -235,10 +235,58 @@ pub const LOG: &str = "/var/log/phai-ssh-access.log";
 /// The host keys phai-ssh uses, the first that is there (OpenSSH's, then Phai's own).
 pub const HOST_KEYS: [&str; 2] = ["/etc/ssh/ssh_host_ed25519_key", "/etc/phai/ssh_host_ed25519_key"];
 
+/// Written while phai-ssh runs only for a helper let in at the screen (door.rs): SSH access itself is off, so no
+/// key and no password is taken. On the disk, so a machine that lost its power shuts the way in as it starts.
+const DOOR_ONLY: &str = "/etc/phai/ssh-door-only";
+
+/// phai-ssh runs only for the door.
+pub fn door_only(m: &Machine) -> bool {
+    m.at(DOOR_ONLY).exists()
+}
+
+/// The owner opens the door to a helper: phai-ssh started for it alone when SSH access is off. It lets nobody in
+/// by itself, so the administrator's password is asked at อนุญาต, not here. The caller then says `open` to phai-ssh.
+pub fn door_start(m: &Machine, who: &Allowed) -> Result<(), Denied> {
+    if std::fs::symlink_metadata(m.at(LINK)).is_err() {
+        if !m.at(PROGRAM).is_file() {
+            return Err(Denied::NoProgram);
+        }
+        let mark = m.at(DOOR_ONLY);
+        let _ = std::fs::create_dir_all(mark.parent().unwrap());
+        let _ = std::fs::remove_file(&mark);
+        write_new(&mark, b"", 0o600).map_err(|e| Denied::Failed(format!("{DOOR_ONLY}: {e}")))?;
+        if let Err(e) = start(m) {
+            let _ = std::fs::remove_file(m.at(LINK));
+            return Err(e);
+        }
+    }
+    log(m, &who.login, "the door is open to a helper");
+    Ok(())
+}
+
+/// The door shut: phai-ssh stopped and port 22 closed when they were there only for it. The mark stays, so no key
+/// is taken in the moment before it stops, and one cut off half way is finished at the next start; turning SSH
+/// access on takes it away.
+pub fn door_end(m: &Machine, by: &str) {
+    log(m, by, "the door is shut");
+    if door_only(m) {
+        let _ = std::fs::remove_file(m.at(LINK));
+        if m.at("/usr/local/bin/phai-fw").is_file() {
+            let _ = (m.run)(&["phai-fw", "refresh", SERVICE]);
+        }
+        let _ = (m.run)(&["phai-init", "reload"]);
+    }
+}
+
+/// A line of the log about the door: `by` who, or phai-ssh itself.
+pub fn log_door(m: &Machine, by: &str, what: &str) {
+    log(m, by, what);
+}
+
 /// What SSH access is now.
 pub fn state(m: &Machine) -> State {
     State {
-        on: std::fs::symlink_metadata(m.at(LINK)).is_ok(),
+        on: !door_only(m) && std::fs::symlink_metadata(m.at(LINK)).is_ok(),
         here: m.at(PROGRAM).is_file(),
         host: HOST_KEYS.iter().find_map(|p| HostKey::from_openssh(&m.read(p))).map(|k| k.fingerprint()),
         keys: authorized::list(&m.read(KEYS)),
@@ -290,9 +338,9 @@ pub fn host_key(m: &Machine) -> Result<HostKey, String> {
 }
 
 /// One line of the log: the time (UTC), who, what. Never a secret.
-fn log(m: &Machine, who: &Allowed, what: &str) {
+fn log(m: &Machine, who: &str, what: &str) {
     use std::io::Write;
-    let line: String = format!("{} {} {}", iso_time((m.now)()), who.login, what).chars().filter(|c| !c.is_control()).collect();
+    let line: String = format!("{} {} {}", iso_time((m.now)()), who, what).chars().filter(|c| !c.is_control()).collect();
     let path = m.at(LOG);
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -337,42 +385,62 @@ fn civil(days: u64) -> (i64, u32, u32) {
 
 /// SSH access turned on or off.
 pub fn switch(m: &Machine, who: &Allowed, on: bool) -> Result<(State, String), Denied> {
+    // turned on for good, or off: no longer only for a helper at the door
+    let link = m.at(LINK);
+    let notes = if on {
+        let notes = start(m)?;
+        let _ = std::fs::remove_file(m.at(DOOR_ONLY));
+        notes
+    } else {
+        if std::fs::symlink_metadata(&link).is_ok() {
+            std::fs::remove_file(&link).map_err(|e| Denied::Failed(format!("{LINK}: {e}")))?;
+        }
+        reload(m)
+    };
+    let s = state(m);
+    log(m, &who.login, &format!("ssh {} (host key {})", if on { "on" } else { "off" }, s.host.as_deref().unwrap_or("none yet")));
+    Ok((s, notes.join("; ")))
+}
+
+/// phai-ssh made ready and linked into the default runlevel, then started.
+fn start(m: &Machine) -> Result<Vec<String>, Denied> {
     let failed = |e: String| Denied::Failed(e);
     let link = m.at(LINK);
-    if on {
-        if !m.at(PROGRAM).is_file() {
-            return Err(Denied::NoProgram);
-        }
-        let file = m.at(SERVICE_PATH);
-        if !file.is_file() {
-            std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| failed(format!("{SERVICE_PATH}: {e}")))?;
-            std::fs::write(&file, SERVICE_FILE).map_err(|e| failed(format!("{SERVICE_PATH}: {e}")))?;
-        }
-        // a machine with no sshd_config (a Desktop): phai-ssh's defaults would let people in by password
-        let config = m.at(CONFIG);
-        if !config.exists() {
-            std::fs::create_dir_all(config.parent().unwrap()).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
-            write_new(&config, KEY_ONLY_CONFIG.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
-        } else {
-            // one that says nothing of passwords lets them in too: no is written first (the first value
-            // wins); one that cannot be read leaves the door shut
-            let text = std::fs::read_to_string(&config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
-            if !says_password(&text) {
-                let part = config.with_file_name(".sshd_config.part");
-                let _ = std::fs::remove_file(&part);
-                let new = format!("# SSH access (ตั้งค่าไผ่ › ระบบ): in by key only\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\n{text}");
-                write_new(&part, new.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
-                std::fs::rename(&part, &config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
-            }
-        }
-        host_key(m).map_err(failed)?;
-        if std::fs::symlink_metadata(&link).is_err() {
-            std::fs::create_dir_all(link.parent().unwrap()).map_err(|e| failed(format!("{LINK}: {e}")))?;
-            symlink(&Path::new("/etc/init.d").join(SERVICE), &link).map_err(|e| failed(format!("{LINK}: {e}")))?;
-        }
-    } else if std::fs::symlink_metadata(&link).is_ok() {
-        std::fs::remove_file(&link).map_err(|e| failed(format!("{LINK}: {e}")))?;
+    if !m.at(PROGRAM).is_file() {
+        return Err(Denied::NoProgram);
     }
+    let file = m.at(SERVICE_PATH);
+    if !file.is_file() {
+        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| failed(format!("{SERVICE_PATH}: {e}")))?;
+        std::fs::write(&file, SERVICE_FILE).map_err(|e| failed(format!("{SERVICE_PATH}: {e}")))?;
+    }
+    // a machine with no sshd_config (a Desktop): phai-ssh's defaults would let people in by password
+    let config = m.at(CONFIG);
+    if !config.exists() {
+        std::fs::create_dir_all(config.parent().unwrap()).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+        write_new(&config, KEY_ONLY_CONFIG.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+    } else {
+        // one that says nothing of passwords lets them in too: no is written first (the first value
+        // wins); one that cannot be read leaves the door shut
+        let text = std::fs::read_to_string(&config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+        if !says_password(&text) {
+            let part = config.with_file_name(".sshd_config.part");
+            let _ = std::fs::remove_file(&part);
+            let new = format!("# SSH access (ตั้งค่าไผ่ › ระบบ): in by key only\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\n{text}");
+            write_new(&part, new.as_bytes(), 0o644).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+            std::fs::rename(&part, &config).map_err(|e| failed(format!("{CONFIG}: {e}")))?;
+        }
+    }
+    host_key(m).map_err(failed)?;
+    if std::fs::symlink_metadata(&link).is_err() {
+        std::fs::create_dir_all(link.parent().unwrap()).map_err(|e| failed(format!("{LINK}: {e}")))?;
+        symlink(&Path::new("/etc/init.d").join(SERVICE), &link).map_err(|e| failed(format!("{LINK}: {e}")))?;
+    }
+    Ok(reload(m))
+}
+
+/// phai-init and phai-fw told; what they could not do.
+fn reload(m: &Machine) -> Vec<String> {
     // phai-init starts or stops it; then the firewall opens or closes 22 (only where phai-fw is on)
     let mut notes = vec![];
     if let Err(e) = (m.run)(&["phai-init", "reload"]) {
@@ -383,9 +451,7 @@ pub fn switch(m: &Machine, who: &Allowed, on: bool) -> Result<(State, String), D
             notes.push(e);
         }
     }
-    let s = state(m);
-    log(m, who, &format!("ssh {} (host key {})", if on { "on" } else { "off" }, s.host.as_deref().unwrap_or("none yet")));
-    Ok((s, notes.join("; ")))
+    notes
 }
 
 /// root's keys changed: written whole through a file beside it, 0600, /root/.ssh 0700.
@@ -414,7 +480,7 @@ fn add_line(m: &Machine, who: &Allowed, line: &str, name: &str, how: &str) -> Re
     let out = authorized::add_with(&text, line, name, Rules::ROOT).map_err(Denied::Key)?;
     write_keys(m, &out)?;
     let key = authorized::list(&out).pop().ok_or_else(|| Denied::Failed("the key is not there after writing".into()))?;
-    log(m, who, &format!("key added ({how}): {} {} {}", key.kind, key.fingerprint, key.name));
+    log(m, &who.login, &format!("key added ({how}): {} {} {}", key.kind, key.fingerprint, key.name));
     Ok(key)
 }
 
@@ -451,7 +517,7 @@ pub fn add_key_file(m: &Machine, who: &Allowed, file: &Path, drives: &[PathBuf])
 pub fn remove_key(m: &Machine, who: &Allowed, fingerprint: &str) -> Result<Key, Denied> {
     let (out, gone) = authorized::remove_fingerprint(&m.read(KEYS), fingerprint).map_err(Denied::Key)?;
     write_keys(m, &out)?;
-    log(m, who, &format!("key removed: {} {} {}", gone.kind, gone.fingerprint, gone.name));
+    log(m, &who.login, &format!("key removed: {} {} {}", gone.kind, gone.fingerprint, gone.name));
     Ok(gone)
 }
 

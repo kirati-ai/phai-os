@@ -10,6 +10,8 @@
 //! - `ssh-key-make` (`login`, `password`, `passphrase`, `to`: one of `drives`): `{fingerprint, private, public}`.
 //! - `ssh-key-add` (`login`, `password`, and `file`: one of `pubs`, or `text`: a public key's line).
 //! - `ssh-key-remove` (`login`, `fingerprint`): no password, as turning off (it only closes the door).
+//! - `ssh-door` (`do`, `login`, `id`): a helper let in at the screen, with no key ([`phai_ssh::door`], asked of the
+//!   running phai-ssh): only `allow` lets someone in, so only it needs `password` or `confirmed`.
 //!
 //! A refusal is `refused (English) | Thai`, as disk.rs's are; a password, passphrase or key is
 //! never in an answer or the log.
@@ -17,6 +19,7 @@
 use phai_ipc::{Code, Fault, Request};
 use phai_json::Value;
 use phai_ssh::access::{self, Allowed, Denied, Machine, State};
+use phai_ssh::door::{Say, Shown};
 use std::path::PathBuf;
 
 fn refused(d: &Denied) -> Fault {
@@ -56,6 +59,71 @@ pub fn state_value(s: &State, drives: &[PathBuf]) -> Value {
         ("drives", Value::Array(drives.iter().map(|d| Value::from(d.to_string_lossy().as_ref())).collect())),
         ("pubs", Value::Array(pubs)),
     ])
+}
+
+/// The door as JSON.
+pub fn door_value(s: &Shown) -> Value {
+    let mut o = vec![("open".to_string(), Value::from(s.open)), ("left".into(), Value::from(s.left))];
+    if let Some(a) = &s.ask {
+        o.push(("ask".into(), Value::object([("id", Value::from(a.id.to_string().as_str())), ("from", Value::from(a.from.as_str())), ("code", Value::from(a.code.as_str())), ("left", Value::from(a.left))])));
+    }
+    if let Some(g) = &s.guest {
+        o.push(("guest".into(), Value::object([("from", Value::from(g.from.as_str())), ("left", Value::from(g.left))])));
+    }
+    Value::Object(o)
+}
+
+/// phai-ssh asked: `Ok(None)` when the request named is gone, an error when it is not running.
+type AskDoor<'a> = &'a dyn Fn(&Say) -> std::io::Result<Option<Shown>>;
+
+/// `ssh-door` on `m`, phai-ssh being `ask`.
+fn door(req: &Request, m: &Machine, ask: AskDoor) -> Result<Value, Fault> {
+    let text = |name: &str| crate::text_arg(req, name).unwrap_or_default();
+    let what = text("do");
+    if matches!(what, "" | "state") {
+        // not running: shut
+        return Ok(door_value(&ask(&Say::State).ok().flatten().unwrap_or_default()));
+    }
+    let confirmed = crate::arg(req, "confirmed").and_then(Value::as_bool) == Some(true);
+    // shutting is never kept from anyone at the screen, not even from the login page
+    if what == "shut" {
+        access::log_door(m, if text("login").is_empty() { "screen" } else { text("login") }, "shut the door to a helper");
+        return Ok(door_value(&ask(&Say::Shut).ok().flatten().unwrap_or_default()));
+    }
+    let who = if what == "allow" && !confirmed { Allowed::local(m, text("login"), text("password")) } else { Allowed::member(m, text("login")) }.map_err(|d| refused(&d))?;
+    let id = || text("id").parse::<u64>().map_err(|_| Fault::new(Code::BadArgs, "ssh-door needs the request's id"));
+    let failed = |e: std::io::Error| refused(&Denied::Failed(format!("phai-ssh: {e}")));
+    let late = || Fault::new(Code::Failed, "refused (The helper is no longer waiting: have them ask again) | ช่างไม่ได้รออยู่แล้ว ให้ช่างขอเข้าอีกครั้ง".to_string());
+    let shown = match what {
+        "open" => {
+            access::door_start(m, &who).map_err(|d| refused(&d))?;
+            // phai-init starts it in a moment
+            let mut tries = 0;
+            loop {
+                match ask(&Say::Open(who.login().into())) {
+                    Ok(s) => break s,
+                    Err(_) if tries < 40 => (m.pause)(std::time::Duration::from_millis(250)),
+                    Err(e) => {
+                        access::door_end(m, who.login());
+                        return Err(failed(e));
+                    }
+                }
+                tries += 1;
+            }
+        }
+        "allow" => {
+            let s = ask(&Say::Allow(id()?)).map_err(failed)?.ok_or_else(late)?;
+            access::log_door(m, who.login(), "let a helper in for an hour");
+            Some(s)
+        }
+        "refuse" => {
+            let s = ask(&Say::Refuse(id()?)).map_err(failed)?;
+            access::log_door(m, who.login(), "did not let a helper in");
+            s
+        }
+        other => return Err(Fault::new(Code::BadArgs, format!("ssh-door does not do {other:?}"))),
+    };
+    Ok(door_value(&shown.unwrap_or_default()))
 }
 
 /// One `ssh-*` command on `m`, the USB drives being `drives`.
@@ -136,6 +204,11 @@ pub fn for_page(cmd: &str, _login: &str, _args: Vec<(String, Value)>) -> Result<
 /// The commands on this machine: "/", the USB drives mounted now.
 #[cfg(unix)]
 pub fn command(req: &Request) -> Result<Value, Fault> {
+    // asked every second or two while the door is open: the drives are not looked at
+    if req.cmd == "ssh-door" {
+        #[cfg(target_os = "linux")]
+        return door(req, &Machine::this(), &phai_ssh::door::ask_door);
+    }
     let drives: Vec<PathBuf> = crate::disk::usb_drives().into_iter().map(PathBuf::from).collect();
     command_on(req, &Machine::this(), &drives)
 }
@@ -214,6 +287,72 @@ mod tests {
         let s = ask("ssh-off", vec![("login", "rung")]).unwrap();
         assert_eq!(s.get("on").and_then(Value::as_bool), Some(false));
         assert_eq!(s.get("keys").and_then(Value::as_array).map(|k| k.len()), Some(0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The door's commands: opening asks an administrator and no password, letting in asks the password.
+    #[test]
+    fn the_door_asks_the_password_only_to_let_in() {
+        use phai_ssh::door::{code, Answer, Door};
+        use std::cell::RefCell;
+        let root = std::env::temp_dir().join(format!("phaid-door-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["etc", "usr/local/bin"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let hash = phai_crypto::shacrypt::sha512_crypt(b"right one", b"saltsalt", None);
+        std::fs::write(root.join("etc/passwd"), "rung:x:1000:1000::/home/rung:/bin/sh\nchild:x:1001:1001::/home/child:/bin/sh\n").unwrap();
+        std::fs::write(root.join("etc/group"), "wheel:x:10:rung\n").unwrap();
+        std::fs::write(root.join("etc/shadow"), format!("rung:{hash}:20000:0:::::\nchild:{hash}:20000:0:::::\n")).unwrap();
+        std::fs::write(root.join("usr/local/bin/phai-ssh"), "").unwrap();
+        let m = Machine { root: root.clone(), random: rand, run: ok, now: || 1_797_845_400, pause: |_| {} };
+        // phai-ssh, started a moment after it is asked for
+        let (kept, starting) = (RefCell::new(Door::default()), RefCell::new(3));
+        let ssh = |s: &Say| {
+            if *starting.borrow() > 0 {
+                *starting.borrow_mut() -= 1;
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            let mut d = kept.borrow_mut();
+            match s {
+                Say::State => {}
+                Say::Open(by) => d.open(by, 0),
+                Say::Allow(id) if !d.allow(*id, 1) => return Ok(None),
+                Say::Allow(_) => {}
+                Say::Refuse(id) => drop(d.refuse(*id)),
+                Say::Shut => d.shut(),
+            }
+            Ok(Some(d.shown(1)))
+        };
+        let ask = |args: Vec<(&str, &str)>, confirmed: bool| {
+            let mut a: Vec<(String, Value)> = args.into_iter().map(|(k, v)| (k.to_string(), Value::from(v))).collect();
+            if confirmed {
+                a.push(("confirmed".into(), Value::from(true)));
+            }
+            door(&phai_ipc::parse_request(&phai_ipc::request_with(1, "ssh-door", a)).unwrap(), &m, &ssh)
+        };
+        let open = |v: &Value| v.get("open").and_then(Value::as_bool).unwrap();
+        assert!(!open(&ask(vec![], false).unwrap()), "phai-ssh not running: shut");
+        assert!(ask(vec![("do", "open"), ("login", "child")], true).is_err() && ask(vec![("do", "open")], false).is_err(), "an administrator only");
+        assert!(open(&ask(vec![("do", "open"), ("login", "rung")], false).unwrap()));
+        assert!(!access::state(&m).on);
+        let a = kept.borrow_mut().ask("10.0.0.5".parse().unwrap(), code(&[1]), 1).unwrap();
+        let v = ask(vec![("do", "state")], false).unwrap();
+        let shown = v.get("ask").unwrap();
+        assert_eq!((shown.get("from").and_then(Value::as_str), shown.get("code").and_then(Value::as_str)), (Some("10.0.0.5"), Some("000 001")));
+        let id = a.id.to_string();
+        for wrong in [vec![("do", "allow"), ("id", id.as_str()), ("login", "rung")], vec![("do", "allow"), ("id", id.as_str()), ("login", "rung"), ("password", "no")], vec![("do", "allow"), ("id", id.as_str()), ("login", "child"), ("password", "right one")]] {
+            assert!(ask(wrong, false).is_err());
+        }
+        assert!(ask(vec![("do", "allow"), ("id", id.as_str()), ("login", "child")], true).is_err(), "confirmed is for administrators");
+        assert_eq!(kept.borrow_mut().answer(a.id, 1), Answer::Waiting, "nobody let in yet");
+        let late = ask(vec![("do", "allow"), ("id", "99"), ("login", "rung")], true).unwrap_err();
+        assert!(late.message.contains("| ช่างไม่ได้รออยู่แล้ว"), "{}", late.message);
+        ask(vec![("do", "allow"), ("id", id.as_str()), ("login", "rung"), ("password", "right one")], false).unwrap();
+        assert_eq!(kept.borrow_mut().answer(a.id, 1), Answer::Allowed);
+        assert_eq!(ask(vec![], false).unwrap().get("guest").and_then(|g| g.get("from")).and_then(Value::as_str), Some("10.0.0.5"));
+        assert!(!open(&ask(vec![("do", "shut"), ("login", "rung")], false).unwrap()));
+        assert_eq!(ask(vec![("do", "dance"), ("login", "rung")], false).unwrap_err().code, Code::BadArgs);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

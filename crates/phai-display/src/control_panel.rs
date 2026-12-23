@@ -123,6 +123,8 @@ pub enum Cp {
     DiskBack,
     /// การเข้าดูแลเครื่องทาง SSH's buttons (ssh_page.rs carries them out).
     Ssh(crate::ssh_page::SshAct),
+    /// ให้ช่างเข้าดูแล (helper_ask.rs).
+    Door(crate::helper_ask::DoorAct),
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
     /// One of ปรับแต่ง's controls (personalize.rs carries it out in [`click`] and [`drag`]; main sees
@@ -153,7 +155,7 @@ pub const PAGES: [(&str, &str, &str); 21] = [
     ("p_programs", "โปรแกรม", "programs"),
     ("p_users", "บัญชีและความปลอดภัย", "บัญชี ความปลอดภัย accounts security"),
     ("r_disk", "เข้ารหัสดิสก์", "เข้ารหัส ดิสก์ ล็อก ปลอดภัย ความปลอดภัย กุญแจ กู้คืน กุญแจกู้คืน รหัสผ่าน encrypt encryption disk recovery luks"),
-    ("r_ssh", "การเข้าดูแลเครื่องทาง SSH", "ssh ผู้ช่วย ช่าง ดูแล เข้าเครื่อง รีโมท กุญแจ ลายนิ้วมือ พอร์ต 22 key helper remote root"),
+    ("r_ssh", "ให้ช่างเข้าดูแล", "การเข้าดูแลเครื่องทาง ssh อนุญาต ผู้ช่วย ช่าง ดูแล เข้าเครื่อง รีโมท กุญแจ ลายนิ้วมือ พอร์ต 22 key helper remote root"),
 ];
 
 /// The groups' pages.
@@ -1616,6 +1618,18 @@ impl ControlPanelEvents for Asked {
     }
     fn ssh_go(&mut self, _: &Control) {
         self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Go));
+    }
+    fn ssh_keys_part(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Keys));
+    }
+    fn ssh_home(&mut self, _: &Control) {
+        self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Home));
+    }
+    fn door_switch(&mut self, _: &Control) {
+        self.0 = Some(Cp::Door(crate::helper_ask::DoorAct::Switch));
+    }
+    fn door_out(&mut self, _: &Control) {
+        self.0 = Some(Cp::Door(crate::helper_ask::DoorAct::Out));
     }
     fn ssh_back(&mut self, _: &Control) {
         self.0 = Some(Cp::Ssh(crate::ssh_page::SshAct::Back));

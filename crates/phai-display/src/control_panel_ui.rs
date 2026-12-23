@@ -426,7 +426,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "c_about", text: "", bounds: [260, 262, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_about", text: "เกี่ยวกับเครื่อง\nชื่อ รุ่น หน่วยความจำ และรุ่นของระบบ", bounds: [260, 262, 720, 60], anchor: 7, class: "link tile tile-gray", image: "help", font_size: 0, bold: false, on_click: "page_about" },
         Control { kind: Kind::Panel, id: "c_ssh", text: "", bounds: [260, 326, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "r_ssh", text: "การเข้าดูแลเครื่องทาง SSH\nให้ผู้ช่วยเข้ามาดูแลเครื่องด้วยกุญแจ", bounds: [260, 326, 720, 60], anchor: 7, class: "link tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "page_ssh" },
+        Control { kind: Kind::Button, id: "r_ssh", text: "ให้ช่างเข้าดูแล\nช่างขอเข้า แล้วคุณกดอนุญาตที่จอนี้", bounds: [260, 326, 720, 60], anchor: 7, class: "link tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "page_ssh" },
         Control { kind: Kind::Panel, id: "c_bt", text: "", bounds: [260, 70, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_bt", text: "บลูทูธ\nหูฟัง ลำโพง เมาส์ แป้นพิมพ์ และโทรศัพท์", bounds: [260, 70, 720, 60], anchor: 7, class: "link tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "page_bt" },
         Control { kind: Kind::Panel, id: "c_print", text: "", bounds: [260, 134, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -465,6 +465,18 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "disk_go", text: "เริ่มเข้ารหัส", bounds: [740, 296, 200, 38], anchor: 3, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "disk_go" },
         Control { kind: Kind::Button, id: "disk_back", text: "ย้อนกลับ", bounds: [260, 164, 160, 38], anchor: 3, class: "", image: "back", font_size: 0, bold: false, on_click: "disk_back" },
         Control { kind: Kind::Label, id: "disk_note", text: "", bounds: [260, 214, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_door", text: "", bounds: [260, 64, 720, 216], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_door", text: "", bounds: [274, 74, 22, 22], anchor: 3, class: "tile tile-green", image: "user", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "door_line0", text: "ปิดอยู่", bounds: [306, 72, 590, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Check, id: "door_switch", text: "", bounds: [920, 74, 46, 26], anchor: 6, class: "switch", image: "", font_size: 0, bold: false, on_click: "door_switch" },
+        Control { kind: Kind::Label, id: "door_line1", text: "เปิดเมื่อจะให้ช่างเข้ามาดูแลเครื่อง ช่างขอเข้า แล้วคุณกดอนุญาตที่จอนี้", bounds: [306, 100, 660, 26], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "door_tell", text: "บอกช่างให้พิมพ์คำสั่งนี้ที่คอมพิวเตอร์ของช่าง", bounds: [306, 142, 660, 24], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "door_cmd", text: "ssh root@192.168.0.113", bounds: [306, 168, 660, 44], anchor: 7, class: "accent", image: "", font_size: 20, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "door_host", text: "ครั้งแรก ssh จะถามลายนิ้วมือ ต้องเป็น SHA256:", bounds: [306, 222, 660, 48], anchor: 7, class: "dim", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "door_out", text: "ให้ออกเดี๋ยวนี้", bounds: [260, 296, 200, 38], anchor: 3, class: "danger", image: "", font_size: 0, bold: false, on_click: "door_out" },
+        Control { kind: Kind::Button, id: "door_keys", text: "ใช้กุญแจ SSH", bounds: [780, 296, 200, 38], anchor: 6, class: "", image: "key", font_size: 0, bold: false, on_click: "ssh_keys_part" },
+        Control { kind: Kind::Label, id: "door_note", text: "", bounds: [260, 346, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "ssh_home", text: "กลับ", bounds: [840, 378, 140, 38], anchor: 6, class: "", image: "back", font_size: 0, bold: false, on_click: "ssh_home" },
         Control { kind: Kind::Panel, id: "g_ssh", text: "", bounds: [260, 64, 720, 112], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_s0", text: "", bounds: [274, 74, 22, 22], anchor: 3, class: "tile tile-slate", image: "shield", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "ssh_line0", text: "ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้", bounds: [306, 72, 590, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
@@ -529,6 +541,13 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("disk_pass2.Text", "Type it again"),
     ("disk_qr.Text", "The recovery key's QR"),
     ("disk_restart.Text", "Restart"),
+    ("door_cmd.Text", "ssh root@192.168.0.113"),
+    ("door_host.Text", "The first time, ssh asks about a fingerprint: it must be SHA256:"),
+    ("door_keys.Text", "Use SSH keys"),
+    ("door_line0.Text", "Off"),
+    ("door_line1.Text", "Turn it on to let a helper in: they ask, and you press Allow on this screen"),
+    ("door_out.Text", "Put them out now"),
+    ("door_tell.Text", "Tell the helper to type this on their own computer"),
     ("form.Title", "Phai Settings"),
     ("go_display.Text", "Display\nResolution, scale and text"),
     ("go_power.Text", "Power & battery\nSleep, screen off and battery"),
@@ -665,7 +684,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("r_power.Text", "Power & battery\nSleep, screen off and battery"),
     ("r_print.Text", "Printers\nAdd printers, test pages and print jobs"),
     ("r_sound.Text", "Sound\nVolume and mute"),
-    ("r_ssh.Text", "SSH access\nLet a helper look after this computer with a key"),
+    ("r_ssh.Text", "Let a helper in\nThey ask, and you press Allow on this screen"),
     ("r_users.Text", "Users\nPeople on this computer and passwords"),
     ("r_windows.Text", "Windows programs\nRun .exe programs on Phai with Saphan Phai"),
     ("refresh.Text", "Fit to screen"),
@@ -698,6 +717,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("ssh_back.Text", "Cancel"),
     ("ssh_drive.Text", "No USB drive"),
     ("ssh_go.Text", "Confirm"),
+    ("ssh_home.Text", "Back"),
     ("ssh_host.Text", "This computer's fingerprint: made when first turned on"),
     ("ssh_keys.Text", "No keys yet: make a new one, or add one from a .pub file"),
     ("ssh_line0.Text", "Off: nobody can come into this computer by SSH"),
@@ -745,7 +765,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n#key_text { font-weight: bold }\n#key_text2 { font-weight: bold }\n#ssh_line0 { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n#key_text { font-weight: bold }\n#key_text2 { font-weight: bold }\n#door_line0 { font-weight: bold }\n#door_cmd { font-weight: bold }\n#ssh_line0 { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -1013,6 +1033,18 @@ pub trait ControlPanelEvents {
     fn disk_back(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn door_switch(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn door_out(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_keys_part(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ssh_home(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn ssh_switch(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -1122,6 +1154,10 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "key_kept" => events.key_kept(c),
         "disk_go" => events.disk_go(c),
         "disk_back" => events.disk_back(c),
+        "door_switch" => events.door_switch(c),
+        "door_out" => events.door_out(c),
+        "ssh_keys_part" => events.ssh_keys_part(c),
+        "ssh_home" => events.ssh_home(c),
         "ssh_switch" => events.ssh_switch(c),
         "ssh_make" => events.ssh_make(c),
         "ssh_add" => events.ssh_add(c),

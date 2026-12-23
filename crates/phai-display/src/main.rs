@@ -686,6 +686,11 @@ mod desk {
         disk_rx: Option<std::sync::mpsc::Receiver<(DiskJob, Result<phai_json::Value, String>)>>,
         /// การเข้าดูแลเครื่องทาง SSH (ssh_page.rs: its state and its one job running).
         ssh: phai_display::ssh_page::Ssh,
+        /// ให้ช่างเข้าดูแล (main_door.rs, helper_ask.rs): the door as last heard, and who it was asked for.
+        door: phai_display::helper_ask::Door,
+        door_who: Option<String>,
+        /// The event now in `input` is a remote helper's (share_inject), not the machine's own mouse or keyboard.
+        from_afar: bool,
         disk_asked: Instant,
         /// เครื่องพิมพ์: the machine's printers (/etc/phai/printers.conf); what the chosen one said
         /// and its jobs; what is being done, in words; the threads' channel; what is on its way
@@ -930,6 +935,7 @@ mod desk {
 
     // ให้คนอื่นเข้ามาช่วยเครื่องนี้: the socket and the desktop's side (docs/share.md)
     include!("main_share.rs");
+    include!("main_door.rs");
     include!("main_goodbye.rs");
 
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
@@ -1317,6 +1323,9 @@ mod desk {
             office_rx: None,
             disk: Default::default(),
             disk_rx: None,
+            door: Default::default(),
+            door_who: None,
+            from_afar: false,
             ssh: Default::default(),
             disk_asked: Instant::now(),
             printers: phai_print::printers::Printers::parse(&std::fs::read_to_string(phai_print::printers::FILE).unwrap_or_default()),
@@ -1546,6 +1555,7 @@ mod desk {
             }
             d.owner_asks();
             d.share_tick();
+            d.door_tick();
             d.sync_windows();
             d.sound_answer();
             d.update_look();
@@ -2952,7 +2962,10 @@ mod desk {
                 office_note: self.office_note.clone(),
                 office_may: self.office_may(),
                 disk: self.disk.clone(),
-                ssh: self.ssh.shown.clone(),
+                ssh: phai_display::ssh_page::Shown {
+                    door: phai_display::helper_ask::Page { shown: self.door.shown.clone(), address: self.door.address.clone(), note: self.door.note.clone(), busy: self.door.busy },
+                    ..self.ssh.shown.clone()
+                },
                 printers: self.printers.clone(),
                 printer_status: self.printer_status.clone(),
                 jobs: self.printer_jobs.clone(),
@@ -3246,7 +3259,9 @@ mod desk {
             // การเข้าดูแลเครื่องทาง SSH: its state asked at once
             if p == phai_display::control_panel::SSH {
                 let may = self.office_may();
-                self.ssh.open(may, &mut self.cp);
+                self.ssh.open(may && !self.live, &mut self.cp);
+                self.door.note.clear();
+                self.door.look();
             }
             if p == phai_display::control_panel::DISK {
                 self.disk.step = Default::default();
@@ -3483,6 +3498,7 @@ mod desk {
                     self.disk.note = "ใส่รหัสผ่านของดิสก์ แล้วกด ปิดการเข้ารหัส ข้อมูลจะถอดกลับระหว่างที่ใช้เครื่องต่อได้".into();
                     self.cp.focus = Some("disk_pass".into());
                 }
+                Cp::Door(a) => self.door_act(a),
                 Cp::Ssh(a) => {
                     let login = self.person.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                     self.ssh.act(a, &mut self.cp, &login);
@@ -7017,7 +7033,7 @@ mod desk {
 
         fn input(&mut self, kind: Kind, e: evdev::Event) {
             // a helper connected: Win+Esc and the bar's หยุด are the person's, first
-            if self.share_input(&e) {
+            if self.share_input(&e) || self.door_input(&e) {
                 return;
             }
             // the lid and the power keys are the power settings' (power.rs), not input
@@ -9209,6 +9225,7 @@ mod desk {
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), self.ptr.0 as i32, self.ptr.1 as i32);
                 self.share_overlay(cur.as_ref());
+            self.door_overlay(cur.as_ref());
                 self.show(clip, t);
                 return;
             }
@@ -9347,6 +9364,7 @@ mod desk {
             }
             // a helper connected: the bar over everything, programs and the lock screen too
             self.share_overlay(cur.as_ref());
+            self.door_overlay(cur.as_ref());
             if !show {
                 return;
             }

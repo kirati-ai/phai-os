@@ -3060,7 +3060,7 @@ anchor = "left top right"
 [[control]]
 kind = "button"
 id = "r_ssh"
-text = "การเข้าดูแลเครื่องทาง SSH\nให้ผู้ช่วยเข้ามาดูแลเครื่องด้วยกุญแจ"
+text = "ให้ช่างเข้าดูแล\nช่างขอเข้า แล้วคุณกดอนุญาตที่จอนี้"
 class = "link tile tile-slate"
 image = "shield"
 bounds = [260, 326, 720, 60]
@@ -3375,6 +3375,104 @@ id = "disk_note"
 text = ""
 bounds = [260, 214, 720, 48]
 anchor = "left top right"
+
+# ให้ช่างเข้าดูแล, the page's simple part (docs/ssh-access.md, the owner 2026-12-23: "ทำตามร่างเลย"; helper_ask.rs says
+# which part shows): the switch, what the helper types, who is in and how long; the keys' part is a button away
+[[control]]
+kind = "panel"
+id = "g_door"
+class = "group"
+anchor = "left top right"
+bounds = [260, 64, 720, 216]
+
+[[control]]
+kind = "picture"
+id = "t_door"
+class = "tile tile-green"
+image = "user"
+bounds = [274, 74, 22, 22]
+
+[[control]]
+kind = "label"
+id = "door_line0"
+text = "ปิดอยู่"
+bold = true
+bounds = [306, 72, 590, 26]
+
+[[control]]
+kind = "checkbox"
+id = "door_switch"
+on_click = "door_switch"
+class = "switch"
+anchor = "right top"
+bounds = [920, 74, 46, 26]
+
+[[control]]
+kind = "label"
+id = "door_line1"
+text = "เปิดเมื่อจะให้ช่างเข้ามาดูแลเครื่อง ช่างขอเข้า แล้วคุณกดอนุญาตที่จอนี้"
+anchor = "left top right"
+bounds = [306, 100, 660, 26]
+
+[[control]]
+kind = "label"
+id = "door_tell"
+text = "บอกช่างให้พิมพ์คำสั่งนี้ที่คอมพิวเตอร์ของช่าง"
+anchor = "left top right"
+class = "dim"
+bounds = [306, 142, 660, 24]
+
+[[control]]
+kind = "label"
+id = "door_cmd"
+text = "ssh root@192.168.0.113"
+font_size = 20
+bold = true
+anchor = "left top right"
+class = "accent"
+bounds = [306, 168, 660, 44]
+
+[[control]]
+kind = "label"
+id = "door_host"
+text = "ครั้งแรก ssh จะถามลายนิ้วมือ ต้องเป็น SHA256:"
+font_size = 9
+anchor = "left top right"
+class = "dim"
+bounds = [306, 222, 660, 48]
+
+[[control]]
+kind = "button"
+id = "door_out"
+text = "ให้ออกเดี๋ยวนี้"
+on_click = "door_out"
+class = "danger"
+bounds = [260, 296, 200, 38]
+
+[[control]]
+kind = "button"
+id = "door_keys"
+text = "ใช้กุญแจ SSH"
+image = "key"
+anchor = "right top"
+on_click = "ssh_keys_part"
+bounds = [780, 296, 200, 38]
+
+[[control]]
+kind = "label"
+id = "door_note"
+text = ""
+anchor = "left top right"
+bounds = [260, 346, 720, 48]
+
+[[control]]
+kind = "button"
+id = "ssh_home"
+text = "กลับ"
+image = "back"
+anchor = "right top"
+on_click = "ssh_home"
+bounds = [840, 378, 140, 38]
 
 # การเข้าดูแลเครื่องทาง SSH's page (ssh_page.rs says which part shows): on or off and the machine's
 # fingerprint; root's keys with สร้างกุญแจใหม่, เพิ่มกุญแจจากไฟล์ and เอาออก; then one step at a time, in

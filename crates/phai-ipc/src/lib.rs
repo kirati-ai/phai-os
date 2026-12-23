@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 43] = ["ping", "version", "status", "history", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step", "disk-state", "disk-recovery-key", "disk-recovery-kept", "disk-recovery-save", "disk-encrypt", "disk-decrypt", "disk-recovery-new", "disk-cancel", "backup-keys", "backup-recovery-set", "ssh-state", "ssh-on", "ssh-off", "ssh-key-make", "ssh-key-add", "ssh-key-remove"];
+pub const COMMANDS: [&str; 44] = ["ping", "version", "status", "history", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step", "disk-state", "disk-recovery-key", "disk-recovery-kept", "disk-recovery-save", "disk-encrypt", "disk-decrypt", "disk-recovery-new", "disk-cancel", "backup-keys", "backup-recovery-set", "ssh-state", "ssh-on", "ssh-off", "ssh-key-make", "ssh-key-add", "ssh-key-remove", "ssh-door"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "ssh-key-make" => &[("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool), ("passphrase", Arg::Text), ("to", Arg::Text)],
         "ssh-key-add" => &[("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool), ("file", Arg::Text), ("text", Arg::Text)],
         "ssh-key-remove" => &[("login", Arg::Text), ("fingerprint", Arg::Text)],
+        "ssh-door" => &[("do", Arg::Text), ("id", Arg::Text), ("login", Arg::Text), ("password", Arg::Text), ("confirmed", Arg::Bool)],
         _ => &[],
     }
 }

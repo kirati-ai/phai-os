@@ -21,6 +21,9 @@ pub enum SshAct {
     Remove,
     Go,
     Back,
+    /// The keys' part of the page (ใช้กุญแจ SSH), and back to the simple one.
+    Keys,
+    Home,
 }
 
 /// What the page is asking now.
@@ -62,11 +65,16 @@ pub struct Shown {
     /// The step asks for the person's password: it lets someone in and the password was not typed
     /// in the last 15 minutes of this session (confirm.rs).
     pub ask_password: bool,
+    /// The keys' part shows, not the simple one (ให้ช่างเข้าดูแล, helper_ask.rs).
+    pub keys: bool,
+    pub door: crate::helper_ask::Page,
 }
 
 /// The page's controls ([`refresh`] hides those its step does not use).
 pub const PAGE: &[&str] = &[
-    "g_ssh", "t_s0", "ssh_line0", "ssh_switch", "ssh_line1", "t_s1", "ssh_host", "sec_ssh_keys", "ssh_keys", "ssh_make", "ssh_add", "ssh_remove", "sec_ssh_step", "ssh_what", "ssh_drive", "ssh_pubs", "ssh_phrase", "ssh_phrase2", "ssh_phrase_note", "ssh_pass", "ssh_go", "ssh_back", "ssh_note",
+    "g_ssh", "t_s0", "ssh_line0", "ssh_switch", "ssh_line1", "t_s1", "ssh_host", "sec_ssh_keys", "ssh_keys", "ssh_make", "ssh_add", "ssh_remove", "sec_ssh_step", "ssh_what", "ssh_drive", "ssh_pubs", "ssh_phrase", "ssh_phrase2", "ssh_phrase_note", "ssh_pass", "ssh_go", "ssh_back", "ssh_note", "ssh_home",
+    // the simple part (helper_ask::PAGE)
+    "g_door", "t_door", "door_line0", "door_switch", "door_line1", "door_tell", "door_cmd", "door_host", "door_out", "door_keys", "door_note",
 ];
 
 /// The JSON of phaid's `ssh-state` (and of the changes, which answer with it) read.
@@ -88,6 +96,11 @@ pub fn seen_from(v: &Value) -> Seen {
 pub fn refresh(l: &mut Live, s: &Shown, en: bool) {
     let t = |th: &str, e: &str| if en { e.to_string() } else { th.to_string() };
     let seen = s.seen.clone().unwrap_or_default();
+    if !s.keys {
+        l.hidden.extend(PAGE.iter().filter(|id| !crate::helper_ask::PAGE.contains(id)).map(|id| id.to_string()));
+        crate::helper_ask::refresh(l, &s.door, s.may, &seen.host, seen.on, en);
+        return;
+    }
     let mut show: Vec<&str> = vec!["g_ssh", "t_s0", "ssh_line0", "ssh_line1", "t_s1", "ssh_host", "ssh_note"];
     l.set_text(
         "ssh_line0",
@@ -144,7 +157,7 @@ pub fn refresh(l: &mut Live, s: &Shown, en: bool) {
     l.set_text("sec_ssh_keys", if en { format!("Keys that may come in ({n} of {})", phai_ssh::access::MAX_KEYS) } else { format!("กุญแจที่เข้าเครื่องได้ ({n} จาก {})", phai_ssh::access::MAX_KEYS) });
     match s.step {
         Step::Start => {
-            show.extend(["sec_ssh_keys", "ssh_keys"]);
+            show.extend(["sec_ssh_keys", "ssh_keys", "ssh_home"]);
             if s.may && !s.busy && s.seen.is_some() {
                 show.extend(["ssh_switch", "ssh_make", "ssh_add"]);
                 if !seen.keys.is_empty() {
@@ -231,7 +244,15 @@ impl Ssh {
         self.shown.step = Step::Start;
         self.shown.note.clear();
         self.shown.may = may;
+        self.shown.keys = false;
         self.run(Job::State, "", "");
+    }
+
+    /// The state read again, when nothing is being done.
+    pub fn look(&mut self) {
+        if self.rx.is_none() && !self.shown.busy {
+            self.run(Job::State, "", "");
+        }
     }
 
     /// A button pressed by `login` (the person signed in).
@@ -279,6 +300,12 @@ impl Ssh {
                 } else {
                     self.shown.step = Step::Remove;
                 }
+            }
+            SshAct::Keys => self.shown.keys = true,
+            SshAct::Home => {
+                forget(l);
+                self.shown.keys = false;
+                self.shown.step = Step::Start;
             }
             SshAct::Back => {
                 forget(l);
@@ -469,7 +496,7 @@ mod tests {
 
     #[test]
     fn each_step_shows_its_own_parts() {
-        let mut s = Shown { seen: Some(seen()), may: true, ..Default::default() };
+        let mut s = Shown { seen: Some(seen()), may: true, keys: true, ..Default::default() };
         let l = page(&s);
         assert!(l.checked.contains("ssh_switch"));
         for id in ["ssh_switch", "ssh_keys", "ssh_make", "ssh_add", "ssh_remove"] {
@@ -500,19 +527,38 @@ mod tests {
         let l = page(&s);
         assert!(l.hidden.contains("ssh_go") && l.hidden.contains("ssh_pass"));
         // someone who may not: told why, nothing to press
-        let s = Shown { seen: Some(seen()), may: false, ..Default::default() };
+        let s = Shown { seen: Some(seen()), may: false, keys: true, ..Default::default() };
         let l = page(&s);
         assert!(l.hidden.contains("ssh_switch") && l.hidden.contains("ssh_make"));
         assert!(l.text["ssh_note"].contains("wheel"));
     }
 
+    /// The page opens on the simple part; the keys' part is a press away and back.
+    #[test]
+    fn the_simple_part_first() {
+        for id in crate::helper_ask::PAGE {
+            assert!(PAGE.contains(id), "{id}");
+        }
+        let mut ssh = Ssh { shown: Shown { seen: Some(seen()), may: true, ..Default::default() }, rx: None };
+        let mut l = page(&ssh.shown);
+        for id in ["ssh_switch", "ssh_keys", "ssh_make", "ssh_pass", "ssh_home"] {
+            assert!(l.hidden.contains(id), "{id}");
+        }
+        assert!(!l.hidden.contains("door_switch"));
+        ssh.act(SshAct::Keys, &mut l, "rung");
+        let mut l = page(&ssh.shown);
+        assert!(l.hidden.contains("door_switch") && l.hidden.contains("door_cmd") && !l.hidden.contains("ssh_keys") && !l.hidden.contains("ssh_home"));
+        ssh.act(SshAct::Home, &mut l, "rung");
+        assert!(!page(&ssh.shown).hidden.contains("door_keys"));
+    }
+
     #[test]
     fn the_password_is_asked_and_never_kept() {
         crate::confirm::forget();
-        let both = Shown { seen: Some(Seen { password: true, ..seen() }), ..Default::default() };
+        let both = Shown { seen: Some(Seen { password: true, ..seen() }), keys: true, ..Default::default() };
         assert!(page(&both).text["ssh_line0"].contains("รหัสผ่าน"), "never said by key only when it is not");
         let off = Seen { on: false, ..seen() };
-        let mut ssh = Ssh { shown: Shown { seen: Some(off), may: true, ..Default::default() }, rx: None };
+        let mut ssh = Ssh { shown: Shown { seen: Some(off), may: true, keys: true, ..Default::default() }, rx: None };
         let mut l = page(&ssh.shown);
         ssh.act(SshAct::Switch, &mut l, "rung");
         assert_eq!(ssh.shown.step, Step::Switch(true));

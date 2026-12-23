@@ -60,7 +60,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "set-hostname" => (work.host)(req),
         // the backups' keys share the recovery key the disk page makes and keeps (disk.rs)
         "disk-state" | "disk-recovery-key" | "disk-recovery-kept" | "disk-recovery-save" | "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" | "disk-cancel" | "backup-keys" | "backup-recovery-set" => (work.disk)(req),
-        "ssh-state" | "ssh-on" | "ssh-off" | "ssh-key-make" | "ssh-key-add" | "ssh-key-remove" => (work.ssh)(req),
+        "ssh-state" | "ssh-on" | "ssh-off" | "ssh-key-make" | "ssh-key-add" | "ssh-key-remove" | "ssh-door" => (work.ssh)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }

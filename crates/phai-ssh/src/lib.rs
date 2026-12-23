@@ -12,6 +12,7 @@
 //! - [`auth`]: who may log in and how (RFC 4252; sshd_config's PermitRootLogin,
 //!   PasswordAuthentication, AllowUsers/DenyUsers/AllowGroups/DenyGroups, MaxAuthTries and
 //!   StrictModes are honoured; what Phai does not carry out says no).
+//! - [`door`]: a helper let in by the owner at the screen, by a code, for an hour, with no key.
 //! - [`guard`]: per-address limits: connections waiting to log in, and failed logins shut an
 //!   address out for a while.
 //! - [`server`] (Linux): one connection: key exchange, authentication, sessions (RFC 4254).
@@ -25,6 +26,7 @@ pub mod access;
 pub mod auth;
 pub mod authorized;
 pub mod client;
+pub mod door;
 pub mod guard;
 pub mod keys;
 #[cfg(target_os = "linux")]

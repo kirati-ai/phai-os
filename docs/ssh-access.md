@@ -1,10 +1,41 @@
 # การเข้าดูแลเครื่องทาง SSH · SSH access
 
-A helper (ช่าง, the office's IT person) comes into a Phai machine by SSH as root, with a key only. It is a
-page of แผงควบคุม › ระบบ on Phai Desktop and Phai Server (`crates/phai-display/src/ssh_page.rs`, the form
-`control_panel.phf`), and its work is `phai_ssh::access` (`crates/phai-ssh/src/access.rs`).
+A helper (ช่าง, the office's IT person) comes into a Phai machine by SSH as root. There are two ways, on one page of
+แผงควบคุม › ระบบ on Phai Desktop and Phai Server (`control_panel.phf`):
 
-## What the page does
+- **ให้ช่างเข้าดูแล · Let a helper in**, the simple way and the page's first part: no key and no USB drive. The helper
+  asks, the owner compares one number and presses อนุญาต, and an hour later it closes by itself.
+- **ใช้กุญแจ SSH · Use SSH keys**, a button away: for a helper who comes often, or a machine with nobody at its screen.
+
+## Let a helper in
+
+1. The owner turns the switch on. The page shows what the helper types, `ssh root@ADDRESS`, and the machine's
+   fingerprint. With nobody asking for 5 minutes it closes.
+2. The helper types it, in any SSH client. phai-ssh shows them a 6-digit code (keyboard-interactive, RFC 4256, with no
+   question to answer), and a card with the same code and the helper's address comes up on the machine's screen.
+3. The owner compares the two and presses อนุญาต; their password is asked if it was not typed in the last 15 minutes.
+   The helper has 2 minutes to be answered in.
+4. While the helper is in, a bar at the top of the screen says so, over every window and the lock screen, with หยุด. The
+   hour starts at the first อนุญาต. A second window or a file copy from the same computer is asked about again, inside
+   the same hour; no other computer is taken. When the line drops the helper has 5 minutes to ask again.
+
+The rules are `phai_ssh::door` (pure, with its tests; kept in phai-ssh's memory only, so a restart shuts the door). The
+screen asks phaid (`ssh-door`), which asks phai-ssh on `/run/phai-ssh.sock` (root's alone). When SSH access by key is off,
+phai-ssh is started for the door alone (`/etc/phai/ssh-door-only`): it then takes no key and no password, and stops itself,
+port 22 closed first, when the door shuts; a machine that lost its power does the same 30 seconds after it starts.
+
+What keeps it safe: it is off until an owner turns it on; one request at a time, and an answer names its request; an address
+refused is not asked about again, and three refusals shut the door; a press on the card counts only after it has been seen
+for a second, and only from the machine's own mouse, never a remote helper's; opening asks no password because it lets
+nobody in. Each step is a line in `/var/log/phai-ssh-access.log`.
+
+What it does not do: the code is told through the connection, so it tells two people asking apart, not a computer that sits
+between the helper and the machine. The fingerprint `ssh` shows the first time is what tells that, so the page shows it. A
+helper let in is root and could leave a way back in: let in only someone you would hand the machine to.
+
+## SSH keys
+
+Its work is `phai_ssh::access` (`crates/phai-ssh/src/access.rs`), its screen `crates/phai-display/src/ssh_page.rs`.
 
 - **The switch** (off by default). On: `/etc/phai/services/phai-ssh` written, `/etc/ssh/sshd_config` written
   key-only when the machine has none (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`) or its own

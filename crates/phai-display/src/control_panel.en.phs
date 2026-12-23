@@ -372,7 +372,7 @@ sec_dock.Text = Dock
 # ซ่อน Dock เมื่อหน้าต่างเต็มจอ
 lbl_dock_hide.Text = Hide the Dock when a window is maximized
 # การเข้าดูแลเครื่องทาง SSH
-r_ssh.Text = SSH access\nLet a helper look after this computer with a key
+r_ssh.Text = Let a helper in\nThey ask, and you press Allow on this screen
 # ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้
 ssh_line0.Text = Off: nobody can come into this computer by SSH
 # เปิดเมื่อให้ผู้ช่วย...
@@ -409,3 +409,19 @@ ssh_go.Text = Confirm
 ssh_back.Text = Cancel
 # ที่เห็นบนจอ
 lk_shown.Text = On the screen
+# ปิดอยู่
+door_line0.Text = Off
+# เปิดเมื่อจะให้ช่างเข้ามาดูแลเครื่อง
+door_line1.Text = Turn it on to let a helper in: they ask, and you press Allow on this screen
+# บอกช่างให้พิมพ์คำสั่งนี้ที่คอมพิวเตอร์ของช่าง
+door_tell.Text = Tell the helper to type this on their own computer
+# ssh root@192.168.0.113
+door_cmd.Text = ssh root@192.168.0.113
+# ครั้งแรก ssh จะถามลายนิ้วมือ
+door_host.Text = The first time, ssh asks about a fingerprint: it must be SHA256:
+# ให้ออกเดี๋ยวนี้
+door_out.Text = Put them out now
+# ใช้กุญแจ SSH
+door_keys.Text = Use SSH keys
+# กลับ
+ssh_home.Text = Back

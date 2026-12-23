@@ -457,7 +457,14 @@ fn main() {
                 "=off" => Step::Switch(false),
                 _ => Step::Start,
             };
-            v.ssh = Shown { seen: Some(seen), step, may: true, ..Default::default() };
+            v.ssh = Shown { seen: Some(seen), step, may: true, keys: true, ..Default::default() };
+            // `=door`, `=door-open`, `=door-in`: ให้ช่างเข้าดูแล shut, waiting, a helper in
+            if m.starts_with("=door") {
+                use phai_ssh::door::{Guest, Shown as Door};
+                v.ssh.keys = false;
+                v.ssh.seen.as_mut().unwrap().on = false;
+                v.ssh.door = phai_display::helper_ask::Page { address: "192.168.0.113".into(), shown: Door { open: m != "=door", left: 290, ask: None, guest: (m == "=door-in").then(|| Guest { from: "192.168.0.105".into(), left: 3110 }) }, ..Default::default() };
+            }
             phai_display::control_panel::refresh(&mut cp, &v);
             if m == "=on" {
                 cp.lists.get_mut("ssh_keys").unwrap().chosen = Some(1);
@@ -807,6 +814,17 @@ fn main() {
         let pics: Vec<Option<phai_surface::Picture>> = owned.iter().map(|(p, _, _)| phai_display::switcher::picture(&p.0, p.1, p.2, c.scale)).collect();
         let cards: Vec<phai_display::switcher::Card> = owned.iter().zip(&pics).map(|((_, t, i), p)| phai_display::switcher::Card { picture: p.as_ref(), title: t, icon: i }).collect();
         phai_display::shell::switcher(&mut c, &mut look, &cards, 1);
+    }
+    // `helper-ask`, `helper-in`: ให้ช่างเข้าดูแล's card asking อนุญาต, and the bar while a helper is in
+    if a.iter().any(|v| v == "helper-ask") {
+        let ask = phai_ssh::door::Asked { id: 1, from: "192.168.0.105".into(), code: "482 913".into(), left: 90 };
+        let (lw, lh) = (c.logical().w, c.logical().h);
+        phai_display::helper_ask::draw(&mut phai_display::shell::Surface { c: &mut c, look: &mut look }, lw, lh, &ask, true);
+    }
+    if a.iter().any(|v| v == "helper-in") {
+        let b = phai_display::helper_ask::bar(&phai_ssh::door::Guest { from: "192.168.0.105".into(), left: 3110 }, phai_surface::words::language() == "en");
+        let lw = c.logical().w;
+        phai_display::share_bar::draw(&mut phai_display::shell::Surface { c: &mut c, look: &mut look }, lw, &b);
     }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(&out, phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");

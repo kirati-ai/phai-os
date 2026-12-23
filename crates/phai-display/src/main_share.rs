@@ -168,6 +168,7 @@ impl Desk {
         let idle = self.last_input;
         let (cw, ch) = (self.canvas.w as i32, self.canvas.h as i32);
         let ev = |kind: u16, code: u16, value: i32| evdev::Event { kind, code, value };
+        self.from_afar = true;
         for i in inj {
             match *i {
                 Inject::Move { x, y } => {
@@ -181,6 +182,7 @@ impl Desk {
                 Inject::Key { code, value } => self.input(Kind::Keyboard, ev(EV_KEY, code, value)),
             }
         }
+        self.from_afar = false;
         self.last_input = idle;
     }
 

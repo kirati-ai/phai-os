@@ -2,6 +2,7 @@
 //! user authentication, and session channels (RFC 4254) with a pty or pipes.
 
 use crate::auth::{self, User};
+use crate::door::{Answer, Live, Turned};
 use crate::guard::{Guard, Ticket};
 use crate::keys::{authorized_keys, HostKey, UserKey};
 use crate::transport::{self, Agreed, Cipher, Direction, KexInit};
@@ -20,7 +21,8 @@ use crate::transport::{
     CHANNEL_MAX_PACKET as MAX_PACKET_OUT, CHANNEL_WINDOW as WINDOW, MSG_CHANNEL_CLOSE as CHANNEL_CLOSE, MSG_CHANNEL_DATA as CHANNEL_DATA, MSG_CHANNEL_EOF as CHANNEL_EOF,
     MSG_CHANNEL_EXTENDED_DATA as CHANNEL_EXTENDED_DATA, MSG_CHANNEL_FAILURE as CHANNEL_FAILURE, MSG_CHANNEL_OPEN as CHANNEL_OPEN, MSG_CHANNEL_OPEN_CONFIRMATION as CHANNEL_OPEN_CONFIRMATION,
     MSG_CHANNEL_OPEN_FAILURE as CHANNEL_OPEN_FAILURE, MSG_CHANNEL_REQUEST as CHANNEL_REQUEST, MSG_CHANNEL_SUCCESS as CHANNEL_SUCCESS, MSG_CHANNEL_WINDOW_ADJUST as CHANNEL_WINDOW_ADJUST,
-    MSG_GLOBAL_REQUEST as GLOBAL_REQUEST, MSG_REQUEST_FAILURE as REQUEST_FAILURE, MSG_USERAUTH_60 as USERAUTH_PK_OK, MSG_USERAUTH_FAILURE as USERAUTH_FAILURE,
+    MSG_GLOBAL_REQUEST as GLOBAL_REQUEST, MSG_REQUEST_FAILURE as REQUEST_FAILURE, MSG_USERAUTH_60 as USERAUTH_PK_OK, MSG_USERAUTH_60 as USERAUTH_INFO_REQUEST, MSG_USERAUTH_FAILURE as USERAUTH_FAILURE,
+    MSG_USERAUTH_INFO_RESPONSE as USERAUTH_INFO_RESPONSE,
     MSG_USERAUTH_REQUEST as USERAUTH_REQUEST, MSG_USERAUTH_SUCCESS as USERAUTH_SUCCESS,
 };
 
@@ -155,6 +157,8 @@ struct Channel {
     pty: Mutex<Option<Pty>>,
     env: Mutex<Vec<(String, String)>>,
     pid: Mutex<Option<i32>>,
+    /// The process ended and left nobody in its group: its number may be another's by now.
+    empty: Mutex<bool>,
     /// Received and not yet given back by WINDOW_ADJUST.
     consumed: Mutex<u32>,
     closed: Mutex<bool>,
@@ -204,6 +208,8 @@ pub struct Config {
     pub sftp_program: String,
     /// What is kept per client address (main.rs admits each connection through it).
     pub guard: Guard,
+    /// ให้ช่างเข้าดูแล: a helper let in at the screen (door.rs).
+    pub door: Arc<Live>,
 }
 
 /// Seconds since 1970 (the guard's clock).
@@ -231,6 +237,10 @@ struct Conn {
     /// The client asked for ssh-userauth (RFC 4252 4).
     userauth_service: bool,
     started: Instant,
+    /// The request at the door this connection waits on; Some(0): told to come as root, then turned away.
+    asking: Option<u64>,
+    /// The visit this connection belongs to (the request that let it in).
+    guest: Option<u64>,
     ticket: Option<Ticket>,
     user: Option<User>,
     auth_tries: u32,
@@ -265,6 +275,8 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
         kex_round: false,
         userauth_service: false,
         started: Instant::now(),
+        asking: None,
+        guest: None,
         ticket: Some(ticket),
         user: None,
         auth_tries: 0,
@@ -281,6 +293,19 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
         hang_up(ch);
     }
     c.tx.close();
+    if let Some(id) = c.asking {
+        c.cfg.door.door().gave_up(id);
+    }
+    if let Some(id) = c.guest {
+        // a helper's visit is over: what does not end at the hang-up is ended
+        std::thread::sleep(Duration::from_millis(500));
+        for ch in c.channels.values() {
+            end(ch);
+        }
+        c.cfg.door.went(id);
+        log(&peer, "the helper is out");
+        crate::access::log_door(&crate::access::Machine::this(), "phai-ssh", &format!("the helper from {} is out", c.address()));
+    }
     if let Some(t) = c.ticket.take() {
         c.cfg.guard.gone(t);
     }
@@ -292,9 +317,17 @@ fn hang_up(ch: &Channel) {
     if let Some(t) = ch.tcp.lock().unwrap().take() {
         let _ = t.shutdown(std::net::Shutdown::Both);
     }
-    if let Some(pid) = *ch.pid.lock().unwrap() {
+    if let Some(pid) = ch.pid.lock().unwrap().filter(|_| !*ch.empty.lock().unwrap()) {
         // SAFETY: kill(2) to the session's process group (the child called setsid).
         unsafe { kill(-pid, 1) }; // SIGHUP, as a terminal hanging up
+    }
+}
+
+/// The session's process group killed, if anything of it is left.
+fn end(ch: &Channel) {
+    if let Some(pid) = ch.pid.lock().unwrap().filter(|_| !*ch.empty.lock().unwrap()) {
+        // SAFETY: kill(2) to the session's process group (the child called setsid).
+        unsafe { kill(-pid, 9) };
     }
 }
 
@@ -410,6 +443,7 @@ impl Conn {
                 self.tx.send(&w.0)
             }
             USERAUTH_REQUEST => self.on_userauth(p),
+            USERAUTH_INFO_RESPONSE if self.user.is_none() && self.asking.is_some() => self.on_door(),
             _ if self.user.is_none() => {
                 self.tx.disconnect(2, "not authenticated");
                 Err(bad("message before authentication"))
@@ -579,7 +613,7 @@ impl Conn {
         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
         let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
         let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-        let address = self.peer.rsplit_once(':').map(|(a, _)| a.trim_start_matches('[').trim_end_matches(']').trim_start_matches("::ffff:")).unwrap_or("").to_string();
+        let address = self.address();
         let user = auth::find_user(&passwd, &name);
         let entry = auth::shadow_entry(&shadow, &name);
         // a real account: in passwd and shadow, not locked, not expired, its shell there, let
@@ -590,7 +624,11 @@ impl Conn {
             }
             _ => false,
         };
-        let methods = match &user {
+        // an earlier question at the door is over once anything else is asked (RFC 4256 3.1)
+        if let Some(id) = self.asking.take() {
+            self.cfg.door.door().gave_up(id);
+        }
+        let mut methods = match &user {
             Some(u) if real => policy.methods(u),
             // the same answer for anyone not let in, as for a real user: no hint who is real
             _ => {
@@ -604,7 +642,16 @@ impl Conn {
                 m
             }
         };
+        // here only for a helper at the door: no key and no password, whoever asks
+        if crate::access::door_only(&crate::access::Machine::this()) {
+            methods.clear();
+        }
+        // offered to every name alike: no hint who is real
+        if self.cfg.door.door().is_open() {
+            methods.push("keyboard-interactive");
+        }
         match method.as_str() {
+            "keyboard-interactive" if methods.contains(&"keyboard-interactive") => self.at_the_door(&name),
             "publickey" if methods.contains(&"publickey") => {
                 let has_sig = r.boolean().map_err(e)?;
                 let alg = r.text().map_err(e)?;
@@ -655,6 +702,89 @@ impl Conn {
             _ => {
                 self.count_failure(&name, &method, policy.max_tries)?;
                 self.fail_auth(&methods)
+            }
+        }
+    }
+
+    /// Where the client comes from, without its port.
+    fn address(&self) -> String {
+        self.peer.rsplit_once(':').map(|(a, _)| a.trim_start_matches('[').trim_end_matches(']').trim_start_matches("::ffff:")).unwrap_or("").to_string()
+    }
+
+    /// keyboard-interactive at the open door: the code told in words, with no question (RFC 4256 3.2: the
+    /// client answers at once, and shows the words). The owner's answer is waited for in [`Conn::on_door`].
+    fn at_the_door(&mut self, name: &str) -> io::Result<()> {
+        let say = |tx: &Tx, words: &str| {
+            let mut w = Writer::new(USERAUTH_INFO_REQUEST);
+            w.text("").text(words).text("").u32(0);
+            tx.send(&w.0)
+        };
+        if name != "root" {
+            self.asking = Some(0);
+            return say(&self.tx, "Phai OS: come in as root, for example: ssh root@ADDRESS");
+        }
+        let Ok(ip) = self.address().split('%').next().unwrap_or("").parse() else { return Err(bad("no address")) };
+        let code = crate::door::code(&random(8));
+        let r = self.cfg.door.door().ask(ip, code.clone(), self.cfg.door.now());
+        match r {
+            Ok(a) => {
+                self.asking = Some(a.id);
+                log(&self.peer, "a helper asks to come in");
+                // the owner has the whole time to answer, however long the fingerprint was looked at
+                self.started = Instant::now();
+                say(&self.tx, &format!("Phai OS\n\n    Your code:  {code}\n\nThe same code shows on the machine's screen now.\nAsk its owner to compare it and press Allow.\nWaiting up to {} minutes...\n", crate::door::ANSWER / 60))
+            }
+            Err(why) => {
+                self.asking = Some(0);
+                say(
+                    &self.tx,
+                    match why {
+                        Turned::Busy => "Phai OS: another computer is asking or is already in. Try again in a moment.",
+                        Turned::Refused => "Phai OS: the owner did not allow this computer.",
+                        Turned::Shut => "Phai OS: the owner has not opened this machine to a helper.",
+                    },
+                )
+            }
+        }
+    }
+
+    /// The client showed the words: wait for the owner, noticing a client that goes away.
+    fn on_door(&mut self) -> io::Result<()> {
+        let id = self.asking.unwrap_or(0);
+        if id == 0 {
+            self.asking = None;
+            self.tx.disconnect(14, "not let in");
+            return Err(bad("turned away at the door"));
+        }
+        loop {
+            let now = self.cfg.door.now();
+            let said = self.cfg.door.door().answer(id, now);
+            match said {
+                Answer::Waiting => {}
+                Answer::No => {
+                    self.asking = None;
+                    self.tx.disconnect(14, "the owner did not allow it, or the time is over");
+                    return Err(bad("not allowed at the screen"));
+                }
+                Answer::Allowed => {
+                    self.asking = None;
+                    self.guest = Some(id);
+                    let tx = self.tx.clone();
+                    self.cfg.door.came_in(id, Box::new(move || tx.close()));
+                    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                    let root = auth::find_user(&passwd, "root").filter(|u| u.uid == 0).ok_or_else(|| bad("no root"))?;
+                    log(&self.peer, "a helper let in at the screen");
+                    crate::access::log_door(&crate::access::Machine::this(), "phai-ssh", &format!("the helper from {} is in", self.address()));
+                    return self.logged_in(root);
+                }
+            }
+            self.stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+            match self.stream.peek(&mut [0u8; 1]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                // it sent something meanwhile: read after the answer
+                Ok(_) => std::thread::sleep(Duration::from_millis(250)),
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+                Err(e) => return Err(e),
             }
         }
     }
@@ -767,6 +897,7 @@ impl Conn {
                 pty: Mutex::new(None),
                 env: Mutex::new(Vec::new()),
                 pid: Mutex::new(None),
+                empty: Mutex::new(false),
                 consumed: Mutex::new(0),
                 closed: Mutex::new(false),
                 tcp: Mutex::new(None),
@@ -985,6 +1116,10 @@ impl Conn {
         let ch = ch.clone();
         std::thread::spawn(move || {
             let status = child.wait();
+            // SAFETY: kill(2) with signal 0 sends nothing: it only says whether the group has anyone left.
+            if unsafe { kill(-(child.id() as i32), 0) } != 0 {
+                *ch.empty.lock().unwrap() = true;
+            }
             // with a pty, the master reads EIO once nothing holds the slave; give it a moment
             for p in pumps {
                 let _ = p.join();

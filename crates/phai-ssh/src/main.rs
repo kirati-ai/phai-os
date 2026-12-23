@@ -38,6 +38,19 @@ fn host_key() -> Result<phai_ssh::keys::HostKey, String> {
     Ok(k)
 }
 
+/// The door shut, or nobody opened it after a start for it alone: phai-ssh stops itself then. `by`: who had opened it.
+#[cfg(target_os = "linux")]
+fn door_over(by: &str) {
+    static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let m = phai_ssh::access::Machine::this();
+    let only = phai_ssh::access::door_only(&m);
+    // a start with nothing to shut says nothing; the stop is asked for once
+    if (by.is_empty() && !only) || (only && ENDED.swap(true, std::sync::atomic::Ordering::SeqCst)) {
+        return;
+    }
+    phai_ssh::access::door_end(&m, if by.is_empty() { "phai-ssh" } else { by });
+}
+
 #[cfg(target_os = "linux")]
 fn run(args: &[String]) -> Result<(), String> {
     use std::sync::Arc;
@@ -51,7 +64,11 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let port: u16 = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()).unwrap_or(22);
     let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/usr/local/bin/phai-ssh".into());
-    let cfg = Arc::new(phai_ssh::server::Config { host: key, sftp_program: me, guard: phai_ssh::guard::Guard::new() });
+    let cfg = Arc::new(phai_ssh::server::Config { host: key, sftp_program: me, guard: phai_ssh::guard::Guard::new(), door: phai_ssh::door::Live::new() });
+    // the door to a helper let in at the screen; before any other thread (it sets the umask for a moment)
+    if port == 22 {
+        cfg.door.run(door_over).map_err(|e| format!("{}: {e}", phai_ssh::door::SOCKET))?;
+    }
     let listener = std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))).map_err(|e| format!("port {port}: {e}"))?;
     eprintln!("phai-ssh: listening on port {port}, host key {}", cfg.host.fingerprint());
     // Children are waited for by each session's own thread; none are left as zombies.

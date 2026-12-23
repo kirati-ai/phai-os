@@ -44,6 +44,8 @@ pub mod server_manager;
 pub mod server_manager_ui;
 /// ให้คนอื่นเข้ามาช่วยเครื่องนี้: the screen to รีโมทไผ่'s agent, its mouse and keys in (docs/share.md).
 pub mod share;
+pub mod helper_ask;
+pub mod helper_ask_ui;
 pub mod share_bar;
 pub mod share_bar_ui;
 pub mod ssh_page;

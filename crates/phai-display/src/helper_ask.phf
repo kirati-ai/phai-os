@@ -1,0 +1,90 @@
+# มีช่างขอเข้าเครื่องนี้ (docs/ssh-access.md, the owner 2026-12-23: "เอาง่ายเข้าว่าไว้ก่อนดีกว่า", the draft "ทำตามร่างเลย"): a
+# helper asks to come in and the owner compares one number and presses once. A form for Phai OS, designed in Phai
+# Studio: a card in the middle of the screen, over everything; helper_ask.rs fills it and says what a press chose;
+# Studio writes helper_ask_ui.rs.
+format = 1
+
+[form]
+name = "HelperAsk"
+title = "มีช่างขอเข้าเครื่องนี้"
+size = [420, 300]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card"
+bounds = [0, 0, 420, 300]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "picture"
+id = "sign"
+image = "user"
+class = "tile tile-green"
+bounds = [24, 22, 26, 26]
+
+[[control]]
+kind = "label"
+id = "title"
+text = "มีช่างขอเข้าเครื่องนี้"
+font_size = 14
+bold = true
+bounds = [62, 22, 334, 26]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "from"
+text = "จากคอมพิวเตอร์ 192.168.0.105"
+bounds = [24, 62, 372, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "same"
+text = "เลขนี้ต้องตรงกับเลขที่ช่างเห็น"
+bounds = [24, 88, 372, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "code"
+text = "482 913"
+class = "accent center"
+font_size = 34
+bold = true
+bounds = [24, 118, 372, 56]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "hour"
+text = "เข้าได้ 1 ชั่วโมง แล้วปิดเอง"
+bounds = [24, 184, 372, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "warn"
+text = "ช่างจะทำได้ทุกอย่างกับเครื่องนี้"
+class = "warning"
+font_size = 10
+bounds = [24, 208, 372, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "refuse"
+text = "ไม่อนุญาต"
+bounds = [24, 244, 180, 36]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "allow"
+text = "อนุญาต"
+class = "primary"
+bounds = [216, 244, 180, 36]
+anchor = "right bottom"

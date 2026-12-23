@@ -24,6 +24,9 @@ pub fn area(w: i32) -> Rect {
 
 /// Its words for `b`, in Thai or English: (state, hint).
 pub fn words(b: &Bar, en: bool) -> (String, String) {
+    if let Some(w) = &b.words {
+        return w.clone();
+    }
     let who = if b.who.is_empty() { if en { "A helper" } else { "ผู้ช่วย" }.to_string() } else { b.who.clone() };
     let state = match (b.control, en) {
         (true, false) => format!("{who} กำลังควบคุมเครื่องนี้"),
@@ -47,7 +50,13 @@ pub fn live(b: &Bar) -> Live {
 
 /// The bar drawn on a screen `w` wide.
 pub fn draw(p: &mut dyn Painter, w: i32, b: &Bar) {
-    phai_surface::draw(p, &FORM, shell::to_surface(area(w)), &live(b), None);
+    draw_at(p, w, 0, b);
+}
+
+/// The same `down` pixels lower (under another bar).
+pub fn draw_at(p: &mut dyn Painter, w: i32, down: i32, b: &Bar) {
+    let r = area(w);
+    phai_surface::draw(p, &FORM, shell::to_surface(Rect::new(r.x, r.y + down, r.w, r.h)), &live(b), None);
 }
 
 /// Whether a press at (x, y) is on หยุด (Some(true)), elsewhere on the bar (Some(false)), or off it.

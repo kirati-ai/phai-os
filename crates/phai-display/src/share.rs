@@ -719,12 +719,14 @@ impl<S: Read + Write> Conn<S> {
 }
 
 /// What the bar shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bar {
     pub who: String,
     pub control: bool,
     /// Since when, "HH:MM" on the machine's clock.
     pub since: String,
+    /// The bar's own two lines in place of those (a helper let in by SSH, helper_ask.rs).
+    pub words: Option<(String, String)>,
 }
 
 /// The one session and its connection; the rules between the socket and the desktop.
@@ -766,7 +768,7 @@ impl<S: Read + Write> Share<S> {
         s.said_hello.then(|| {
             let local = s.came_unix as i64 + offset_minutes * 60;
             let m = local.rem_euclid(86_400) / 60;
-            Bar { who: s.who.clone(), control: s.control, since: format!("{:02}:{:02}", m / 60, m % 60) }
+            Bar { who: s.who.clone(), control: s.control, since: format!("{:02}:{:02}", m / 60, m % 60), words: None }
         })
     }
 
