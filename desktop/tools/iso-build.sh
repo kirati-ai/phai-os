@@ -35,7 +35,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound -p phaid
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"

@@ -1005,6 +1005,13 @@ mod tests {
                 let alone = build.contains(&format!("/usr/local/bin/{p}\"")) || family.contains(&format!("$overlay/usr/local/bin/{p}\""));
                 assert!(p == "phai" || built.contains(&p) || alone, "{id}: {p} is listed and never put on the CD");
             }
+            // and each one copied is built by the same script, not left there by the other edition's build
+            // (phaid on the Desktop's, found by a clone's first build, 2026-12-23)
+            let compiled = build.lines().find(|l| l.starts_with("cargo build ") && l.contains("$root/Cargo.toml")).unwrap();
+            let named: Vec<&str> = compiled.split(" -p ").skip(1).map(|w| w.split_whitespace().next().unwrap_or("")).collect();
+            for p in &built {
+                assert!(compiled.contains(" --workspace") || named.contains(p), "{id}: {p} is copied and never compiled");
+            }
             // what mkimage names (`apks=` and the lists in it) has each package of the role
             let cd = std::fs::read_to_string(root.join(format!("{id}/iso/mkimg.phai-{id}.sh"))).unwrap();
             let live = std::fs::read_to_string(root.join(format!("{id}/iso/genapkovl-phai-{id}.sh"))).unwrap();
