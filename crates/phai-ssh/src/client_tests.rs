@@ -483,7 +483,7 @@ fn against_phai_ssh_s_own_server() {
     let (user, file) = spec.split_once(':').unwrap();
     let key = HostKey::read_openssh(&std::fs::read_to_string(file).unwrap()).unwrap();
     let host = HostKey::from_seed([8u8; 32]);
-    let cfg = std::sync::Arc::new(crate::server::Config { host: host.clone(), sftp_program: String::new(), guard: crate::guard::Guard::new() });
+    let cfg = std::sync::Arc::new(crate::server::Config { host: host.clone(), sftp_program: String::new(), guard: crate::guard::Guard::new(), door: crate::door::Live::new() });
     let (l, port) = listener();
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
@@ -530,7 +530,7 @@ fn a_server_open_to_terrapin_is_refused() {
 #[test]
 fn phai_ssh_refuses_a_client_open_to_terrapin() {
     use std::net::TcpStream;
-    let cfg = std::sync::Arc::new(crate::server::Config { host: HostKey::from_seed([8u8; 32]), sftp_program: String::new(), guard: crate::guard::Guard::new() });
+    let cfg = std::sync::Arc::new(crate::server::Config { host: HostKey::from_seed([8u8; 32]), sftp_program: String::new(), guard: crate::guard::Guard::new(), door: crate::door::Live::new() });
     let (l, port) = listener();
     let server = std::thread::spawn(move || {
         let (s, peer) = l.accept().unwrap();

@@ -99,19 +99,20 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ## Security
 
-- **Closed by default:** the firewall opens ports only for services that are turned on. SSH does not run unless a key was given
-  at install (port 22 opens only while SSH is on). Accounts with an empty password are locked on the live CD, and root takes no
+- **Closed by default:** the firewall opens ports only for services that are turned on. SSH stays off until
+  a key is given (at install or in the control panel) or the owner turns on "let a helper in" at the screen, which closes by
+  itself after an hour ([docs/ssh-access.md](docs/ssh-access.md)); port 22 opens only then. Accounts with an empty password are locked on the live CD, and root takes no
   password on an installed disk.
 - Network services run without root, backups are encrypted, updates must be signed.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md) · each network-facing part's test results: [docs/cert](docs/cert/README.md)
-- Known issues on the Preview CDs (including FFmpeg CVE-2026-156404, still open on Desktop): [SECURITY.md](SECURITY.md)
+- Known issues on the Preview CDs (including FFmpeg CVE-2026-151040 and CVE-2026-156405, still open on Desktop): [SECURITY.md](SECURITY.md)
 - **Report vulnerabilities privately** with "Report a vulnerability" in the Security tab, never in a public issue ([SECURITY.md](SECURITY.md)).
 
 ## Try it
 
 **Download:** [Releases](https://github.com/kirati-ai/phai-os/releases) (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso`, with `SHA256SUMS`)
 
-**Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 16 GB disk, BIOS or UEFI boot (Secure Boot off).
+**Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).
 Installing erases the whole disk chosen.
 
 **On a real machine:** follow the **[installation guide](INSTALL.en.md)**, step by step with pictures, from making the USB stick to
@@ -144,6 +145,8 @@ Measured on a fresh clone on Windows (debug, with other builds running): `cargo 
 
 - **Linux programs** (static, musl, no C toolchain): `cargo build --offline --release --target x86_64-unknown-linux-musl`
   (or `aarch64-unknown-linux-musl`)
+- Two of phai-crypto's tests read the built Linux program and need `rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl` first; without it those two fail.
+- Comments in the code name internal design documents (`docs/blueprint.md`, `docs/decisions.md`, `docs/security.md`, `HANDOFF.md`) that are not published in this repository.
 - **The Desktop's screen as a picture, on any computer:** `cargo run -p phai-display --example preview -- desktop.png`
 
 ### Both ISOs

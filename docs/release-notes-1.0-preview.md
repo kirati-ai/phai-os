@@ -11,28 +11,30 @@
 - ข้อมูลอาจหายได้ ติดตั้งลงดิสก์ที่ไม่มีข้อมูลสำคัญ (การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก)
 - รุ่นถัดไปคือ Alpha แล้ว Beta, RC และ 1.0
 
-**ที่ใช้ได้แล้ว (ทดลองในเครื่องจำลอง QEMU)**
+**ที่ใช้ได้แล้ว (ทดลองใน QEMU และโน้ตบุ๊กจริงหนึ่งเครื่อง)**
 - บูตจากแผ่นได้ทั้ง BIOS และ UEFI ทำงานจากหน่วยความจำ ไม่ต้องใช้อินเทอร์เน็ต ติดตั้งลงดิสก์ได้โดยไม่ต้องใช้อินเทอร์เน็ต
 - หน้าจอเข้าระบบและหน้าตั้งค่าเป็นภาษาไทย วาดด้วยหน่วยประมวลผล (CPU) ไม่ต้องใช้การ์ดจอ
 - เซิร์ฟเวอร์: หน้าเว็บผู้ดูแล `http://ชื่อเครื่อง/phai/` ในเครือข่ายภายใน, จัดการเซิร์ฟเวอร์ และบริการที่เปิดทีละอย่าง
-  (แชร์ไฟล์, DHCP, DNS, เว็บ, ฐานข้อมูลไผ่, จดหมาย, VPN, เครื่องพิมพ์)
+  (แชร์ไฟล์, DHCP, DNS, เว็บ, จดหมาย, VPN, เครื่องพิมพ์) บางบริการยังทำไม่ครบ ดูตารางสถานะใน [README](https://github.com/kirati-ai/phai-os/blob/main/README.md)
 
 **ที่ยังไม่มีหรือยังไม่ได้ลอง**
-- SSH ปิดไว้ (Phai SSH ยังผ่านการตรวจไม่ครบ) ผู้ดูแลเปิดเองได้ด้วย `rc-update add phai-ssh default` แล้ว `rc-service phai-ssh start` หรือใส่กุญแจ SSH ตอนติดตั้ง ไฟร์วอลล์เปิดพอร์ต 22 ให้เฉพาะตอนที่ SSH เปิดอยู่
+- SSH ปิดไว้ (Phai SSH ยังผ่านการตรวจไม่ครบ) เปิดได้ด้วยการใส่กุญแจ SSH ตอนติดตั้งหรือในแผงควบคุม หรือเปิด "ให้ช่างเข้าดูแล" ที่หน้าจอเครื่อง ซึ่งปิดเองในหนึ่งชั่วโมง ([วิธีใช้](https://github.com/kirati-ai/phai-os/blob/main/docs/ssh-access.md)) ไฟร์วอลล์เปิดพอร์ต 22 ให้เฉพาะตอนนั้น
 - ไม่มีใครเข้าระบบเป็น root ด้วยรหัสว่างได้ ทั้งบนแผ่นและหลังติดตั้ง หน้าจอข้อความ (Ctrl+Alt+F2) ของแผ่นจึงเข้า root ไม่ได้
-- ยังไม่ใช้การ์ดจอ (ฟีเจอร์การ์ดจอยังเข้ากับ GPL-2.0 ไม่ได้)
-- เดสก์ท็อปไผ่ยังไม่เคยลองบนเครื่องจริง เซิร์ฟเวอร์ไผ่ลองบนเครื่องจริงมาแล้วหนึ่งเครื่อง
-- ยังไม่มีเบราว์เซอร์ไผ่บนแผ่น
+- แผ่นรุ่นนี้วาดหน้าจอด้วย CPU ยังไม่ใช้การ์ดจอ
+- ทั้งสองรุ่นลองบนเครื่องจริงมาแล้วเครื่องเดียว (Dell Vostro 14-5459) เครื่องอื่นอาจเจอปัญหาที่เรายังไม่เห็น
+- ยังไม่มีเบราว์เซอร์ไผ่บนแผ่น ใช้ Firefox ESR ไปก่อน
+- ฐานข้อมูลไผ่, สตูดิโอไผ่, สตูดิโอฐานข้อมูลไผ่ และรีโมทไผ่ ไม่อยู่บนแผ่น
 
 **วิธีติดตั้ง** เขียนไฟล์ ISO ลง USB (เช่น Rufus หรือ `dd`) แล้วบูตจาก USB แผ่นจะเปิดหน้าติดตั้งภาษาไทยเอง เลือกดิสก์ ตั้งชื่อเครื่องและผู้ใช้ แล้วรอจนเสร็จ ถอด USB แล้วเปิดเครื่องใหม่
 
-**เครื่องที่ต้องมีอย่างน้อย** x86-64 (64 บิต), หน่วยความจำ 2 GB (แนะนำ 4 GB), ดิสก์ 16 GB ขึ้นไป, บูตแบบ BIOS หรือ UEFI (ปิด Secure Boot)
+**เครื่องที่ต้องมีอย่างน้อย** x86-64 (64 บิต), หน่วยความจำ 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB ขึ้นไป, บูตแบบ BIOS หรือ UEFI (ปิด Secure Boot)
 
-**แจ้งปัญหา** [เจ้านายใส่ช่องทางที่นี่]
+**แจ้งปัญหา** [Issues](https://github.com/kirati-ai/phai-os/issues) · [Facebook: defahroong](https://www.facebook.com/defahroong) · [LINE: fahroong55](https://line.me/ti/p/~fahroong55)
+ช่องโหว่ความปลอดภัยให้แจ้งแบบส่วนตัวตาม [SECURITY.md](https://github.com/kirati-ai/phai-os/blob/main/SECURITY.md)
 
-**ใบอนุญาต** ระบบปฏิบัติการไผ่อยู่ภายใต้ GNU GPL รุ่น 2 เท่านั้น (GPL-2.0-only) บนเครื่องอยู่ที่ `/usr/share/licenses/phai-os/` พร้อม NOTICE
-และข้อเสนอให้ซอร์สโค้ด (SOURCE-OFFER.txt) แพ็กเกจของ Alpine และโปรแกรมไผ่อื่นบนแผ่น (ฐานข้อมูลไผ่, ภาษาไผ่, สตูดิโอไผ่,
-สตูดิโอฐานข้อมูลไผ่, รีโมทไผ่) ใช้ใบอนุญาตของตัวเอง อยู่ใน `/usr/share/licenses/` ชื่อ "ไผ่" และเครื่องหมายไผ่ไม่ได้มากับ GPL
+**ใบอนุญาต** ระบบปฏิบัติการไผ่อยู่ภายใต้ GNU GPL รุ่น 2 หรือใหม่กว่า (GPL-2.0-or-later) บนเครื่องอยู่ที่ `/usr/share/licenses/phai-os/` พร้อม NOTICE
+และข้อเสนอให้ซอร์สโค้ด (SOURCE-OFFER.txt) แพ็กเกจของ Alpine และส่วนที่คนอื่นทำ
+ใช้ใบอนุญาตของตัวเอง อยู่ใน `/usr/share/licenses/` ชื่อ "ไผ่" และเครื่องหมายไผ่ไม่ได้มากับ GPL
 
 ## English
 
@@ -43,24 +45,27 @@
 **Preview means**: for trying only, not for production; on a LAN only, never open to the internet; data may be lost (installing
 erases the whole disk chosen). Alpha, Beta, RC and 1.0 come next.
 
-**What works (tried in QEMU)**: boots BIOS and UEFI from the disc, runs from RAM with no network, installs to a disk with no
+**What works (tried in QEMU and on one real laptop)**: boots BIOS and UEFI from the disc, runs from RAM with no network, installs to a disk with no
 network; Thai login and setup screens drawn by the processor (no graphics card needed); the Server's admin page at
-`http://HOSTNAME/phai/` on the LAN, the Server Manager and its roles turned on one at a time.
+`http://HOSTNAME/phai/` on the LAN, the Server Manager and its roles turned on one at a time (some are not complete: the status tables in the
+[README](https://github.com/kirati-ai/phai-os/blob/main/README.en.md)).
 
-**What does not, yet**: SSH is off (Phai SSH's certification is not complete; an admin turns it on with
-`rc-update add phai-ssh default` then `rc-service phai-ssh start`, or gives an SSH key at install; the firewall opens port 22
-only while SSH is turned on). Nobody logs in as root with an empty password, on the disc or
-after install. No graphics-card drawing (its feature is not GPL-2.0-compatible yet). Phai Desktop has never been tried on a real
-machine; Phai Server has been tried on one. No Phai Browser on the disc yet.
+**What does not, yet**: SSH is off (Phai SSH's certification is not complete). It comes on when an SSH key is given, at install or in the
+control panel, or when the owner turns on "let a helper in" at the machine's screen, which closes by itself after an hour
+([how](https://github.com/kirati-ai/phai-os/blob/main/docs/ssh-access.md)); the firewall opens port 22 only then. Nobody logs in as root with an empty password, on the disc or
+after install. This disc draws with the processor, not the graphics card. Both editions have been tried on one
+real machine only (a Dell Vostro 14-5459). No Phai Browser on the disc yet: Firefox ESR is there meanwhile. Phai SQL, Phai Studio,
+Phai DB Studio and Phai Desk are not on it.
 
 **Installing**: write the ISO to a USB stick (Rufus, or `dd`), boot from it; the Thai installer opens by itself: choose the disk,
 name the machine and the person, wait, take the stick out and restart.
 
-**Minimum hardware**: x86-64, 2 GB RAM (4 GB advised), a 16 GB disk, BIOS or UEFI boot (Secure Boot off).
+**Minimum hardware**: x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).
 
-**Reporting problems**: [the owner puts the channel here]
+**Reporting problems**: [Issues](https://github.com/kirati-ai/phai-os/issues) · [Facebook: defahroong](https://www.facebook.com/defahroong) ·
+[LINE: fahroong55](https://line.me/ti/p/~fahroong55). Security holes privately, as [SECURITY.md](https://github.com/kirati-ai/phai-os/blob/main/SECURITY.md) says.
 
-**Licence**: Phai OS is under the GNU GPL version 2 only (GPL-2.0-only), on the system in `/usr/share/licenses/phai-os/` with its
-NOTICE and the written offer for the source (SOURCE-OFFER.txt). Alpine's packages and the other Phai programs on the disc (Phai SQL,
-PHS, Phai Studio, Phai DB Studio, Phai Desk) keep their own licences, in `/usr/share/licenses/`. The names "ไผ่" / "Phai" and the
+**Licence**: Phai OS is under the GNU GPL version 2 or later (GPL-2.0-or-later), on the system in `/usr/share/licenses/phai-os/` with its
+NOTICE and the written offer for the source (SOURCE-OFFER.txt). Alpine's packages and parts by others
+keep their own licences, in `/usr/share/licenses/`. The names "ไผ่" / "Phai" and the
 Phai mark are not granted by the GPL.

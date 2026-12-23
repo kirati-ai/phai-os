@@ -97,18 +97,19 @@
 
 ## ความปลอดภัย
 
-- **ปิดไว้ก่อน:** ไฟร์วอลล์เปิดพอร์ตให้เฉพาะบริการที่เปิดอยู่ SSH ไม่ทำงานถ้าไม่ได้ใส่กุญแจตอนติดตั้ง (พอร์ต 22 เปิดเมื่อเปิด SSH เท่านั้น)
+- **ปิดไว้ก่อน:** ไฟร์วอลล์เปิดพอร์ตให้เฉพาะบริการที่เปิดอยู่ SSH ปิดอยู่จนกว่าจะใส่กุญแจ (ตอนติดตั้งหรือในแผงควบคุม)
+  หรือเจ้าของเปิด "ให้ช่างเข้าดูแล" ที่หน้าจอ ซึ่งปิดเองในหนึ่งชั่วโมง ([docs/ssh-access.md](docs/ssh-access.md)) พอร์ต 22 เปิดเฉพาะตอนนั้น
   บัญชีที่รหัสผ่านว่างถูกล็อกบนแผ่น live และ root บนดิสก์ที่ติดตั้งแล้วไม่รับรหัสผ่าน
 - บริการเครือข่ายรันโดยไม่ใช้ root ชุดสำรองเข้ารหัส อัปเดตต้องมีลายเซ็น
 - แจ้งช่องโหว่: [SECURITY.md](SECURITY.md) · ผลทดสอบของแต่ละประตูที่หันออกเครือข่าย: [docs/cert](docs/cert/README.md)
-- ช่องโหว่ที่รู้แล้วบนแผ่น Preview (รวม FFmpeg CVE-2026-156404 ที่ยังเปิดอยู่บน Desktop): [SECURITY.md](SECURITY.md)
+- ช่องโหว่ที่รู้แล้วบนแผ่น Preview (รวม FFmpeg CVE-2026-151040 และ CVE-2026-156405 ที่ยังเปิดอยู่บน Desktop): [SECURITY.md](SECURITY.md)
 - **แจ้งช่องโหว่แบบส่วนตัว** ด้วยปุ่ม Report a vulnerability ในแท็บ Security อย่าเปิด issue สาธารณะ ([SECURITY.md](SECURITY.md))
 
 ## ลองใช้
 
 **ดาวน์โหลด:** [หน้า Releases](https://github.com/kirati-ai/phai-os/releases) (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso` พร้อม `SHA256SUMS`)
 
-**เครื่องที่ต้องมีอย่างน้อย:** x86-64, RAM 2 GB (แนะนำ 4 GB), ดิสก์ 16 GB, บูต BIOS หรือ UEFI (ปิด Secure Boot)
+**เครื่องที่ต้องมีอย่างน้อย:** x86-64, RAM 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB, บูต BIOS หรือ UEFI (ปิด Secure Boot)
 การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก
 
 **ลงเครื่องจริง:** ทำตาม **[คู่มือติดตั้ง](INSTALL.md)** ทีละขั้นพร้อมรูป ตั้งแต่ทำ USB จนเข้าระบบครั้งแรก
@@ -141,6 +142,8 @@ cargo test --offline
 
 - **โปรแกรม Linux** (static, musl, ไม่ต้องมี C toolchain): `cargo build --offline --release --target x86_64-unknown-linux-musl`
   (หรือ `aarch64-unknown-linux-musl`)
+- เทสต์สองข้อของ phai-crypto อ่านโปรแกรม Linux ที่ build แล้ว ต้องมี `rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl` ก่อน ไม่อย่างนั้นสองข้อนี้จะไม่ผ่าน
+- คอมเมนต์ในโค้ดอ้างถึงเอกสารออกแบบภายใน (`docs/blueprint.md`, `docs/decisions.md`, `docs/security.md`, `HANDOFF.md`) ซึ่งไม่ได้เผยแพร่ในที่เก็บนี้
 - **ดูหน้าจอเดสก์ท็อปเป็นภาพบนเครื่องไหนก็ได้:** `cargo run -p phai-display --example preview -- desktop.png`
 
 ### แผ่น ISO ทั้งสองรุ่น
