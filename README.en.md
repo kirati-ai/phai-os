@@ -14,6 +14,9 @@
 <img alt="arch" src="https://img.shields.io/badge/arch-x86--64%20%C2%B7%20ARM64%20(Server%2C%20in%20progress)-lightgrey">
 </p>
 
+> **Our resolve:** made first of all for small offices and SMEs to use. **Made by Thais, used by Thais, and the money stays home**
+> (ไทยทำ ไทยใช้ เงินทองไม่รั่วไหล).
+
 Phai OS is a Thai-first operating system. This repository holds its two editions:
 
 - **เซิร์ฟเวอร์ไผ่ · Phai Server**, the office's server: installs from one CD with no internet, run from a graphical
@@ -92,12 +95,13 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ## Try it
 
-**Download:** [download link] (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso`, with `SHA256SUMS`)
+**Download:** [Releases](https://github.com/kirati-ai/phai-os/releases) (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso`, with `SHA256SUMS`)
 
 **Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 16 GB disk, BIOS or UEFI boot (Secure Boot off).
 Installing erases the whole disk chosen.
 
-**On a real machine:** write the ISO to a USB stick (Rufus in DD mode, or `dd`) and boot from it; the Thai installer opens by itself.
+**On a real machine:** follow the **[installation guide](INSTALL.en.md)**, step by step with pictures, from making the USB stick to
+signing in. (In short: write the ISO to a stick with Rufus in DD mode, or `dd`, and boot from it; the installer opens by itself.)
 
 **In QEMU on Linux** (an example):
 
@@ -166,6 +170,20 @@ Issues and pull requests are welcome. This repository is GPL-2.0-or-later, so co
 - Words people read are Thai; console text is English; files that run on Linux use LF.
 - `vendor/` is never edited by hand (`sh tools/vendor-sync.sh` copies it again from the source repositories).
 - Vulnerabilities: report privately as [SECURITY.md](SECURITY.md) says.
+
+## Support us
+
+Phai OS is free and stays free; nothing in it is locked waiting for money. If you would like to help the work go on, you can give through
+PromptPay, from any Thai bank. Before you send, check that the name matches the one in the picture.
+
+<details>
+<summary>Show the PromptPay QR code</summary>
+
+<img src="docs/support/promptpay.png" width="300" alt="PromptPay QR code, account name Mr Kirati Kittikhun">
+
+</details>
+
+Help without money counts as much: give this repository a star, try installing and tell us where it stops, or send code. Thank you.
 
 ## Licence
 
