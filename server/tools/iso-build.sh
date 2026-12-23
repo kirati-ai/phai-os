@@ -17,7 +17,7 @@
 #   PHAI_GPU=1 server/tools/iso-build.sh       # phai-display with the graphics card on a CD for people:
 #                                              # not GPL-2.0-fit yet (NOTICE), so off unless a TEST CD
 #
-# The build machine is QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
+# The build machine is any Alpine 3.24 named by PHAI_BUILD_HOST (tools/build-machine.sh), else QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
 # 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
 # It is started if it is off, and powered off again afterwards.
 set -eu
@@ -26,23 +26,13 @@ set -eu
 server=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
-VM=Alpine-Phai
-KEY="$HOME/.ssh/alpine-phai_ed25519"
-BUILD_VM="${BUILD_VM:-qemu}"
-if [ "$BUILD_VM" = qemu ]; then
-	VM="the QEMU build machine"
-	PORT=2227
-	OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
-else
-	PORT=2222
-	OPTS=
-fi
-SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes $OPTS root@127.0.0.1"
+. "$root/tools/build-machine.sh"
 
 die() {
 	echo "iso-build: $*" >&2
 	exit 1
 }
+machine_ready || die "no build machine"
 
 # The one version: [workspace.package] in Cargo.toml
 version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
@@ -82,7 +72,6 @@ for p in etc/profile.d/phai-look.sh etc/skel etc/xdg etc/fonts etc/firefox usr/s
 	mkdir -p "$(dirname "$server/iso/overlay/$p")"
 	cp -R "$root/desktop/iso/overlay/$p" "$server/iso/overlay/$p"
 done
-# รีโมทไผ่'s console is on this disc too since 2026-12-21 (family.sh puts it and its menu entry in, below)
 fonts="$server/iso/overlay/usr/share/fonts"
 rm -rf "$fonts"
 mkdir -p "$fonts"
@@ -107,14 +96,6 @@ fi
 # Phai's own programs from their own repositories, the same on both editions
 overlay="$server/iso/overlay"
 . "$server/tools/family.sh"
-# ศูนย์รีโมทไผ่ · Phai Desk Centre (docs/decisions.md 2026-12-21): Phai Desk's relay from phai-desk's relay-rs (its own Cargo
-# project, read as family.sh reads the rest), the Server's role `desk`, run by phaid as the user phai-desk
-# (etc/phai/services/phai-desk-relay); its licence is phai-desk's, put beside it by family.sh
-checked phai-desk-relay "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/relay-rs/Cargo.toml"
-musl_build "$desk/relay-rs/Cargo.toml" "$root/target/phai-desk-relay" --bin phai-desk-relay || die "phai-desk-relay was not built"
-cp "$root/target/phai-desk-relay/$arch-unknown-linux-musl/release/phai-desk-relay" "$overlay/usr/local/bin/phai-desk-relay"
-chmod 0755 "$overlay/usr/local/bin/phai-desk-relay"
-stamp phai-desk-relay
 # เบราว์เซอร์ไผ่ · Phai Browser (decision 50: in the Server's dock) waits for its Linux build (the owner, 2026-12-17:
 # "ทำ phai จะรันได้ 2 os แต่ยังไม่ใช่ตอนนี้ รอ phai studio แก้อยู่"); until then a CD takes one only when asked:
 #   PHAI_BROWSER_BIN=FILE    phai-browser's Linux program, built by phai-browser's own tools (PHAI_BROWSER: its folder)
@@ -165,7 +146,7 @@ if [ "$BUILD_VM" = qemu ]; then
 		PHAI_BUILD_OFFLINE=${PHAI_OFFLINE:-} sh "$root/desktop/tools/qemu-build.sh" start
 		started=1
 	fi
-elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
+elif [ "$BUILD_VM" = virtualbox ] && ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	echo ">>> Starting $VM"
 	"$VB" startvm "$VM" --type headless > /dev/null
 	started=1
@@ -192,7 +173,7 @@ took=$(( $(date +%s) - start ))
 
 name="phai-server-$version${stage:+-$stage}-$arch"
 dest="$server/out/$name${test_build:+-test}.iso"
-scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@$HOST:/root/phai-server/iso/out/$name.iso" "$dest"
 rm -f "$server/iso/test-key.pub" "$server/iso/STAGE"
 
 if [ -n "$started" ]; then

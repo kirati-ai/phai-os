@@ -401,10 +401,23 @@ pub fn program_of(cmd: &str) -> Option<&str> {
     }
 }
 
+/// The program behind a service's window that no CD carries (roles/common.list, 2026-12-23): its line shows only
+/// where a person has installed it, on the live CD too.
+fn service_of(cmd: &str) -> Option<&'static str> {
+    match cmd {
+        "phai-roles sql" => Some("/usr/local/bin/phai-sql-server"),
+        "phai-roles desk" => Some("/usr/local/bin/phai-desk-relay"),
+        _ => None,
+    }
+}
+
 /// Whether what a menu line starts is on this machine: a line that cannot open is not shown (the
 /// owner, 2026-12-19: "มีบางเมนู ที่มันเปิดไม่ได้"). The live CD shows all: its big programs come with
 /// the installation, and pressing one says so. Off Linux (tests, pictures) all are shown.
 fn can_open(cmd: &str) -> bool {
+    if cfg!(target_os = "linux") && service_of(cmd).is_some_and(|p| !std::path::Path::new(p).is_file()) {
+        return false;
+    }
     !cfg!(target_os = "linux") || live() || program_of(cmd).is_none_or(|p| ["/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin"].iter().any(|d| std::path::Path::new(d).join(p).exists()))
 }
 
@@ -3787,6 +3800,12 @@ mod tests {
                 assert!(program_of(a.cmd).is_none_or(|p| p == "wine" || has(p)), "{}: nothing to open", a.th);
             }
         }
+        // the two services whose programs are on no CD: hidden until installed, and really in no list
+        for (cmd, _) in SERVER_APPS.iter().filter_map(|a| service_of(a.cmd).map(|p| (a.cmd, p))) {
+            let p = service_of(cmd).unwrap();
+            assert!(!common.lines().chain(include_str!("../../../roles/server.list").lines()).any(|l| l == p), "{p}");
+        }
+        assert_eq!(SERVER_APPS.iter().filter(|a| service_of(a.cmd).is_some()).count(), 2);
         assert_eq!((program_of("settings"), program_of("phai-roles dns"), program_of("users")), (None, Some("phai-roles"), Some("phai-users")));
     }
 

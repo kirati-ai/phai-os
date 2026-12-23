@@ -15,6 +15,9 @@
 #                                                              Server alone: the Desktop has no ARM CD yet), from the
 #                                                              build machine's /var/cache/phai-iso/apks-server/aarch64
 #
+#   PHAI_BUILD_HOST=ADDRESS PHAI_BUILD_KEY=FILE tools/iso-build-all.sh
+#                                                              on any Alpine 3.24 machine (tools/build-machine.sh)
+#
 # PHAI_STAGE, PHAI_OFFLINE, PHAI_GPU and PHAI_TEST_KEY go through to both, as each script reads them.
 # Out: desktop/out/phai-desktop-*.iso, server/out/phai-server-*.iso, and a SHA256SUMS beside each
 # (in its out/ folder, listing the CDs of that folder made by this run).
@@ -41,6 +44,9 @@ aarch64)
 *) die "ARCH is x86_64 or aarch64" ;;
 esac
 
+. "$root/tools/build-machine.sh"
+machine_ready || die "no build machine"
+
 started=
 stop_vm() {
 	if [ -n "$started" ]; then
@@ -50,7 +56,9 @@ stop_vm() {
 }
 trap stop_vm EXIT INT TERM
 
-if sh "$root/desktop/tools/qemu-build.sh" status | grep -q "not running"; then
+if [ "$BUILD_VM" != qemu ]; then
+	echo ">>> Building on $VM"
+elif sh "$root/desktop/tools/qemu-build.sh" status | grep -q "not running"; then
 	echo ">>> Starting the build machine${PHAI_OFFLINE:+ (its network closed)}"
 	PHAI_BUILD_OFFLINE=${PHAI_OFFLINE:-} sh "$root/desktop/tools/qemu-build.sh" start
 	started=1

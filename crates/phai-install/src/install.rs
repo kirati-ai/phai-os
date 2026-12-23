@@ -114,6 +114,13 @@ fn the_role_lists_read() {
     }
     // phaid on both: one way to the system's work (2026-12-21, "ต้องเป็นชุดเดียวกัน")
     assert!(server.files.contains(&"/usr/local/bin/phaid") && desktop.files.contains(&"/usr/local/bin/phaid"));
+    // Phai Desk, Studio, DB Studio, SQL and Rust's compiler left both on 2026-12-23 (docs/decisions.md): smaller CDs
+    for e in [&server, &desktop] {
+        for gone in ["bin/phai-desk", "bin/phai-desk-relay", "bin/phai-studio", "bin/phai-dbstudio", "bin/phai-sql-server", "bin/cargo"] {
+            assert!(!e.files.iter().any(|f| f.ends_with(&format!("/{gone}"))), "{gone}");
+        }
+        assert!(!e.apk.contains(&"rust") && !e.apk.contains(&"cargo"));
+    }
     // Wine left both editions on 2026-12-14 (the owner: "เอาออกด้วย")
     assert!(!desktop.apk.contains(&"wine") && !server.apk.contains(&"wine"));
     assert!(server.apk.contains(&"php85") && !desktop.apk.contains(&"php85"));
@@ -672,9 +679,7 @@ fn phai_programs_are_named() {
     for e in [Edition::Server, Edition::Desktop] {
         let files = e.copies();
         let own: Vec<&str> = files.iter().filter_map(|p| own_program(p)).collect();
-        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai") || *n == "phs" || *n == "cargo"), "{own:?}");
-        // "cargo" is Phai's wrapper (server/iso/overlay/usr/local/bin/cargo, family.sh) that builds from the
-        // disc's crates offline, so Studio and phs work with no network.
+        assert!(own.contains(&"phai-install") && own.contains(&"phai-display") && own.iter().all(|n| n.starts_with("phai") || *n == "phs"), "{own:?}");
     }
 }
 
@@ -996,7 +1001,7 @@ mod tests {
             let family = std::fs::read_to_string(root.join("server/tools/family.sh")).unwrap();
             let built: Vec<&str> = build.lines().find_map(|l| l.strip_prefix("for p in phai ")).unwrap().split(';').next().unwrap().split_whitespace().collect();
             for p in e.copies().iter().filter_map(|c| own_program(c)) {
-                // built apart from the rest, by its own lines (phai-sql's server)
+                // built apart from the rest, by its own lines (phs)
                 let alone = build.contains(&format!("/usr/local/bin/{p}\"")) || family.contains(&format!("$overlay/usr/local/bin/{p}\""));
                 assert!(p == "phai" || built.contains(&p) || alone, "{id}: {p} is listed and never put on the CD");
             }

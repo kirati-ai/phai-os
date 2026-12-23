@@ -45,7 +45,7 @@ pub const PROGRAMS: [(&str, &str, &str); 45] = [
     ("phai-print", "งานพิมพ์ไผ่ · Phai Print", "เครื่องพิมพ์"),
     ("phai-web", "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "เว็บไซต์ของออฟฟิศ"),
     ("phs", "ภาษาไผ่ · PHS", "รันเว็บที่เขียนด้วยภาษาไผ่"),
-    // server/tools/cargo-offline.sh: Rust's cargo with the crates kept on the machine (roles/common.list)
+    // Rust's cargo with the crates kept on the machine: on the CDs of 2026-12-19 to 23, on the machines they installed
     ("cargo", "cargo ของ Rust · Rust's cargo", "สร้างโปรแกรมและเว็บได้โดยไม่ต้องมีเน็ต"),
     ("phai-sql-server", "ฐานข้อมูลไผ่ · Phai SQL", "เก็บข้อมูลของโปรแกรม"),
     ("phai-mail-server", "จดหมายไผ่ · Phai Mail", "กล่องเมลของออฟฟิศ"),
@@ -121,7 +121,14 @@ pub fn opens(file: &str, server: bool) -> Option<&'static str> {
 const LISTS: [&str; 3] = [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")];
 
 /// Files a program has that its name does not say: (program, paths).
-const MORE_FILES: [(&str, &[&str]); 2] = [("phai-sound", &["/usr/share/sounds/phai"]), ("cargo", &["/usr/local/share/phai-crates", "/usr/share/phai"])];
+const MORE_FILES: [(&str, &[&str]); 5] = [
+    ("phai-sound", &["/usr/share/sounds/phai"]),
+    // the family's programs that no list names since 2026-12-23: where their own installers put them
+    ("cargo", &["/usr/local/share/phai-crates", "/usr/share/phai"]),
+    ("phai-studio", &["/opt/phai-studio", "/usr/share/applications/phai-studio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-studio.png"]),
+    ("phai-dbstudio", &["/usr/share/applications/phai-dbstudio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png"]),
+    ("phai-desk", &["/usr/bin/phai-desk-agent", "/usr/share/applications/phai-desk.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-desk.png"]),
+];
 
 /// Every path the roles install for the program `file`: its own (the file, folder, desktop entry, icon,
 /// licences: a last part named as the program, before any `.`), not under /etc (settings are the machine's),
@@ -747,8 +754,11 @@ mod tests {
     fn both_editions_one_page_their_own_programs() {
         let (server, desktop) = (edition_programs("server"), edition_programs("desktop"));
         let has = |v: &[(String, String, String, u64)], f: &str| v.iter().any(|p| p.0 == f);
-        for both in ["phai-center", "phai-studio", "phai-dbstudio", "phai-desk", "phai-display"] {
+        for both in ["phai-center", "phs", "phai-display"] {
             assert!(has(&server, both) && has(&desktop, both), "{both}");
+        }
+        for own in ["phai-studio", "phai-dbstudio", "phai-desk", "phai-sql-server", "phai-desk-relay", "cargo"] {
+            assert!(!has(&server, own) && !has(&desktop, own), "{own}: people install it themselves (docs/decisions.md 2026-12-23)");
         }
         assert!(has(&server, "phai-roles") && !has(&desktop, "phai-roles"));
         assert!(!has(&server, "phai-browser") && !has(&desktop, "phai-browser"), "on no CD yet");

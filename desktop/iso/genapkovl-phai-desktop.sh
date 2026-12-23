@@ -213,8 +213,7 @@ rc_add mount-ro shutdown
 rc_add killprocs shutdown
 rc_add savecache shutdown
 
-# Phai Studio and its own programs
-chmod 0755 "$tmp"/opt/phai-studio/phai-studio "$tmp"/opt/phai-studio/install.sh
-dirs="etc usr opt"
+dirs="etc usr"
+[ -d "$tmp"/opt ] && dirs="$dirs opt"
 [ -d "$tmp"/root ] && dirs="$dirs root"
 tar -c -C "$tmp" $dirs | gzip -9n > $HOSTNAME.apkovl.tar.gz

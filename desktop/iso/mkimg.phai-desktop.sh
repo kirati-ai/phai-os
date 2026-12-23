@@ -67,9 +67,6 @@ profile_phai_desktop() {
 	# Xwayland, started by phai-display only when an X program connects (crates/phai-display's
 	# xwayland.rs; phai-display is its window manager, crates/phai-x11); its keymaps need xkbcomp
 	apks="$apks xwayland xkbcomp xkeyboard-config"
-	# Rust (with gcc and musl-dev, which it takes): what Phai Studio and phs build programs with, offline
-	# (the owner, 2026-12-19: "เอาเลย")
-	apks="$apks rust cargo"
 	# Everyday programs until Phai's own come through Studio (the owner: "อนุญาต จัดให้หมดเลย"):
 	# files, films and music with sound, terminal
 	apks="$apks thunar

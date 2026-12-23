@@ -53,6 +53,10 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         let known: Vec<&str> = ROLES.iter().map(|r| r.0).chain([crate::apps::NAME]).collect();
         return Err(Fault::new(Code::BadArgs, format!("no service {name:?} (services: {})", known.join(", "))));
     };
+    // before anything is made for it (a user, a folder, the firewall's lines)
+    if on && !program_here(role) {
+        return Err(Fault::new(Code::Failed, format!("{name}: its program is not on this machine (Phai's CDs do not carry it)")));
+    }
     let mut fixed_note = String::new();
     if *role == "dhcp" && on {
         // a DHCP server keeps its address: one from DHCP is made fixed first (the same address)
@@ -109,9 +113,6 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         {
             fixed_note = crate::print::ready().map_err(|e| Fault::new(Code::Failed, e))?;
         }
-    }
-    if on && !program_here(role) {
-        return Err(Fault::new(Code::Failed, format!("{name}: its program is not on this machine (an update brings it)")));
     }
     if *role == "desk" && on {
         // ศูนย์รีโมทไผ่: its user, its folder and secret, the firewall's 5601 while it is on (desk_centre.rs)
@@ -178,10 +179,11 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
 }
 
 /// The program a role runs that comes from another repository and so may be missing from a CD built
-/// before it came (ศูนย์รีโมทไผ่'s relay from phai-desk); None for the rest, always on the CD with phaid.
+/// without it (ศูนย์รีโมทไผ่'s relay, the database: on no CD since 2026-12-23); None for the rest, always on the CD with phaid.
 pub fn program_of(role: &str) -> Option<&'static str> {
     match role {
         "desk" => Some("/usr/local/bin/phai-desk-relay"),
+        "sql" => Some("/usr/local/bin/phai-sql-server"),
         _ => None,
     }
 }

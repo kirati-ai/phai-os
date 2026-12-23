@@ -70,7 +70,7 @@
 | วาดด้วยการ์ดจอ | บางส่วน: แผ่น Preview วาดด้วย CPU |
 
 เบราว์เซอร์และงานเอกสาร: แผ่นยังใช้ Firefox ESR และ LibreOffice ของ Alpine ไปก่อน
-โปรแกรมอื่นของไผ่ (ฐานข้อมูลไผ่, สตูดิโอไผ่, สตูดิโอฐานข้อมูลไผ่, รีโมทไผ่) กำลังใส่ลงแผ่น จะมากับแผ่น Preview รุ่นถัดไป
+โปรแกรมอื่นของไผ่ (ฐานข้อมูลไผ่, สตูดิโอไผ่, สตูดิโอฐานข้อมูลไผ่, รีโมทไผ่) ไม่อยู่บนแผ่น
 
 ### ข้อจำกัดที่รู้แล้ว
 
@@ -125,8 +125,22 @@ cargo test --offline
 - **โปรแกรม Linux** (static, musl, ไม่ต้องมี C toolchain): `cargo build --offline --release --target x86_64-unknown-linux-musl`
   (หรือ `aarch64-unknown-linux-musl`)
 - **ดูหน้าจอเดสก์ท็อปเป็นภาพบนเครื่องไหนก็ได้:** `cargo run -p phai-display --example preview -- desktop.png`
-- **แผ่น ISO ทั้งสองรุ่น:** `PHAI_STAGE=preview PHAI_OFFLINE=1 sh tools/iso-build-all.sh` ต้องมีเครื่อง build Alpine ใน QEMU
-  (`desktop/tools/qemu-build.sh`) ผลอยู่ที่ `desktop/out/` และ `server/out/` พร้อม `SHA256SUMS`
+
+### แผ่น ISO ทั้งสองรุ่น
+
+ต้องมีเครื่อง **Alpine Linux 3.24 (x86_64)** หนึ่งเครื่องไว้ประกอบแผ่น: เครื่องจริง VM หรือเซิร์ฟเวอร์เช่าก็ได้ ต่อเน็ตได้ และมีที่ว่างราว 10 GB
+(สคริปต์ติดตั้งเครื่องมือและดึงแพ็กเกจของ Alpine เอง)
+
+1. ลง Alpine บนเครื่องนั้นด้วย `setup-alpine` แล้วใส่กุญแจ SSH ของเครื่องที่ใช้ build ใน `/root/.ssh/authorized_keys`
+2. ที่เครื่องที่ใช้ build (Linux หรือ Git Bash บน Windows): `rustup target add x86_64-unknown-linux-musl`
+3. ทำแผ่น:
+
+```sh
+PHAI_BUILD_HOST=ที่อยู่เครื่อง-alpine PHAI_BUILD_KEY=~/.ssh/id_ed25519 sh tools/iso-build-all.sh
+```
+
+แผ่นอยู่ที่ `desktop/out/` และ `server/out/` พร้อม `SHA256SUMS` เลือกรุ่นเดียวด้วย `EDITIONS=server` หรือ `EDITIONS=desktop` พอร์ต SSH อื่นใช้ `PHAI_BUILD_PORT`
+แผ่นที่ build จาก clone อย่างเดียวไม่มีโปรแกรม `phs` ของภาษาไผ่ (อยู่ในที่เก็บของตัวเอง) อย่างอื่นเหมือนแผ่นที่ปล่อย
 
 ## โครงสร้างที่เก็บ
 

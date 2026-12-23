@@ -4,7 +4,7 @@
 # for both editions), runs it on the build machine (EDITION=desktop), brings the ISO back to
 # desktop/out/. Downloads Alpine's packages on the build machine, as the Server's CD does.
 #
-# The build machine is QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
+# The build machine is any Alpine 3.24 named by PHAI_BUILD_HOST (tools/build-machine.sh), else QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
 # 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
 #
 #   desktop/tools/iso-build.sh
@@ -16,23 +16,13 @@ set -eu
 desktop=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$desktop/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
-VM=Alpine-Phai
-KEY="$HOME/.ssh/alpine-phai_ed25519"
-BUILD_VM="${BUILD_VM:-qemu}"
-if [ "$BUILD_VM" = qemu ]; then
-	VM="the QEMU build machine"
-	PORT=2227
-	OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
-else
-	PORT=2222
-	OPTS=
-fi
-SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes $OPTS root@127.0.0.1"
+. "$root/tools/build-machine.sh"
 
 die() {
 	echo "iso-build: $*" >&2
 	exit 1
 }
+machine_ready || die "no build machine"
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
 [ -n "$version" ] || die "no version in Cargo.toml"
@@ -92,7 +82,6 @@ test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
 overlay="$desktop/iso/overlay"
 . "$root/server/tools/family.sh"
-# รีโมทไผ่ · Phai Desk's console is family.sh's now, on both editions (docs/decisions.md 2026-12-21)
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
@@ -131,7 +120,7 @@ if [ "$BUILD_VM" = qemu ]; then
 		PHAI_BUILD_OFFLINE=${PHAI_OFFLINE:-} sh "$desktop/tools/qemu-build.sh" start
 		started=1
 	fi
-elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
+elif [ "$BUILD_VM" = virtualbox ] && ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	echo ">>> Starting $VM"
 	"$VB" startvm "$VM" --type headless > /dev/null
 	started=1
@@ -160,7 +149,7 @@ took=$(( $(date +%s) - start ))
 name="phai-desktop-$version${stage:+-$stage}-x86_64"
 # a TEST disc has a name of its own, as the Server's has: it never takes the place of the one for people
 test_name=${test_build:+-test}
-scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name$test_name.iso"
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@$HOST:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name$test_name.iso"
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"
 	if [ "$BUILD_VM" = qemu ]; then

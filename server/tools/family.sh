@@ -1,9 +1,7 @@
-# Phai's own programs from their own repositories, the same on both editions' CDs (the owner, 2026-12-19: "ใน
-# desktop จะต้องมี studio และ sql ติดไปด้วยเลย", "ใน server จะต้องมี studio, sql, phs ไปด้วยเลย", "phs ลงทั้งคู่เลย"):
-# ฐานข้อมูลไผ่ (phai-sql-server), ภาษาไผ่ (phs, with the source new sites are built on), สตูดิโอฐานข้อมูลไผ่
-# (phai-dbstudio), สตูดิโอไผ่ (phai-studio, the released package) and รีโมทไผ่'s console (phai-desk; 2026-12-21: "ใส่ให้เลยทั้ง
-# server และ desktop"). Rust itself, which Studio and phs build with, is
-# Alpine's package (roles/common.list).
+# Phai's own programs from their own repositories, the same on both editions' CDs: ภาษาไผ่ (phs, with the source new
+# sites are built on). Phai Desk, Phai Studio, Phai DB Studio, Phai SQL's server and Rust's compiler are on no CD since
+# 2026-12-23 (docs/decisions.md): people take them from their own releases. A clone of phai-os alone has no phai-phs
+# beside it (vendor/ has only the crates of it that Phai OS compiles): its CD is then built without phs, said here.
 #
 # Read (`.`) by server/tools/iso-build.sh and desktop/tools/iso-build.sh, which set first:
 #   root      phai-os's folder        overlay     the edition's iso/overlay
@@ -65,99 +63,35 @@ unpacked() { # FILE.tar.gz DIR: its one folder's contents as DIR, whole or not a
 	mv "$2.part" "$2"
 }
 
-# the database (decision 50, role 4; docs/sql.md): a role on the Server; on the Desktop the program is there and
-# nothing starts it (closed by default)
-# PHAI_SQL_KEEP=1: the phai-sql-server already in the overlay (from the last build) goes on the CD as it is,
-# not built again (the owner, 2026-12-13, for a CD to boot on a friend's machine: "ไม่เอา ฐานข้อมูล")
-if [ "${PHAI_SQL_KEEP:-}" = 1 ] && [ -f "$overlay/usr/local/bin/phai-sql-server" ]; then
-	echo ">>> phai-sql-server kept from the last build (PHAI_SQL_KEEP=1): $(cat "$versions/phai-sql.version" 2>/dev/null || echo "version not known")"
-else
-	sql=${PHAI_SQL:-$root/../phai-sql}
-	checked phai-sql "$sql" "${PHAI_SQL_DIRTY:-}"
-	musl_build "$sql/Cargo.toml" "$root/target/phai-sql" --bin phai-sql-server || die "phai-sql-server was not built"
-	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$overlay/usr/local/bin/phai-sql-server"
-	stamp phai-sql
-	licence phai-sql "$sql"
-fi
+# what the CDs carried until 2026-12-23, left in the overlay by an earlier build: never on a CD again
+for old in usr/local/bin/phai-sql-server usr/local/bin/phai-dbstudio usr/local/bin/phai-studio usr/local/bin/phai-desk \
+	usr/local/bin/phai-desk-relay usr/local/bin/cargo usr/bin/phai-desk-agent opt/phai-studio usr/local/share/phai-crates \
+	usr/share/applications/phai-studio.desktop usr/share/applications/phai-dbstudio.desktop usr/share/applications/phai-desk.desktop \
+	usr/share/icons/hicolor/256x256/apps/phai-studio.png usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png \
+	usr/share/icons/hicolor/256x256/apps/phai-desk.png usr/share/licenses/phai-studio usr/share/licenses/phai-dbstudio \
+	usr/share/licenses/phai-desk usr/share/licenses/phai-sql usr/share/phai/phai-sql.version usr/share/phai/phai-dbstudio.version \
+	usr/share/phai/phai-studio.version usr/share/phai/phai-desk.version usr/share/phai/phai-desk-relay.version; do
+	rm -rf "${overlay:?}/$old"
+done
 
 # ภาษาไผ่ · PHS (docs/decisions.md 2026-12-16): every PHS site on the CD is built by this same phs. Its source, with
 # every crate it takes, is its release package's src/ (where its install.sh puts it): `phs new` works with no network
 phs_dir=${PHAI_PHS:-$root/../phai-phs}
-checked phai-phs "$phs_dir" "${PHAI_PHS_DIRTY:-}"
-musl_build "$phs_dir/Cargo.toml" "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
-cp "$root/target/phai-phs/$arch-unknown-linux-musl/release/phs" "$overlay/usr/local/bin/phs"
-stamp phai-phs
-licence phai-phs "$phs_dir"
-rm -f "$versions/phs.version"
-phs_package="$phs_dir/out/package/phs-$repo_ver-linux-$arch.tar.gz"
-[ -f "$phs_package" ] || die "no $phs_package (phai-phs's tools/package.sh makes it): phs new needs its src/"
-unpacked "$phs_package" "$root/target/phai-phs/package"
-[ -f "$root/target/phai-phs/package/src/crates/phs/Cargo.toml" ] || die "$phs_package has no src/"
-rm -rf "$overlay/usr/local/share/phs"
-mkdir -p "$overlay/usr/local/share/phs"
-cp -R "$root/target/phai-phs/package/src" "$overlay/usr/local/share/phs/src"
-
-# สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio (PHAI_DBSTUDIO: its folder); its icon is phai-sql's brand
-dbs=${PHAI_DBSTUDIO:-$root/../phai-database-studio}
-icons="$overlay/usr/share/icons/hicolor/256x256/apps"
-mkdir -p "$icons"
-checked phai-dbstudio "$dbs" "${PHAI_DBSTUDIO_DIRTY:-}"
-musl_build "$dbs/Cargo.toml" "$root/target/phai-dbstudio" --bin phai-dbstudio || die "phai-dbstudio was not built"
-cp "$root/target/phai-dbstudio/$arch-unknown-linux-musl/release/phai-dbstudio" "$overlay/usr/local/bin/phai-dbstudio"
-cp "${PHAI_SQL:-$root/../phai-sql}/docs/brand/phai-dbstudio-icon.png" "$icons/phai-dbstudio.png"
-stamp phai-dbstudio
-licence phai-dbstudio "$dbs"
-
-# สตูดิโอไผ่ · Phai Studio (PHAI_STUDIO: its folder): the released package of the version its Cargo.toml says, laid out
-# as its install.sh lays it for root, so a newer package's install.sh goes over it in place
-studio=${PHAI_STUDIO:-$root/../phai-studio}
-repo_ver=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$studio/Cargo.toml" | head -1)
-studio_package="$studio/dist/phai-studio-$repo_ver-linux-$arch.tar.gz"
-[ -n "$repo_ver" ] && [ -f "$studio_package" ] || die "no released Phai Studio at $studio_package"
-repo_commit=released
-# PHAI_STUDIO_SOURCE=1, for a TEST CD only: Studio's newest commit built and packed as its release is (its own
-# make_linux_package), apart from its dist/; a CD for people carries what Studio released
-if [ "${PHAI_STUDIO_SOURCE:-}" = 1 ]; then
-	[ -n "$test_build" ] || die "PHAI_STUDIO_SOURCE=1 is for a TEST CD: one for people takes Phai Studio's release"
-	checked phai-studio "$studio" "${PHAI_STUDIO_DIRTY:-}"
-	musl_build "$studio/Cargo.toml" "$root/target/phai-studio" -p phai-studio || die "phai-studio was not built"
-	mkdir -p "$root/target/phai-studio/package"
-	(cd "$studio/apps/setup" && PHAI_STUDIO_BIN="$(cygpath -m "$root/target/phai-studio/$arch-unknown-linux-musl/release/phai-studio")" \
-		PHAI_PACK_OUT="$(cygpath -m "$root/target/phai-studio/package")" CARGO_TARGET_DIR="$(cygpath -m "$root/target/phai-studio-pack")" \
-		cargo run --offline -q --example make_linux_package -- "$arch") || die "phai-studio was not packed"
-	studio_package="$root/target/phai-studio/package/phai-studio-$repo_ver-linux-$arch.tar.gz"
+if [ ! -f "$phs_dir/Cargo.toml" ] || [ -f "$phs_dir/.phai-vendor-copy" ]; then
+	echo ">>> phai-phs: no repository at $phs_dir: this CD has no phs (websites in PHP and plain files still work)"
+	rm -rf "$overlay/usr/local/bin/phs" "$overlay/usr/local/share/phs" "$overlay/usr/share/licenses/phai-phs" "$versions/phai-phs.version" "$versions/phs.version"
+else
+	checked phai-phs "$phs_dir" "${PHAI_PHS_DIRTY:-}"
+	musl_build "$phs_dir/Cargo.toml" "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
+	cp "$root/target/phai-phs/$arch-unknown-linux-musl/release/phs" "$overlay/usr/local/bin/phs"
+	stamp phai-phs
+	licence phai-phs "$phs_dir"
+	rm -f "$versions/phs.version"
+	phs_package="$phs_dir/out/package/phs-$repo_ver-linux-$arch.tar.gz"
+	[ -f "$phs_package" ] || die "no $phs_package (phai-phs's tools/package.sh makes it): phs new needs its src/"
+	unpacked "$phs_package" "$root/target/phai-phs/package"
+	[ -f "$root/target/phai-phs/package/src/crates/phs/Cargo.toml" ] || die "$phs_package has no src/"
+	rm -rf "$overlay/usr/local/share/phs"
+	mkdir -p "$overlay/usr/local/share/phs"
+	cp -R "$root/target/phai-phs/package/src" "$overlay/usr/local/share/phs/src"
 fi
-echo ">>> phai-studio $repo_ver ($repo_commit package); the last CD's: $(cat "$versions/phai-studio.version" 2>/dev/null || echo "none")"
-mkdir -p "$overlay/opt"
-unpacked "$studio_package" "$overlay/opt/phai-studio"
-mv "$overlay/opt/phai-studio/phai-studio.png" "$icons/phai-studio.png"
-sed -e 's|^Exec=.*|Exec=/usr/local/bin/phai-studio %F|' "$overlay/opt/phai-studio/phai-studio.desktop" > "$overlay/usr/share/applications/phai-studio.desktop"
-rm -f "$overlay/opt/phai-studio/phai-studio.desktop"
-printf '%s\n' '#!/bin/sh' '# Phai Studio launcher, written by install.sh' "exec '/opt/phai-studio/phai-studio' \"\$@\"" > "$overlay/usr/local/bin/phai-studio"
-stamp phai-studio
-licence phai-studio "$studio"
-
-# รีโมทไผ่ · Phai Desk (PHAI_DESK: its folder), the technician's side: sees and controls another computer by its ID and
-# password, connects out only when Connect is pressed, listens on nothing. On both editions (docs/decisions.md 2026-12-21:
-# "ใส่ให้เลยทั้ง server และ desktop"; the Desktop's alone from 2026-12-19). Built here, as Phai DB Studio is, so it has
-# today's look; the names are its linux/pack/build.sh's. The Server's relay (ศูนย์รีโมทไผ่) is server/tools/iso-build.sh's.
-desk=${PHAI_DESK:-$root/../phai-desk}
-checked phai-desk "$desk" "${PHAI_DESK_DIRTY:-}" "$desk/linux/Cargo.toml"
-musl_build "$desk/linux/Cargo.toml" "$root/target/phai-desk" -p phai-desk-linux -p phai-desk-linux-host --bin phai-desk --bin phai-desk-agent || die "phai-desk was not built"
-cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk" "$overlay/usr/local/bin/phai-desk"
-# its agent (phai-desk a997fbd, linux/host): this machine's ID and password beside Connect, sharing the screen only when
-# the person turns ให้คนอื่นเข้ามาช่วยเครื่องนี้ได้ on; phai-display starts it at sign-in and lets only this exact file,
-# root's, use its share socket (docs/share.md), so it goes in /usr/bin and nowhere else
-mkdir -p "$overlay/usr/bin"
-cp "$root/target/phai-desk/$arch-unknown-linux-musl/release/phai-desk-agent" "$overlay/usr/bin/phai-desk-agent"
-chmod 0755 "$overlay/usr/bin/phai-desk-agent"
-cp "$desk/linux/pack/phai-desk.desktop" "$overlay/usr/share/applications/phai-desk.desktop"
-cp "$desk/linux/pack/phai-desk.png" "$icons/phai-desk.png"
-licence phai-desk "$desk"
-stamp phai-desk
-
-# the outside crates Studio's and PHS's libraries take, so a new program or site builds with no network, and the
-# cargo that gives them (until 2026-12-19 the CDs had the libraries alone: neither built anything without the net)
-${PYTHON:-python} "$(cygpath -m "$root/server/tools/crates-offline.py")" "$(cygpath -m "$overlay")" "$(cygpath -m "$root/target/phai-crates")" \
-	"$(cygpath -m "$studio/Cargo.lock")" "$(cygpath -m "$phs_dir/crates/phs-db/Cargo.lock")" || die "the crates to build with offline were not put together"
-cp "$root/server/tools/cargo-offline.sh" "$overlay/usr/local/bin/cargo"

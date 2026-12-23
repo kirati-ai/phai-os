@@ -71,7 +71,7 @@ Pictures from earlier test CDs in QEMU.
 | Drawing with the graphics card | partial: the Preview CD draws with the CPU |
 
 Web and documents: the CD carries Alpine's Firefox ESR and LibreOffice for now.
-Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk) are being added to the CDs and come with the next Preview build.
+Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk) are not on the CDs.
 
 ### Known limits
 
@@ -127,8 +127,22 @@ Measured on a fresh clone on Windows (debug, with other builds running): `cargo 
 - **Linux programs** (static, musl, no C toolchain): `cargo build --offline --release --target x86_64-unknown-linux-musl`
   (or `aarch64-unknown-linux-musl`)
 - **The Desktop's screen as a picture, on any computer:** `cargo run -p phai-display --example preview -- desktop.png`
-- **Both ISOs:** `PHAI_STAGE=preview PHAI_OFFLINE=1 sh tools/iso-build-all.sh`, which needs an Alpine build machine in QEMU
-  (`desktop/tools/qemu-build.sh`); out to `desktop/out/` and `server/out/` with `SHA256SUMS`.
+
+### Both ISOs
+
+The CDs are put together on an **Alpine Linux 3.24 (x86_64)** machine: a PC, a VM or a rented server, with a network and about 10 GB free
+(the script installs its tools and fetches Alpine's packages).
+
+1. Install Alpine there with `setup-alpine`, and put your build computer's SSH key in `/root/.ssh/authorized_keys`.
+2. On your build computer (Linux, or Git Bash on Windows): `rustup target add x86_64-unknown-linux-musl`
+3. Build:
+
+```sh
+PHAI_BUILD_HOST=alpine-address PHAI_BUILD_KEY=~/.ssh/id_ed25519 sh tools/iso-build-all.sh
+```
+
+Out to `desktop/out/` and `server/out/` with `SHA256SUMS`; one edition with `EDITIONS=server` or `EDITIONS=desktop`; another SSH port with `PHAI_BUILD_PORT`.
+A CD built from a clone alone has no `phs` (PHS lives in its own repository); the rest is the same as a released CD.
 
 ## Repository map
 

@@ -123,11 +123,7 @@ apk dbus-openrc
 # the licences the CD carries, kept on the disk too (Phai OS's GPL-2.0, its NOTICE, the written offer for the source;
 # the family's programs'): the Preview's installed Desktop had none (2026-12-21)
 /usr/share/licenses/phai-os
-/usr/share/licenses/phai-sql
 /usr/share/licenses/phai-phs
-/usr/share/licenses/phai-dbstudio
-/usr/share/licenses/phai-studio
-/usr/share/licenses/phai-desk
 apk font-noto
 apk font-noto-thai
 
@@ -140,27 +136,8 @@ apk xkeyboard-config
 apk xwayland
 apk firefox-esr
 
-# To make programs and websites on the machine itself, with no network (the owner, 2026-12-19: "ใน desktop จะต้องมี
-# studio และ sql ติดไปด้วยเลย", "ใน server จะต้องมี studio, sql, phs ไปด้วยเลย", "phs ลงทั้งคู่เลย"; put on both CDs by
-# server/tools/family.sh): Phai Studio, Phai DB Studio, the database (a role on the Server; on the Desktop nothing
-# starts it), PHS with the source new sites are built on, and Rust, which they build with
-/opt/phai-studio
-/usr/local/bin/phai-studio
-/usr/share/applications/phai-studio.desktop
-/usr/share/icons/hicolor/256x256/apps/phai-studio.png
-/usr/local/bin/phai-dbstudio
-/usr/share/applications/phai-dbstudio.desktop
-/usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png
-/usr/local/bin/phai-sql-server
+# ภาษาไผ่ · PHS, with the source new sites are built on (server/tools/family.sh; not on a CD built from a clone of
+# phai-os alone). Building a new site takes Rust, which is on no CD since 2026-12-23 (docs/decisions.md): `apk add cargo`
 /usr/local/bin/phs
 /usr/local/share/phs
-# รีโมทไผ่ · Phai Desk, the technician's side, on both (docs/decisions.md 2026-12-21; built by server/tools/family.sh)
-/usr/local/bin/phai-desk
-/usr/share/applications/phai-desk.desktop
-/usr/share/icons/hicolor/256x256/apps/phai-desk.png
-# the outside crates both take, and the cargo that gives them when there is no network (server/tools/cargo-offline.sh)
-/usr/local/share/phai-crates
-/usr/local/bin/cargo
 /usr/share/phai
-apk rust
-apk cargo
