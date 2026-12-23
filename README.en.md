@@ -176,12 +176,7 @@ Issues and pull requests are welcome. This repository is GPL-2.0-or-later, so co
 Phai OS is free and stays free; nothing in it is locked waiting for money. If you would like to help the work go on, you can give through
 PromptPay, from any Thai bank, or to the bank account below. Before you send, check that the name is นาย กีรติ กิจติคุณ (Kirati Kittikhun).
 
-<details>
-<summary>Show the PromptPay QR code</summary>
-
 <img src="docs/support/promptpay.png" width="300" alt="PromptPay QR code, account name Mr Kirati Kittikhun">
-
-</details>
 
 | Bank | Account name | Account number |
 |---|---|---|
