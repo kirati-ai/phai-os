@@ -2376,7 +2376,10 @@ mod desk {
                 return;
             }
             if cmd == "setup" {
-                self.open_setup();
+                // the CD's alone: an installed machine is never one press from erasing a disk
+                if shell::on_this_machine(cmd, shell::live()) {
+                    self.open_setup();
+                }
                 return;
             }
             if cmd == "admin-terminal" {

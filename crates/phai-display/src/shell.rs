@@ -586,6 +586,7 @@ pub fn pinned() -> Vec<usize> {
     // ไผ่, แผงควบคุม, บริการเซิร์ฟเวอร์, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
     let list = apps();
     let mut v = pins_among(list, pins.as_deref(), if server() { 5 } else { desktop_dock() });
+    v.retain(|&i| on_this_machine(list[i].cmd, live()));
     // the Server's browser on its dock, as its design says (เบราว์เซอร์ไผ่ · Phai Browser; Firefox ESR in Phai's
     // frame until Phai Browser comes on the CD): the Desktop's shows by being installed, the Server's dock
     // keeps no installed programs, so it is pinned there by default
@@ -749,11 +750,17 @@ pub fn is_kept(i: usize) -> bool {
     kept().contains(&i)
 }
 
+/// The installer belongs to the CD: an installed machine never shows it, whatever its desktop.conf
+/// remembers (2026-12-23: installed from ลองใช้ก่อน, the machine kept the CD's dock and ติดตั้งไผ่ opened there).
+pub fn on_this_machine(cmd: &str, live_cd: bool) -> bool {
+    live_cd || cmd != "setup"
+}
+
 /// The programs on the dock after its line, as indices into `apps()`.
 pub fn kept() -> Vec<usize> {
     let (list, pins, installed) = (apps(), pinned(), installed_apps());
     let mut cmds = KEPT.write().unwrap_or_else(|e| e.into_inner());
-    let v = kept_among(list, &cmds, &pins, &installed);
+    let v: Vec<usize> = kept_among(list, &cmds, &pins, &installed).into_iter().filter(|&i| on_this_machine(list[i].cmd, live())).collect();
     let now: Vec<String> = v.iter().map(|&i| list[i].cmd.to_string()).collect();
     if now.iter().any(|c| !cmds.contains(c)) {
         KEPT_NEW.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4396,6 +4403,7 @@ timezone = {tz}
     #[test]
     fn the_installer_is_in_the_panel_only_from_the_cd() {
         let setup = app_index("setup").expect("the installer is a program");
+        assert!(on_this_machine("setup", true) && !on_this_machine("setup", false) && on_this_machine("phai-notes", false), "the installer's icon on the CD's dock only");
         assert!(listed_for(true).contains(&setup));
         assert!(!listed_for(false).contains(&setup));
         assert!(listed_for(true).iter().all(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs")));

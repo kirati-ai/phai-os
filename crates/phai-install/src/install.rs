@@ -769,6 +769,9 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         // is not the new machine's: it starts in Phai's own, ป่าไผ่ (the owner's Dell, 2026-12-21: both
         // editions came up purple after royal was tried on the CDs)
         ("", run(&["rm", "-f", &format!("{t}/etc/phai/look")])),
+        // nor are the programs opened, pinned and the theme worn while trying it (ลองใช้ก่อน): the CD's dock came
+        // along with ติดตั้งไผ่ on it (2026-12-23). The language, the keyboard and the sizes chosen for the screen stay.
+        ("", run(&["sh", "-c", &format!("f={t}/etc/phai/desktop.conf; [ ! -f \"$f\" ] || sed -i -e '/^dock *=/d' -e '/^installed *=/d' -e '/^theme *=/d' \"$f\"")])),
         // the role's name, which every program reads (VARIANT_ID): written, not copied from the CD
         ("", Step::Write("/etc/phai-release".into(), edition.release(version))),
     ]);
@@ -1201,6 +1204,8 @@ erase = yes
         // the CD's look is left behind: the new machine starts in ป่าไผ่
         let at = |f: &dyn Fn(&Step) -> bool| s.iter().position(|(_, x)| f(x)).unwrap();
         let gone = at(&|x| matches!(x, Step::Run(v) if v.last().is_some_and(|p| p.ends_with("/etc/phai/look")) && v[0] == "rm"));
+        let dock = at(&|x| matches!(x, Step::Run(v) if v.last().is_some_and(|p| p.contains("desktop.conf") && p.contains("installed *=") && p.contains("dock *="))));
+        assert_eq!(dock, gone + 1, "nor the CD's dock, with the installer on it (2026-12-23)");
         assert!(gone > at(&|x| matches!(x, Step::Copy(_))), "after the copy");
         assert!(copy.contains(&"/usr/local/bin/phai-display".to_string()) && copy.contains(&"/etc/init.d/phai-display".to_string()));
         assert!(copy.contains(&"/usr/local/bin/phaid".to_string()) && copy.contains(&"/etc/init.d/phaid".to_string()), "phaid on both editions");
