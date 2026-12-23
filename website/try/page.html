@@ -11,7 +11,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:14px;p
 h2{font-size:19px;margin:0 0 8px} p{margin:0 0 10px} p:last-child{margin-bottom:0}
 .warn{border:2px solid var(--warn);background:#2a2712} .warn h2{color:var(--warn);font-size:22px}
 .get{display:inline-block;white-space:nowrap;background:var(--accent);color:#04150d;font-weight:700;text-decoration:none;padding:11px 26px;border-radius:10px;margin:0 12px 8px 0}
-.once{color:var(--warn);font-weight:600} .size,.sum{color:var(--dim);font-size:14px;overflow-wrap:anywhere} code{overflow-wrap:anywhere;color:var(--text)}
+.two{padding:8px 20px;margin-top:8px} .two+.size{display:block;margin:8px 0 0} .once{color:var(--warn);font-weight:600} .size,.sum{color:var(--dim);font-size:14px;overflow-wrap:anywhere} code{overflow-wrap:anywhere;color:var(--text)}
 ul,ol{padding-left:22px;margin:6px 0} li{margin:0 0 8px} ol>li{margin-bottom:12px}
 table{border-collapse:collapse;width:100%;font-size:15px} td{border-top:1px solid var(--line);padding:6px 4px} td:first-child{width:38%;color:var(--dim)}
 a{color:var(--accent)} footer{color:var(--dim);font-size:13px;text-align:center;margin-top:26px}
@@ -49,7 +49,7 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 <h2 class="part">ช่วงที่ 1 · ทำ USB</h2>
 <section class="step" id="s1"><h2><span class="n">1</span>ดาวน์โหลดไฟล์และโปรแกรม</h2>
 <ol><li>กดปุ่ม <u>ดาวน์โหลดรุ่นทดสอบ</u> ข้างบน รอจนโหลดครบ ไฟล์ชื่อ <code>{{ISO}}</code></li>
-<li>ดาวน์โหลดโปรแกรม Rufus (ฟรี) จาก <a href="https://rufus.ie/" rel="noopener noreferrer">rufus.ie</a> เลือกตัวที่เขียนว่า <u>Portable</u> เปิดได้เลยไม่ต้องติดตั้ง</li></ol>
+<li>ดาวน์โหลดโปรแกรม Rufus (ฟรี) ไว้เขียน USB กดปุ่มนี้ได้เลย เปิดใช้ได้ทันที ไม่ต้องติดตั้ง<br><a class="get two" href="https://github.com/pbatard/rufus/releases/download/v4.16/rufus-4.16p.exe" rel="noopener noreferrer">ดาวน์โหลด Rufus</a><span class="size">จากผู้ทำ Rufus โดยตรง · รุ่น 4.16 Portable สำหรับ Windows · หน้าเว็บ <a href="https://rufus.ie/th/" rel="noopener noreferrer">rufus.ie</a></span></li></ol>
 <p class="tip">ไฟล์ .iso ไม่ต้องแตก ไม่ต้องดับเบิลคลิก และห้ามลากไปวางใน USB เฉยๆ จะเปิดเครื่องไม่ขึ้น</p>
 </section>
 <section class="step" id="s2"><h2><span class="n">2</span>ตั้งค่าใน Rufus</h2>
