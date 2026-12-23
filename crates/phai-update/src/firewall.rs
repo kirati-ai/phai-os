@@ -4,7 +4,7 @@
 use phai_crypto::{hex, Sha256};
 use std::path::Path;
 
-/// The firewall's program; on Phai Server alone.
+/// The firewall's program, on both editions.
 pub const PROGRAM: &str = "/usr/local/bin/phai-fw";
 /// In the updater's folder: the hash of the phai-fw that renewed the rules last.
 const RENEWED: &str = "phai-fw.renewed";

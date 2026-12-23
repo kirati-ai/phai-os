@@ -510,7 +510,8 @@ impl Server {
     /// พม3), in the spool's `announce`
     /// (written only when it changed).
     pub fn announce(&self) {
-        let printers = self.printers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // held to the end: two at once write the same file beside it, and one put the other's half-written one in place
+        let printers = self.printers.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = String::new();
         for q in &self.conf.queues {
             let p = printers.get(&q.name).cloned().unwrap_or_default();

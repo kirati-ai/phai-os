@@ -320,6 +320,19 @@ mod tests {
         assert_eq!(read(&phai_json::parse("[]").unwrap()), Shown::default());
     }
 
+    /// Every press goes through `input`, where the card and the helper's bar take theirs first: a touchpad's went
+    /// round it, to the window below, and อนุญาต could not be pressed on a laptop (the owner's, 2026-12-23).
+    #[test]
+    fn a_touchpads_press_reaches_the_card() {
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches("self.button(").count(), 1, "a press that does not come from `input` misses the card and the bar");
+        let input = main.split("fn input(&mut self, kind: Kind, e: evdev::Event) {").nth(1).unwrap().split("\n        fn ").next().unwrap();
+        let (card, button) = (input.find("self.door_input(&e)").unwrap(), input.find("self.button(").unwrap());
+        assert!(input.find("self.share_input(&e)").unwrap() < button && card < button);
+        let pad = main.split("fn pad(&mut self").nth(1).unwrap().split("\n        }\n").next().unwrap();
+        assert!(pad.contains("Act::Button(b, down) => self.input(Kind::Mouse"));
+    }
+
     /// Each button does its own thing, and nothing for the card's first second.
     #[test]
     fn a_press_counts_once_the_card_was_seen() {

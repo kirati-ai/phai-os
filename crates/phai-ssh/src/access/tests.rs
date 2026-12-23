@@ -133,7 +133,7 @@ fn on_links_and_opens_off_unlinks_and_closes() {
     std::fs::write(m.root.join("etc/ssh/sshd_config"), [0xff, 0xfe, b'\n']).unwrap();
     assert!(switch(&m, &rung(&m), true).is_err() && !state(&m).on, "the door stays shut");
     std::fs::write(m.root.join("etc/ssh/sshd_config"), "PasswordAuthentication no\n").unwrap();
-    // no phai-fw (a Desktop): only phai-init
+    // no phai-fw (a Desktop installed before 2026-12-23): only phai-init
     std::fs::remove_file(m.root.join("usr/local/bin/phai-fw")).unwrap();
     ran();
     switch(&m, &rung(&m), false).unwrap();

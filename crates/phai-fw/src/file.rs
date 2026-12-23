@@ -13,7 +13,7 @@ pub const LOCK: &str = "/run/phai-fw.lock";
 const WAIT: Duration = Duration::from_secs(20);
 
 pub const GONE: &str = "no firewall.conf, or an empty one, so every port is closed; this machine's own screen goes on working. \
-To bring back the file Phai Server comes with: phai-fw restore";
+To bring back the file this machine came with: phai-fw restore";
 
 /// The lock, let go when it is dropped.
 pub struct Held(#[allow(dead_code)] std::fs::File);
@@ -104,12 +104,12 @@ impl File {
         }
     }
 
-    /// The file Phai Server comes with, only where there is none, or one of no bytes.
-    pub fn restore(&self) -> Result<(), String> {
+    /// `text` ([`conf::default_for`]), only where there is no file, or one of no bytes.
+    pub fn restore(&self, text: &str) -> Result<(), String> {
         let _held = hold(&self.lock).map_err(|e| self.said(e))?;
         match std::fs::symlink_metadata(&self.path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => self.put(conf::DEFAULT),
-            Ok(m) if m.is_file() && m.len() == 0 => self.put(conf::DEFAULT),
+            Err(e) if e.kind() == ErrorKind::NotFound => self.put(text),
+            Ok(m) if m.is_file() && m.len() == 0 => self.put(text),
             Err(e) => Err(self.said(e)),
             Ok(_) => Err(self.said("it is there, so nothing was changed; to start over, give it another name first")),
         }

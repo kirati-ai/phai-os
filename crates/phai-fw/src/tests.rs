@@ -147,6 +147,23 @@ fn the_cds_file_says_what_the_default_says() {
     assert_eq!(conf::parse(file).unwrap(), conf::default_ports());
 }
 
+/// A Desktop serves nobody: with nothing turned on, no TCP port at all, and only this place's own mDNS answers.
+#[test]
+fn a_desktop_opens_nothing() {
+    let file = include_str!("../../../desktop/iso/overlay/etc/phai/firewall.conf");
+    assert_eq!(file, conf::DEFAULT_DESKTOP, "what restore writes is the CD's file");
+    let ports = conf::parse(file).unwrap();
+    let open = conf::open_now(&ports, |_| false);
+    assert_eq!(open.iter().map(|p| (p.proto, p.port, p.lan_only)).collect::<Vec<_>>(), [(UDP, 5353, true)]);
+    let helped = conf::open_now(&ports, |s| s == "phai-ssh");
+    assert_eq!(helped.iter().filter(|p| p.proto == TCP).map(|p| p.port).collect::<Vec<_>>(), [22], "a helper's door alone opens one");
+    // the edition decides, and a machine that cannot say gets the closed one
+    assert_eq!(conf::default_for("NAME=x\nVARIANT_ID=server\n"), ("Phai Server", conf::DEFAULT));
+    for r in ["VARIANT_ID=desktop\n", "", "VARIANT_ID=serverx\n"] {
+        assert_eq!(conf::default_for(r).1, conf::DEFAULT_DESKTOP, "{r}");
+    }
+}
+
 #[test]
 fn the_shared_folders_open_only_to_the_offices_own_networks() {
     let ports = crate::conf::parse("lan tcp 445  shared folders
@@ -540,14 +557,14 @@ mod file {
         let (d, f) = at("gone");
         assert_eq!(f.change(|t| Some(format!("{t}tcp 25 mail\n"))), Err(GONE.into()));
         assert!(!f.path.exists());
-        f.restore().unwrap();
+        f.restore(conf::DEFAULT).unwrap();
         assert_eq!(std::fs::read_to_string(&f.path).unwrap(), conf::DEFAULT);
         // one of no bytes is no file
         std::fs::write(&f.path, "").unwrap();
         assert_eq!(f.change(|t| Some(format!("{t}tcp 25 mail\n"))), Err(GONE.into()));
-        f.restore().unwrap();
+        f.restore(conf::DEFAULT).unwrap();
         std::fs::write(&f.path, "tcp 443 mine\n").unwrap();
-        assert!(f.restore().unwrap_err().contains("it is there"));
+        assert!(f.restore(conf::DEFAULT).unwrap_err().contains("it is there"));
         assert_eq!(std::fs::read_to_string(&f.path).unwrap(), "tcp 443 mine\n");
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -601,13 +618,17 @@ mod file {
     }
 }
 
-/// L39: what installs a Server copies the whole of /etc/phai, and the file is in it.
+/// L39: what installs a machine copies the whole of /etc/phai, and the file is in it; the firewall is in both editions.
 #[test]
-fn an_installed_server_has_the_file() {
+fn an_installed_machine_has_the_file() {
     let has = |list: &str, what: &str| list.lines().any(|l| l.trim() == what);
     assert!(has(include_str!("../../../roles/common.list"), "/etc/phai"));
-    assert!(has(include_str!("../../../roles/server.list"), "/usr/local/bin/phai-fw"));
-    assert!(!has(include_str!("../../../roles/desktop.list"), "/usr/local/bin/phai-fw"), "a Desktop with phai-fw needs a firewall.conf of its own");
+    for f in ["/usr/local/bin/phai-fw", "/etc/init.d/phai-fw"] {
+        assert!(has(include_str!("../../../roles/common.list"), f), "{f}");
+    }
+    // the Desktop's live CD starts it before the network
+    let cd = include_str!("../../../desktop/iso/genapkovl-phai-desktop.sh");
+    assert!(cd.find("rc_add phai-fw boot").unwrap() < cd.find("rc_add networking boot").unwrap());
     let none = Ruleset::new(&[]);
     assert!(none.input.iter().all(|r| r.verdict != Verdict::Accept || !r.matches.iter().any(|m| matches!(m, Match::L4proto(TCP)))), "no file: no TCP port");
     assert_eq!(none.input[0].matches, [Match::IifName("lo".into())], "and the machine itself goes on");

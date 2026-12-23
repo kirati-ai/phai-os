@@ -44,7 +44,7 @@ mkdir -p "$tmp"/usr/local/sbin
 for n in rc-service rc-update rc-status; do
 	ln -s ../bin/phai-rc "$tmp"/usr/local/sbin/$n
 done
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-update "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/etc/init.d/phai-bluetooth "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080 "$tmp"/etc/periodic/weekly/phai-apps
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-update "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/etc/init.d/phai-bluetooth "$tmp"/etc/init.d/phai-fw "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080 "$tmp"/etc/periodic/weekly/phai-apps
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -193,6 +193,7 @@ rc_add sysctl boot
 rc_add hostname boot
 rc_add bootmisc boot
 rc_add syslog boot
+rc_add phai-fw boot  # Phai's firewall, every port closed (etc/phai/firewall.conf)
 rc_add networking boot
 
 rc_add acpid default

@@ -7101,7 +7101,9 @@ mod desk {
                         self.ptr.1 = (self.ptr.1 + dy / self.canvas.scale as f64).clamp(0.0, h - 1.0);
                         self.moved();
                     }
-                    Act::Button(b, down) => self.button(b, down),
+                    // by the mouse's own path: ให้ช่างเข้าดูแล's card and the helper's bar take a press first (on the
+                    // owner's laptop, 2026-12-23, a touchpad's went through them to the window below)
+                    Act::Button(b, down) => self.input(Kind::Mouse, evdev::Event { kind: EV_KEY, code: b, value: i32::from(down) }),
                     Act::Scroll(n) => self.wheel(n * 15.0),
                 }
             }

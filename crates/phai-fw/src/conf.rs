@@ -1,4 +1,4 @@
-//! `/etc/phai/firewall.conf`: the ports Phai Server opens, one per line.
+//! `/etc/phai/firewall.conf`: the ports this machine opens, one per line (a Server its roles', a Desktop none).
 //!
 //! ```text
 //! # [on SERVICE] [lan] proto port  what it is
@@ -63,6 +63,27 @@ lan tcp 465  people sending mail in TLS with a login (phai-mail-server), from th
 lan tcp 631  the office's printers by IPP (phai-print), from the office's own networks only
 on phai-desk-relay tcp 5601  Phai Desk's relay (phai-desk-relay): agents and technicians from anywhere, only while ศูนย์รีโมทไผ่ is turned on
 ";
+
+/// The file Phai Desktop comes with: it serves nobody.
+pub const DEFAULT_DESKTOP: &str = "\
+# Phai Desktop's firewall (phai-fw; docs/blueprint.md 2.8): a computer people sit at serves nobody, so
+# every port is closed. What this computer asks for itself gets its answers, and so do ping and IPv6's
+# housekeeping; everything else coming in is dropped. After a change: rc-service phai-fw reload
+#
+# [on SERVICE] [lan] proto port  what it is (on: open only while SERVICE is turned on, linked in a
+# runlevel; lan: open only to this place's own networks, never the internet)
+on phai-ssh tcp 22  SSH (phai-ssh), only while ให้ช่างเข้าดูแล is turned on
+lan udp 5353 answers to this computer looking for printers and the office's server (mDNS); nothing here answers others
+";
+
+/// The file this machine's edition comes with, by /etc/phai-release's text. Only a machine that says it is a Server gets
+/// the Server's ports: one whose release cannot be read gets the closed file.
+pub fn default_for(release: &str) -> (&'static str, &'static str) {
+    match release.lines().find_map(|l| l.trim().strip_prefix("VARIANT_ID=")).map(|v| v.trim_matches('"')) {
+        Some("server") => ("Phai Server", DEFAULT),
+        _ => ("Phai Desktop", DEFAULT_DESKTOP),
+    }
+}
 
 /// The `forward` and `masquerade` lines: the interfaces named, each once.
 #[derive(Debug, Clone, Default, PartialEq)]

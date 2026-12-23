@@ -18,9 +18,7 @@
 # ทางเข้าออฟฟิศ (the gate): on the CD since its role, not on the installed disk until 2026-12-13 (the test had failed)
 /usr/local/bin/phai-vpn
 
-# the firewall and the kernel's hardening
-/usr/local/bin/phai-fw
-/etc/init.d/phai-fw
+# the kernel's hardening, and nftables' folder for the way back
 /etc/nftables.d
 /etc/sysctl.d/phai.conf
 apk lsblk

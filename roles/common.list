@@ -43,6 +43,10 @@ apk tzdata
 /usr/local/bin/phai-print
 /usr/local/bin/phai-ssh
 /etc/init.d/phai-ssh
+# the firewall on both (the owner, 2026-12-23: "ใส่เลย"); each edition's CD has its own /etc/phai/firewall.conf,
+# a Desktop's with every port closed
+/usr/local/bin/phai-fw
+/etc/init.d/phai-fw
 /etc/phai
 /etc/acpi/PWRF/00000080
 /etc/network/interfaces
@@ -103,6 +107,8 @@ apk foot
 /etc/init.d/phai-bluetooth
 apk iwd
 apk iwd-openrc
+# which channels and how loud, by country: the kernel asked for it and it was not there (the owner's laptop, 2026-12-23)
+apk wireless-regdb
 apk dbus
 apk dbus-openrc
 

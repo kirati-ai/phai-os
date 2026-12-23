@@ -273,7 +273,7 @@ runlevel จนกว่าผู้ดูแลเปิดบทบาทน�
 | `phai-update` | ✓ | ✓ | `/usr/local/bin/phai-update serve` |
 | `phai-display` | ✓ | ✓ | `/usr/local/bin/phai-display` (มี `before` ที่รอการ์ดจอได้ถึง 10 วินาที) |
 | `phaid` | ✓ | - | `/usr/local/bin/phaid` |
-| `phai-fw` | ✓ | - | `/usr/local/bin/phai-fw apply` (`once = yes`, มี `stays` และ `status`) อ่าน `firewall.conf` ไม่ได้หรือ kernel ไม่รับ: กฎเดิมอยู่ต่อ ถ้ายังไม่มีกฎเลยก็ปิดทุกพอร์ต; ไม่มีไฟล์ = ปิดทุกพอร์ต; บรรทัดท้ายที่ขาดครึ่ง = ไม่เปิดเฉพาะบรรทัดนั้น ทุกทางเป็น `failed` |
+| `phai-fw` | ✓ | ✓ | `/usr/local/bin/phai-fw apply` (`once = yes`, มี `stays` และ `status`) อ่าน `firewall.conf` ไม่ได้หรือ kernel ไม่รับ: กฎเดิมอยู่ต่อ ถ้ายังไม่มีกฎเลยก็ปิดทุกพอร์ต; ไม่มีไฟล์ = ปิดทุกพอร์ต; บรรทัดท้ายที่ขาดครึ่ง = ไม่เปิดเฉพาะบรรทัดนั้น ทุกทางเป็น `failed` |
 | `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` (เปิดเฉพาะเครื่องที่ติดตั้งพร้อมกุญแจของ root; ไม่มีกุญแจก็ไม่มี SSH); `before = phai-fw refresh phai-ssh` เปิดพอร์ต 22 ตอนเริ่ม ซึ่งไฟร์วอลล์เปิดให้เฉพาะเมื่ออยู่ใน runlevel |
 | `sshd` | ✓ (ไม่อยู่ใน runlevel) | - | `/usr/sbin/sshd -D -e` (`before = ssh-keygen -A`): ทางกลับไปหา OpenSSH หนึ่งรุ่น |
 | `phai-web` | บทบาท | - | `/usr/local/bin/phai-web serve` ([web.md](web.md)) |

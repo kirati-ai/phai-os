@@ -16,8 +16,8 @@
 //!   phai-fw renew                 after an update brought another phai-fw (phai-update runs it): the file's
 //!                                 rules put in again by this one, when the firewall is on and the file
 //!                                 is whole; else what is there stays, and that is said
-//!   phai-fw restore               write the firewall.conf Phai Server comes with, only where there is
-//!                                 none, and put it in place
+//!   phai-fw restore               write the firewall.conf this machine's edition comes with (a
+//!                                 Desktop's: every port closed), only where there is none, and put it in place
 //!
 //! `apply` fails closed: when the file cannot be read or the kernel refuses its rules, the rules
 //! already there stay; with none there (at boot), Alpine's base goes in with no port open. With no
@@ -49,10 +49,13 @@ fn main() -> ExitCode {
         }),
         Some("apply") => apply_file(conf_path),
         Some("renew") => renew(conf_path).map(|said| println!("phai-fw: {said}")),
-        Some("restore") => file::File::default().restore().and_then(|()| {
-            println!("phai-fw: {} is back as Phai Server comes with it", conf::PATH);
-            apply_file(None)
-        }),
+        Some("restore") => {
+            let (edition, text) = conf::default_for(&std::fs::read_to_string("/etc/phai-release").unwrap_or_default());
+            file::File::default().restore(text).and_then(|()| {
+                println!("phai-fw: {} is back as {edition} comes with it", conf::PATH);
+                apply_file(None)
+            })
+        }
         Some("refresh") => refresh(args.get(1).filter(|a| !a.starts_with("--")).map(String::as_str), conf_path),
         Some("off") => off().map(|_| println!("phai-fw: Phai's rules are out of the kernel, nothing is filtered; phai-fw apply puts them back")),
         Some("close") => close().map(|said| println!("phai-fw: {said}")),

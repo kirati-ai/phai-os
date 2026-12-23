@@ -388,6 +388,15 @@ pub fn gather(out: &mut Vec<Found>, f: Found) {
     }
 }
 
+/// [`found_in`] a response; none in a question, whose known answers (RFC 6762 7.1) are what its asker holds, without
+/// a port or an address.
+pub fn found_in_answer(m: &Message, kind: &str) -> Vec<Found> {
+    if m.flags & dns::FLAG_RESPONSE == 0 {
+        return Vec::new();
+    }
+    found_in(m, kind)
+}
+
 /// The services of kind `kind` (`_phai._tcp`) in a response.
 pub fn found_in(m: &Message, kind: &str) -> Vec<Found> {
     let all: Vec<&Record> = m.answers.iter().chain(&m.additional).collect();
@@ -564,6 +573,10 @@ mod tests {
         let m = ask("_phai._tcp.local", dns::TYPE_PTR).unwrap();
         let found = found_in(&dns::parse(&m.to_bytes()).unwrap(), "_phai._tcp");
         assert_eq!(found, vec![Found { instance: "Phai Server phai".into(), host: "phai.local".into(), addr: Some(IP), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), "edition=server".into()], ..Found::default() }]);
+        // from 5353 others' questions are heard too: their known answers (RFC 6762 7.1) are no find
+        assert_eq!(found_in_answer(&m, "_phai._tcp"), found);
+        let asked = Message { flags: 0, ..m.clone() };
+        assert!(found_in_answer(&asked, "_phai._tcp").is_empty());
         let types = ask("_services._dns-sd._udp.local", dns::TYPE_PTR).unwrap();
         assert_eq!(types.answers.len(), 2);
         let srv = ask("Phai Server phai._http._tcp.local", dns::TYPE_SRV).unwrap();

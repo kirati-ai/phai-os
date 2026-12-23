@@ -756,7 +756,15 @@ impl Conn {
             self.tx.disconnect(14, "not let in");
             return Err(bad("turned away at the door"));
         }
+        // a word nobody reads (RFC 4253 11.2) every few seconds: a client that asks whether the line lives (OpenSSH's
+        // ServerAliveInterval) is not answered while the owner decides, and hung up after three (2026-12-23)
+        const STILL_HERE: Duration = Duration::from_secs(3);
+        let mut told = std::time::Instant::now();
         loop {
+            if told.elapsed() >= STILL_HERE {
+                told = std::time::Instant::now();
+                self.tx.send(&[transport::MSG_IGNORE, 0, 0, 0, 0])?;
+            }
             let now = self.cfg.door.now();
             let said = self.cfg.door.door().answer(id, now);
             match said {

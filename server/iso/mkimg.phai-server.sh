@@ -46,7 +46,7 @@ profile_phai_server() {
 	# Reached from other machines, the right time, a closed firewall
 	apks="$apks dhcpcd ifupdown-ng openssh chrony nftables nftables-openrc tzdata lsblk"
 	# Wi-Fi, as the Desktop's: iwd joins, asked over the system bus by phai-wifi
-	apks="$apks iwd iwd-openrc dbus dbus-openrc"
+	apks="$apks iwd iwd-openrc wireless-regdb dbus dbus-openrc"
 	# The sound of every program, and the admin's terminal (roles/common.list): on the CD for the disk
 	apks="$apks alsa-ucm-conf pipewire pipewire-pulse wireplumber foot
 		hicolor-icon-theme xwayland xkbcomp xkeyboard-config"

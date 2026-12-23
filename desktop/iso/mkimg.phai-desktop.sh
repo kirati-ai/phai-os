@@ -42,7 +42,7 @@ profile_phai_desktop() {
 	apks="$apks dhcpcd ifupdown-ng chrony tzdata"
 	# Wi-Fi (the owner's laptop has no network socket; 2026-12-06 "Yes, download iwd"): iwd joins
 	# the network, asked over the system bus by phai-wifi; phai-dhcp gives the address
-	apks="$apks iwd iwd-openrc dbus-openrc"
+	apks="$apks iwd iwd-openrc wireless-regdb dbus-openrc"
 	# a test CD only (PHAI_TEST_KEY=1 in desktop/tools/iso-build.sh): an SSH server for the tests
 	# What installing to a hard disk offline needs (phai-install, the installer window)
 	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs e2fsprogs-extra"

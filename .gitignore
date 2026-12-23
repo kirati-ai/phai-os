@@ -65,6 +65,9 @@ CLAUDE.md
 /server/iso/overlay/etc/fonts/
 /server/iso/overlay/etc/firefox/
 /server/iso/overlay/etc/init.d/phai-bluetooth
+# the Server's own files desktop/tools/iso-build.sh copies there
+/desktop/iso/overlay/etc/init.d/phai-fw
+/desktop/iso/overlay/etc/phai/services/phai-fw
 /server/iso/overlay/usr/share/applications/
 /server/iso/overlay/usr/share/fonts/
 # Phai's own programs from their repositories (server/tools/family.sh), on both CDs
