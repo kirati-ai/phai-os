@@ -182,6 +182,10 @@ PHAI_BUILD_HOST=ที่อยู่เครื่อง-alpine PHAI_BUILD_KEY
 
 ไม่ใช่เงินก็ช่วยได้มาก: กดดาวให้ที่เก็บนี้ ลองติดตั้งแล้วบอกว่าติดตรงไหน หรือส่งโค้ดมา ขอบคุณครับ
 
+## ติดต่อ
+
+[Facebook: defahroong](https://www.facebook.com/defahroong) · [LINE: fahroong55](https://line.me/ti/p/~fahroong55) · [Issues](https://github.com/kirati-ai/phai-os/issues)
+
 ## ใบอนุญาต
 
 ระบบปฏิบัติการไผ่ (Phai Server และ Phai Desktop) อยู่ภายใต้ GNU General Public License รุ่น 2 หรือใหม่กว่า

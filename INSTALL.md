@@ -187,6 +187,7 @@ sudo dd if=phai-server-1.0.0-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync sta
 ## เจออะไรผิด บอกเราได้
 
 ถ่ายรูปหน้าจอ จดยี่ห้อและรุ่นเครื่อง บอกว่าติดที่ข้อไหน (1 ถึง 11) แล้วเปิด [Issue](https://github.com/kirati-ai/phai-os/issues)
+หรือส่งมาทาง [Facebook: defahroong](https://www.facebook.com/defahroong) หรือ [LINE: fahroong55](https://line.me/ti/p/~fahroong55)
 ก่อนส่งรูป ดูว่าไม่มีรหัสผ่านหรือ QR ติดไปด้วย เรื่องช่องโหว่ความปลอดภัยแจ้งแบบส่วนตัวตาม [SECURITY.md](SECURITY.md)
 
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)

@@ -170,7 +170,8 @@ Phai Desktop:
 
 ## Tell us
 
-Take a picture of the screen, note the machine's make and model and the step (1 to 11), and open an [issue](https://github.com/kirati-ai/phai-os/issues).
+Take a picture of the screen, note the machine's make and model and the step (1 to 11), and open an [issue](https://github.com/kirati-ai/phai-os/issues),
+or write to us on [Facebook: defahroong](https://www.facebook.com/defahroong) or [LINE: fahroong55](https://line.me/ti/p/~fahroong55).
 Check that no password or QR code is in the picture. Report security holes privately: [SECURITY.md](SECURITY.md).
 
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)

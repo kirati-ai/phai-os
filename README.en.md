@@ -185,6 +185,10 @@ PromptPay, from any Thai bank. Before you send, check that the name matches the 
 
 Help without money counts as much: give this repository a star, try installing and tell us where it stops, or send code. Thank you.
 
+## Contact
+
+[Facebook: defahroong](https://www.facebook.com/defahroong) · [LINE: fahroong55](https://line.me/ti/p/~fahroong55) · [Issues](https://github.com/kirati-ai/phai-os/issues)
+
 ## Licence
 
 Phai OS (Phai Server and Phai Desktop) is under the GNU General Public License version 2 or later
