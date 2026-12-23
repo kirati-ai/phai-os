@@ -29,3 +29,6 @@ here, commit, then copy it out.
   At most 8 from one address and 1,500 from everyone in ten minutes. AI crawlers that say who they are get 404, and robots.txt asks them away;
   one that passes for a person's browser cannot be told apart, only held to those numbers.
 - Nothing secret lives here: the signing key and the SSH key that deploy.sh names stay in the owner's home folder.
+- **No AI on the other sites of monrak.net** (the owner, 2026-12-23): `no-ai/setup.sh`, run on the web server as root, puts one rule on ten sites (404 for AI by the names
+  they give, robots.txt with the site's own lines after ours); `setup.sh remove` takes it out. A site that changes its own robots.txt: delete its copy in
+  `/www/server/phai-robots/` and run it again. A new site is added to `sites=` in it. In since 2026-12-23, eleven sites tried with ten names each.
