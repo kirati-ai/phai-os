@@ -135,7 +135,7 @@ Measured on a fresh clone on Windows (debug, with other builds running): `cargo 
 | Where | What |
 |---|---|
 | `crates/` | Rust crates: shared (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...) |
-| `server/`, `desktop/` | each edition's ISO, build and test tools, plan and HANDOFF |
+| `server/`, `desktop/` | each edition's ISO, build and test tools |
 | `roles/` | the file lists of each edition's CD |
 | `vendor/` | copies of crates from Phai Studio, Phai SQL and PHS ([vendor/README.md](vendor/README.md)) |
 | `assets/` | icons, the Phai mark, fonts (OFL) |

@@ -133,7 +133,7 @@ cargo test --offline
 | ที่ | คืออะไร |
 |---|---|
 | `crates/` | crate ของ Rust: ใช้ร่วมกัน (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), ของ Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), ของ Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...) |
-| `server/`, `desktop/` | แผ่น ISO, เครื่องมือ build และทดสอบ, แผน และ HANDOFF ของแต่ละรุ่น |
+| `server/`, `desktop/` | แผ่น ISO และเครื่องมือ build กับทดสอบของแต่ละรุ่น |
 | `roles/` | รายการไฟล์ของแต่ละรุ่นบนแผ่น |
 | `vendor/` | สำเนา crate จาก สตูดิโอไผ่, ฐานข้อมูลไผ่ และ ภาษาไผ่ · PHS ([vendor/README.md](vendor/README.md)) |
 | `assets/` | ไอคอน เครื่องหมายไผ่ ฟอนต์ (OFL) |

@@ -6,7 +6,7 @@
 > ป้ายในหน้านี้:
 > - **[มีแล้ว]** ตรงกับโค้ด (`crates/phai-ipc`, `crates/phaid`, `crates/phai-admin`,
 >   `crates/phai-discover`, `crates/phai-link`) และ [ipc.md](ipc.md), [admin.md](admin.md), [link.md](link.md) ถ้าโค้ดเปลี่ยน หน้านี้ต้องเปลี่ยนตาม
-> - **[ข้อเสนอ]** แบบที่ยังไม่มีโค้ด ตาม [blueprint.md](blueprint.md) ข้อ 2.2 และข้อ 3 สเปกมาก่อนโค้ด
+> - **[ข้อเสนอ]** แบบที่ยังไม่มีโค้ด ตาม blueprint.md ข้อ 2.2 และข้อ 3 สเปกมาก่อนโค้ด
 >   ตามกติกา "เพิ่มคำสั่งในสเปกก่อนเขียนโค้ด" ของ ipc.md ข้อ 5
 
 ## 0. interface นี้คืออะไร
@@ -544,7 +544,7 @@ Content-Length: 34
 
 ## 12. ที่มา
 
-- [ipc.md](ipc.md) ภาษาเดิมของ socket, [admin.md](admin.md) หน้าเว็บและการลงชื่อ, [link.md](link.md) phai-link, [blueprint.md](blueprint.md) ข้อ 2.2 และข้อ 3,
+- [ipc.md](ipc.md) ภาษาเดิมของ socket, [admin.md](admin.md) หน้าเว็บและการลงชื่อ, [link.md](link.md) phai-link, blueprint.md ข้อ 2.2 และข้อ 3,
   [editions.md](editions.md)
 - RFC 8259 (JSON), RFC 9110/9112 (HTTP), RFC 6762 (mDNS), RFC 6763 (DNS-SD), RFC 1035 (DNS),
   Noise Protocol Framework rev. 34, draft-irtf-cfrg-cpace (CPace), RFC 9380 (Elligator 2), RFC 7748 (X25519), RFC 8439 (ChaCha20-Poly1305)

@@ -10,7 +10,7 @@ Phai's own written in Rust from the specifications.
 
 Roles are turned on one at a time, each with its own window: DHCP and DNS, web, the database (Phai SQL), mail, file
 sharing (SMB), printing, the directory, the office's certificate authority, VPN, the firewall, time, SSH and backups.
-Its sibling is [Phai Desktop](../desktop), in the same repository. Where each part stands: [docs/status.md](../docs/status.md).
+Its sibling is [Phai Desktop](../desktop), in the same repository.
 
 ## ลองใช้ / Try it
 
@@ -26,6 +26,5 @@ cargo build --offline --release --target x86_64-unknown-linux-musl
 
 Run from the repository's root. The second command makes static Linux programs on Windows, with no C toolchain.
 The CD: `sh server/tools/iso-build.sh`, then `sh server/tools/iso-test.sh server/out/<iso> bios 2048` (QEMU).
-The plan: [docs/plan.md](docs/plan.md); the design: [docs/blueprint.md](../docs/blueprint.md).
 
 © 2026 Phai Family by Monrak Net (Kirati Kittikhun). GNU GPL รุ่น 2 · GNU General Public License version 2 ([LICENSE](../LICENSE), [NOTICE](../NOTICE)).

@@ -5,9 +5,9 @@
 >
 > ทุกแถวในข้อ 3 ตรวจกับโค้ดแล้ว: มาตรฐานที่ crate อ้างไว้ใน doc comment ของตัวเอง (`//!` ของ `lib.rs`, `main.rs` และไฟล์ย่อย)
 > แถวที่ crate ไม่ได้อ้าง ไม่ได้ใส่ไว้ ช่อง "ทดสอบอย่างไร" เขียนเฉพาะเมื่อมีเทสต์ในโค้ดเทียบกับสเปกหรือโปรแกรมอ้างอิง
-> หรือมีผลวัดจดไว้ใน [server/HANDOFF.md](../server/HANDOFF.md) / [desktop/HANDOFF.md](../desktop/HANDOFF.md) (เขียนว่า "VM:")
+> หรือมีผลวัดจดไว้ใน server/HANDOFF.md / desktop/HANDOFF.md (เขียนว่า "VM:")
 >
-> หน้านี้ไม่ตัดสินอะไรใหม่ แบบอยู่ที่ [blueprint.md](blueprint.md) และการตัดสินใจอยู่ที่ [decisions.md](decisions.md) เมื่อโค้ดเปลี่ยน แก้หน้านี้ตาม
+> หน้านี้ไม่ตัดสินอะไรใหม่ แบบอยู่ที่ blueprint.md และการตัดสินใจอยู่ที่ decisions.md เมื่อโค้ดเปลี่ยน แก้หน้านี้ตาม
 
 ## 1. หลัก: ไผ่ใช้มาตรฐานยังไง
 
@@ -33,7 +33,7 @@
 | ที่ | ของใคร | มีอะไร |
 |---|---|---|
 | `/usr/local/bin` | ไผ่ | โปรแกรมของไผ่ทุกตัว (`phai`, `phaid`, `phai-display`, `phai-install`, `phai-ntp`, `phai-dhcp`, `phai-fw`, `phai-ssh`, `phai-print`, `phai-init`, `phai-rc`, โปรแกรมเล็กของ Desktop) |
-| `/etc/phai-release` | ไผ่ | ชื่อและรุ่นในรูปแบบ os-release (`ID=phai`, `ID_LIKE=alpine`, `VARIANT_ID=server` / `desktop`) ไม่แตะ `/etc/os-release` เพราะเป็นของแพ็กเกจ `alpine-release` ([server/docs/blueprint-stage1.md](../server/docs/blueprint-stage1.md) ข้อ 4) |
+| `/etc/phai-release` | ไผ่ | ชื่อและรุ่นในรูปแบบ os-release (`ID=phai`, `ID_LIKE=alpine`, `VARIANT_ID=server` / `desktop`) ไม่แตะ `/etc/os-release` เพราะเป็นของแพ็กเกจ `alpine-release` (server/docs/blueprint-stage1.md ข้อ 4) |
 | `/etc/phai/` | ไผ่ | ค่าตั้งของไผ่: `services/NAME` (ไฟล์ service ของ `phai-init`), `update-keys/` (กุญแจตรวจชุดอัปเดต), `tls/` (CA และใบรับรองของเครื่อง), `firewall.conf`, `ntp.conf`, `desktop-user`, `desktop.conf`, `installed` (เครื่องที่ติดตั้งแล้ว ไม่ใช่แผ่น) |
 | `/run/phaid.sock` | ไผ่ | ช่องคุยกับ `phaid` (root, `0600`; [ipc.md](ipc.md)) |
 | `/run/phai/` | ไผ่ | ของที่หายทุกบูต: `pin` (PIN ของหน้าแอดมิน), `install.log` |
