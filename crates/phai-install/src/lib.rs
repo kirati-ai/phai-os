@@ -16,8 +16,11 @@ use gpt::{align_up, types, Guid, Partition, BLOCK, LEGACY_BIOS_BOOTABLE};
 /// The boot partition: 256 MiB of FAT32, the EFI System Partition on a UEFI machine and `/boot`
 /// for both (syslinux reads it on a BIOS machine through the "Legacy BIOS Bootable" bit).
 pub const BOOT_MIB: u64 = 256;
-/// The smallest disk the installer takes: 2 GiB (the boot partition, the system, room to work).
-pub const MIN_DISK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The smallest disk the installer takes: the boot partition, the system, room to work.
+///
+/// 8 GB, as disks are sold: a fresh Desktop's disk held 3.3 GB and a Server's 2.9 GB (QEMU, 2026-12-23), so a
+/// smaller one was erased and then ran full. The README advises 16 GB.
+pub const MIN_DISK_BYTES: u64 = 8_000_000_000;
 
 /// Why a disk cannot be planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +129,7 @@ mod tests {
         let (_, q) = plan_with_swap(bytes, 4 * gib + 1, counter()).unwrap();
         assert_eq!((q[2].last_lba - q[2].first_lba + 1) * BLOCK, 4 * gib + 1024 * 1024);
         // a swap that leaves the root under 1 GiB: refused, not shrunk
-        assert_eq!(plan_with_swap(MIN_DISK_BYTES, gib, counter()), Err(PlanError::TooSmall { bytes: MIN_DISK_BYTES }));
+        assert_eq!(plan_with_swap(MIN_DISK_BYTES, 7 * gib, counter()), Err(PlanError::TooSmall { bytes: MIN_DISK_BYTES }));
         assert_eq!(plan_with_swap(bytes, bytes, counter()), Err(PlanError::TooSmall { bytes }));
         assert_eq!(plan_with_swap(bytes, 0, counter()).unwrap().1, plain, "0: as plan");
     }
@@ -136,6 +139,6 @@ mod tests {
         assert_eq!(plan(MIN_DISK_BYTES - 512, counter()), Err(PlanError::TooSmall { bytes: MIN_DISK_BYTES - 512 }));
         assert!(plan(MIN_DISK_BYTES, counter()).is_ok());
         assert_eq!(plan(MIN_DISK_BYTES + 1, counter()), Err(PlanError::NotWholeBlocks));
-        assert_eq!(PlanError::TooSmall { bytes: 1024 * 1024 * 1024 }.to_string(), "the disk is 1024 MiB; Phai needs at least 2048 MiB");
+        assert_eq!(PlanError::TooSmall { bytes: 1024 * 1024 * 1024 }.to_string(), "the disk is 1024 MiB; Phai needs at least 7629 MiB");
     }
 }

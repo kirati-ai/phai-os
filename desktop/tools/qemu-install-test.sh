@@ -85,13 +85,11 @@ echo ">>> The installer's screen after $(( $(date +%s) - booted )) s"
 # the installer's window opens a moment after the desktop
 sleep 8
 shot 1-opened
-echo ">>> Agree (Space), next (Enter), the machine as it is (Enter), the person, install (Enter)"
-key spc
-shot 2-agreed
+echo ">>> The language as it is (Enter), the disk: agree (Space), next (Enter), the person, install (Enter)"
 key ret
-# เครื่องนี้ (the language, the machine's name, the time zone, the Thai keys): kept as they are
 sleep 1
-shot 2-machine
+shot 2-disk
+key spc
 key ret
 sleep 1
 # ไผ่ทดสอบ on the Kedmanee keys (w z j m f l v [), the Grave key to switch to Thai and back
@@ -105,6 +103,8 @@ key tab
 type "phai-test"
 key tab
 type "phai-test"
+# Enter goes to the machine's name (kept as it is), and from there it installs
+key ret
 shot 3-person
 key ret
 # the minutes to install count from here
