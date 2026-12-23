@@ -159,6 +159,7 @@ impl Work for Fake {
                 *on = cmd == "ssh-on";
                 self.ssh_asked.lock().unwrap().push(format!("{cmd} {login}"));
             }
+            "ssh-key-add" => self.ssh_asked.lock().unwrap().push(format!("{cmd} {login}")),
             other => return Err(format!("refused (no {other}) | ไม่มี")),
         }
         Ok(phai_json::parse(&format!(r#"{{"on":{on},"here":true,"host":"SHA256:h","keys":[],"max":16,"drives":[],"pubs":[]}}"#)).unwrap())
@@ -1074,6 +1075,33 @@ fn this_machines_certificate_from_both_pages() {
     let page = text(&none.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https));
     assert!(!page.contains("value=\"cert\"") && !page.contains("ลายนิ้วมือ"), "{page}");
     assert_eq!(none.handle_over(&request("POST", "/phai/thanks", None, "button=cert"), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https).status, 404);
+}
+
+/// The key pasted stays when the password is missing or wrong, the password alone can be confirmed first, and Enter in a
+/// box never turns SSH on or off (2026-12-23: on the first real machine the key was gone each time the password was asked).
+#[test]
+fn ssh_keeps_the_key_pasted_until_it_is_added() {
+    let a = admin(true);
+    let s = sign_in(&a);
+    let on = |body: &str| text(&a.handle(&request("POST", "/phai/ssh", Some(&s), body), NOW));
+    let key = "ssh-ed25519+AAAAtest+a";
+    for body in [format!("button=add&pub_text={key}"), format!("button=add&pub_text={key}&password=wrong")] {
+        let p = on(&body);
+        assert!(p.contains(">ssh-ed25519 AAAAtest a</textarea>") && p.contains("name=\"password\""), "{p}");
+        assert!(!p.contains("wrong"), "a password is never written back");
+    }
+    // a private key pasted by mistake is not written back into the page
+    assert!(!on("button=add&pub_text=-----BEGIN+OPENSSH+PRIVATE+KEY-----").contains("PRIVATE KEY"));
+    assert!(!on("button=add&pub_text=%3C%2Ftextarea%3E%3Cscript%3E").contains("<script>"));
+    assert!(a.work().ssh_asked.lock().unwrap().is_empty(), "nothing done");
+    let first = |p: &str| p.split("name=\"button\" value=\"").skip(1).map(|x| x.split('"').next().unwrap().to_string()).find(|b| ["confirm", "add", "turn_on", "turn_off", "remove", "make"].contains(&b.as_str())).unwrap();
+    assert_eq!(first(&on("button=")), "confirm", "Enter confirms the password");
+    let p = on(&format!("button=confirm&password={OWNER_PASSWORD}&pub_text={key}"));
+    assert!(p.contains("ยืนยันแล้ว") && !p.contains("name=\"password\"") && p.contains(">ssh-ed25519 AAAAtest a</textarea>"), "{p}");
+    assert_eq!(first(&p), "add", "Enter never moves the switch");
+    let p = on(&format!("button=add&pub_text={key}"));
+    assert!(p.contains("เพิ่มแล้ว") && !p.contains("AAAAtest a</textarea>"), "{p}");
+    assert_eq!(*a.work().ssh_asked.lock().unwrap(), ["ssh-key-add rung"]);
 }
 
 /// SSH access on the pages (docs/ssh-access.md): turning on asks the admin's own password once, then not for

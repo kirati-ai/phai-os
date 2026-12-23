@@ -38,5 +38,7 @@ On both editions the page asks phaid (`ssh-state`, `ssh-on`, `ssh-off`, `ssh-key
 `ssh-key-remove`; docs/ipc.md): phaid runs on every machine, and on a Desktop it opens no network port. The
 screen says `confirmed` when its session had the password typed in the last 15 minutes (`confirm.rs`); phaid
 hears that only on its root-only socket. The Server's web pages have the same page at `/phai/ssh` (phai-admin's
-`ssh.phf`), a key added by pasting its line. The USB drives are `phai_sys::medium::usb_drives()`: removable
+`ssh.phf`), a key added by pasting its line. Its order is the work's: the person's password (ยืนยันรหัสผ่าน, then 15
+minutes), the key, the switch; a key pasted stays in its box until it is added (never a private key, never a password),
+and Enter in a box confirms the password or adds the key, never the switch. The USB drives are `phai_sys::medium::usb_drives()`: removable
 `/dev/sd*` mounts, writable, not the system's own disk and not the stick Phai started from.

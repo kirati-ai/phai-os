@@ -23,6 +23,8 @@ pub enum Asked {
     Add(String),
     /// A key made onto this drive (a mount point), sealed with this passphrase.
     Make { drive: String, passphrase: String },
+    /// The person's password alone, for the next 15 minutes.
+    Confirm,
     /// Something the page says to the person (a box left empty, passphrases not the same).
     Tell(String),
 }
@@ -30,7 +32,7 @@ pub enum Asked {
 impl Asked {
     /// It lets someone in: the password is asked (or was, in the last 15 minutes).
     pub fn lets_in(&self) -> bool {
-        matches!(self, Asked::On | Asked::Add(_) | Asked::Make { .. })
+        matches!(self, Asked::On | Asked::Add(_) | Asked::Make { .. } | Asked::Confirm)
     }
 
     /// phaid's command and its arguments (besides `login`).
@@ -41,7 +43,7 @@ impl Asked {
             Asked::Remove(fp) => ("ssh-key-remove", vec![("fingerprint".into(), Value::from(fp.as_str()))]),
             Asked::Add(t) => ("ssh-key-add", vec![("text".into(), Value::from(t.as_str()))]),
             Asked::Make { drive, passphrase } => ("ssh-key-make", vec![("to".into(), Value::from(drive.as_str())), ("passphrase".into(), Value::from(passphrase.as_str()))]),
-            Asked::Page | Asked::Tell(_) => return None,
+            Asked::Page | Asked::Tell(_) | Asked::Confirm => return None,
         })
     }
 }
@@ -59,7 +61,7 @@ fn list<'a>(v: &'a Value, k: &str) -> &'a [Value] {
 fn live(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>) -> Live {
     let mut l = FORM.live();
     let Some(v) = state else {
-        for id in ["host", "turn_on", "turn_off", "sec_keys", "keys", "remove", "sec_add", "pub_text", "add", "sec_make", "drive", "phrase", "phrase2", "make", "sec_you", "password"] {
+        for id in ["host", "turn_on", "turn_off", "sec_keys", "keys", "remove", "sec_add", "pub_text", "add", "sec_make", "drive", "phrase", "phrase2", "make", "sec_you", "password", "confirm", "sec_switch"] {
             l.hidden.insert(id.into());
         }
         l.set_text("state", "ยังอ่านสถานะ SSH ไม่ได้ ลองเปิดหน้านี้อีกครั้ง");
@@ -91,7 +93,7 @@ fn live(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>) -
         for id in ["drive", "phrase", "phrase2", "make"] {
             l.hidden.insert(id.into());
         }
-        l.set_text("sec_make", "สร้างกุญแจใหม่: เสียบ USB ที่เครื่องนี้ แล้วเปิดหน้านี้อีกครั้ง");
+        l.set_text("sec_make", "ไม่บังคับ: เสียบ USB แล้วเปิดหน้านี้ใหม่ เพื่อสร้างกุญแจใหม่");
     } else {
         l.set_items("drive", drives);
         l.choose("drive", Some(0));
@@ -99,16 +101,30 @@ fn live(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>) -
     if !ask_password {
         l.hidden.insert("sec_you".into());
         l.hidden.insert("password".into());
+        l.hidden.insert("confirm".into());
     }
-    if let Some((_, words)) = said {
-        l.set_text("note", words);
+    match said {
+        Some((_, words)) => l.set_text("note", words),
+        None => {
+            l.hidden.insert("note".into());
+        }
     }
     l
 }
 
 /// The page's body.
 pub fn body(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>) -> String {
-    html::page_with_icons(&FORM, &live(state, ask_password, said), "/phai/ssh", &[], |n| crate::icons::icon(n, 20))
+    body_keeping(state, ask_password, said, "")
+}
+
+/// The same with the public key pasted before still in its box: a password missing or wrong asks for the password
+/// alone, not the key again (2026-12-23, the first real machine). Only what looks like a public key is written back.
+pub fn body_keeping(state: Option<&Value>, ask_password: bool, said: Option<(bool, &str)>, pasted: &str) -> String {
+    let mut l = live(state, ask_password, said);
+    if ["ssh-", "ecdsa-"].iter().any(|k| pasted.starts_with(k)) && pasted.len() <= 16 * 1024 {
+        l.edits.insert("pub_text".into(), phai_surface::edit::Edit::new(pasted));
+    }
+    html::page_with_icons(&FORM, &l, "/phai/ssh", &[], |n| crate::icons::icon(n, 20))
 }
 
 /// A button of the page, as Studio's events name it.
@@ -119,6 +135,7 @@ enum Pressed {
     Remove,
     Add,
     Make,
+    Confirm,
 }
 
 struct Step {
@@ -126,6 +143,9 @@ struct Step {
 }
 
 impl SshEvents for Step {
+    fn confirm(&mut self, _: &Control) {
+        self.then = Some(Pressed::Confirm);
+    }
     fn turn_on(&mut self, _: &Control) {
         self.then = Some(Pressed::On);
     }
@@ -144,10 +164,10 @@ impl SshEvents for Step {
 }
 
 /// A POST of the page read against the page as it is now (`state`): what it asks, and the person's
-/// password when it was typed (empty when not).
-pub fn asked(raw: &str, state: Option<&Value>, ask_password: bool) -> (Asked, String) {
+/// password and the public key pasted, when typed (empty when not).
+pub fn asked(raw: &str, state: Option<&Value>, ask_password: bool) -> (Asked, String, String) {
     let mut l = live(state, ask_password, None);
-    let Some(c) = html::post(&FORM, &mut l, raw) else { return (Asked::Page, String::new()) };
+    let Some(c) = html::post(&FORM, &mut l, raw) else { return (Asked::Page, String::new(), String::new()) };
     let mut step = Step { then: None };
     ssh_ui::clicked(&mut step, c);
     let typed = |id: &str| l.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
@@ -155,6 +175,7 @@ pub fn asked(raw: &str, state: Option<&Value>, ask_password: bool) -> (Asked, St
     let a = match step.then {
         Some(Pressed::On) => Asked::On,
         Some(Pressed::Off) => Asked::Off,
+        Some(Pressed::Confirm) => Asked::Confirm,
         Some(Pressed::Remove) => match l.chosen("keys") {
             Some(r) => Asked::Remove(r.id.clone()),
             None => Asked::Tell("เลือกกุญแจที่จะเอาออกก่อน".into()),
@@ -181,7 +202,7 @@ pub fn asked(raw: &str, state: Option<&Value>, ask_password: bool) -> (Asked, St
         }
         None => Asked::Page,
     };
-    (a, password)
+    (a, password, typed("pub_text"))
 }
 
 /// The key's passphrase's least length (phai_ssh::access::PASSPHRASE_MIN, which phaid checks again).
@@ -197,7 +218,7 @@ pub fn said(a: &Asked, done: &Value) -> String {
         Asked::Remove(_) => format!("เอาออกแล้ว {} {}", s(done, "name"), s(done, "fingerprint")),
         Asked::Add(_) => format!("เพิ่มแล้ว {} {}", s(done, "name"), s(done, "fingerprint")),
         Asked::Make { .. } => format!("สร้างแล้ว {} บันทึกลง {} ส่ง USB ให้ผู้ช่วย และบอกรหัสผ่านของกุญแจแยกกัน", s(done, "fingerprint"), s(done, "private")),
-        Asked::Page | Asked::Tell(_) => String::new(),
+        Asked::Confirm | Asked::Page | Asked::Tell(_) => String::new(),
     }
 }
 
@@ -224,7 +245,7 @@ mod tests {
         assert!(b.contains("value=\"turn_on\"") && !b.contains("value=\"turn_off\""));
         assert!(b.contains("SHA256:h") && b.contains("SHA256:aa") && b.contains("(1 จาก 16)"));
         assert!(b.contains("name=\"password\"") && !b.contains("<script"));
-        assert_eq!(asked("button=turn_on&password=x", Some(&off), true), (Asked::On, "x".into()));
+        assert_eq!(asked("button=turn_on&password=x", Some(&off), true), (Asked::On, "x".into(), String::new()));
         assert_eq!(asked("button=turn_off", Some(&off), true).0, Asked::Page, "off is not on the page while it is off");
         let on = state(true);
         assert_eq!(asked("button=turn_off", Some(&on), false).0, Asked::Off);

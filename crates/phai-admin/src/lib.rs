@@ -1370,25 +1370,33 @@ impl<W: Work> Admin<W> {
                 let login = role.as_ref().and_then(Role::login).unwrap_or_default().to_string();
                 let state = self.work.ssh("ssh-state", "", vec![]).ok();
                 let fresh = self.confirmed(&token, now);
-                let (asked, password) = ssh::asked(&String::from_utf8_lossy(&req.body), state.as_ref(), !fresh);
+                let (asked, password, pasted) = ssh::asked(&String::from_utf8_lossy(&req.body), state.as_ref(), !fresh);
                 let page_now = |said: Option<(bool, &str)>| {
                     let state = self.work.ssh("ssh-state", "", vec![]).ok();
-                    html("การเข้าดูแลเครื่องทาง SSH", "/phai/ssh", ssh::body(state.as_ref(), !self.confirmed(&token, now), said), None)
+                    // refused or asked for more: the key pasted stays in its box; done: the box is empty again
+                    let pasted = match (&asked, said) {
+                        (ssh::Asked::Add(_), Some((true, _))) => "",
+                        _ => pasted.trim(),
+                    };
+                    html("การเข้าดูแลเครื่องทาง SSH", "/phai/ssh", ssh::body_keeping(state.as_ref(), !self.confirmed(&token, now), said, pasted), None)
                 };
                 if let ssh::Asked::Tell(t) = &asked {
                     return page_now(Some((false, t)));
                 }
-                let Some((cmd, mut args)) = asked.command() else { return page_now(None) };
                 // letting someone in: the admin's own password, once, then 15 minutes for this session
                 if asked.lets_in() && !fresh {
                     if password.is_empty() {
-                        return page_now(Some((false, "ใส่รหัสผ่านของคุณ")));
+                        return page_now(Some((false, "ใส่รหัสผ่านของคุณ แล้วกดยืนยันรหัสผ่าน")));
                     }
                     if !self.recheck(&login, &password) {
                         return page_now(Some((false, "รหัสผ่านไม่ถูกต้อง")));
                     }
                     self.confirm(&token, now);
                 }
+                if asked == ssh::Asked::Confirm {
+                    return page_now(Some((true, "ยืนยันแล้ว ทำขั้นต่อไปได้เลย ไม่ถามรหัสผ่านอีก 15 นาที")));
+                }
+                let Some((cmd, mut args)) = asked.command() else { return page_now(None) };
                 args.retain(|(k, _)| k != "login");
                 let r = self.work.ssh(cmd, &login, args);
                 match r {
