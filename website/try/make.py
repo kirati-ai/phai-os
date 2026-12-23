@@ -1,5 +1,5 @@
 # The page people get the test release from (www.monrak.net/phai-os/): python website/try/make.py ISO OUT_DIR
-# writes OUT_DIR/index.html and SHA256SUMS with the CD's real name, size and hash. Putting it up is the owner's word.
+# (the pictures: pics.py, into OUT_DIR/shots) writes OUT_DIR/index.html and SHA256SUMS with the CD's real name, size and hash. Putting it up is the owner's word.
 import hashlib, os, sys, time
 
 iso, out = sys.argv[1], sys.argv[2]
