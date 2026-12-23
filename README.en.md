@@ -71,7 +71,7 @@ Pictures from earlier test CDs in QEMU.
 | Drawing with the graphics card | partial: the Preview CD draws with the CPU |
 
 Web and documents: the CD carries Alpine's Firefox ESR and LibreOffice for now.
-Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk) are not on the CDs.
+Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are not on the CDs.
 
 ### Known limits
 
@@ -142,7 +142,7 @@ PHAI_BUILD_HOST=alpine-address PHAI_BUILD_KEY=~/.ssh/id_ed25519 sh tools/iso-bui
 ```
 
 Out to `desktop/out/` and `server/out/` with `SHA256SUMS`; one edition with `EDITIONS=server` or `EDITIONS=desktop`; another SSH port with `PHAI_BUILD_PORT`.
-A CD built from a clone alone has no `phs` (PHS lives in its own repository); the rest is the same as a released CD.
+Everything on the CDs comes from this repository and Alpine's packages: no other repository is needed.
 
 ## Repository map
 

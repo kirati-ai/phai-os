@@ -121,11 +121,13 @@ pub fn opens(file: &str, server: bool) -> Option<&'static str> {
 const LISTS: [&str; 3] = [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")];
 
 /// Files a program has that its name does not say: (program, paths).
-const MORE_FILES: [(&str, &[&str]); 5] = [
+const MORE_FILES: [(&str, &[&str]); 7] = [
     ("phai-sound", &["/usr/share/sounds/phai"]),
     // the family's programs that no list names since 2026-12-23: where their own installers put them
     ("cargo", &["/usr/local/share/phai-crates", "/usr/share/phai"]),
     ("phai-studio", &["/opt/phai-studio", "/usr/share/applications/phai-studio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-studio.png"]),
+    ("phs", &["/usr/local/share/phs"]),
+    ("phai-win", &["/usr/share/applications/phai-exe.desktop"]),
     ("phai-dbstudio", &["/usr/share/applications/phai-dbstudio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png"]),
     ("phai-desk", &["/usr/bin/phai-desk-agent", "/usr/share/applications/phai-desk.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-desk.png"]),
 ];
@@ -754,10 +756,10 @@ mod tests {
     fn both_editions_one_page_their_own_programs() {
         let (server, desktop) = (edition_programs("server"), edition_programs("desktop"));
         let has = |v: &[(String, String, String, u64)], f: &str| v.iter().any(|p| p.0 == f);
-        for both in ["phai-center", "phs", "phai-display"] {
+        for both in ["phai-center", "phai-files", "phai-display"] {
             assert!(has(&server, both) && has(&desktop, both), "{both}");
         }
-        for own in ["phai-studio", "phai-dbstudio", "phai-desk", "phai-sql-server", "phai-desk-relay", "cargo"] {
+        for own in ["phai-studio", "phai-dbstudio", "phai-desk", "phai-sql-server", "phai-desk-relay", "phs", "phai-win", "cargo"] {
             assert!(!has(&server, own) && !has(&desktop, own), "{own}: people install it themselves (docs/decisions.md 2026-12-23)");
         }
         assert!(has(&server, "phai-roles") && !has(&desktop, "phai-roles"));
@@ -912,10 +914,10 @@ mod tests {
             key(&mut c, Key::Enter, None);
             assert_ne!(c.page, 2, "Tab and Enter do not reach it");
         }
-        // phai-win's row promises nothing, and no เปิด
+        // phai-win's row, on a machine that has it (no CD does since 2026-12-23), promises nothing, and no เปิด
         c.show(0);
-        c.set_ours(edition_programs("server"), 0);
-        let i = c.live().lists["ours"].rows.iter().position(|r| r.id == "phai-win").expect("on both CDs");
+        c.set_ours(PROGRAMS.iter().filter(|p| p.0 == "phai-files" || p.0 == "phai-win").map(|p| (p.0.into(), p.1.into(), p.2.into(), 0)).collect(), 0);
+        let i = c.live().lists["ours"].rows.iter().position(|r| r.id == "phai-win").expect("listed where it is");
         assert!(!c.live().lists["ours"].rows[i].more.contains("ติดตั้ง"));
         c.live.lists.get_mut("ours").unwrap().chosen = Some(i);
         Program::chose(&mut c, "ours", i);

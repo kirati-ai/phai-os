@@ -62,7 +62,6 @@ apk tzdata
 /usr/local/bin/phai-files
 /usr/local/bin/phai-notes
 # both editions: an .exe double-clicked says, in Thai, that Phai does not open it (phai exe, 2026-12-14)
-/usr/local/bin/phai-win
 /usr/local/bin/phai-calc
 /usr/local/bin/phai-view
 /usr/local/bin/phai-help
@@ -91,7 +90,6 @@ apk foot
 # songs, films, and what opens each kind of file
 /usr/local/bin/phai-music
 /usr/local/bin/phai-player
-/usr/share/applications/phai-exe.desktop
 /usr/share/applications/phai-notes.desktop
 /usr/share/applications/phai-view.desktop
 /etc/xdg/mimeapps.list
@@ -123,7 +121,6 @@ apk dbus-openrc
 # the licences the CD carries, kept on the disk too (Phai OS's GPL-2.0, its NOTICE, the written offer for the source;
 # the family's programs'): the Preview's installed Desktop had none (2026-12-21)
 /usr/share/licenses/phai-os
-/usr/share/licenses/phai-phs
 apk font-noto
 apk font-noto-thai
 
@@ -136,8 +133,5 @@ apk xkeyboard-config
 apk xwayland
 apk firefox-esr
 
-# ภาษาไผ่ · PHS, with the source new sites are built on (server/tools/family.sh; not on a CD built from a clone of
-# phai-os alone). Building a new site takes Rust, which is on no CD since 2026-12-23 (docs/decisions.md): `apk add cargo`
-/usr/local/bin/phs
-/usr/local/share/phs
+# the versions of the family's programs the CD carries (`phai versions`; server/tools/family.sh)
 /usr/share/phai

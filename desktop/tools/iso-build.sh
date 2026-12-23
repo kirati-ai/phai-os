@@ -35,7 +35,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-win -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
@@ -59,7 +59,7 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ -f "$root/../phai-saphan/Cargo.toml" ]; then
 	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$desktop/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phaid phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-win phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
+for p in phai phaid phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 # เสียงของระบบ (phai-sound's chime.rs; the startup and shutdown are the ระนาดเอก the owner chose, ระนาด 2, 2026-12-21):
@@ -76,7 +76,7 @@ if [ "${PHAI_TEST_KEY:-}" = 1 ] || [ "${PHAI_GPU:-}" = 1 ]; then
 else
 	echo ">>> phai-display draws with the processor (no gpu feature: GPL-2.0, NOTICE)"
 fi
-# Phai's own programs from their own repositories, the same on both editions
+# What an earlier build left of the family's programs taken away, the same on both editions
 arch=x86_64
 test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1

@@ -164,7 +164,7 @@ pub fn opener_name(o: Opener) -> &'static str {
         Opener::Web => "เบราว์เซอร์ไผ่ · Phai Browser",
         Opener::Music => "เพลงไผ่ · Phai Music",
         Opener::Media => "วิดีโอไผ่ · Phai Video",
-        Opener::Windows => "แอป Windows · Wine",
+        Opener::Windows => "โปรแกรม Windows ไผ่ · Phai Windows Apps",
         Opener::Font => "ฟอนต์ · Fonts",
         Opener::Folder | Opener::None => "",
     }

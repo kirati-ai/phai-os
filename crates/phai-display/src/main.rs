@@ -905,13 +905,14 @@ mod desk {
     }
 
     /// A Windows program marked executable runs through `phai` (binfmt_misc, MZ), as a double-click
-    /// opens one; registered once a boot, where the kernel has binfmt_misc.
+    /// opens one; registered once a boot, where the kernel has binfmt_misc and phai-win is here
+    /// (on no CD since 2026-12-23): without it the kernel's own answer, "Exec format error", is the true one.
     fn windows_programs() {
         let dir = "/proc/sys/fs/binfmt_misc";
         if !std::path::Path::new(&format!("{dir}/register")).exists() {
             let _ = std::process::Command::new("mount").args(["-t", "binfmt_misc", "binfmt_misc", dir]).status();
         }
-        if std::path::Path::new(&format!("{dir}/phai-exe")).exists() || !std::path::Path::new("/usr/local/bin/phai").exists() {
+        if std::path::Path::new(&format!("{dir}/phai-exe")).exists() || !["/usr/local/bin/phai", "/usr/local/bin/phai-win"].iter().all(|p| std::path::Path::new(p).exists()) {
             return;
         }
         // Documentation/admin-guide/binfmt-misc.rst: :name:type:offset:magic:mask:interpreter:flags

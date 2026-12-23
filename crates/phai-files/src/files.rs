@@ -953,6 +953,12 @@ impl Files {
         }
         // Phai's own program first, then a temporary one, whichever this machine has
         let Some((cmd, args)) = pick_opener(opener, &on_path) else {
+            if opener == Opener::Windows {
+                // no CD has phai-win: say what is true, as คู่มือไผ่ does, not a program to go and look for
+                self.asking = Some(Ask::Nothing);
+                self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("{name} เป็นโปรแกรมของ Windows เปิดบนไผ่ไม่ได้ ลองหารุ่นสำหรับ Linux หรือโปรแกรมที่ทำงานเดียวกันในศูนย์โปรแกรมไผ่"), "ตกลง"));
+                return;
+            }
             let need = fsys::opener_name(opener);
             self.asking = Some(Ask::Nothing);
             self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("ต้องมี {need} จึงจะเปิด {name} ได้ แต่ยังไม่มีในเครื่องนี้"), "ตกลง"));
