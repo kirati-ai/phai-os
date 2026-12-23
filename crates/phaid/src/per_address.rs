@@ -12,8 +12,13 @@ pub const PER_ADDRESS: usize = 4;
 pub struct PerAddress(std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>);
 
 impl PerAddress {
-    /// One more from `ip`, unless it has PER_ADDRESS open already.
+    /// One more from `ip`, unless it has PER_ADDRESS open already. This machine itself is not held
+    /// to it: phai-web brings everyone's requests for /phai/ from there, and holds each address to
+    /// as many (its places.rs).
     pub fn take(&self, ip: IpAddr) -> bool {
+        if ip.is_loopback() {
+            return true;
+        }
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let n = m.entry(ip).or_insert(0);
         if *n >= PER_ADDRESS {
@@ -54,6 +59,9 @@ mod per_address_tests {
             per.give(a);
         }
         per.give(b);
+        let own: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!((0..100).all(|_| per.take(own)), "phai-web brings everyone from this machine");
+        (0..100).for_each(|_| per.give(own));
         assert!(per.0.lock().unwrap().is_empty(), "closed addresses are forgotten");
     }
 }

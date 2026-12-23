@@ -12,7 +12,7 @@
 //!   POST /count         how many bytes the body had (any size, chunked or not), read a piece at a time
 //!   GET  /slow?s=N      after N seconds
 //!   GET  /status?c=N    status N, no body
-//!   Upgrade: phai-echo  101, then every byte back until the asker stops
+//!   Upgrade: websocket  101, then every byte back until the asker stops
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -48,8 +48,8 @@ fn answer(s: TcpStream) -> std::io::Result<()> {
     let mut w = s.try_clone()?;
     let mut r = BufReader::new(s);
     let Ok(Some(req)) = phai_http::read_request_head(&mut r, &phai_http::Limits::default()) else { return Ok(()) };
-    if req.header("upgrade") == Some("phai-echo") {
-        w.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: phai-echo\r\nConnection: Upgrade\r\n\r\n")?;
+    if req.header("upgrade") == Some("websocket") {
+        w.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")?;
         let early = r.buffer().to_vec();
         w.write_all(&early)?;
         let mut raw = r.into_inner();
@@ -251,7 +251,7 @@ fn check(web: &str, host: &str, path: &str) -> i32 {
     let up = (|| -> std::io::Result<String> {
         let mut s = TcpStream::connect(web)?;
         s.set_read_timeout(Some(Duration::from_secs(10)))?;
-        s.write_all(format!("GET {p}/tunnel HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: phai-echo\r\n\r\nearly-").as_bytes())?;
+        s.write_all(format!("GET {p}/tunnel HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nearly-").as_bytes())?;
         let mut r = BufReader::new(s.try_clone()?);
         let res = phai_http::read_response_head(&mut r).map_err(|e| std::io::Error::other(e.to_string()))?;
         if res.status != 101 {
@@ -272,7 +272,7 @@ fn check(web: &str, host: &str, path: &str) -> i32 {
         Ok(String::from_utf8_lossy(&got).to_string())
     })();
     match up {
-        Ok(t) => say(t == "early-สวัสดี", format!("upgrade (phai-echo): {t}")),
+        Ok(t) => say(t == "early-สวัสดี", format!("upgrade (websocket): {t}")),
         Err(e) => say(false, format!("upgrade: {e}")),
     }
     // 6. a loop: a request that has been through this server

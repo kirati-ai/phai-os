@@ -473,7 +473,7 @@ pub fn route<'a>(s: &'a Settings, domain: &str, host: Option<&str>, path: &str) 
 /// Fields that belong to one connection, never passed on (RFC 9110 7.6.1), with those a request's
 /// own Connection names; and those phai-web writes itself (the body's framing, Expect, which it
 /// answers, and who asked, which only it knows).
-const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "proxy-authorization", "proxy-authenticate"];
+const HOP: [&str; 10] = ["http2-settings", "connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "proxy-authorization", "proxy-authenticate"];
 const OWN_FIELDS: [&str; 9] = ["content-length", "expect", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix", "forwarded", "via", "host"];
 
 /// The names a message's Connection field lists (they go no further either), in small letters.
@@ -481,11 +481,34 @@ fn connection_names(headers: &[(String, String)]) -> Vec<String> {
     headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("connection")).flat_map(|(_, v)| v.split(',')).map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).collect()
 }
 
-/// The protocol a request asks to change to (`Upgrade: websocket` with `Connection: upgrade`),
-/// when it asks: the connection then goes on as a tunnel once the program agrees (101).
-pub fn upgrade_of(headers: &[(String, String)]) -> Option<String> {
-    let up = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("upgrade")).map(|(_, v)| v.trim().to_string())?;
-    (!up.is_empty() && !up.contains(['\r', '\n']) && connection_names(headers).iter().any(|t| t == "upgrade")).then_some(up)
+/// The one protocol a connection may change to through this server.
+pub const WEBSOCKET: &str = "websocket";
+
+/// Whether a request asks to change to WebSocket as RFC 6455 4.1 says it must: `Upgrade: websocket`
+/// alone with `Connection: upgrade`, a GET of HTTP/1.1 (RFC 9110 7.8: an Upgrade in HTTP/1.0 is
+/// ignored) without a body. The connection then goes on as a tunnel once the program agrees
+/// ([`agreed`]). Any other Upgrade is not passed on and the request is an ordinary one: in a tunnel
+/// of another protocol (h2c: HTTP/2 without TLS) the asker could send requests this server never
+/// sees, to any path of the program and with an X-Forwarded-For of its own.
+pub fn wants_websocket(req: &phai_http::Request) -> bool {
+    let up: Vec<&str> = req.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("upgrade")).map(|(_, v)| v.trim()).collect();
+    let bare = matches!(phai_http::request_framing(req), Ok(phai_http::Framing::None | phai_http::Framing::Length(0)));
+    req.method == "GET" && req.minor >= 1 && bare && matches!(up.as_slice(), [u] if u.eq_ignore_ascii_case(WEBSOCKET)) && connection_names(&req.headers).iter().any(|t| t == "upgrade")
+}
+
+/// Whether a program's 101 changes to WebSocket: it must name that one protocol (RFC 9110 7.8:
+/// never one that was not asked for). Anything else is no tunnel.
+pub fn agreed(headers: &[(String, String)]) -> bool {
+    let up: Vec<&str> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("upgrade")).map(|(_, v)| v.trim()).collect();
+    matches!(up.as_slice(), [u] if u.eq_ignore_ascii_case(WEBSOCKET))
+}
+
+/// A field that a program reading names as CGI does (`-` and other signs as `_`) would take for
+/// one this server alone may say, or for one of the connection: `X_Forwarded_For`,
+/// `Transfer_Encoding`. And Proxy, which there becomes HTTP_PROXY (httpoxy). `name` in small letters.
+fn passes_for_ours(name: &str) -> bool {
+    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    name == "proxy" || (plain != name && (HOP.contains(&plain.as_str()) || OWN_FIELDS.contains(&plain.as_str())))
 }
 
 /// This server's own mark in Via: a request that already carries it has come round (508).
@@ -530,23 +553,23 @@ pub fn pass_target(site: &Site, path: &str, query: &str, rest: &str) -> String {
 /// without those of this connection, Host as it was asked (the program's own links and checks of
 /// Origin need it), who asked (X-Forwarded-For/-Host/-Proto, Forwarded of RFC 7239: those the
 /// asker sent are dropped, it could say anything), the site's path (X-Forwarded-Prefix), Via with
-/// this server's mark, and the body's framing. `Err(508)`: the request has passed here before,
+/// this server's mark, the body's framing, and the change to WebSocket when `websocket`
+/// ([`wants_websocket`]). `Err(508)`: the request has passed here before,
 /// or through more than eight such servers (a loop of sites passing to each other).
 #[allow(clippy::too_many_arguments)]
-pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer: &str, host: Option<&str>, site: &Site, server: &str, body: phai_http::Framing, https: bool) -> Result<String, u16> {
+pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer: &str, host: Option<&str>, site: &Site, server: &str, body: phai_http::Framing, https: bool, websocket: bool) -> Result<String, u16> {
     let vias: Vec<String> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("via")).flat_map(|(_, v)| v.split(',')).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     let mark = via_mark(server);
     if vias.iter().any(|v| *v == mark) || vias.len() >= 8 {
         return Err(508);
     }
     let named = connection_names(headers);
-    let upgrade = upgrade_of(headers);
     let mut out = format!("{method} {target} HTTP/1.1\r\n");
     let host_field = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("host")).map(|(_, v)| v.as_str()).unwrap_or(server);
     out += &format!("Host: {host_field}\r\n");
     for (n, v) in headers {
         let l = n.to_ascii_lowercase();
-        if HOP.contains(&l.as_str()) || OWN_FIELDS.contains(&l.as_str()) || named.contains(&l) {
+        if HOP.contains(&l.as_str()) || OWN_FIELDS.contains(&l.as_str()) || named.contains(&l) || passes_for_ours(&l) {
             continue;
         }
         out += &format!("{}: {v}\r\n", capitals(n));
@@ -566,9 +589,10 @@ pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer:
         phai_http::Framing::Chunked => out += "Transfer-Encoding: chunked\r\n",
         _ => {}
     }
-    match upgrade {
-        Some(u) => out += &format!("Upgrade: {u}\r\nConnection: Upgrade\r\n"),
-        None => out += "Connection: close\r\n",
+    if websocket {
+        out += &format!("Upgrade: {WEBSOCKET}\r\nConnection: Upgrade\r\n");
+    } else {
+        out += "Connection: close\r\n";
     }
     out += "\r\n";
     Ok(out)
@@ -919,6 +943,11 @@ fn page(title: &str, body: &str) -> String {
     format!("<!DOCTYPE html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main>{body}</main></body></html>\n", esc(title))
 }
 
+/// The page of a server whose places are all held (503, [`places`]).
+pub fn busy_page() -> String {
+    page("เว็บนี้มีคนใช้เต็ม", "<h1>เว็บนี้มีคนใช้เต็ม</h1><p>รอสักครู่แล้วเปิดใหม่อีกครั้ง</p><p class=\"dim\">503</p>")
+}
+
 /// This server's own first page when no site is its first page: its sites, and its admin pages.
 pub fn welcome(server: &str, domain: &str, s: &Settings) -> String {
     let mut list = String::new();
@@ -1057,6 +1086,7 @@ pub fn remove_site(text: &str, id: &str) -> String {
 }
 
 pub mod fastcgi;
+pub mod places;
 
 #[cfg(test)]
 mod tests;

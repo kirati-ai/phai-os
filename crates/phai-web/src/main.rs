@@ -45,6 +45,7 @@ mod linux {
 #[cfg(target_os = "linux")]
 mod linux {
     use phai_http::{Request, Response};
+    use phai_web::places::{No, Places, Seat, PER_ADDRESS};
     use phai_web::*;
     use std::collections::HashMap;
     use std::fs::File;
@@ -52,13 +53,14 @@ mod linux {
     use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
     use std::os::unix::net::UnixStream;
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, RwLock};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     const DNS_SETTINGS: &str = "/etc/phai/dns.conf";
     const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
-    const MAX_CONNECTIONS: usize = 256;
+    /// A request waits this long for a place when all are held, then the page of a full server.
+    const PLACE_SECONDS: u64 = 10;
     const REQUEST_SECONDS: u64 = 10;
     /// One write of a file's piece may wait this long for a slow reader.
     const WRITE_SECONDS: u64 = 30;
@@ -114,7 +116,12 @@ mod linux {
         fn setgid(gid: u32) -> i32;
         fn setuid(uid: u32) -> i32;
         fn getuid() -> u32;
+        fn setrlimit(what: i32, limit: *const [u64; 2]) -> i32;
     }
+    const RLIMIT_NOFILE: i32 = 7;
+    /// Open files at most: every place held (320) with what each opens (HTTPS and a program
+    /// behind it: about 10), where Linux's usual 1024 would be used up first.
+    const OPEN_FILES: u64 = 8192;
     const SIGHUP: i32 = 1;
     const SIGINT: i32 = 2;
     const SIGPIPE: i32 = 13;
@@ -149,7 +156,9 @@ mod linux {
         tls: RwLock<Option<Arc<phai_tls::server::ServerConfig>>>,
         stats: Mutex<(Stats, bool)>,
         logs: Mutex<HashMap<String, (File, u64)>>,
-        active: AtomicUsize,
+        places: Arc<Places>,
+        /// When an address held back was last said in the log, and how many since.
+        said: Mutex<(Option<Instant>, u64)>,
         offset: AtomicI32,
     }
     use std::sync::atomic::AtomicI32;
@@ -270,6 +279,9 @@ mod linux {
             signal(SIGPIPE, ignore);
             signal(SIGTERM, on_stop);
             signal(SIGINT, on_stop);
+            if setrlimit(RLIMIT_NOFILE, &[OPEN_FILES, OPEN_FILES]) != 0 {
+                log(&format!("the limit of open files stays as it was: {}", io::Error::last_os_error()));
+            }
         }
         let (who, name) = who().ok_or("neither phai-web nor nobody in /etc/passwd")?;
         own_dir(RUN, who, 0o755).map_err(|e| format!("{RUN}: {e}"))?;
@@ -323,7 +335,8 @@ mod linux {
             tls: RwLock::new(tls),
             stats: Mutex::new((Stats::from_json(&std::fs::read_to_string(STATS).unwrap_or_default()), false)),
             logs: Mutex::new(HashMap::new()),
-            active: AtomicUsize::new(0),
+            places: Arc::new(Places::default()),
+            said: Mutex::new((None, 0)),
             offset: AtomicI32::new(phai_sys::tz::local_offset(now() as i64)),
         });
         let plain = std::iter::once(v4).chain(v6).map(|l| (l, false));
@@ -413,9 +426,6 @@ mod linux {
 
     fn accept(l: TcpListener, shared: Arc<Shared>, https: bool) {
         loop {
-            while shared.active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                std::thread::sleep(Duration::from_millis(20));
-            }
             let (s, peer) = match l.accept() {
                 Ok(x) => x,
                 Err(_) => {
@@ -423,19 +433,53 @@ mod linux {
                     continue;
                 }
             };
-            shared.active.fetch_add(1, Ordering::SeqCst);
-            let sh = shared.clone();
-            let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
-                if https {
-                    secure(s, peer, &sh);
-                } else {
-                    answer(s, peer, &sh, false);
+            // every place held: this one waits here, those after it in the kernel's queue
+            let seat = loop {
+                match shared.places.come(peer.ip()) {
+                    Err(No::Full) => std::thread::sleep(Duration::from_millis(20)),
+                    x => break x,
                 }
-                sh.active.fetch_sub(1, Ordering::SeqCst);
+            };
+            let Ok(seat) = seat else {
+                refuse(s, https);
+                crowded(&shared, &peer);
+                continue;
+            };
+            let sh = shared.clone();
+            // the place goes back when the thread ends, or was never begun
+            let _ = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
+                let seat = Arc::new(seat);
+                if https {
+                    secure(s, peer, &sh, &seat);
+                } else {
+                    answer(s, peer, &sh, false, &seat);
+                }
             });
-            if spawned.is_err() {
-                shared.active.fetch_sub(1, Ordering::SeqCst);
-            }
+        }
+    }
+
+    /// Tells a connection that gets no place, never waiting for it: over HTTP the page of a full
+    /// server when it fits in the socket, over HTTPS only the end (a handshake is work).
+    fn refuse(mut s: TcpStream, https: bool) {
+        if !https && s.set_nonblocking(true).is_ok() {
+            let _ = busy().write_to(&mut s, now(), false);
+            let _ = s.shutdown(Shutdown::Write);
+            // what it had sent, read: closing with it unread would take our page back (a reset)
+            let _ = s.read(&mut [0u8; 8192]);
+        }
+    }
+
+    fn busy() -> Response {
+        page(503, busy_page()).with("Retry-After", "10")
+    }
+
+    /// Says in the log which address was held back, at most once a minute.
+    fn crowded(shared: &Shared, peer: &SocketAddr) {
+        let mut m = shared.said.lock().unwrap_or_else(|e| e.into_inner());
+        m.1 += 1;
+        if m.0.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+            log(&format!("crowded: {} holds {PER_ADDRESS} connections or more and gets no more now ({} refused since the last line)", peer_ip(peer), m.1));
+            *m = (Some(Instant::now()), 0);
         }
     }
 
@@ -472,7 +516,7 @@ mod linux {
     }
 
     /// One request on `s` (`https`: the plain end of a TLS connection's relay) and its answer.
-    fn answer<C: Conn>(s: C, peer: SocketAddr, shared: &Shared, https: bool) {
+    fn answer<C: Conn>(s: C, peer: SocketAddr, shared: &Shared, https: bool, seat: &Seat) {
         let started = Instant::now();
         let _ = s.read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
         let _ = s.write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
@@ -495,6 +539,14 @@ mod linux {
         let head = req.method == "HEAD";
         let host = host_of(req.header("host"));
         let route = route(&k.settings, &k.domain, host.as_deref(), &req.path);
+        // all places held: this one was let in to be heard, and only /phai/ is answered from there
+        if !matches!(route, Route::Phai) && !seat.settle(Duration::from_secs(PLACE_SECONDS)) {
+            let _ = busy().write_to(&mut w, now(), head);
+            let _ = w.close(Shutdown::Both);
+            return;
+        }
+        // its body has its whole time from here, not what the wait for a place left of it
+        r.get_mut().until = Instant::now() + Duration::from_secs(REQUEST_SECONDS);
         // a site that is HTTPS only sends HTTP there (while this server has HTTPS to give):
         // 301 for a page, 308 for anything else, which keeps the method and the body
         if !https && route.site().is_some_and(|s| s.https_only) && shared.tls.read().unwrap_or_else(|e| e.into_inner()).is_some() {
@@ -528,7 +580,8 @@ mod linux {
                 (site.id.clone(), st, n)
             }
             Route::Phai => {
-                let res = to_phaid(&req, &peer, https).unwrap_or_else(|_| page(502, error_page(502)));
+                let turn = seat.phai(Duration::from_secs(PLACE_SECONDS));
+                let res = if turn.is_none() { Ok(busy()) } else { to_phaid(&req, &peer, https) }.unwrap_or_else(|_| page(502, error_page(502)));
                 let _ = res.write_to(&mut w, now(), head);
                 let _ = w.close(Shutdown::Both);
                 return;
@@ -661,9 +714,9 @@ mod linux {
             return (send(w, page(405, error_page(405)), head), 0);
         }
         let Ok(body) = phai_http::request_framing(req) else { return (send(w, page(400, error_page(400)), head), 0) };
-        let upgrade = upgrade_of(&req.headers);
+        let websocket = wants_websocket(req);
         let target = pass_target(site, &req.path, &req.query, rest);
-        let text = match pass_head(&req.method, &target, &req.headers, &peer_ip(peer), host, site, &k.server, body, https) {
+        let text = match pass_head(&req.method, &target, &req.headers, &peer_ip(peer), host, site, &k.server, body, https, websocket) {
             Ok(t) => t,
             Err(st) => return fail(w, st),
         };
@@ -730,10 +783,11 @@ mod linux {
             back.headers.push(("Server".into(), SERVER.into()));
         }
         if res.status == 101 {
-            // a 101 not asked for is the program's mistake
-            let Some(asked) = upgrade else { return fail(w, 502) };
-            let proto = res.header("upgrade").map(str::to_string).unwrap_or(asked);
-            back.headers.push(("Upgrade".into(), proto));
+            // a 101 not asked for, or to something else than was asked, is the program's mistake
+            if !websocket || !agreed(&res.headers) {
+                return fail(w, 502);
+            }
+            back.headers.push(("Upgrade".into(), WEBSOCKET.into()));
             back.headers.push(("Connection".into(), "Upgrade".into()));
             if w.write_all(&back.head_framed(now(), Framing::None)).is_err() {
                 return (101, 0);
@@ -1071,7 +1125,7 @@ mod linux {
     /// An HTTPS connection: the TLS handshake, then a relay between the TLS records and a plain
     /// socket pair, whose other end is answered by [`answer`] in a thread of its own exactly as
     /// HTTP is. No certificate yet: the connection is closed.
-    fn secure(s: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) {
+    fn secure(s: TcpStream, peer: SocketAddr, shared: &Arc<Shared>, seat: &Arc<Seat>) {
         use std::os::fd::AsRawFd;
         let cfg = shared.tls.read().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(cfg) = cfg else {
@@ -1091,8 +1145,8 @@ mod linux {
         until.set(None);
         let _ = raw.set_read_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
         let Ok((mine, theirs)) = UnixStream::pair() else { return };
-        let sh = shared.clone();
-        let Ok(inner) = std::thread::Builder::new().stack_size(256 << 10).spawn(move || answer(theirs, peer, &sh, true)) else { return };
+        let (sh, seat) = (shared.clone(), seat.clone());
+        let Ok(inner) = std::thread::Builder::new().stack_size(256 << 10).spawn(move || answer(theirs, peer, &sh, true, &seat)) else { return };
         relay(&mut tls, raw.as_raw_fd(), &mine);
         drop(mine);
         let _ = tls.close();

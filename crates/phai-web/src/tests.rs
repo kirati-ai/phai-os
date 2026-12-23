@@ -336,7 +336,7 @@ fn head_of(t: &str) -> (String, Vec<(String, String)>) {
 fn the_head_passed_on() {
     let s = Settings::parse("[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap();
     let (_, h) = head_of("POST /api/x HTTP/1.1\r\nHost: office-srv\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nKeep-Alive: 5\r\nX-Forwarded-For: 6.6.6.6\r\nCookie: a=b\r\nExpect: 100-continue\r\nContent-Length: 3\r\nUser-Agent: t\r\n\r\n");
-    let out = pass_head("POST", "/x", &h, "192.168.50.100", Some("office-srv"), &s.sites[0], "office-srv", phai_http::Framing::Length(3), false).unwrap();
+    let out = pass_head("POST", "/x", &h, "192.168.50.100", Some("office-srv"), &s.sites[0], "office-srv", phai_http::Framing::Length(3), false, false).unwrap();
     let mut r = out.as_bytes();
     let req = phai_http::read_request_head(&mut r, &phai_http::Limits::default()).unwrap().unwrap();
     assert_eq!((req.method.as_str(), req.target.as_str()), ("POST", "/x"));
@@ -355,20 +355,61 @@ fn the_head_passed_on() {
     assert_eq!(req.header("user-agent"), Some("t"));
     // WebSocket: the Upgrade asked for is passed on with it
     let (_, h) = head_of("GET /api/ws HTTP/1.1\r\nHost: office-srv\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\nSec-WebSocket-Version: 13\r\n\r\n");
-    let out = pass_head("GET", "/ws", &h, "::1", None, &s.sites[0], "office-srv", phai_http::Framing::None, false).unwrap();
+    let out = pass_head("GET", "/ws", &h, "::1", None, &s.sites[0], "office-srv", phai_http::Framing::None, false, true).unwrap();
     assert!(out.contains("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"), "{out}");
     assert!(out.to_ascii_lowercase().contains("\r\nsec-websocket-key: abc\r\n") && out.contains("for=\"[::1]\""), "{out}");
-    assert_eq!(upgrade_of(&h).as_deref(), Some("websocket"));
-    // Upgrade without Connection: upgrade is not an upgrade
-    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\r\n");
-    assert_eq!(upgrade_of(&h), None);
     // round and round: 508
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other, 1.1 office-srv (Phai Web)\r\n\r\n");
-    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false), Err(508));
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false, false), Err(508));
     let (_, h) = head_of(&format!("GET / HTTP/1.1\r\nHost: x\r\nVia: {}\r\n\r\n", (0..8).map(|i| format!("1.1 p{i}")).collect::<Vec<_>>().join(", ")));
-    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false), Err(508));
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false, false), Err(508));
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other\r\n\r\n");
-    assert!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false).unwrap().contains("Via: 1.1 other, 1.1 office-srv (Phai Web)\r\n"));
+    assert!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false, false).unwrap().contains("Via: 1.1 other, 1.1 office-srv (Phai Web)\r\n"));
+}
+
+/// WebSocket and nothing else changes a connection: h2c, a list, two fields, HTTP/1.0, a body, no
+/// `Connection: upgrade` are ordinary requests, their Upgrade never passed on (what a tunnel would
+/// hide from this server: requests to any path, an X-Forwarded-For of the asker's own).
+#[test]
+fn only_websocket_changes_a_connection() {
+    let site = &Settings::parse("[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap().sites[0];
+    let want = |t: &str| {
+        let req = phai_http::read_request_head(&mut t.as_bytes(), &phai_http::Limits::default()).unwrap().unwrap();
+        let ws = wants_websocket(&req);
+        let out = pass_head(&req.method, "/", &req.headers, "1.2.3.4", None, site, "s", phai_http::request_framing(&req).unwrap(), false, ws).unwrap().to_ascii_lowercase();
+        assert_eq!(out.contains("\r\nupgrade:"), ws, "{out}");
+        assert_eq!(out.contains("\r\nconnection: close\r\n"), !ws, "{out}");
+        assert!(!out.contains("h2c") && !out.contains("http2-settings"), "{out}");
+        ws
+    };
+    assert!(want("GET / HTTP/1.1\r\nHost: x\r\nConnection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\n\r\n"));
+    assert!(want("GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nContent-Length: 0\r\n\r\n"));
+    for t in [
+        "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMA\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket, h2c\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nUpgrade: h2c\r\n\r\n",
+        "GET / HTTP/1.0\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        "POST / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nContent-Length: 2\r\n\r\nab",
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    ] {
+        assert!(!want(t), "{t}");
+    }
+    let up = |v: &[&str]| agreed(&v.iter().map(|v| ("upgrade".to_string(), v.to_string())).collect::<Vec<_>>());
+    assert!(up(&["websocket"]) && up(&["WebSocket"]));
+    assert!(!up(&[]) && !up(&["h2c"]) && !up(&["websocket, h2c"]) && !up(&["websocket", "h2c"]));
+}
+
+/// Names that a program reading them as CGI does would take for this server's own.
+#[test]
+fn a_name_that_passes_for_ours_is_not_passed_on() {
+    let site = &Settings::parse("[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap().sites[0];
+    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nX_Forwarded_For: 6.6.6.6\r\nX-Forwarded_Proto: evil\r\nX.Forwarded.Host: evil\r\nTransfer_Encoding: evil\r\nContent_Length: 9\r\nProxy: http://evil\r\nMy_Own: kept\r\nX-Real-Thing: kept\r\n\r\n");
+    let out = pass_head("GET", "/", &h, "1.2.3.4", None, site, "s", phai_http::Framing::None, false, false).unwrap();
+    assert!(!out.contains("evil") && !out.contains("6.6.6.6") && !out.to_ascii_lowercase().contains("content_length"), "{out}");
+    assert_eq!(out.matches("kept").count(), 2, "the program's own names, `_` too, stay: {out}");
 }
 
 /// The program's answer's fields going back: its connection's and its framing's gone.
@@ -413,7 +454,7 @@ fn https_only_and_where_http_goes() {
     assert_eq!(https_location(None, "office-srv", "*"), "https://office-srv/");
     // the program is told the request came over HTTPS
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: erp\r\n\r\n");
-    let out = pass_head("GET", "/", &h, "192.168.50.100", Some("erp"), &s.sites[0], "office-srv", phai_http::Framing::None, true).unwrap();
+    let out = pass_head("GET", "/", &h, "192.168.50.100", Some("erp"), &s.sites[0], "office-srv", phai_http::Framing::None, true, false).unwrap();
     assert!(out.contains("X-Forwarded-Proto: https\r\n") && out.contains(";proto=https\r\n"), "{out}");
 }
 
