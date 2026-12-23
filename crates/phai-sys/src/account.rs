@@ -147,7 +147,8 @@ pub fn system_user(user: &str, home: &str) -> Result<(u32, u32), String> {
         if o.status.success() {
             Ok(())
         } else {
-            Err(format!("{}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()))
+            // how it ended too: one ended by a signal says nothing of its own
+            Err(format!("{}: {} ({})", args.join(" "), String::from_utf8_lossy(&o.stderr).trim(), o.status))
         }
     };
     if !has("/etc/group") {
