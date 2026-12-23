@@ -1045,9 +1045,16 @@ mod tests {
     fn both_editions_have_wifi() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
-        for f in ["etc/init.d/phai-wifi", "etc/iwd/main.conf"] {
-            assert_eq!(read(&format!("server/iso/overlay/{f}")), read(&format!("desktop/iso/overlay/{f}")), "{f}");
-        }
+        let f = "etc/init.d/phai-wifi";
+        assert_eq!(read(&format!("server/iso/overlay/{f}")), read(&format!("desktop/iso/overlay/{f}")), "{f}");
+        // the same settings but one: the Server's card stays awake, the Desktop's saves its battery
+        let set = |id: &str| -> Vec<String> {
+            read(&format!("{id}/iso/overlay/etc/iwd/main.conf")).lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+        };
+        let mut desktop = set("desktop");
+        assert!(!desktop.iter().any(|l| l.starts_with("PowerSaveDisable")));
+        desktop.push("PowerSaveDisable=*".into());
+        assert_eq!(set("server"), desktop);
         for e in [Edition::Server, Edition::Desktop] {
             let (files, list, id) = (e.copies(), role(e), e.id());
             for f in ["/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf"] {
