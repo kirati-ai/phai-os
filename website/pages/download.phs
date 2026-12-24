@@ -9,7 +9,7 @@
         <p class="kicker"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#install"/></svg><?t "ดาวน์โหลด" | "Download" ?></p>
       <h1 class="headline"><?t "แผ่นติดตั้งระบบปฏิบัติการไผ่" | "Phai OS's install images" ?></h1>
       </div>
-      <a class="gh" href="https://github.com/kirati-ai/phai-os" title="<?t "ดูโค้ดและความคืบหน้าบน GitHub" | "The code and its progress on GitHub" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#share"/></svg>GitHub</a>
+      <a rel="noopener" target="_blank" class="gh" href="https://github.com/kirati-ai/phai-os" title="<?t "ดูโค้ดและความคืบหน้าบน GitHub" | "The code and its progress on GitHub" ?>"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#share"/></svg>GitHub</a>
     </div>
     <p class="lede"><?t "แผ่นเดียวติดตั้งได้โดยไม่ต้องต่อเน็ต ไฟล์ .iso เขียนลง USB หรือเปิดในเครื่องเสมือนได้" | "One image installs with no internet: an .iso to write to a USB stick or open in a virtual machine." ?></p>
     <p class="lede"><b><?t "รุ่นทดลอง (Preview)" | "This is a Preview." ?></b> <?t "ใช้ลองเท่านั้น ใช้ในวงแลน อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย และการติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก" | "For trying only, on a LAN, never open to the internet. Data may be lost, and installing erases the whole disk you choose." ?></p>

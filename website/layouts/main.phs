@@ -29,7 +29,7 @@
       <?phs } else { ?>
       <a class="lang" href="<?= req.lang_href("en") ?>" hreflang="en" lang="en" title="Read in English">EN</a>
       <?phs } ?>
-      <a class="pill" href="https://github.com/kirati-ai/phai-os" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.3-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.3 5.8 2.6 5.8 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>GitHub</a>
+      <a target="_blank" class="pill" href="https://github.com/kirati-ai/phai-os" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.3-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.3 5.8 2.6 5.8 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>GitHub</a>
     </nav>
   </div>
 </header>
@@ -42,7 +42,7 @@
       <a class="brand" href="/"><img src="<?= BUILD.asset("/logo.svg") ?>" alt="" width="26" height="26"><span><b><?t "ระบบปฏิบัติการไผ่" | "Phai OS" ?></b><small>PHAI OS</small></span></a>
     </div>
     <p class="gift"><?t "เราเรียนรู้มามากจากซอฟต์แวร์ที่คนอื่นแบ่งปัน จึงให้ซอฟต์แวร์ตระกูลไผ่แก่ทุกคนเป็นวิทยาทาน ใช้ เรียน และต่อยอดได้ฟรี" | "We have learned a great deal from software others shared, so we give the Phai family of software to everyone as a gift of knowledge: free to use, to learn from and to build on." ?></p>
-    <p class="copy">Copyright © 2026 Phai Family by <a href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>) · <?t "ชื่อและเครื่องหมายไผ่สงวนไว้" | "The name and mark Phai are reserved" ?></p>
+    <p class="copy">Copyright © 2026 Phai Family by <a rel="noopener" target="_blank" href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>) · <?t "ชื่อและเครื่องหมายไผ่สงวนไว้" | "The name and mark Phai are reserved" ?></p>
   </div>
 </footer>
 </body>

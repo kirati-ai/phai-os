@@ -23,6 +23,6 @@
   <a href="<?= req.lang_href("en") ?>" hreflang="en" lang="en">English</a>
   <?phs } ?>
 </main>
-<footer>Copyright © 2026 Phai Family by <a href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>)</footer>
+<footer>Copyright © 2026 Phai Family by <a rel="noopener" target="_blank" href="https://www.monrak.net/">Monrak Net</a> (<?t "กีรติ กิจติคุณ" | "Kirati Kittikhun" ?>)</footer>
 </body>
 </html>

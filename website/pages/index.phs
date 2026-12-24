@@ -15,7 +15,7 @@
     <div class="links small">
       <a class="more" href="/programs"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#grid"/></svg><?t "รายการโปรแกรม" | "The programs" ?> ›</a>
       <a class="more" href="/install"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#help"/></svg><?t "วิธีติดตั้ง" | "How to install" ?> ›</a>
-      <a class="more" href="https://github.com/kirati-ai/phai-os"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#file"/></svg><?t "ดูซอร์สโค้ด" | "See the source" ?> ›</a>
+      <a rel="noopener" target="_blank" class="more" href="https://github.com/kirati-ai/phai-os"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#file"/></svg><?t "ดูซอร์สโค้ด" | "See the source" ?> ›</a>
     </div>
   </div>
   <div class="gallery" data-gallery>
@@ -214,7 +214,7 @@
         <li><svg class="i big" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#clock"/></svg><b><?t "เครื่องเก่า" | "Older machines" ?></b><span><?t "ใช้หน่วยความจำน้อย" | "little memory needed" ?><sup><a href="#n3" class="info" aria-label="<?t "หมายเหตุ" | "Note" ?>">i</a></sup></span><div class="svc-more" hidden><ul><li><?t "ไม่มีอะไรแอบทำงานเบื้องหลัง แรมคืนทันทีที่เลิกใช้" | "Nothing runs quietly behind; memory goes back the moment it is done with." ?></li><li><?t "หลังเข้าระบบ เดสก์ท็อปทั้งเครื่องใช้แรม 195 MiB บนโน้ตบุ๊กจริงแรม 8 GB และ 125 MiB บนเครื่องจำลองแรม 1.5 GB" | "After logging in the whole Desktop used 195 MiB on a real laptop with 8 GB, 125 MiB on a virtual machine with 1.5 GB." ?></li><li><?t "เซิร์ฟเวอร์บูตได้ที่แรม 1 GB เดสก์ท็อปใช้ลื่นที่ 2 GB" | "The Server boots on 1 GB; the Desktop is smooth on 2 GB." ?></li></ul><dl><dt><?t "วัดที่" | "Measured on" ?></dt><dd><?t "โน้ตบุ๊ก Dell Vostro 14-5459 และเครื่องจำลอง" | "a Dell Vostro 14-5459 laptop and a virtual machine" ?></dd></dl></div></li>
       </ul>
       <p class="soon"><?t "ยังไม่เปิดให้ดาวน์โหลด" | "Not yet out to download" ?><sup><a href="#n1" class="info" aria-label="<?t "หมายเหตุ" | "Note" ?>">i</a></sup></p>
-      <a class="cta" href="https://github.com/kirati-ai/phai-os"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#share"/></svg><?t "ติดตามบน GitHub" | "Follow on GitHub" ?></a>
+      <a rel="noopener" target="_blank" class="cta" href="https://github.com/kirati-ai/phai-os"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#share"/></svg><?t "ติดตามบน GitHub" | "Follow on GitHub" ?></a>
     </div>
   </div>
 </section>
