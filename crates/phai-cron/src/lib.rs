@@ -79,5 +79,5 @@ pub fn kept_output(out: &[u8]) -> (String, bool) {
 /// A login name a crontab may be named after (BusyBox's `cron.update` and editors' leftovers,
 /// `root~`, `.root.swp`, are not).
 pub fn person_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 32 && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    phai_sys::login::good(name)
 }

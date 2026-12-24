@@ -280,9 +280,9 @@ fn no(s: u32) -> Answer {
 
 impl Connection {
     /// The person of a signed-in session.
-    fn user_of(&self, session: u64) -> Option<String> {
+    pub(super) fn user_of(&self, session: u64) -> Option<String> {
         match self.sessions.get(&session) {
-            Some(Session::Valid { user, .. }) => Some(user.to_lowercase()),
+            Some(Session::Valid { user, .. }) => Some(user.clone()),
             _ => None,
         }
     }

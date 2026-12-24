@@ -12,6 +12,7 @@ pub mod home;
 pub mod ifaces;
 pub mod init;
 pub mod listen;
+pub mod login;
 pub mod medium;
 pub mod notify;
 pub mod packages;

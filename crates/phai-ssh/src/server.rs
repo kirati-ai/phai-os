@@ -614,8 +614,10 @@ impl Conn {
         let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
         let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
         let address = self.address();
-        let user = auth::find_user(&passwd, &name);
-        let entry = auth::shadow_entry(&shadow, &name);
+        // the account it names; `name` stays as it was sent, for the client's signature is over that
+        let login = auth::login_of(&passwd, &name).unwrap_or_default();
+        let user = auth::find_user(&passwd, &login);
+        let entry = auth::shadow_entry(&shadow, &login);
         // a real account: in passwd and shadow, not locked, not expired, its shell there, let
         // in by AllowUsers/DenyUsers/AllowGroups/DenyGroups
         let real = match (&user, &entry) {
@@ -651,7 +653,7 @@ impl Conn {
             methods.push("keyboard-interactive");
         }
         match method.as_str() {
-            "keyboard-interactive" if methods.contains(&"keyboard-interactive") => self.at_the_door(&name),
+            "keyboard-interactive" if methods.contains(&"keyboard-interactive") => self.at_the_door(&login),
             "publickey" if methods.contains(&"publickey") => {
                 let has_sig = r.boolean().map_err(e)?;
                 let alg = r.text().map_err(e)?;

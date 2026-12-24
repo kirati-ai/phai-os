@@ -267,10 +267,9 @@ pub fn shareable(dir: &str) -> bool {
     !d.is_empty() && !SYSTEM_FOLDERS.iter().any(|s| covers(&s[1..], &d[1..]) || covers(&d[1..], &s[1..]))
 }
 
-/// A login or a group's name.
+/// A login or a group's name (Phai's one rule: `phai_sys::login`).
 pub fn good_name(n: &str) -> bool {
-    let b = n.as_bytes();
-    !b.is_empty() && b.len() <= 32 && (b[0].is_ascii_lowercase() || b[0] == b'_') && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
+    phai_sys::login::good(n)
 }
 
 /// A share's name: letters, digits, '_', '-' and '.', starting with a letter or digit, at most 32
@@ -294,12 +293,6 @@ pub fn good_path(p: &str) -> bool {
 fn covers(a: &str, b: &str) -> bool {
     a.is_empty() || a == b || (b.len() > a.len() && b.starts_with(a) && b.as_bytes()[a.len()] == b'/')
 }
-
-/// The Linux names a directory name may not take (Alpine's own accounts and groups, and the
-/// usual ones), on top of those `phaid` finds in /etc/passwd and /etc/group.
-pub const SYSTEM_NAMES: &[&str] = &[
-    OFFICE, "root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "man", "postmaster", "cron", "ftp", "sshd", "at", "squid", "xfs", "games", "cyrus", "vpopmail", "ntp", "smmsp", "guest", "nobody", "nogroup", "wheel", "users", "sys", "tty", "disk", "mem", "kmem", "floppy", "audio", "cdrom", "dialout", "tape", "video", "netdev", "kvm", "input", "render", "readproc", "abuild", "utmp", "ping", "shadow", "www-data", "messagebus", "polkitd", "dhcp", "chrony", "nginx", "apache", "mysql", "postgres", "plugdev", "lpadmin", "scanner", "sgx", "seat",
-];
 
 /// The directory.
 #[derive(Debug, Clone)]
@@ -326,7 +319,7 @@ impl Default for Directory {
 impl Directory {
     /// A new directory: only the admins' group.
     pub fn new() -> Directory {
-        let mut d = Directory { people: BTreeMap::new(), groups: BTreeMap::new(), shares: BTreeMap::new(), policies: BTreeMap::new(), next_id: FIRST_ID + 1, reserved: SYSTEM_NAMES.iter().map(|s| s.to_string()).collect(), groups_of: BTreeMap::new() };
+        let mut d = Directory { people: BTreeMap::new(), groups: BTreeMap::new(), shares: BTreeMap::new(), policies: BTreeMap::new(), next_id: FIRST_ID + 1, reserved: phai_sys::login::RESERVED.iter().chain(&[OFFICE]).map(|s| s.to_string()).collect(), groups_of: BTreeMap::new() };
         d.groups.insert(ADMINS.into(), Group { name: ADMINS.into(), display: "ผู้ดูแลออฟฟิศ".into(), gid: FIRST_ID, people: BTreeSet::new(), groups: BTreeSet::new() });
         d
     }

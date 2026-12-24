@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+phai-sys = { path = "../phai-sys" }
 phai-crypto = { path = "../phai-crypto" }
 phai-json = { path = "../phai-json" }
 # the gate's page, ทางเข้าออฟฟิศ (gate.phf, designed in Phai Studio), with the admin pages' look
@@ -16,6 +17,5 @@ phai-admin = { path = "../phai-admin" }
 phai-directory = { path = "../phai-directory" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-phai-sys = { path = "../phai-sys" }
 phai-tls = { path = "../phai-tls" }
 phai-ssh = { path = "../phai-ssh" }

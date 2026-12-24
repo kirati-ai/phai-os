@@ -397,11 +397,12 @@ pub fn page_sign_in(place: &Place, login: &str, password: &str, now: u64) -> Res
     use phai_admin::{Refused, Signed};
     use phai_directory::sign::No;
     let by = "page";
-    if !phai_directory::good_name(login) {
+    let Some(login) = phai_sys::login::typed(login) else {
         // the same time as a name that is there
         let _ = phai_crypto::shacrypt::verify(password.as_bytes(), phai_directory::sign::NOBODY);
         return Err(Refused::Wrong);
-    }
+    };
+    let login = login.as_str();
     if !may_try(login, now) {
         audit(place, now, by, &format!("sign-in of {login} held: too many wrong passwords"));
         return Err(Refused::TooFast);
@@ -457,6 +458,8 @@ pub fn page_admins(place: &Place, now: u64) -> Vec<(String, String)> {
 /// directory for an office person (its policy and the shared folders' sign-in follow), in
 /// shadow(5) for one of this machine's owners. Errors: `refused (English) | Thai`, or English.
 pub fn page_reset(place: &Place, login: &str, password: &str, now: u64) -> Result<(), String> {
+    let login = phai_sys::login::typed(login).ok_or("nobody's name")?;
+    let login = login.as_str();
     if !page_admins(place, now).iter().any(|(l, _)| l == login) {
         return Err(format!("{login} is not an admin"));
     }
@@ -495,6 +498,13 @@ fn with_directory<T>(place: &Place, f: impl FnOnce(&mut Directory) -> T) -> Resu
 pub fn sign_in_at(place: &Place, login: &str, password: &str, machine: &str, now: u64) -> Value {
     use phai_directory::sign::No;
     let by = format!("{machine}(link)");
+    let Some(login) = phai_sys::login::typed(login) else {
+        // the same time as a name that is there
+        let _ = phai_crypto::shacrypt::verify(password.as_bytes(), phai_directory::sign::NOBODY);
+        audit(place, now, &by, &format!("sign-in of {} refused: nobody's name", phai_sys::login::for_log(login)));
+        return no(No::Wrong);
+    };
+    let login = login.as_str();
     if !may_try(login, now) {
         audit(place, now, &by, &format!("sign-in of {login} held: too many wrong passwords"));
         return no(No::TooFast);
@@ -527,6 +537,8 @@ pub fn new_password_at(place: &Place, login: &str, old: &str, new: &str, machine
     if checked.get("ok").and_then(Value::as_bool) != Some(true) {
         return checked;
     }
+    let login = phai_sys::login::typed(login).unwrap_or_default();
+    let login = login.as_str();
     // the person's policy: at least 8, more if their groups ask
     match with_directory(place, |d| d.password_ok(login, new)) {
         Ok(Err(phai_directory::Refused::Short(least))) => return Value::object([("ok", Value::from(false)), ("why", Value::from("short")), ("min", Value::from(least as u64))]),
@@ -952,6 +964,23 @@ svc:x:1002:1002::/var/svc:/sbin/nologin\nboss:x:1003:10:หัวหน้า:/h
         assert!(page_reset(&place, "noi", "new-password", now).is_err(), "only an admin's");
         assert!(page_reset(&place, "somying", "new-password", now).is_err());
         assert!(std::fs::read_to_string(&place.log).unwrap().contains("pin(page)"));
+        // the one rule of names (docs/name-rules.md), at the pages, at a Desktop's sign-in and at a new password
+        change(r#"{"op":"add-person","login":"kirati","display":"กีรติ","password":"รหัสของกีรติ"}"#);
+        change(r#"{"op":"add-member","group":"admins","member":"kirati"}"#);
+        for (given, is) in phai_sys::login::TRICKS {
+            clear_tries();
+            assert_eq!(sign(given, "รหัสของกีรติ").ok().map(|s| s.0).as_deref(), *is, "{given:?}");
+            let v = sign_in_at(&place, given, "รหัสของกีรติ", "desk-1", now);
+            assert_eq!(v.get("ok").and_then(Value::as_bool), Some(is.is_some()), "{given:?}");
+            assert_eq!(page_reset(&place, given, "รหัสของกีรติ", now).is_ok(), is.is_some(), "{given:?}");
+        }
+        // however it is written, it is one name to the counter
+        clear_tries();
+        for l in ["kirati", "Kirati", "KIRATI", "kIrati", "kirAti"] {
+            assert_eq!(sign(l, "guess"), Err(Refused::Wrong));
+        }
+        assert_eq!(sign("KIRATi", "รหัสของกีรติ"), Err(Refused::TooFast));
+        assert!(std::fs::read_to_string(&place.log).unwrap().lines().all(|l| !l.starts_with("root")), "no name wrote a line of its own");
         forget();
         clear_tries();
         let _ = std::fs::remove_dir_all(&root);

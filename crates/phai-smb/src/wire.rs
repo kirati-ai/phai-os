@@ -74,6 +74,7 @@ pub mod status {
     pub const OBJECT_PATH_NOT_FOUND: u32 = 0xc000_003a;
     pub const SHARING_VIOLATION: u32 = 0xc000_0043;
     pub const LOGON_FAILURE: u32 = 0xc000_006d;
+    pub const ACCOUNT_LOCKED_OUT: u32 = 0xc000_0234;
     pub const DISK_FULL: u32 = 0xc000_007f;
     pub const INSUFFICIENT_RESOURCES: u32 = 0xc000_009a;
     pub const FILE_IS_A_DIRECTORY: u32 = 0xc000_00ba;

@@ -267,9 +267,10 @@ fn offline(desk: &Desk, login: &str, password: &str, why: &str) -> Result<Value,
 
 /// `office-sign-in`: `{"ok":true,"login","online","must_change"}` or `{"ok":false,"why","thai"}`.
 pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng) -> Result<Value, Fault> {
-    if !phai_directory::good_name(login) || password.is_empty() || password.len() > 1024 {
+    let Some(login) = phai_sys::login::typed(login).filter(|_| !password.is_empty() && password.len() <= 1024) else {
         return Ok(refused(No::Wrong.word(), No::Wrong.thai()));
-    }
+    };
+    let login = login.as_str();
     let kept = read_kept(desk)?;
     let request = Value::object([("do", Value::from("sign-in")), ("login", Value::from(login)), ("password", Value::from(password))]);
     let v = match ask(desk, &kept, &request, rng) {
@@ -330,9 +331,10 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
     if new.chars().count() < 8 {
         return Ok(refused("short", "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว"));
     }
-    if !phai_directory::good_name(login) || new.len() > 1024 {
+    let Some(login) = phai_sys::login::typed(login).filter(|_| new.len() <= 1024) else {
         return Ok(refused(No::Wrong.word(), No::Wrong.thai()));
-    }
+    };
+    let login = login.as_str();
     let kept = read_kept(desk)?;
     let request = Value::object([("do", Value::from("password")), ("login", Value::from(login)), ("old", Value::from(old)), ("new", Value::from(new))]);
     let v = match ask(desk, &kept, &request, rng) {
@@ -378,9 +380,10 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
 /// drop their token. Anyone may be signed out: with no shares mounted, nothing is done. A Server
 /// that does not answer is not waited for (the token runs out by itself in 24 hours).
 pub fn sign_out_at(desk: &Desk, login: &str, rng: Rng) -> Result<Value, Fault> {
-    if !phai_directory::good_name(login) {
+    let Some(login) = phai_sys::login::typed(login) else {
         return Err(Fault::new(Code::BadArgs, "no such login"));
-    }
+    };
+    let login = login.as_str();
     let token = if desk.mount { crate::office_fs::stop(login) } else { None };
     let told = match (token, read_kept(desk)) {
         (Some(t), Ok(kept)) => ask(desk, &kept, &Value::object([("do", Value::from("sign-out")), ("token", Value::from(t.as_str()))]), rng).is_ok_and(|v| v.get("ok").and_then(Value::as_bool) == Some(true)),

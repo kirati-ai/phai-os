@@ -855,10 +855,12 @@ impl<W: Work> Admin<W> {
     fn try_password(&self, login: &str, password: &str) -> Result<String, String> {
         let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
         self.work.pause(Duration::from_secs(1));
-        if login.is_empty() || login.len() > 32 || password.is_empty() || password.len() > 1024 {
+        let login = phai_sys::login::typed(login).unwrap_or_default();
+        if password.is_empty() || password.len() > 1024 {
             return Err(Refused::Wrong.thai().into());
         }
-        match self.work.sign_in(login, password) {
+        // a name that is nobody's goes on too: it takes as long to refuse as a wrong password
+        match self.work.sign_in(&login, password) {
             Ok(s) if s.admin => {
                 self.work.log(&format!("phaid: {login}'s password was right; the second step is asked"));
                 Ok(s.login)
@@ -1179,7 +1181,7 @@ impl<W: Work> Admin<W> {
                 let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
                 let (password, again) = (raw("password"), raw("again"));
                 let admins = self.work.admins();
-                let login = field("login");
+                let login = phai_sys::login::typed(&field("login")).unwrap_or_else(|| field("login"));
                 let problem = if password.chars().count() < RESET_MIN {
                     Some(format!("รหัสผ่านอย่างน้อย {RESET_MIN} ตัว"))
                 } else if password != again {

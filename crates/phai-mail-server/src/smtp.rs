@@ -476,15 +476,9 @@ fn auth<C: Conn>(l: &mut Lines<C>, ctx: &Ctx, sub: &Submit, arg: &str) -> io::Re
         }
         _ => return Ok(Auth::Reply("504 5.5.4 PLAIN or LOGIN\r\n".into())),
     };
-    let mut login = name.trim().to_lowercase();
-    if let Some((lp, d)) = login.clone().rsplit_once('@') {
-        if ctx.book.ours(&d.trim_end_matches('.').to_ascii_lowercase()) {
-            login = lp.to_string();
-        }
-    }
-    let known = ctx.book.people.get(&login) == Some(&true) && !login.starts_with('.') && !login.contains(['/', '\\', '\0']);
-    let pw = (sub.password_ok)(if known { &login } else { "" }, &pass);
-    if known && pw {
+    let known = ctx.book.login(&name);
+    let pw = (sub.password_ok)(known.as_deref().unwrap_or(""), &pass);
+    if let Some(login) = known.filter(|_| pw) {
         (sub.logged_in)();
         (ctx.log)(&format!("{}: submission {login} logged in", ctx.peer));
         return Ok(Auth::In(login));
@@ -501,7 +495,7 @@ fn may_send_as(ctx: &Ctx, user: &str, from: &Mailbox) -> bool {
     if !ctx.book.ours(&from.domain_key()) {
         return false;
     }
-    let local = from.local.to_lowercase();
+    let Some(local) = phai_sys::login::fold(&from.local) else { return false };
     local == user || ctx.book.groups.get(&local).is_some_and(|m| m.iter().any(|x| x == user))
 }
 

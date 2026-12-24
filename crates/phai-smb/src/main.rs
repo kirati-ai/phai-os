@@ -64,8 +64,8 @@ fn users(text: &str) -> HashMap<String, [u8; 16]> {
             continue;
         }
         match line.rsplit_once(':').and_then(|(name, h)| Some((name.trim(), <[u8; 16]>::try_from(unhex(h.trim())?).ok()?))) {
-            Some((name, h)) if !name.is_empty() => {
-                u.insert(name.to_lowercase(), h);
+            Some((name, h)) if phai_sys::login::typed(name).is_some() => {
+                u.extend(phai_sys::login::typed(name).map(|n| (n, h)));
             }
             _ => eprintln!("phai-smb: users file line {}: not name:32-hex-digits, left out", n + 1),
         }
@@ -107,6 +107,8 @@ fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(15 * 60)));
     let _ = s.set_nodelay(true);
     let mut c = Connection::new(cfg, random);
+    c.peer = s.peer_addr().ok().map(|a| a.ip());
+    c.clock = up_secs;
     eprintln!("phai-smb: {peer}: connected");
     loop {
         // a watched folder's changes are answered as they come, between the client's messages
@@ -143,6 +145,9 @@ fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
         let out = c.handle(&msg);
         for e in c.events.drain(..) {
             eprintln!("phai-smb: {peer}: {e}");
+        }
+        if std::mem::take(&mut c.slow) {
+            std::thread::sleep(Duration::from_secs(1));
         }
         match out {
             Out::Send(r) => {
@@ -223,7 +228,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let name = arg(args, "--name").unwrap_or_else(hostname);
     let dpath = arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into());
     let encrypt = args.iter().any(|a| a == "--encrypt");
-    let (guid, locks) = (guid(), Arc::new(phai_smb::lock::Locks::default()));
+    let (guid, locks, tries) = (guid(), Arc::new(phai_smb::lock::Locks::default()), Arc::new(phai_smb::tries::Tries::default()));
     // what a new connection is given, made again when the users file or the directory changed
     // (a person added, a password changed, a share made in จัดการเซิร์ฟเวอร์) and once a minute
     // (an account that expired); connections already open keep the one they started with
@@ -235,7 +240,7 @@ fn run(args: &[String]) -> Result<(), String> {
         let dir = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()).unwrap_or_default();
         let (users, shares) = people_and_shares(users_text.as_deref(), &dir, now_secs());
         *seen = Seen::now(&path, &dpath);
-        Arc::new(Config { name: name.clone(), guid, users, shares, access: access(&dpath, dir), ids: Box::new(ids), locks: locks.clone(), encrypt })
+        Arc::new(Config { name: name.clone(), guid, users, shares, access: access(&dpath, dir), ids: Box::new(ids), locks: locks.clone(), tries: tries.clone(), encrypt })
     };
     let mut seen = Seen::now(&path, &dpath);
     let mut cfg = build(&mut seen);
@@ -292,6 +297,12 @@ impl Seen {
         let n = Seen::now(users, dir);
         n.users != self.users || n.dir != self.dir || self.at.elapsed() >= Duration::from_secs(60)
     }
+}
+
+/// Seconds since the first call: a clock set back or forward (NTP) neither holds nor frees anyone.
+fn up_secs() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs()
 }
 
 fn now_secs() -> u64 {

@@ -13,7 +13,7 @@ fn rng(b: &mut [u8]) {
 fn server() -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), phai_smb::ntlm::nt_hash("ไผ่-2026"));
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| phai_smb::share::Access::None), ids: Box::new(|_| None), locks: Default::default(), encrypt: false }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| phai_smb::share::Access::None), ids: Box::new(|_| None), locks: Default::default(), tries: Default::default(), encrypt: false }), rng)
 }
 
 /// The messages of a file as on TCP (MS-SMB2 2.1), each given to the server in turn.

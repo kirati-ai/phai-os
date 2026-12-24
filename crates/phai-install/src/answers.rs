@@ -64,13 +64,11 @@ impl std::fmt::Display for Problem {
 
 const KEYS: [&str; 9] = ["disk", "erase", "hostname", "timezone", "boot", "ssh_key", "user", "full_name", "password"];
 
-/// Names Alpine's own accounts and groups have (alpine-baselayout), which a person's may not take.
-const TAKEN: [&str; 36] = ["root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail", "news", "uucp", "cron", "ftp", "sshd", "games", "ntp", "guest", "nobody", "chrony", "messagebus", "sys", "tty", "disk", "kmem", "wheel", "floppy", "audio", "cdrom", "dialout", "tape", "video", "netdev", "kvm", "input", "users", "shadow"];
-
-/// A login name (POSIX's portable user names, lowercase only): a letter first, then letters,
-/// digits, `-` or `_`, 1-32 characters, and not one of the system's own.
+/// A new person's login (POSIX's portable user names, lowercase only; `phai_sys::login`): a letter first, then letters, digits,
+/// `-` or `_`, 1-32 characters, and not one of the system's own, nor the office's two groups (a person's own group has their
+/// name).
 pub fn user_ok(u: &str) -> bool {
-    (1..=32).contains(&u.len()) && u.starts_with(|c: char| c.is_ascii_lowercase()) && u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && !TAKEN.contains(&u)
+    phai_sys::login::good(u) && !u.starts_with('_') && !phai_sys::login::RESERVED.contains(&u) && u != "office" && u != "admins"
 }
 
 /// A name for /etc/passwd's comment field: up to 64 characters, no `:`, `,` or control characters.
@@ -335,5 +333,17 @@ mod tests {
         assert!(!password_hash_ok("$6$salt$short") && !password_hash_ok("$1$abc$def") && !password_hash_ok(&h.replace('n', ":")));
         let p = parse("disk = /dev/sda\nerase = yes\nfull_name = x\n").unwrap_err();
         assert!(p[0].message.contains("give user too"));
+    }
+
+    /// The one rule of names (docs/name-rules.md): made only as it is kept, never under the system's or the office's.
+    #[test]
+    fn a_new_name_is_made_as_it_is_kept() {
+        for (given, is) in phai_sys::login::TRICKS {
+            assert_eq!(user_ok(given), *is == Some(*given), "{given:?}");
+        }
+        for no in ["_noi", "admins", "office", "postgres", "www-data"] {
+            assert!(!user_ok(no), "{no}");
+        }
+        assert!(user_ok("noi") && user_ok("som-o_2"));
     }
 }

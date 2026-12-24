@@ -25,6 +25,7 @@ pub mod rpc;
 pub mod seal;
 pub mod share;
 pub mod sign;
+pub mod tries;
 pub mod watch;
 pub mod wire;
 pub mod wsd;

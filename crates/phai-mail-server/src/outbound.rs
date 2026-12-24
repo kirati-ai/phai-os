@@ -29,7 +29,7 @@ pub struct Work<'a> {
 }
 
 fn domain_of(a: &str) -> String {
-    a.rsplit_once('@').map(|(_, d)| d.trim_end_matches('.').to_lowercase()).unwrap_or_default()
+    a.rsplit_once('@').map(|(_, d)| d.trim_end_matches('.').to_ascii_lowercase()).unwrap_or_default()
 }
 
 /// What became of the message: the log's lines are written as it goes.

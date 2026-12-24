@@ -21,7 +21,7 @@ fn rng(b: &mut [u8]) {
 fn server() -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None), locks: Default::default(), encrypt: false }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None), locks: Default::default(), tries: Default::default(), encrypt: false }), rng)
 }
 
 fn send(c: &mut Connection, m: &[u8]) -> Vec<u8> {
@@ -183,7 +183,7 @@ fn signs_in_on_every_dialect_and_signs_its_answers() {
         let (r2, signer, sid) = sign_in(&mut c, dialects, "Somchai", "ไผ่-2026");
         assert_eq!(status_of(&r2), status::SUCCESS, "{dialects:x?}");
         assert!(signer.verify(&r2), "{dialects:x?}: the final SESSION_SETUP is signed with the key both sides made");
-        assert!(c.events.iter().any(|e| e.contains("Somchai signed in")));
+        assert!(c.events.iter().any(|e| e.contains("somchai signed in")));
         // a signed ECHO: a signed answer
         let r = send(&mut c, &echo(sid, 3, Some(&signer)));
         assert_eq!(status_of(&r), status::SUCCESS);
@@ -283,7 +283,7 @@ fn file_server(root: &std::path::Path) -> Connection {
         ("somchai", "sales") => crate::share::Access::Read,
         _ => crate::share::Access::None,
     });
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), encrypt: false }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), tries: Default::default(), encrypt: false }), rng)
 }
 
 /// A signed request of `command` with `body` (offsets in it counted from the header's start).
@@ -811,7 +811,7 @@ fn the_share_list_comes_through_ipc() {
         ("somchai", "sales") => crate::share::Access::Read,
         _ => crate::share::Access::None,
     });
-    let mut c = Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), encrypt: false }), rng);
+    let mut c = Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), tries: Default::default(), encrypt: false }), rng);
     let (_, s, sid) = sign_in(&mut c, &[0x0300, 0x0311], "somchai", "ไผ่-2026");
     let mut id = 10;
     let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
@@ -969,4 +969,43 @@ fn a_folder_swapped_for_a_link_leads_nowhere() {
     // and a new open through the link finds nothing
     assert_ne!(status_of(&ask(&mut c, cmd::CREATE, tid, &create_req("งาน\\a.txt", 0x0012_0089, 1, 0x40))), status::SUCCESS);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The one rule of names (docs/name-rules.md), and nothing a name holds breaks the log's line.
+#[test]
+fn a_name_is_read_by_the_one_rule() {
+    for (given, is) in phai_sys::login::TRICKS {
+        let mut c = server();
+        Arc::get_mut(&mut c.cfg).unwrap().users.insert("kirati".into(), nt_hash("ไผ่-2026"));
+        let (r2, _, sid) = sign_in(&mut c, &[0x0311], given, "ไผ่-2026");
+        assert_eq!(status_of(&r2) == status::SUCCESS, is.is_some(), "{given:?}");
+        assert_eq!(c.user_of(sid).as_deref(), *is, "{given:?}: the login is what they work as");
+        assert!(c.events.iter().all(|e| !e.contains(char::is_control) && !e.contains('\u{200b}')), "{:?}", c.events);
+    }
+}
+
+#[test]
+fn guessing_is_held_across_connections() {
+    let cfg = server().cfg;
+    let from = |ip: &str, at: fn() -> u64| {
+        let mut c = Connection::new(cfg.clone(), rng);
+        (c.peer, c.clock) = (Some(ip.parse().unwrap()), at);
+        c
+    };
+    for _ in 0..crate::tries::OF_A_NAME {
+        let mut c = from("192.168.0.5", || 5);
+        assert_eq!(status_of(&sign_in(&mut c, &[0x0311], "SomChai", "wrong").0), status::LOGON_FAILURE);
+        assert!(c.slow);
+    }
+    // held: the right password too, from that address only, until the window is over
+    let mut c = from("192.168.0.5", || 5);
+    let (r, _, sid) = sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026");
+    assert_eq!(status_of(&r), status::ACCOUNT_LOCKED_OUT);
+    assert_eq!(status_of(&send(&mut c, &echo(sid, 3, None))), status::USER_SESSION_DELETED);
+    assert!(c.slow && c.events.iter().any(|e| e.starts_with("sign-in held")));
+    let mut c = from("192.168.0.6", || 5);
+    assert_eq!(status_of(&sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026").0), status::SUCCESS);
+    assert!(!c.slow);
+    let mut c = from("192.168.0.5", || 5 + crate::tries::WINDOW);
+    assert_eq!(status_of(&sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026").0), status::SUCCESS);
 }

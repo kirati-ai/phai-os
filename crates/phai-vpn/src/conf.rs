@@ -410,13 +410,13 @@ impl VpnConfig {
             if let Some(dev) = cur.as_mut() {
                 match k {
                     "user" => {
-                        if !valid_ident(v, 32, false) {
+                        let Some(login) = phai_sys::login::typed(v) else {
                             return Err(ConfigError {
                                 line: line_no,
                                 reason: format!("invalid directory user {v:?}"),
                             });
-                        }
-                        dev.user = Some(v.to_string());
+                        };
+                        dev.user = Some(login);
                     }
                     "public-key" => {
                         let pk = decode_key(v).ok_or_else(|| ConfigError {

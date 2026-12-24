@@ -99,6 +99,7 @@ pub fn password_ok(shadow: &str, login: &str, pass: &str, today: u64) -> bool {
 pub fn check(files: &Files, allow: &[String], authorization: Option<&str>, today: u64) -> Result<String, Refused> {
     let Some((login, pass)) = authorization.and_then(basic) else { return Err(Refused::Missing) };
     let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let login = phai_ssh::auth::login_of(&read(&files.passwd), &login).unwrap_or_default();
     if !password_ok(&read(&files.shadow), &login, &pass, today) {
         return Err(Refused::Wrong);
     }
@@ -167,5 +168,22 @@ pub(crate) mod tests {
         assert!(!password_ok(&shadow, "old", "secret", 20400), "expired on its day");
         assert!(!password_ok(&shadow, "nobody", "secret", 20500));
         assert!(!password_ok(&shadow, "", "", 20500));
+    }
+
+    /// The one rule of names (docs/name-rules.md).
+    #[test]
+    fn a_name_is_read_by_the_one_rule() {
+        let d = std::env::temp_dir().join(format!("phai-print-names-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let files = Files { passwd: d.join("passwd"), group: d.join("group"), shadow: d.join("shadow") };
+        std::fs::write(&files.passwd, "kirati:x:1000:1000::/home/kirati:/bin/sh\n").unwrap();
+        std::fs::write(&files.group, "office:x:2001:kirati\n").unwrap();
+        std::fs::write(&files.shadow, format!("kirati:{}:20000::::::\n", phai_crypto::shacrypt::sha512_crypt(b"secret", b"saltsalt", None))).unwrap();
+        for (given, is) in phai_sys::login::TRICKS {
+            // Basic (RFC 7617) ends the name at the first colon: that one is a wrong password of kirati's
+            let r = check(&files, &["office".into()], Some(&format!("Basic {}", encode(format!("{given}:secret").as_bytes()))), 20500);
+            assert_eq!(r.ok().as_deref(), *is, "{given:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -1691,6 +1691,7 @@ name = "phai-ssh"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+ "phai-sys",
 ]
 
 [[package]]

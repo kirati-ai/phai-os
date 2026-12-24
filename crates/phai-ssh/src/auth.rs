@@ -49,6 +49,11 @@ pub fn find_user(passwd: &str, name: &str) -> Option<User> {
     })
 }
 
+/// The account of /etc/passwd that `given`, as a client sent it, names (`phai_sys::login`). None: nobody's.
+pub fn login_of(passwd: &str, given: &str) -> Option<String> {
+    phai_sys::login::account(given, |n| find_user(passwd, n).is_some())
+}
+
 /// The password hash of a user in /etc/shadow (shadow(5)).
 pub fn shadow_hash(shadow: &str, name: &str) -> Option<String> {
     shadow_entry(shadow, name).map(|e| e.hash)
@@ -435,9 +440,5 @@ pub fn signed_data(session_id: &[u8], user: &str, service: &str, alg: &str, blob
 /// Text a client sent, made safe for one line of the log: no control characters (a name with a
 /// line break could write a false line), at most 64 characters.
 pub fn for_log(s: &str) -> String {
-    let mut out: String = s.chars().take(64).map(|c| if c.is_control() { '?' } else { c }).collect();
-    if s.chars().count() > 64 {
-        out.push('…');
-    }
-    out
+    phai_sys::login::for_log(s)
 }

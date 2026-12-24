@@ -437,3 +437,14 @@ fn a_way_through_only_where_the_config_opens_it() {
     let both = policy("Match User a Group g\nAllowTcpForwarding local\nPermitOpen [::1]:3306 127.0.0.1:*\n");
     assert!(both.may_open("a", &g(&["g"]), "::1", 3306) && !both.may_open("a", &[], "::1", 3306) && !both.may_open("a", &g(&["g"]), "127.0.0.1", 3306));
 }
+
+/// The one rule of names (docs/name-rules.md); an account made by hand keeps its very name.
+#[test]
+fn a_name_is_read_by_the_one_rule() {
+    let passwd = "kirati:x:1000:1000::/home/kirati:/bin/sh\njohn.doe:x:1001:1001::/home/j:/bin/sh\nBackup:x:1002:1002::/b:/bin/sh\n";
+    for (given, is) in phai_sys::login::TRICKS {
+        assert_eq!(crate::auth::login_of(passwd, given).as_deref(), *is, "{given:?}");
+    }
+    assert_eq!(crate::auth::login_of(passwd, "john.doe").as_deref(), Some("john.doe"));
+    assert_eq!(crate::auth::login_of(passwd, "Backup").as_deref(), Some("Backup"));
+}

@@ -649,23 +649,17 @@ impl<C: Conn> Session<'_, '_, C> {
         if !self.login_allowed() {
             return Err(Fail::No("[PRIVACYREQUIRED] Start TLS first (STARTTLS, or port 993)".into()));
         }
-        let mut login = name.trim().to_lowercase();
-        if let Some((l, d)) = login.clone().rsplit_once('@') {
-            if self.ctx.book.ours(&d.trim_end_matches('.').to_ascii_lowercase()) {
-                login = l.to_string();
-            }
-        }
-        let good_name = self.ctx.book.people.get(&login) == Some(&true) && !login.contains(['/', '\\', '\0']) && !login.starts_with('.');
+        let known = self.ctx.book.login(name);
         // always checked: an unknown name takes as long as a known one
-        let pw = (self.ctx.password_ok)(if good_name { &login } else { "" }, pass);
-        if !(good_name && pw) {
+        let pw = (self.ctx.password_ok)(known.as_deref().unwrap_or(""), pass);
+        let Some(login) = known.filter(|_| pw) else {
             (self.ctx.log)(&format!("{}: IMAP login refused for {:?}", self.ctx.peer, name.chars().take(64).collect::<String>()));
             if (self.ctx.failed)() {
                 self.send("* BYE Too many failed logins from your address, try later\r\n")?;
                 return Ok(Flow::Close);
             }
             return Err(Fail::No("[AUTHENTICATIONFAILED] Wrong name or password".into()));
-        }
+        };
         let root = self.ctx.boxes.join(&login);
         let lock = self.ctx.locks.of(&login);
         {

@@ -598,7 +598,7 @@ mod smb {
         users.insert("somchai".to_string(), nt_hash(PASSWORD));
         let shares = vec![ShareDef { name: "Docs".into(), dir: root().join("docs"), remark: "เอกสาร".into() }];
         let access = Box::new(|u: &str, s: &str| if u == "somchai" && s.eq_ignore_ascii_case("Docs") { Access::Read } else { Access::None });
-        Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), encrypt: false }), smb_rng)
+        Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), tries: Default::default(), encrypt: false }), smb_rng)
     }
 
     fn send(c: &mut Connection, m: &[u8]) -> Option<Vec<u8>> {

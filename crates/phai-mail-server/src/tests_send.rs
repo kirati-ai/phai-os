@@ -374,3 +374,22 @@ fn where_mail_goes() {
     assert_eq!(resolve::addresses(&[], "localhost"), Vec::<IpAddr>::new(), "a name's loopback is left out");
     assert_eq!(resolve::addresses(&[], "[192.0.2.1]"), vec!["192.0.2.1".parse::<IpAddr>().unwrap()]);
 }
+
+/// The one rule of names (docs/name-rules.md): whose box a letter goes to, who signs in, and as whom they send.
+#[test]
+fn a_name_is_read_by_the_one_rule() {
+    let id = 20077;
+    let b = Book::read(&format!("kirati:x:{id}:{id}::/home/kirati:/bin/sh\n"), "", None, &["example.co.th".into()], 1);
+    for (given, is) in phai_sys::login::TRICKS {
+        let boxes = is.map_or(crate::book::Lookup::NoSuch, |n| crate::book::Lookup::Boxes(vec![n.to_string()]));
+        assert_eq!(b.lookup(given, "example.co.th"), boxes, "{given:?}");
+        assert_eq!(b.login(given).as_deref(), *is, "{given:?}");
+        assert_eq!(b.login(&format!("{given}@Example.CO.TH")).as_deref(), *is, "{given:?}");
+        assert_eq!(b.login(&format!("{given}@other.example")), None, "{given:?}");
+    }
+    // `may_send_as`: the K of the kelvin sign is not somchai's own address, nor is a long s
+    let s = submit(&format!("EHLO pc\r\nAUTH PLAIN {PLAIN}\r\nMAIL FROM:<SomChai@example.co.th>\r\nQUIT\r\n"), "127.0.0.1", false, false);
+    has(&s, "250 2.1.0");
+    let s = submit(&format!("EHLO pc\r\nAUTH PLAIN {PLAIN}\r\nMAIL FROM:<\u{17f}omchai@example.co.th> SMTPUTF8\r\nQUIT\r\n"), "127.0.0.1", false, false);
+    assert!(!s.text.contains("250 2.1.0"), "{}", s.text);
+}

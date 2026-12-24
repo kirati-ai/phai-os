@@ -17,7 +17,7 @@ pub struct Config {
     /// The machine's name (NetBIOS: 15 letters at most, put in capitals).
     pub name: String,
     pub guid: [u8; 16],
-    /// Each person allowed to use the shares, by name in small letters: their NT hash.
+    /// Each person allowed to use the shares, by login (`phai_sys::login`): their NT hash.
     pub users: HashMap<String, [u8; 16]>,
     /// The shares.
     pub shares: Vec<crate::share::ShareDef>,
@@ -27,6 +27,8 @@ pub struct Config {
     pub ids: Box<dyn Fn(&str) -> Option<(u32, u32, Vec<u32>)> + Send + Sync>,
     /// The byte-range locks of every connection.
     pub locks: Arc<crate::lock::Locks>,
+    /// The wrong passwords of every connection.
+    pub tries: Arc<crate::tries::Tries>,
     /// Every session must be encrypted (SMB 3 only; a 2.x client or one without a cipher in
     /// common is refused at sign-in, as RejectUnencryptedAccess says).
     pub encrypt: bool,
@@ -83,6 +85,11 @@ pub struct Connection {
     sealed_in: Option<u64>,
     /// What happened that a log should say (a sign-in, a refusal), taken by the caller.
     pub events: Vec<String>,
+    /// Where the client is (none in tests that need none: its tries are not counted), and the time in seconds.
+    pub peer: Option<std::net::IpAddr>,
+    pub clock: fn() -> u64,
+    /// A password was wrong: the answer waits a second.
+    pub slow: bool,
     /// CHANGE_NOTIFY: the folders watched, the requests waiting, the last async id given, the
     /// request just parked by `files`, and final answers to send (with the session to seal for).
     watcher: crate::watch::Watcher,
@@ -102,7 +109,7 @@ fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
 
 impl Connection {
     pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
-        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), pipes: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new(), watcher: Default::default(), pending: Vec::new(), next_async: 0, parked: None, outbox: Vec::new() }
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), pipes: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new(), peer: None, clock: || 0, slow: false, watcher: Default::default(), pending: Vec::new(), next_async: 0, parked: None, outbox: Vec::new() }
     }
 
     /// The descriptor that becomes readable when a watched folder changes (None: none watched).
@@ -445,18 +452,34 @@ impl Connection {
             (Some(3), Some(t)) => {
                 let Some((_, sc, neg, ch)) = state_ else { return self.refuse(h, sid, "AUTHENTICATE before CHALLENGE") };
                 let Some(auth) = ntlm::read_authenticate(t) else { return self.refuse(h, sid, "a broken NTLM AUTHENTICATE") };
-                let Some(hash) = self.cfg.users.get(&auth.user.to_lowercase()).copied() else {
-                    return self.refuse(h, sid, &format!("{}: not allowed to use the shares", auth.user));
+                let said = phai_sys::login::for_log(&auth.user);
+                let login = phai_sys::login::typed(&auth.user).unwrap_or_default();
+                // a sign-in without a name (Windows looks round with one) guesses at nobody's password
+                if let Some(ip) = self.peer.filter(|_| !auth.user.is_empty()) {
+                    if !self.cfg.tries.begin(ip, &login, (self.clock)()) {
+                        self.slow = true;
+                        self.sessions.remove(&sid);
+                        self.events.push(format!("sign-in held: {said}: too many wrong passwords from this address"));
+                        return self.reply(h, status::ACCOUNT_LOCKED_OUT, &[], None).map(|(m, s)| (with_sid(m, sid), s));
+                    }
+                    self.slow = true;
+                }
+                let Some(hash) = self.cfg.users.get(&login).copied() else {
+                    return self.refuse(h, sid, &format!("{said}: not allowed to use the shares"));
                 };
                 let key = match ntlm::check(&auth, t, &hash, &sc, &neg, &ch) {
                     Ok(k) => k,
-                    Err(e) => return self.refuse(h, sid, &format!("{}: {e:?}", auth.user)),
+                    Err(e) => return self.refuse(h, sid, &format!("{said}: {e:?}")),
                 };
+                self.slow = false;
+                if let Some(ip) = self.peer {
+                    self.cfg.tries.right(ip, &login);
+                }
                 // SPNEGO's mechListMIC: the client's checked, the server's given (MS-SPNG 3.2.5.1)
                 let server_mic = match client_mic {
                     Some(m) => {
                         if !mech_list.is_empty() && m != ntlm::gss_mic(&key, auth.flags, false, 0, &mech_list) {
-                            return self.refuse(h, sid, &format!("{}: a wrong mechListMIC", auth.user));
+                            return self.refuse(h, sid, &format!("{said}: a wrong mechListMIC"));
                         }
                         Some(ntlm::gss_mic(&key, auth.flags, true, 0, &mech_list))
                     }
@@ -469,12 +492,12 @@ impl Connection {
                 let seal = (cipher_ != 0 && dialect >= dialect::SMB30).then(|| Sealer::new(dialect, cipher_, &key, &pre, self.random()));
                 if self.cfg.encrypt && seal.is_none() {
                     self.sessions.remove(&sid);
-                    self.events.push(format!("sign-in refused: {}: the server encrypts every session and this client cannot", auth.user));
+                    self.events.push(format!("sign-in refused: {login}: the server encrypts every session and this client cannot"));
                     return self.reply(h, status::ACCESS_DENIED, &[], None).map(|(m, s)| (with_sid(m, sid), s));
                 }
                 let encrypt = self.cfg.encrypt;
-                self.events.push(format!("{} signed in (session {sid:#x}{})", auth.user, if encrypt { ", sealed" } else { "" }));
-                self.sessions.insert(sid, Session::Valid { user: auth.user, signer: signer.clone(), seal, encrypt });
+                self.events.push(format!("{login} signed in (session {sid:#x}{})", if encrypt { ", sealed" } else { "" }));
+                self.sessions.insert(sid, Session::Valid { user: login, signer: signer.clone(), seal, encrypt });
                 // SESSION_FLAG_ENCRYPT_DATA: the client seals everything from now on
                 let mut r = setup_response(h, sid, status::SUCCESS, &sec);
                 if encrypt {

@@ -72,6 +72,17 @@ impl Book {
         b
     }
 
+    /// Whose box `name`, as typed at a sign-in, opens: a login, or their address at one of the office's domains. None: nobody's,
+    /// or someone who may not sign in.
+    pub fn login(&self, name: &str) -> Option<String> {
+        let name = name.trim_matches(|c: char| c.is_ascii_whitespace());
+        let local = match name.rsplit_once('@') {
+            Some((l, d)) if self.ours(&d.trim_end_matches('.').to_ascii_lowercase()) => l,
+            _ => name,
+        };
+        phai_sys::login::fold(local).filter(|l| self.people.get(l) == Some(&true))
+    }
+
     pub fn ours(&self, domain_key: &str) -> bool {
         self.domains.iter().any(|d| d == domain_key)
     }
@@ -82,7 +93,7 @@ impl Book {
         if !self.ours(domain_key) {
             return Lookup::NotOurs;
         }
-        let local = local.to_lowercase();
+        let Some(local) = phai_sys::login::fold(local) else { return Lookup::NoSuch };
         if let Some(open) = self.people.get(&local) {
             return if *open { Lookup::Boxes(vec![local]) } else { Lookup::Closed };
         }

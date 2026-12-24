@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+phai-sys = { path = "../phai-sys" }
 phai-http = { path = "../phai-http" }
 phai-font = { path = "../phai-font" }
 phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
@@ -15,9 +16,6 @@ phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
 phai-tls = { path = "../phai-tls" }
 phai-ssh = { path = "../phai-ssh" }
 phai-crypto = { path = "../phai-crypto" }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-phai-sys = { path = "../phai-sys" }
 
 [target.'cfg(unix)'.dependencies]
 phai-discover = { path = "../phai-discover" }
