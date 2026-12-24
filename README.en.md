@@ -14,6 +14,10 @@
 <img alt="arch" src="https://img.shields.io/badge/arch-x86--64%20%C2%B7%20ARM64%20(Server%2C%20in%20progress)-lightgrey">
 </p>
 
+<p align="center">
+<img src="docs/pictures/cover.webp" alt="Phai OS 1.0 Preview: Phai Desktop and Phai Server">
+</p>
+
 > **Our resolve:** made first of all for small offices and SMEs to use. **Made by Thais, used by Thais, and the money stays home**
 > (ไทยทำ ไทยใช้ เงินทองไม่รั่วไหล).
 
@@ -65,6 +69,8 @@ Every step with pictures: the **[installation guide](INSTALL.en.md)**
 Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview>
 
 </details>
+
+![Phai Desktop in its twelve themes](docs/pictures/themes.webp)
 
 | Phai Server: Server Manager | Phai Desktop: window switcher | The installer |
 |---|---|---|
