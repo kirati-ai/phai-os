@@ -30,12 +30,39 @@
 
 ## ดาวน์โหลด
 
-| รุ่น | ไฟล์ติดตั้ง (ISO) | ขนาด | SHA-256 |
-|---|---|---|---|
-| เดสก์ท็อปไผ่ · Phai Desktop | **[ดาวน์โหลด Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso)** | 1.60 GB | `4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf` |
-| เซิร์ฟเวอร์ไผ่ · Phai Server | **[ดาวน์โหลด Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso)** | 1.40 GB | `6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466` |
+ใช้ฟรี ไม่ต้องสมัครสมาชิก กดลิงก์ยาวๆ ของรุ่นที่ต้องการ แล้วไฟล์จะเริ่มโหลดทันที
 
-โหลดแล้วทำตาม **[คู่มือติดตั้ง](INSTALL.md)** · ไฟล์ทั้งหมดและบันทึกรุ่น: [หน้า Releases](https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview)
+### เดสก์ท็อปไผ่ · Phai Desktop
+
+สำหรับคอมพิวเตอร์ที่บ้าน โรงเรียน และสำนักงาน (ไฟล์ 1.60 GB)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso>**
+
+### เซิร์ฟเวอร์ไผ่ · Phai Server
+
+สำหรับทำเครื่องเซิร์ฟเวอร์ของสำนักงาน (ไฟล์ 1.40 GB)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso>**
+
+### โหลดเสร็จแล้วทำอะไรต่อ
+
+1. เตรียม USB ขนาด 4 GB ขึ้นไป (ข้อมูลใน USB จะถูกลบทั้งหมด)
+2. เขียนไฟล์ `.iso` ลง USB ด้วยโปรแกรม Rufus
+3. เปิดเครื่องจาก USB แล้วทำตามหน้าจอภาษาไทย **ดิสก์ที่เลือกติดตั้งจะถูกล้างทั้งลูก** สำรองข้อมูลก่อน
+
+ทำตามทีละขั้นพร้อมรูปได้ที่ **[คู่มือติดตั้ง](INSTALL.md)**
+
+<details>
+<summary>ตรวจว่าไฟล์มาครบ (SHA-256)</summary>
+
+```text
+4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf  phai-desktop-1.0.0-preview-x86_64.iso
+6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466  phai-server-1.0.0-preview-x86_64.iso
+```
+
+ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview>
+
+</details>
 
 | เซิร์ฟเวอร์ไผ่: จัดการเซิร์ฟเวอร์ | เดสก์ท็อปไผ่: สลับหน้าต่าง | ตัวติดตั้ง |
 |---|---|---|

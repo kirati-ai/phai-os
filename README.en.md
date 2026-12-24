@@ -32,12 +32,39 @@ data on the machine. How the editions differ: [docs/editions.md](docs/editions.m
 
 ## Download
 
-| Edition | Installer (ISO) | Size | SHA-256 |
-|---|---|---|---|
-| เดสก์ท็อปไผ่ · Phai Desktop | **[Download Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso)** | 1.60 GB | `4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf` |
-| เซิร์ฟเวอร์ไผ่ · Phai Server | **[Download Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso)** | 1.40 GB | `6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466` |
+Free, with no account needed. Click the long link of the edition you want and the file starts downloading at once.
 
-Then follow the **[installation guide](INSTALL.en.md)** · every file and the release notes: [Releases](https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview)
+### เดสก์ท็อปไผ่ · Phai Desktop
+
+For computers at home, in schools and in offices (a 1.60 GB file)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso>**
+
+### เซิร์ฟเวอร์ไผ่ · Phai Server
+
+For the office's server (a 1.40 GB file)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso>**
+
+### After the download
+
+1. Have a USB stick of 4 GB or more ready (everything on it will be erased).
+2. Write the `.iso` file to the stick with Rufus.
+3. Start the computer from the stick and follow the screen. **The disk you choose is erased whole**: back up first.
+
+Every step with pictures: the **[installation guide](INSTALL.en.md)**
+
+<details>
+<summary>Check that the file is whole (SHA-256)</summary>
+
+```text
+4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf  phai-desktop-1.0.0-preview-x86_64.iso
+6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466  phai-server-1.0.0-preview-x86_64.iso
+```
+
+Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview>
+
+</details>
 
 | Phai Server: Server Manager | Phai Desktop: window switcher | The installer |
 |---|---|---|
