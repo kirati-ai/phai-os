@@ -534,7 +534,7 @@ main .why > div svg.i.big { flex: none; margin: 2px 0 0; }
 .verdict { margin: 30px 0 64px; font-size: clamp(19px, 2.4vw, 27px); font-weight: 700; line-height: 1.35; background: linear-gradient(100deg, var(--grad)); -webkit-background-clip: text; background-clip: text; color: transparent; max-width: 30em; }
 .stack-note { margin: -12px 0 18px; color: var(--gray-dark); font-size: 13px; }
 /* the tower: narrow at the top, the kernel the widest at the bottom */
-.tower { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.tower { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-inline: auto; }
 .tower .layer { display: block; width: 100%; padding: 0; position: relative; }
 .tower .layer:nth-child(1) { width: 72%; } .tower .layer:nth-child(2) { width: 78%; } .tower .layer:nth-child(3) { width: 84%; }
 .tower .layer:nth-child(4) { width: 90%; } .tower .layer:nth-child(5) { width: 95%; } .tower .layer.kernel { width: 100%; }

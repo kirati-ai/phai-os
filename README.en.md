@@ -115,7 +115,7 @@ Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetoot
 | Ed25519-signed updates that resume after a power cut | done |
 | DHCP, DNS | done |
 | Web server | done |
-| Database: ฐานข้อมูลไผ่ · Phai SQL (MySQL protocol) | done, but not on the CD |
+| Database: ฐานข้อมูลไผ่ · Phai SQL (MySQL protocol) | done, on the CD in a later release |
 | Firewall (every port closed except the services turned on), time, cron, Phai's SSH | done |
 | SMB 2/3 file sharing | partial: tried with Linux's cifs; never yet with a real Windows client |
 | Directory (people, groups, rights) | partial: Phai Desktop signs in with office accounts |
@@ -140,7 +140,7 @@ Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetoot
 | Drawing with the graphics card | partial: the Preview CD draws with the CPU |
 
 Web and documents: the CD carries Alpine's Firefox ESR and LibreOffice for now.
-Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are not on the CDs.
+Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are not on the Preview's CDs; they come in later releases.
 
 ### Known limits
 
