@@ -426,8 +426,10 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 .programs b { display: block; font-size: 15px; }
 .programs .en { display: block; font-size: 12px; color: var(--gray); }
 .programs p { margin: 6px 0 8px; font-size: 13px; line-height: 1.5; color: var(--gray); }
-.eds { display: flex; gap: 6px; }
+.eds { display: flex; flex-wrap: wrap; gap: 6px; }
 .ed { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; color: var(--link); background: rgb(var(--acc-rgb) / .1); }
+/* not in this release: said by a dashed edge, not by colour alone */
+.ed.later { order: 1; } .ed.later, .ed-h .n.later { background: none; border: 1px dashed rgb(var(--acc-rgb) / .55); }
 .editions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 34px; margin-top: 10px; }
 .editions h2 { display: flex; align-items: center; font-size: 19px; margin: 0 0 14px; }
 .editions h2 svg.i { color: var(--green); }
@@ -658,9 +660,9 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
 /* the program list in two groups, Desktop's and Server's */
 .ed-group + .ed-group { margin-top: 36px; }
 .ed-group[hidden] { display: none; }
-.ed-h { display: flex; align-items: center; gap: 10px; margin: 22px 0 14px; font-size: 20px; }
+.ed-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 22px 0 14px; font-size: 20px; }
 .ed-h img { width: 28px; height: 28px; }
-.ed-h .n { margin-left: 4px; font-size: 13px; font-weight: 600; color: var(--green); padding: 3px 10px; border-radius: 999px; background: rgb(var(--hi-rgb) / .1); }
+.ed-h .n { margin-left: 4px; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--green); padding: 3px 10px; border-radius: 999px; background: rgb(var(--hi-rgb) / .1); }
 .programs.svc > li { cursor: pointer; transition: transform .2s, box-shadow .2s, outline-color .2s; outline: 1px solid transparent; }
 @media (hover: hover) { .programs.svc > li:hover { transform: translateY(-3px); outline-color: rgb(var(--hi-rgb) / .55); box-shadow: 0 14px 30px -18px rgb(0 0 0 / .35); } }
 .programs.svc > li:focus-visible { outline: 2px solid var(--green); }
