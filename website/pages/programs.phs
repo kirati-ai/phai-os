@@ -4,8 +4,8 @@
 <section class="chapter page">
   <div class="wrap">
     <p class="kicker"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#grid"/></svg><?t "รายการโปรแกรม" | "The programs" ?></p>
-    <h1 class="headline"><?t "ทุกโปรแกรมในระบบปฏิบัติการไผ่" | "Every program in Phai OS," ?> <span class="hi"><?t "เขียนด้วย Rust ทุกตัว" | "every one of them Rust." ?></span><sup><a href="#n2" class="info" aria-label="<?t "หมายเหตุ" | "Note" ?>">i</a></sup></h1>
-    <p class="lede"><?t "31 โปรแกรม เขียนด้วย Rust ออกแบบในสตูดิโอไผ่ ชื่อไทยก่อน ไอคอนชุดเดียวกันทั้งเดสก์ท็อปและเซิร์ฟเวอร์" | "31 programs, written in Rust and designed in Phai Studio, Thai names first, one set of icons for Desktop and Server" ?></p>
+    <h1 class="headline"><?t "โปรแกรมของไผ่" | "Phai's programs," ?> <span class="hi"><?t "เขียนด้วย Rust" | "written in Rust." ?></span><sup><a href="#n2" class="info" aria-label="<?t "หมายเหตุ" | "Note" ?>">i</a></sup></h1>
+    <p class="lede"><?t "บนแผ่นรุ่นนี้มีโปรแกรม Rust ของไผ่ 28 ตัว ออกแบบในสตูดิโอไผ่ ส่วนเทอร์มินัลยังเป็นของ Alpine เบราว์เซอร์ไผ่และฐานข้อมูลไผ่ยังไม่อยู่บนแผ่น" | "This release's images carry 28 of Phai's Rust programs, designed in Phai Studio. The terminal is still Alpine's; Phai Browser and Phai SQL are not on the images yet." ?></p>
     <?part "programs" ?>
   </div>
 </section>

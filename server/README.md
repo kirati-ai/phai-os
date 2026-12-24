@@ -2,11 +2,11 @@
 
 **ระบบปฏิบัติการไผ่ บทบาทเซิร์ฟเวอร์** เซิร์ฟเวอร์หลักของสำนักงาน บูตจากแผ่นเดียว ติดตั้งเองได้โดยไม่ต้องมีอินเทอร์เน็ต
 มีหน้าจอกราฟิกภาษาไทย (จัดการเซิร์ฟเวอร์) และดูแลผ่านหน้าเว็บหรือมือถือได้ ใช้ kernel ของ Linux บนฐาน Alpine
-ส่วนของไผ่เองทั้งหมดเขียนด้วย Rust จากสเปก
+ส่วนของไผ่ เขียนด้วย Rust จากสเปก
 
 **Phai OS, the server role.** The office's main server on one CD: it installs itself with no internet, opens into a Thai
-graphical Server Manager, and can be run from a web page or a phone. The Linux kernel on Alpine, with everything of
-Phai's own written in Rust from the specifications.
+graphical Server Manager, and can be run from a web page or a phone. The Linux kernel on Alpine, with Phai's
+parts written in Rust from the specifications.
 
 Roles are turned on one at a time, each with its own window: DHCP and DNS, web, the database (Phai SQL), mail, file
 sharing (SMB), printing, the directory, the office's certificate authority, VPN, the firewall, time, SSH and backups.
