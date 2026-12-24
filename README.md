@@ -68,13 +68,23 @@
 
 </details>
 
+## หน้าจอ
+
+| หน้าเข้าสู่ระบบ | เดสก์ท็อปไผ่: คู่มือในเครื่อง |
+|---|---|
+| ![หน้าเข้าสู่ระบบ](website/public/shots/install-7-login.webp) | ![เดสก์ท็อปไผ่: คู่มือในเครื่อง](website/public/shots/desktop-help-grove.webp) |
+| เดสก์ท็อปไผ่: ศูนย์โปรแกรม | เดสก์ท็อปไผ่: สลับหน้าต่าง |
+| ![เดสก์ท็อปไผ่: ศูนย์โปรแกรม](website/public/shots/desktop-center-grove.webp) | ![เดสก์ท็อปไผ่: สลับหน้าต่าง](website/public/shots/desktop-alttab-grove.webp) |
+| เซิร์ฟเวอร์ไผ่: ภาพรวม | เซิร์ฟเวอร์ไผ่: ประสิทธิภาพ |
+| ![เซิร์ฟเวอร์ไผ่: ภาพรวม](website/public/shots/server-overview-grove.webp) | ![เซิร์ฟเวอร์ไผ่: ประสิทธิภาพ](website/public/shots/server-performance-grove.webp) |
+| เซิร์ฟเวอร์ไผ่: เพิ่มบริการ | ตัวติดตั้งภาษาไทย |
+| ![เซิร์ฟเวอร์ไผ่: เพิ่มบริการ](website/public/shots/server-roles-grove.webp) | ![ตัวติดตั้งภาษาไทย](website/public/shots/install-1-disk.webp) |
+
+**เดสก์ท็อปไผ่เปลี่ยนได้ 12 ธีม**
+
 ![เดสก์ท็อปไผ่เปลี่ยนได้ 12 ธีม](docs/pictures/themes.webp)
 
-| เซิร์ฟเวอร์ไผ่: จัดการเซิร์ฟเวอร์ | เดสก์ท็อปไผ่: สลับหน้าต่าง | ตัวติดตั้ง |
-|---|---|---|
-| ![Phai Server](website/public/shots/server-overview-grove.webp) | ![Phai Desktop](website/public/shots/desktop-alttab-grove.webp) | ![ตัวติดตั้ง](website/public/shots/install-1-disk.webp) |
-
-ภาพจากแผ่นทดสอบรุ่นก่อนใน QEMU
+ภาพวาดด้วยโค้ดของ Phai OS และจากแผ่นทดสอบรุ่นก่อนใน QEMU ข้อมูลในจอเป็นตัวอย่าง
 
 ## สถานะ
 

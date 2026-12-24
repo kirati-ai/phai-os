@@ -70,13 +70,23 @@ Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases
 
 </details>
 
+## Screens
+
+| Signing in | Phai Desktop: the guide on the machine |
+|---|---|
+| ![Signing in](website/public/shots/install-7-login.webp) | ![Phai Desktop: the guide on the machine](website/public/shots/desktop-help-grove.webp) |
+| Phai Desktop: the software centre | Phai Desktop: window switcher |
+| ![Phai Desktop: the software centre](website/public/shots/desktop-center-grove.webp) | ![Phai Desktop: window switcher](website/public/shots/desktop-alttab-grove.webp) |
+| Phai Server: overview | Phai Server: performance |
+| ![Phai Server: overview](website/public/shots/server-overview-grove.webp) | ![Phai Server: performance](website/public/shots/server-performance-grove.webp) |
+| Phai Server: adding services | The installer |
+| ![Phai Server: adding services](website/public/shots/server-roles-grove.webp) | ![The installer](website/public/shots/install-1-disk.webp) |
+
+**Phai Desktop in its twelve themes**
+
 ![Phai Desktop in its twelve themes](docs/pictures/themes.webp)
 
-| Phai Server: Server Manager | Phai Desktop: window switcher | The installer |
-|---|---|---|
-| ![Phai Server](website/public/shots/server-overview-grove.webp) | ![Phai Desktop](website/public/shots/desktop-alttab-grove.webp) | ![Installer](website/public/shots/install-1-disk.webp) |
-
-Pictures from earlier test CDs in QEMU.
+Drawn by Phai OS's own code, and from earlier test CDs in QEMU; what the screens show is sample data.
 
 ## Status
 
