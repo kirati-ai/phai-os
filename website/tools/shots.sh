@@ -14,7 +14,8 @@ preview="$bin/examples/preview$ext"
 for p in "$preview" "$bin/phai-center$ext" "$bin/phai-help$ext" "$bin/phai-calc$ext"; do
     [ -x "$p" ] || { echo "shots.sh: $p is missing (cargo build --offline -p phai-display --example preview -p phai-center -p phai-help -p phai-calc)" >&2; exit 1; }
 done
-w=.render/shots
+# a folder of its own, so several can run at once, each with other looks
+w=.render/shots-$$
 mkdir -p "$w"
 command -v cygpath >/dev/null && wn=$(cygpath -m "$(pwd)/$w") || wn=$(pwd)/$w
 # the look's family (its file's `theme`) and whether it is the light one, as themes.js lists them

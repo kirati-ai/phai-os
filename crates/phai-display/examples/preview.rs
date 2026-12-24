@@ -51,17 +51,11 @@ fn main() {
     // the screen in logical units, for placing windows
     let (lw, lh) = ((w as f32 / sc).round() as i32, (h as f32 / sc).round() as i32);
     eprintln!("look ready in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
-    // a program's picture: a gradient with rings, as weston-flower might draw
+    // a program's picture: ดูรูปไผ่ with the lake open, the same in every look
     let (pw, ph) = (420usize, 300usize);
-    let pic: Vec<u32> = (0..pw * ph)
-        .map(|i| {
-            let (x, y) = ((i % pw) as f32, (i / pw) as f32);
-            let d = ((x - 210.0).powi(2) + (y - 150.0).powi(2)).sqrt();
-            let k = (d / 18.0).sin() * 0.5 + 0.5;
-            0xFF00_0000 | ((20.0 + 40.0 * k) as u32) << 16 | ((60.0 + 150.0 * k) as u32) << 8 | (50.0 + 80.0 * (1.0 - k)) as u32
-        })
-        .collect();
-    let lines = vec!["เกี่ยวกับเครื่องนี้".to_string(), "เดสก์ท็อปไผ่ · Phai Desktop 0.1 · วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
+    let lake = phai_image::decode(include_bytes!("../../../assets/wallpaper/lake-morning.jpg")).expect("the lake's picture");
+    let pic: Vec<u32> = phai_display::personalize::place(&lake, pw, ph, phai_surface::look::Fit::Fill, 0).into_iter().map(|p| p | 0xFF00_0000).collect();
+    let lines = vec!["เกี่ยวกับเครื่องนี้".to_string(), "เดสก์ท็อปไผ่ · Phai Desktop 1.0.0 · วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
     // `notice`: the card of steps that did not start
     let failed_demo = vec!["networking".to_string(), "phai-ntp".to_string()];
     // `update`: a new version's card
@@ -95,13 +89,13 @@ fn main() {
         full_screen: false,
         cursor: None,
         windows: vec![
-            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, machine: None, control: None, sudo: None, server: None, extras: vec![], clear: false },
+            WinView { title: "ดูรูปไผ่ · Phai Photos", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, machine: None, control: None, sudo: None, server: None, extras: vec![], clear: false },
             WinView { title: "เกี่ยวกับเครื่องนี้", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, machine: None, control: None, sudo: None, server: None, extras: vec![], clear: false },
         ],
         dock_held: None,
         tasks: vec![
-            phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้"), minimized: false },
-            phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", ""), minimized: false },
+            phai_display::shell::Task { title: "ดูรูปไผ่", active: false, owner: phai_display::shell::owner("phai-view", ""), minimized: false },
+            phai_display::shell::Task { title: "ไฟล์ไผ่", active: false, owner: phai_display::shell::owner("phai-files", ""), minimized: false },
             phai_display::shell::Task { title: "foot", active: false, owner: phai_display::shell::owner("foot", ""), minimized: false },
             phai_display::shell::Task { title: "เกี่ยวกับเครื่องนี้", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("about").unwrap()), minimized: false },
         ],
@@ -216,13 +210,13 @@ fn main() {
         data: phai_display::server::ServerData {
             ok: Some(true),
             warnings: vec![],
-            facts: vec![("เครื่อง".into(), "phai-office · เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.0".into()), ("เปิดมาแล้ว".into(), "3 วัน 4 ชั่วโมง".into()), ("หน่วยความจำ".into(), "ใช้ 118 MiB จาก 1973 MiB".into()), ("งานในเครื่อง".into(), "0.02 0.05 0.01".into()), ("บริการหลักไผ่ (phaid)".into(), "รุ่น 0.1.0 ใช้ 3 MiB".into()), ("ดิสก์".into(), "ใช้ไป 3%".into())],
+            facts: vec![("เครื่อง".into(), "phai-office · เซิร์ฟเวอร์ไผ่ · Phai Server 1.0.0".into()), ("เปิดมาแล้ว".into(), "3 วัน 4 ชั่วโมง".into()), ("หน่วยความจำ".into(), "ใช้ 118 MiB จาก 1973 MiB".into()), ("งานในเครื่อง".into(), "0.02 0.05 0.01".into()), ("บริการหลักไผ่ (phaid)".into(), "รุ่น 1.0.0 ใช้ 3 MiB".into()), ("ดิสก์".into(), "ใช้ไป 3%".into())],
             services: vec![("บริการหลักไผ่ (phaid)".into(), true), ("เข้าจากที่อื่น (SSH)".into(), true), ("นาฬิกา (chrony)".into(), true), ("งานตามเวลา (cron)".into(), true), ("บันทึกระบบ (syslog)".into(), true), ("เครือข่าย".into(), true)],
             network: vec![("eth0".into(), "192.168.1.20/24 · อัตโนมัติ (DHCP) · สายต่ออยู่".into()), ("eth1".into(), "192.168.50.1/24 · กำหนดเอง · สายต่ออยู่".into())],
             name_time: vec![("ชื่อเครื่อง".into(), "phai-office".into()), ("หาในวงแลน".into(), "phai-office.local".into()), ("เขตเวลา".into(), "Asia/Bangkok".into())],
             users: vec![("รุ่ง กิตติคุณ".into(), "ชื่อเข้าระบบ rung".into()), ("กุญแจ SSH ของผู้ดูแล".into(), "1 กุญแจ".into())],
             backups: vec!["phai-office-20261203-020000-nightly.phai-backup".into(), "phai-office-20261202-020000-nightly.phai-backup".into()],
-            version: "0.1.0".into(),
+            version: "1.0.0".into(),
             office: Some(phai_display::server::Office {
                 server: "phai-office".into(),
                 pin: Some(("482915".into(), 540, 1)),
@@ -360,7 +354,7 @@ fn main() {
         v.machine = if v.server { "phai-office".into() } else { "phai-desktop".into() };
         v.model = "QEMU Standard PC (Q35 + ICH9, 2009)".into();
         v.net = "eth0 · 10.0.2.15".into();
-        v.update = if v.server { "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.0".into() } else { "เดสก์ท็อปไผ่ · Phai Desktop 0.1.0".into() };
+        v.update = if v.server { "เซิร์ฟเวอร์ไผ่ · Phai Server 1.0.0".into() } else { "เดสก์ท็อปไผ่ · Phai Desktop 1.0.0".into() };
         // `rename`: หน้าแรก's เปลี่ยนชื่อ open
         v.renaming = a.iter().any(|v| v == "rename");
         // each page's lines as phai-display fills them on a machine
@@ -369,7 +363,7 @@ fn main() {
             5 => vec!["ผู้ใช้ของเครื่อง: ไผ่ทดสอบ".into(), "เพิ่มคน เปลี่ยนรหัสผ่าน ต้องใส่รหัสของเจ้าของเครื่องก่อน".into()],
             6 => vec!["วันอาทิตย์ 6 ธันวาคม 2569  12:30".into(), "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช".into()],
             7 => vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()],
-            8 => vec!["เดสก์ท็อปไผ่ · Phai Desktop 0.1.0".into(), "อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into()],
+            8 => vec!["เดสก์ท็อปไผ่ · Phai Desktop 1.0.0".into(), "อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into()],
             _ => v.lines.clone(),
         };
         if v.page == 2 {
@@ -490,7 +484,7 @@ fn main() {
                 v.lines = vec!["เครื่องนี้อยู่ในออฟฟิศ phai-office".into(), "ชื่อในออฟฟิศ desk-1 · เซิร์ฟเวอร์ที่ 192.168.1.20".into()];
             } else {
                 v.lines = vec!["เครื่องนี้ยังไม่ได้อยู่ในออฟฟิศใด".into(), "เมื่อเข้าร่วมแล้ว คนในออฟฟิศเข้าระบบเครื่องนี้ด้วยบัญชีของออฟฟิศได้".into()];
-                v.servers = vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 0.1.0".into()), ("192.168.1.31".into(), "phai-branch".into(), "192.168.1.31 · เซิร์ฟเวอร์ไผ่ 0.1.0".into())];
+                v.servers = vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 1.0.0".into()), ("192.168.1.31".into(), "phai-branch".into(), "192.168.1.31 · เซิร์ฟเวอร์ไผ่ 1.0.0".into())];
                 v.office_note = "พบเซิร์ฟเวอร์ 2 เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ".into();
                 phai_display::control_panel::refresh(&mut cp, &v);
                 cp.lists.get_mut("servers").unwrap().chosen = Some(0);
