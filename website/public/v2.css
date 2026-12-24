@@ -306,8 +306,11 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 
 /* the machines it runs on */
 .compat { border-radius: 30px; background: var(--light); padding: 70px 40px; text-align: center; }
-.compat ul { list-style: none; padding: 0; margin: 34px 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 20px 60px; }
-.compat li { display: flex; flex-direction: column; gap: 2px; }
+.compat ul { list-style: none; padding: 0; margin: 34px auto; max-width: 780px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.compat li { display: flex; flex-direction: column; gap: 2px; padding: 22px 16px 18px; border-radius: 18px; border: 1px solid rgb(var(--acc-rgb) / .15); }
+.compat li sup { line-height: 0; }
+.compat .cta { margin: 5px 6px; }
+@media (max-width: 760px) { .compat ul { grid-template-columns: 1fr; gap: 12px; } }
 .compat li b { font-size: 16px; }
 .compat li span { color: var(--gray); font-size: 13px; }
 .soon { color: var(--gray); margin: 0 0 18px; }
@@ -664,11 +667,17 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
 .programs.svc > li.by-mouse:focus { outline-color: transparent; }
 .svc-box .ico:has(.num) { background: rgb(var(--hi-rgb) / .14); }
 .svc-box .ico .num { font-size: 26px; color: var(--green-hi); }
-.isos.svc > article, .compat ul.svc > li, .steps.svc > li, .guide.svc > li { cursor: pointer; transition: transform .2s, box-shadow .2s; }
-@media (hover: hover) { .isos.svc > article:hover, .compat ul.svc > li:hover, .steps.svc > li:hover, .guide.svc > li:hover { transform: translateY(-3px); box-shadow: 0 14px 30px -18px rgb(0 0 0 / .3); } }
+.isos.svc > article, .compat ul.svc > li, .steps.svc > li, .guide.svc > li { cursor: pointer; transition: transform .2s, box-shadow .2s, border-color .2s, outline-color .2s; }
+/* steps have no border of their own: the outline is it, so nothing moves when the mouse comes */
+:is(.steps, .guide).svc > li { outline: 1px solid transparent; }
+@media (hover: hover) { .isos.svc > article:hover, .compat ul.svc > li:hover, .steps.svc > li:hover, .guide.svc > li:hover { transform: translateY(-3px); box-shadow: 0 14px 30px -18px rgb(0 0 0 / .3); }
+    .isos.svc > article:hover, .compat ul.svc > li:hover { border-color: rgb(var(--acc-rgb) / .6); } .compat ul.svc > li:hover { background: rgb(var(--acc-rgb) / .05); }
+    :is(.steps, .guide).svc > li:hover { outline-color: rgb(var(--acc-rgb) / .6); } }
 .isos.svc > article:focus-visible, .compat ul.svc > li:focus-visible, .steps.svc > li:focus-visible, .guide.svc > li:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+:is(.isos.svc > article, .compat ul.svc > li, .steps.svc > li, .guide.svc > li).by-mouse:focus:not(:hover) { outline-color: transparent; }
+.compat ul.svc > li.by-mouse:focus, .isos.svc > article.by-mouse:focus { outline: none; }
 .by-mouse:focus { outline: none; }
-.compat ul.svc > li .svc-hint { margin-top: 6px; }
+.compat ul.svc > li .svc-hint { margin-top: auto; padding-top: 8px; color: var(--green); }
 /* The Phai family, at the foot of every page (as the sister sites have it) */
 .gfoot .fam-h { margin: 28px 0 12px; font-size: 15px; }
 .gfoot .family { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 22px; }
