@@ -11,7 +11,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<meta name=\"theme-color\" content=\"#04140d\">\n<title>")?;
     phs_put!(out, ( title ))?;
     out.text("</title>\n<meta name=\"description\" content=\"")?;
-    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ทุกส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, every part of its own written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
+    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<meta property=\"og:title\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\">\n<meta property=\"og:image\" content=\"")?;
@@ -50,7 +50,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put_url!(out, ( req.lang_href("en") ))?;
     out.text("\" hreflang=\"en\" lang=\"en\" title=\"Read in English\">EN</a>\n")?;
      } 
-    out.text("      <a class=\"pill\" href=\"https://github.com/kirati-ai/phai-os\" rel=\"noopener\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 19c-4 1.3-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.3 5.8 2.6 5.8 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21\"/></svg>GitHub</a>\n    </nav>\n  </div>\n</header>\n<main>\n")?;
+    out.text("      <a target=\"_blank\" class=\"pill\" href=\"https://github.com/kirati-ai/phai-os\" rel=\"noopener\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 19c-4 1.3-4-2-6-2.5m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.3 5.8 2.6 5.8 2.6a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21\"/></svg>GitHub</a>\n    </nav>\n  </div>\n</header>\n<main>\n")?;
     out.text("\n<section class=\"hero\">\n  <div class=\"wrap hero-grid\">\n    <div class=\"hero-text\">\n      <span class=\"chip\"><i class=\"dot\"></i>")?;
     phs_put!(out, (req.tr("กำลังสร้าง · ใช้ฟรี · ภาษาไทยก่อน", "Being built · free · Thai first")))?;
     out.text("</span>\n      <h1>")?;
@@ -280,7 +280,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่", "Phai OS")))?;
     out.text("</b><small>PHAI OS</small></span></a>\n    </div>\n    <p class=\"gift\">")?;
     phs_put!(out, (req.tr("เราเรียนรู้มามากจากซอฟต์แวร์ที่คนอื่นแบ่งปัน จึงให้ซอฟต์แวร์ตระกูลไผ่แก่ทุกคนเป็นวิทยาทาน ใช้ เรียน และต่อยอดได้ฟรี", "We have learned a great deal from software others shared, so we give the Phai family of software to everyone as a gift of knowledge: free to use, to learn from and to build on.")))?;
-    out.text("</p>\n    <p class=\"copy\">Copyright © 2026 Phai Family by <a href=\"https://www.monrak.net/\">Monrak Net</a> (")?;
+    out.text("</p>\n    <p class=\"copy\">Copyright © 2026 Phai Family by <a rel=\"noopener\" target=\"_blank\" href=\"https://www.monrak.net/\">Monrak Net</a> (")?;
     phs_put!(out, (req.tr("กีรติ กิจติคุณ", "Kirati Kittikhun")))?;
     out.text(") · ")?;
     phs_put!(out, (req.tr("ชื่อและเครื่องหมายไผ่สงวนไว้", "The name and mark Phai are reserved")))?;
