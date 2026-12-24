@@ -3,9 +3,12 @@
 const $=i=>document.getElementById(i),two=n=>String(n).padStart(2,"0"),eng=document.documentElement.lang==="en";
 // the server's clock, not the visitor's
 const at=Date.parse("2026-12-25T00:00:00+07:00"),ahead=(+document.body.dataset.now||Date.now())-Date.now();
+let over=0;
+// at the hour: look every few seconds (not everyone at once) and go in as soon as the site stands here in this page's place
+function enter(){setTimeout(async()=>{try{const r=await fetch(location.href,{cache:"no-store"});if(r.ok&&!(await r.text()).includes("/countdown.js"))return location.reload();}catch(e){}enter();},2000+Math.random()*4000);}
 function tick(){const t=Math.max(0,Math.ceil((at-Date.now()-ahead)/1000));
  $("d").textContent=two(Math.floor(t/86400));$("h").textContent=two(Math.floor(t/3600)%24);$("m").textContent=two(Math.floor(t/60)%60);$("s").textContent=two(t%60);
- if(!t)$("head").textContent=$("head").dataset.open;}
+ if(!t&&!over){over=1;$("head").textContent=$("head").dataset.open;enter();}}
 tick();setInterval(tick,250);
 const jokes=[["🕳️ เจอรูใหม่อีก 😑","🕳️ Found another hole 😑"],["☕ เจ้านายไปกินกาแฟ","☕ The boss went for coffee"],["🤖 AI แคปจอให้ สวยกว่าคนแคป","🤖 AI takes better screenshots than people"],["🍺 เจ้านายไปกินเบียร์","🍺 The boss went for a beer"],["😴 เจ้านายหลับ (ตีสี่)","😴 The boss is asleep (4 am)"],["⏰ เจ้านายตื่น!","⏰ The boss is up!"],["🧱 kernel 42%... (ยังอยู่)","🧱 kernel 42%... (still)"]];let j=0;
 function joke(){const li=document.createElement("li");li.textContent=jokes[j++%jokes.length][+eng];$("now").append(li);while($("now").children.length>5)$("now").firstChild.remove();}
