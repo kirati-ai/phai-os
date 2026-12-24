@@ -65,6 +65,7 @@ sup a:hover { opacity: 1; text-decoration: none; }
 .tools { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; }
 .glang { color: #d9e0dc; font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .2); }
 .glang:hover { text-decoration: none; color: #fff; border-color: rgb(255 255 255 / .45); }
+.topbar.still, .topbar.still * { transition: none; }
 .topbar.light { background: rgb(255 255 255 / .78); border-bottom-color: rgb(0 0 0 / .08); }
 .topbar.light .brand { color: var(--ink); }
 .topbar.light .pills a, .topbar.light .glang { color: #3a403d; }
@@ -474,6 +475,9 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 .iso .ver { margin: 0 0 6px; font-size: 13px; color: var(--gray); }
 .iso .ver b { color: var(--ink); font-size: 15px; }
 .iso .file { display: block; width: fit-content; max-width: 100%; overflow-wrap: anywhere; margin: 0 0 12px; padding: 6px 10px; border-radius: 8px; font: 13px/1.4 var(--mono); color: var(--ink); background: rgb(var(--acc-rgb) / .08); }
+.iso .cta.get { margin: 0 0 14px; font-size: 16px; }
+.iso a.file { color: var(--link); text-decoration: underline; }
+.iso .sum { font-size: 12px; } .iso .sum code { display: block; margin-top: 4px; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); color: var(--ink); user-select: all; }
 /* the welcome: get it, or try it here; then the programs, installing, the source */
 .cta.ghost { color: var(--white); background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .35); }
 .cta.ghost:hover { background: rgb(255 255 255 / .18); filter: none; }

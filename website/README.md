@@ -22,6 +22,7 @@ here, commit, then copy it out.
   `python tools/clip-encode.py FRAMES NAME`; a page names one `<img data-clip="/clips/NAME.webp" src="/clips/NAME-still.webp">`
   and v2.js plays it when it comes near, never for a visitor who asked for less motion. Recorded in the grove look: the
   same clip in every look. Record them again when the screens they show change.
+- **A link that leaves the site opens in a new tab, always:** `<a rel="noopener" target="_blank" href="https://...">`, downloads from GitHub too; a link inside the site never does.
 - Putting the site on the server (`sh tools/deploy.sh`) is the owner's word, every time.
 - `countdown/` is the page before the opening: `sh tools/deploy.sh --countdown` puts it up (the open version stays kept, `--reopen`
   puts that back). Its comments are in one Phai SQL file on the server (`comments.phdb`, no visitor's address kept);

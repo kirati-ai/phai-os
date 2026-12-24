@@ -136,7 +136,11 @@
     };
     addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(place); } }, { passive: true });
     addEventListener('resize', place, { passive: true });
+    // the page's own theme from the first moment: the bar does not fade over from the dark one
+    pills.classList.add('still');
     place();
+    void pills.offsetWidth;
+    pills.classList.remove('still');
     showTheme();
 
     // the moving grove behind the welcome, in the theme worn: its still first (small), then the moving one once it
@@ -388,8 +392,8 @@
             hint.className = 'svc-hint';
             hint.textContent = th ? 'รายละเอียด ›' : 'Details ›';
             ($('p', c) || c).append(hint);
-            c.addEventListener('click', (e) => { if (e.target.closest('a')) return; c.classList.toggle('by-mouse', e.detail > 0); sopen(c); });
-            c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sopen(c); } });
+            c.addEventListener('click', (e) => { if (e.target.closest('a, .sum')) return; c.classList.toggle('by-mouse', e.detail > 0); sopen(c); });
+            c.addEventListener('keydown', (e) => { if (e.target !== c) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sopen(c); } });
         });
     }
 
