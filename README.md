@@ -28,6 +28,15 @@
 > **รุ่นทดลอง (Preview)** ใช้ลองเท่านั้น ยังไม่ใช่สำหรับงานจริง ใช้ใน LAN อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย
 > ลำดับรุ่น: Preview → Alpha → Beta → RC → 1.0
 
+## ดาวน์โหลด
+
+| รุ่น | ไฟล์ติดตั้ง (ISO) | ขนาด | SHA-256 |
+|---|---|---|---|
+| เดสก์ท็อปไผ่ · Phai Desktop | **[ดาวน์โหลด Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso)** | 1.60 GB | `4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf` |
+| เซิร์ฟเวอร์ไผ่ · Phai Server | **[ดาวน์โหลด Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso)** | 1.40 GB | `6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466` |
+
+โหลดแล้วทำตาม **[คู่มือติดตั้ง](INSTALL.md)** · ไฟล์ทั้งหมดและบันทึกรุ่น: [หน้า Releases](https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview)
+
 | เซิร์ฟเวอร์ไผ่: จัดการเซิร์ฟเวอร์ | เดสก์ท็อปไผ่: สลับหน้าต่าง | ตัวติดตั้ง |
 |---|---|---|
 | ![Phai Server](website/public/shots/server-overview-grove.webp) | ![Phai Desktop](website/public/shots/desktop-alttab-grove.webp) | ![ตัวติดตั้ง](website/public/shots/install-1-disk.webp) |
@@ -108,7 +117,7 @@
 
 ## ลองใช้
 
-**ดาวน์โหลด:** [หน้า Releases](https://github.com/kirati-ai/phai-os/releases) (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso` พร้อม `SHA256SUMS`)
+**ดาวน์โหลด:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/SHA256SUMS)
 
 **เครื่องที่ต้องมีอย่างน้อย:** x86-64, RAM 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB, บูต BIOS หรือ UEFI (ปิด Secure Boot)
 การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก

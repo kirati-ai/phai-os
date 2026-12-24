@@ -30,6 +30,15 @@ data on the machine. How the editions differ: [docs/editions.md](docs/editions.m
 > **Preview** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
 > Stages: Preview → Alpha → Beta → RC → 1.0.
 
+## Download
+
+| Edition | Installer (ISO) | Size | SHA-256 |
+|---|---|---|---|
+| เดสก์ท็อปไผ่ · Phai Desktop | **[Download Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso)** | 1.60 GB | `4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf` |
+| เซิร์ฟเวอร์ไผ่ · Phai Server | **[Download Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso)** | 1.40 GB | `6f8b154b2afe4098429dc31d2242494e7d975c2be55e66ec8e9725e9fa21d466` |
+
+Then follow the **[installation guide](INSTALL.en.md)** · every file and the release notes: [Releases](https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview)
+
 | Phai Server: Server Manager | Phai Desktop: window switcher | The installer |
 |---|---|---|
 | ![Phai Server](website/public/shots/server-overview-grove.webp) | ![Phai Desktop](website/public/shots/desktop-alttab-grove.webp) | ![Installer](website/public/shots/install-1-disk.webp) |
@@ -111,7 +120,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ## Try it
 
-**Download:** [Releases](https://github.com/kirati-ai/phai-os/releases) (`phai-server-1.0.0-preview-x86_64.iso`, `phai-desktop-1.0.0-preview-x86_64.iso`, with `SHA256SUMS`)
+**Download:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/SHA256SUMS)
 
 **Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).
 Installing erases the whole disk chosen.
