@@ -260,7 +260,7 @@ PromptPay, from any Thai bank, or to the bank account below. Before you send, ch
 |---|---|---|
 | Krungsri (Bank of Ayudhya), savings | นาย กีรติ กิจติคุณ (Kirati Kittikhun) | 510-1-20415-4 |
 
-Help without money counts as much: give this repository a star, try installing and tell us where it stops, or send code. Thank you.
+Help without money counts as much: give this repository a star, try installing and tell us in an issue where it stops. Thank you.
 
 ## Contact
 
