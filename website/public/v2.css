@@ -466,6 +466,11 @@ input[type="range"] { padding: 0; height: 28px; background: none; border: 0; box
 .guide .pics.four { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .guide .pics figure { margin: 0; }
 .guide .pics img { display: block; width: 100%; max-width: 592px; height: auto; border-radius: 12px; box-shadow: 0 10px 24px -14px rgb(0 0 0 / .5); }
+/* What must be chosen: underlined in the words, and drawn under it in the picture (the place is of that picture). */
+.pick { font-weight: 600; color: var(--ink); text-decoration: underline 3px #e5484d; text-underline-offset: 4px; }
+.marked { position: relative; display: block; max-width: 592px; }
+.pick-line { position: absolute; height: 3px; border-radius: 2px; background: #e5484d; }
+.pick-line.dd { left: 12.2%; width: 29%; top: 77%; }
 .guide .pics figcaption { font-size: 13px; color: var(--gray); margin-top: 5px; }
 @media (min-width: 1000px) { .guide.shots > li { grid-template-columns: 34px minmax(0, 5fr) minmax(0, 7fr); align-items: start; } .guide.shots > li:not(:has(.pics)) > .txt { grid-column: 2 / 4; } .guide.shots .pics { grid-column: 3; margin-top: 0; } .guide.shots .pics.four { grid-column: 2 / 4; margin-top: 8px; } }
 @media (max-width: 560px) { .guide > li { grid-template-columns: 30px minmax(0, 1fr); padding: 14px; } .guide .pics { grid-column: 1 / -1; } .need { padding: 16px; } }

@@ -51,7 +51,7 @@ Get-FileHash phai-server-1.0.0-preview-x86_64.iso
 
 ### 3. Choose DD Image (the step that matters most)
 
-1. A window asks how to write. ISO is chosen at first; change it to **Write in DD Image mode**.
+1. A window asks how to write. ISO is chosen at first; change it to <ins>**Write in DD Image mode**</ins>.
 2. Press **OK**, and **OK** again when it warns that the stick will be erased.
 3. Wait until it says **READY**, then press **CLOSE**.
 
