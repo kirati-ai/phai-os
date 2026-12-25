@@ -1,5 +1,0 @@
-# SnapTarget (ที่ของหน้าต่าง) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
-# An empty one shows the form's own words. \n is a new line.
-
-# ที่ของหน้าต่าง
-form.Title = Where the window goes

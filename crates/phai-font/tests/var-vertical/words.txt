@@ -1,7 +1,0 @@
-# Top to bottom at instances of a variable font with VORG and VVAR (made by make.py)
-ABC
-A,B
-一あ
-A B
-あ一C,
-CBA,,

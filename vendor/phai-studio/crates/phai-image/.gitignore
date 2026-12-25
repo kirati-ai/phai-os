@@ -1,2 +1,0 @@
-# Studio ignores *.png at its top; these are test pictures the tests read, so they are kept.
-!tests/data/*.png

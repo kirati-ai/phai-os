@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- Phai's cursor "not-allowed": a circle with a line across: not allowed. hotspot 12 12 -->
-<circle cx="12" cy="12" r="8.5" fill="#F0FFF7" stroke="#041E12" stroke-width="4.6"/>
-<circle cx="12" cy="12" r="8.5" fill="none" stroke="#EF4444" stroke-width="2.6"/>
-<path d="M6 18L18 6" fill="none" stroke="#041E12" stroke-width="4.6" stroke-linecap="round"/>
-<path d="M6 18L18 6" fill="none" stroke="#EF4444" stroke-width="2.6" stroke-linecap="round"/>
-</svg>

@@ -1,8 +1,0 @@
-[package]
-name = "ucdgen"
-version = "0.1.0"
-edition = "2021"
-[dependencies]
-icu_properties = { version = "=2.4.0", features = ["compiled_data"] }
-icu_normalizer = { version = "=2.4.0", features = ["compiled_data"] }
-[workspace]

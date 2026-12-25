@@ -1,4 +1,0 @@
-# OpenSSH, the way back from phai-ssh for one release (ร6): run only when sshd is put in a
-# runlevel again; host keys made first, as its OpenRC script does
-before = ssh-keygen -A
-run = /usr/sbin/sshd -D -e

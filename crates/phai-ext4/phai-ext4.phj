@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-ext4"
-about = "ext4 ของเคอร์เนลไผ่: อ่านและเขียนดิสก์ ext4 ตามเอกสารโครงสร้างบนดิสก์ ทุกการเปลี่ยนผ่าน journal (jbd2) ไฟดับกลางคันก็กลับมาครบ ไม่เชื่อดิสก์ ไม่มี unsafe"
-cargo = "Cargo.toml"
-open = "src/lib.rs"

@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- ฟอนต์: a page with a green badge of the letter A -->
-<path d="M6 1.5h8.6l5.4 5.4v14.1a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 21V3A1.5 1.5 0 0 1 6 1.5z" fill="#f4f8f6"/>
-<path d="M14.6 1.5v4a1.4 1.4 0 0 0 1.4 1.4h4z" fill="#c9d6cf"/>
-<path d="M6 1.5h8.6l5.4 5.4v14.1a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 21V3A1.5 1.5 0 0 1 6 1.5z" fill="none" stroke="#8a9d93" stroke-width="0.8"/>
-<rect x="2" y="11" width="13" height="10" rx="2" fill="#0f9a62"/>
-<rect x="2" y="11" width="13" height="4" rx="2" fill="#ffffff" opacity="0.14"/>
-<path d="M5 19.4L8 12.6h1.2l3 6.8h-1.4l-.6-1.5H7l-.6 1.5zM7.5 16.7h2.2L8.6 14z" fill="#ffffff"/>
-</svg>

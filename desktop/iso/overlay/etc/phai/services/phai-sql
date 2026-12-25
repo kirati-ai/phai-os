@@ -1,9 +1,0 @@
-# Phai Desktop's ฐานข้อมูลไผ่ (phai-sql-server from ../phai-sql, on both CDs by server/tools/family.sh; docs/decisions.md
-# 2026-12-21): closed by default, in no runlevel. Programs and สตูดิโอฐานข้อมูลไผ่ open a database file themselves
-# (phai-sql as a library) and need no server; this is for a program that speaks MySQL's protocol. Turned on by the
-# machine's administrator (`phai ask service-on name=sql`, which makes the user phai-sql first): this machine only,
-# 127.0.0.1:3306 and the socket, never the network (no firewall line on the Desktop).
-before = mkdir -p /var/lib/phai-sql /run/phai-sql && chown -R phai-sql:phai-sql /var/lib/phai-sql && chown phai-sql:phai-sql /run/phai-sql && chmod 0700 /var/lib/phai-sql && chmod 0755 /run/phai-sql
-user = phai-sql
-run = /usr/local/bin/phai-sql-server /var/lib/phai-sql --listen 127.0.0.1:3306 --socket /run/phai-sql/phai-sql.sock --time-zone +07:00
-after = phai-ntp

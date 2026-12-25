@@ -1,6 +1,0 @@
-# Phai's SSH (ร6): the SSH server since 2026-12-09, in sshd's place (the owner: "ใช้เลย")
-run = /usr/local/bin/phai-ssh
-# port 22 is open only while this service is linked in a runlevel (firewall.conf's `on phai-ssh`);
-# put the firewall's rules in place again as it starts, so `rc-service phai-ssh start` after
-# `rc-update add phai-ssh default` is reachable at once (nothing changes when phai-fw is off)
-before = /usr/local/bin/phai-fw refresh phai-ssh

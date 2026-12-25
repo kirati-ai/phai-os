@@ -1,5 +1,0 @@
-# NIST's files are downloaded by get.sh, not kept in git (about 12 MB)
-*
-!.gitignore
-!README.md
-!get.sh

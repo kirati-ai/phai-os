@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- ศูนย์โปรแกรมไผ่ · Phai Software: an emerald bag with an arrow going down into it -->
-<path d="M8.2 8V6.6a3.8 3.8 0 0 1 7.6 0V8" fill="none" stroke="#05502f" stroke-width="1.7" stroke-linecap="round"/>
-<path d="M4 7.4h16l-1 13.1a1.8 1.8 0 0 1-1.8 1.6H6.8A1.8 1.8 0 0 1 5 20.5z" fill="#0f9a62"/>
-<path d="M13.6 7.4H20l-1 13.1a1.8 1.8 0 0 1-1.8 1.6h-3.6z" fill="#05502f" opacity="0.25"/>
-<rect x="5.2" y="8.4" width="13.6" height="1.4" rx="0.7" fill="#ffffff" opacity="0.3"/>
-<rect x="11" y="10.6" width="2" height="4.8" rx="0.8" fill="#f3fbf7"/>
-<polygon points="8.4,14.2 15.6,14.2 12,18.4" fill="#f3fbf7"/>
-</svg>

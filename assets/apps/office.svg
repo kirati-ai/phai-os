@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- ออฟฟิศ: three pages of the suite, document, sheet and slides -->
-<rect x="11" y="5" width="11" height="14" rx="1.6" fill="#f0a52a"/>
-<rect x="6.5" y="3.5" width="11" height="15" rx="1.6" fill="#22c37f"/>
-<rect x="2" y="2" width="11" height="16" rx="1.6" fill="#f3fbf7"/>
-<g stroke="#2a9ee0" stroke-width="1.2" stroke-linecap="round"><path d="M4.4 6h6.2M4.4 9h6.2M4.4 12h4"/></g>
-<rect x="2" y="2" width="11" height="16" rx="1.6" fill="none" stroke="#9fd8b8" stroke-width="0.6"/>
-<rect x="6" y="19.5" width="12" height="2.5" rx="1.2" fill="#0f9a62"/>
-</svg>

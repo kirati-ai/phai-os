@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-filter"
-about = "ตัวกรองแพ็กเก็ตของเคอร์เนลไผ่: เริ่มที่ปิด กฎเป็นตารางที่คอมไพล์เป็นแผนตามพอร์ตปลายทาง ตารางการเชื่อมมีเพดาน และตัวอ่านประตูของไผ่ (docs/kernel-filter.md) ที่ phai-fw ส่งกฎเข้ามา ไม่มี unsafe"
-cargo = "Cargo.toml"
-open = "src/lib.rs"

@@ -1,3 +1,0 @@
-# Phai's shared folders for Windows and Linux (phai-smb, docs/smb.md ส6): not in a runlevel
-# until จัดการเซิร์ฟเวอร์ > เพิ่มบริการ > แชร์ไฟล์ turns it on (phaid's service-on files)
-run = /usr/local/bin/phai-smb

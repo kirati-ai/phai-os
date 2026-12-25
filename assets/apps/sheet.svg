@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- ตารางคำนวณ: a green sheet with a header row, a column of names and cells -->
-<rect x="2.5" y="3" width="19" height="18" rx="2" fill="#22c37f"/>
-<rect x="4.5" y="7.5" width="15" height="11.5" rx="0.8" fill="#f3fbf7"/>
-<rect x="4.5" y="7.5" width="4.4" height="11.5" fill="#bff3d8"/>
-<g stroke="#0f9a62" stroke-width="0.8"><path d="M4.5 11.3h15M4.5 15.1h15M8.9 7.5v11.5M14.2 7.5v11.5"/></g>
-<rect x="9.4" y="11.8" width="4.3" height="2.8" fill="#f0a52a"/>
-<rect x="4.5" y="4.6" width="9" height="1.6" rx="0.8" fill="#e8fff3"/>
-</svg>

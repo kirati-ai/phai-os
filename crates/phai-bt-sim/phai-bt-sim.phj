@@ -1,4 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-bt-sim"
-about = "ตัวรับส่งบลูทูธจำลองหลัง /dev/vhci ของ Linux พร้อมคีย์บอร์ดและเมาส์จำลอง ไว้ทดสอบ phai-bluetooth บนเครื่องที่ไม่มีบลูทูธ"
-cargo = "Cargo.toml"

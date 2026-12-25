@@ -1,6 +1,0 @@
-#!/bin/sh
-# The power button (BusyBox acpid). While Phai's desktop runs, it decides what the button does, as
-# its พลังงานและแบตเตอรี่ page says (sleep, ask, shut down...): acpid stays out of it. With no
-# desktop (the text console for rescue, or no graphics card), the button shuts the machine down.
-pidof phai-display > /dev/null 2>&1 && exit 0
-exec poweroff

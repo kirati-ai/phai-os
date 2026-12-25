@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-netlink"
-about = "rtnetlink ของเคอร์เนลไผ่: อ่านและเขียนข้อความ NETLINK_ROUTE ตอบเรื่อง interface ที่อยู่ (พร้อมอายุ IFA_CACHEINFO) และเส้นทาง ผ่าน trait เล็กๆ ของกอง IP แบ่ง dump ตาม buffer ของผู้อ่าน ไม่เชื่อความยาวใดเลย ไม่มี unsafe"
-cargo = "Cargo.toml"
-open = "src/lib.rs"

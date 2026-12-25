@@ -1,8 +1,0 @@
-[package]
-name = "phai-watched"
-description = "ตัวจองหน่วยความจำของชุดทดสอบ: an allocator for the crates' tests on Windows that says what was asked and can refuse it"
-version = "0.1.0"
-edition = "2024"
-publish = false
-authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "GPL-2.0-or-later"

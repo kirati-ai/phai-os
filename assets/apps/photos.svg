@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- รูป: a picture of a hill and the sun -->
-<rect x="2" y="3.5" width="20" height="17" rx="2.6" fill="#e8f6ee"/>
-<rect x="3.6" y="5.1" width="16.8" height="13.8" rx="1.4" fill="#8fd3f0"/>
-<circle cx="16.4" cy="9" r="2" fill="#f5c542"/>
-<path d="M3.6 16.4l5.2-5.6 4.4 4.6 2.4-2.4 4.8 5v1.5a1.4 1.4 0 0 1-1.4 1.4H5a1.4 1.4 0 0 1-1.4-1.4z" fill="#0f9a62"/>
-<rect x="2" y="3.5" width="20" height="17" rx="2.6" fill="none" stroke="#9fd8b8" stroke-width="0.6"/>
-</svg>

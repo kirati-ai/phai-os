@@ -1,9 +1,0 @@
-# Font (ฟอนต์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
-# An empty one shows the form's own words. \n is a new line.
-
-# ฟอนต์
-form.Title = Font
-# ติดตั้งสำหรับฉัน
-install_me.Text = Install for me
-# ติดตั้งให้ทุกคนในเครื่อง
-install_all.Text = Install for everyone

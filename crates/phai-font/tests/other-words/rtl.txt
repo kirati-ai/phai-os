@@ -1,4 +1,0 @@
-# Right to left: Hebrew with points, mirrored brackets.
-שלום עולם
-(שלום) [עברית]
-עִבְרִית

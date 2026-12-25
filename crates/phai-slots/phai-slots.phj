@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-slots"
-about = "ตารางของค่าใต้กุญแจที่ไม่ใช้ซ้ำ: โตทีละหน้า ปฏิเสธได้เมื่อหน่วยความจำหมด ไม่มี unsafe"
-cargo = "Cargo.toml"
-open = "src/lib.rs"

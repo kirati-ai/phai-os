@@ -1,3 +1,0 @@
-# The test files and the Brotli dictionary are bytes, never text: no line ends changed (Studio checks out with autocrlf).
-testdata/** binary
-src/brotli/dictionary.bin binary

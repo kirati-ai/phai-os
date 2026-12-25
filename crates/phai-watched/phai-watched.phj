@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "watched"
-about = "ตัวจองหน่วยความจำของชุดทดสอบบนเครื่องแม่: นับสิ่งที่ crate ถือไว้ และปฏิเสธการจองที่ test สั่ง ไม่อยู่ในเคอร์เนล"
-cargo = "Cargo.toml"
-open = "src/lib.rs"

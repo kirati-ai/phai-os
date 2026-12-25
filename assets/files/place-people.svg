@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- คนในเครื่อง: two green people, the one behind darker -->
-<circle cx="16" cy="7.4" r="3.2" fill="#0b7a4c"/>
-<path d="M10.6 20.5a5.4 5.4 0 0 1 10.8 0v0.5a0.8 0.8 0 0 1-0.8 0.8h-9.2a0.8 0.8 0 0 1-0.8-0.8z" fill="#0b7a4c"/>
-<circle cx="9" cy="8.6" r="3.6" fill="#16a86c"/>
-<path d="M2.6 20.6a6.4 6.4 0 0 1 12.8 0v0.6a0.8 0.8 0 0 1-0.8 0.8H3.4a0.8 0.8 0 0 1-0.8-0.8z" fill="#16a86c"/>
-</svg>

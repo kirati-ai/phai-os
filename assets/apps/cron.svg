@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- ตั้งเวลาไผ่ · Phai Schedule: a silver calendar page with an emerald tick -->
-<rect x="2.5" y="4" width="19" height="17.5" rx="2.2" fill="#7b8794"/>
-<rect x="4" y="9" width="16" height="11" rx="1" fill="#e9eef2"/>
-<rect x="6.6" y="2.2" width="1.8" height="4.2" rx="0.9" fill="#4b5563"/>
-<rect x="15.6" y="2.2" width="1.8" height="4.2" rx="0.9" fill="#4b5563"/>
-<path d="M8 14.6l2.6 2.6 5.4-5.4" fill="none" stroke="#0f9a62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

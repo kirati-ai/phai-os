@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 16">
-<!-- English · the United Kingdom: blue field, white saltire with red over it, white cross with red over it; 2:3 -->
-<rect x="0" y="0" width="24" height="16" fill="#012169"/>
-<path d="M0 0L24 16M24 0L0 16" stroke="#ffffff" stroke-width="3.2"/>
-<path d="M0 0L24 16M24 0L0 16" stroke="#c8102e" stroke-width="1.1"/>
-<path d="M12 0V16M0 8H24" stroke="#ffffff" stroke-width="5.2"/>
-<path d="M12 0V16M0 8H24" stroke="#c8102e" stroke-width="3"/>
-</svg>

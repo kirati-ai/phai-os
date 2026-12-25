@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- หนังและเพลง: an emerald disc with a play mark -->
-<circle cx="12" cy="12" r="10.5" fill="#0f9a62"/>
-<circle cx="13.4" cy="13.8" r="8.6" fill="#05502f" opacity="0.4"/>
-<ellipse cx="8.8" cy="6.6" rx="5" ry="2.8" fill="#ffffff" opacity="0.28"/>
-<polygon points="9.5,7.4 17.2,12 9.5,16.6" fill="#f3fbf7"/>
-</svg>

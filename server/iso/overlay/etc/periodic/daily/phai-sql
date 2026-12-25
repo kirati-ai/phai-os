@@ -1,7 +1,0 @@
-#!/bin/sh
-# Every night (busybox crond and phai-cron run /etc/periodic/daily at 02:00, after phai-backup): a copy
-# of each database of the database role (decision 50, role 4; docs/sql.md ฐ3), through phai-sql's own
-# engine, into /var/backups/phai-sql; the last 7 nights kept. Nothing when the role was never on.
-# The log is /var/log/phai-sql-backup.log.
-[ -d /var/lib/phai-sql ] || exit 0
-exec /usr/local/bin/phai-roles sql --backup nightly >> /var/log/phai-sql-backup.log 2>&1

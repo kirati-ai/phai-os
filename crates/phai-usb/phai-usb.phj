@@ -1,5 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-usb"
-about = "ทำ USB ไผ่: ทำ USB ติดตั้งไผ่ด้วยปุ่มเดียว เขียนทั้งแผ่นแล้วอ่านกลับมาเทียบทุกไบต์ ไม่แตะดิสก์ในเครื่อง"
-cargo = "Cargo.toml"
-open = "src/usb.phf"

@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- Phai's cursor "move": four arrows: move it. hotspot 12 12 -->
-<path d="M12 1.5l3.8 3.8h-2.6v5.5h5.5V8.2l3.8 3.8-3.8 3.8v-2.6h-5.5v5.5h2.6L12 22.5l-3.8-3.8h2.6v-5.5H5.3v2.6L1.5 12l3.8-3.8v2.6h5.5V5.3H8.2z" fill="#F0FFF7" stroke="#041E12" stroke-width="1.1" stroke-linejoin="round"/>
-</svg>

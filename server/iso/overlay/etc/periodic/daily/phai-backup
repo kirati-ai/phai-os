@@ -1,4 +1,0 @@
-#!/bin/sh
-# Every night (busybox crond runs /etc/periodic/daily at 02:00): a backup of this machine,
-# labelled -nightly; phaid keeps the last 7 (milestone ก7). The log is /var/log/phai-nightly.log.
-exec /usr/local/bin/phai backup --nightly >> /var/log/phai-nightly.log 2>&1

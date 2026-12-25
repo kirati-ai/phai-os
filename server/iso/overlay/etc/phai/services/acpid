@@ -1,2 +1,0 @@
-# BusyBox acpid: the power button
-run = /sbin/acpid -f

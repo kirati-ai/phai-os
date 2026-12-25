@@ -1,4 +1,0 @@
-# Phai Server's แจกที่อยู่ IP role (phai-dhcp serve, RFC 2131; blueprint decision 50): not in a runlevel
-# until จัดการเซิร์ฟเวอร์ > เพิ่มบริการ > แจกที่อยู่ IP turns it on (phaid's service-on dhcp)
-run = /usr/local/bin/phai-dhcp serve
-after = phai-ntp

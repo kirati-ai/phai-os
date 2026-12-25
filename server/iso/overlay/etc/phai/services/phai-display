@@ -1,8 +1,0 @@
-# Phai's screen: on Phai Server its own desktop with จัดการเซิร์ฟเวอร์ (decision 42). Without a
-# graphics card it does not start and the text console stays.
-# any card (with UEFI the real driver's is card1, card0 the firmware's until then): up to 10 s,
-# then the fallbacks; phai-display picks the card itself (phai_drm::card::find); the Desktop's
-before = i=0; until ls /dev/dri/card* >/dev/null 2>&1 || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done; ls /dev/dri/card* >/dev/null 2>&1 || { modprobe vmwgfx; modprobe simpledrm; } 2>/dev/null; mkdir -p -m 0700 /run/phai-display
-env = XDG_RUNTIME_DIR=/run/phai-display
-env = PHAI_DESKTOP_SESSION=1
-run = /usr/local/bin/phai-display

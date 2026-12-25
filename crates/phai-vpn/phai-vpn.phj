@@ -1,4 +1,0 @@
-# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-vpn"
-about = "ทางเข้าออฟฟิศ (Phai VPN): โปรโตคอล WireGuard จากสเปก (Noise_IKpsk2, BLAKE2s, XChaCha20-Poly1305, RFC 6479) ผูกบัญชีและรหัสผ่านสองชั้นกับ Phai Directory"
-cargo = "Cargo.toml"
