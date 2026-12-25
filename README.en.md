@@ -50,10 +50,16 @@ For the office's server (a 1.40 GB file)
 
 **<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
 
+### ทำ USB ไผ่ · Phai USB
+
+A Windows program that writes a file above to a USB stick with one button (7.6 MB, nothing to install)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe>**
+
 ### After the download
 
 1. Have a USB stick of 4 GB or more ready (everything on it will be erased).
-2. Write the `.iso` file to the stick with Rufus.
+2. Open **Phai USB**, plug the stick in and press **Make USB** (Windows will say it does not know the publisher: there is no code-signing certificate yet). Rufus in DD mode works too.
 3. Start the computer from the stick and follow the screen. **The disk you choose is erased whole**: back up first.
 
 Every step with pictures: the **[installation guide](INSTALL.en.md)**
@@ -64,6 +70,7 @@ Every step with pictures: the **[installation guide](INSTALL.en.md)**
 ```text
 2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
 c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
+7e509b00d642f7f65f9157e8af6e20e4fb2c067048290debecb3c26156cfa7fd  phai-usb.exe
 ```
 
 Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
@@ -170,7 +177,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 Installing erases the whole disk chosen.
 
 **On a real machine:** follow the **[installation guide](INSTALL.en.md)**, step by step with pictures, from making the USB stick to
-signing in. (In short: write the ISO to a stick with Rufus in DD mode, or `dd`, and boot from it; the installer opens by itself.)
+signing in. (In short: write the ISO to a stick with Phai USB, Rufus in DD mode, or `dd`, and boot from it; the installer opens by itself.)
 
 **In QEMU on Linux** (an example):
 
@@ -223,7 +230,7 @@ Everything on the CDs comes from this repository and Alpine's packages: no other
 
 | Where | What |
 |---|---|
-| `crates/` | Rust crates: shared (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...) |
+| `crates/` | Rust crates: shared (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...), the Windows program that makes the install stick (`phai-usb`, `phai-stick`) |
 | `server/`, `desktop/` | each edition's ISO, build and test tools |
 | `roles/` | the file lists of each edition's CD |
 | `vendor/` | copies of crates from Phai Studio, Phai SQL and PHS ([vendor/README.md](vendor/README.md)) |

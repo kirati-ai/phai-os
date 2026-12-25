@@ -28,7 +28,7 @@ With no spare machine, use a virtual one: the `.iso` as its CD, 2 GB of RAM (4 G
 1. Open [Releases](https://github.com/kirati-ai/phai-os/releases) and download the edition you want:
    - Phai Server: `phai-server-1.0.1-preview-x86_64.iso`
    - Phai Desktop: `phai-desktop-1.0.1-preview-x86_64.iso`
-2. Download **Rufus** (free) from its maker, [rufus.ie](https://rufus.ie/en/): the Portable version runs without being installed.
+2. Download **Phai USB**, which writes the stick on Windows: [phai-usb.exe](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe); nothing to install.
 
 Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: the machine would not start from it.
 
@@ -38,7 +38,21 @@ Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: th
 Get-FileHash phai-server-1.0.1-preview-x86_64.iso
 ```
 
-### 2. Set Rufus
+### 2. Write the stick
+
+1. Unplug other sticks and external disks, then plug in the stick to use.
+2. Open `phai-usb.exe`. **Windows will say it does not know the publisher**: the program has no code-signing certificate yet. If "Windows protected your PC" appears, press **More info**, then **Run anyway**.
+3. The upper box is the `.iso` you downloaded, the lower one your stick. Check its brand and size, then press **Make USB**.
+4. Press **Erase and make** (everything on the stick is lost), and **Yes** when Windows asks for permission.
+5. Wait about 3 minutes for **Done. You can take the USB stick out**, then go on to [part 2](#part-2-start-from-the-stick), past step 3.
+
+![Phai USB: the image and the stick chosen, then Make USB](docs/install/phai-usb-en.webp)
+
+![Phai USB says Done](docs/install/phai-usb-done-en.webp)
+
+### 3. Or use Rufus instead
+
+If the program above does not open, use **Rufus** (free) from [rufus.ie](https://rufus.ie/en/), the Portable version.
 
 1. Plug in the stick, and unplug other sticks and external disks so the wrong one cannot be chosen.
 2. In **Device**, choose your stick; check its size.
@@ -49,7 +63,7 @@ Get-FileHash phai-server-1.0.1-preview-x86_64.iso
 
 (The file name in the picture is an earlier one.)
 
-### 3. Choose DD Image (the step that matters most)
+**Choose DD Image (the step that matters most)**
 
 1. A window asks how to write. ISO is chosen at first; change it to <ins>**Write in DD Image mode**</ins>.
 2. Press **OK**, and **OK** again when it warns that the stick will be erased.
@@ -160,7 +174,7 @@ Phai Desktop:
 
 | What you see | What to do |
 |---|---|
-| A black screen with SYSLINUX | the stick was written the wrong way: step 2 again, with DD Image |
+| A black screen with SYSLINUX | the stick was written the wrong way: write it again with Phai USB (step 2), or with DD Image in Rufus |
 | Secure Boot Violation or Access Denied | Secure Boot is still on: step 4 |
 | No USB in the menu | another port on the machine itself, not a hub, and restart; if it is still not there, write the stick again |
 | Windows starts every time | press the key of step 5 sooner, from the moment the machine is turned on |

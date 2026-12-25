@@ -1695,6 +1695,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-stick"
+version = "1.0.1"
+dependencies = [
+ "phai-crypto",
+]
+
+[[package]]
 name = "phai-surface"
 version = "0.2.29"
 dependencies = [
@@ -1764,6 +1771,15 @@ dependencies = [
  "phai-sys",
  "phai-tar",
  "phai-tls",
+]
+
+[[package]]
+name = "phai-usb"
+version = "1.0.1"
+dependencies = [
+ "phai-stick",
+ "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]

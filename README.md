@@ -48,10 +48,16 @@
 
 **<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
 
+### ทำ USB ไผ่ · Phai USB
+
+โปรแกรมบน Windows สำหรับเขียนไฟล์ข้างบนลง USB ปุ่มเดียว (ไฟล์ 7.6 MB ไม่ต้องติดตั้ง)
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe>**
+
 ### โหลดเสร็จแล้วทำอะไรต่อ
 
 1. เตรียม USB ขนาด 4 GB ขึ้นไป (ข้อมูลใน USB จะถูกลบทั้งหมด)
-2. เขียนไฟล์ `.iso` ลง USB ด้วยโปรแกรม Rufus
+2. เปิด **ทำ USB ไผ่** เสียบ USB แล้วกด **ทำ USB** (Windows จะเตือนว่าไม่รู้จักผู้เผยแพร่ เพราะยังไม่มีใบรับรองลายเซ็นโค้ด) จะใช้ Rufus แบบ DD แทนก็ได้
 3. เปิดเครื่องจาก USB แล้วทำตามหน้าจอภาษาไทย **ดิสก์ที่เลือกติดตั้งจะถูกล้างทั้งลูก** สำรองข้อมูลก่อน
 
 ทำตามทีละขั้นพร้อมรูปได้ที่ **[คู่มือติดตั้ง](INSTALL.md)**
@@ -62,6 +68,7 @@
 ```text
 2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
 c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
+7e509b00d642f7f65f9157e8af6e20e4fb2c067048290debecb3c26156cfa7fd  phai-usb.exe
 ```
 
 ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
@@ -167,7 +174,7 @@ c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.
 การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก
 
 **ลงเครื่องจริง:** ทำตาม **[คู่มือติดตั้ง](INSTALL.md)** ทีละขั้นพร้อมรูป ตั้งแต่ทำ USB จนเข้าระบบครั้งแรก
-(ย่อ: เขียน ISO ลง USB ด้วย Rufus แบบ DD หรือ `dd` บูตจาก USB หน้าติดตั้งภาษาไทยเปิดเอง)
+(ย่อ: เขียน ISO ลง USB ด้วย ทำ USB ไผ่, Rufus แบบ DD หรือ `dd` บูตจาก USB หน้าติดตั้งภาษาไทยเปิดเอง)
 
 **ลองใน QEMU บน Linux** (ตัวอย่าง):
 
@@ -220,7 +227,7 @@ PHAI_BUILD_HOST=ที่อยู่เครื่อง-alpine PHAI_BUILD_KEY
 
 | ที่ | คืออะไร |
 |---|---|
-| `crates/` | crate ของ Rust: ใช้ร่วมกัน (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), ของ Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), ของ Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...) |
+| `crates/` | crate ของ Rust: ใช้ร่วมกัน (`phaid`, `phai`, `phai-install`, `phai-crypto`, `phai-font`...), ของ Server (`phai-smb`, `phai-dhcp`, `phai-dns`, `phai-mail-server`, `phai-roles`...), ของ Desktop (`phai-wayland`, `phai-drm`, `phai-input`, `phai-display`...), โปรแกรมบน Windows สำหรับทำ USB ติดตั้ง (`phai-usb`, `phai-stick`) |
 | `server/`, `desktop/` | แผ่น ISO และเครื่องมือ build กับทดสอบของแต่ละรุ่น |
 | `roles/` | รายการไฟล์ของแต่ละรุ่นบนแผ่น |
 | `vendor/` | สำเนา crate จาก สตูดิโอไผ่, ฐานข้อมูลไผ่ และ ภาษาไผ่ · PHS ([vendor/README.md](vendor/README.md)) |
