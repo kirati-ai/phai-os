@@ -42,13 +42,13 @@ Free, with no account needed. Click the long link of the edition you want and th
 
 For computers at home, in schools and in offices (a 1.60 GB file)
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso>**
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso>**
 
 ### เซิร์ฟเวอร์ไผ่ · Phai Server
 
 For the office's server (a 1.40 GB file)
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso>**
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
 
 ### After the download
 
@@ -62,11 +62,11 @@ Every step with pictures: the **[installation guide](INSTALL.en.md)**
 <summary>Check that the file is whole (SHA-256)</summary>
 
 ```text
-4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf  phai-desktop-1.0.0-preview-x86_64.iso
-f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089  phai-server-1.0.0-preview-x86_64.iso
+2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
+c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
 ```
 
-Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview>
+Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
 
 </details>
 
@@ -90,20 +90,21 @@ Drawn by Phai OS's own code, and from earlier test CDs in QEMU; what the screens
 
 ## Status
 
-Updated 24 December 2026
+Updated 25 December 2026
 
 **Done** here means tried in a virtual machine (QEMU or VirtualBox).
 
 ### Tried on a real machine
 
-A Dell Vostro 14-5459 laptop (Intel Core i3-6100U, 8 GB RAM), both editions installed from USB. This one machine only.
+A Dell Vostro 14-5459 laptop (Intel Core i3-6100U, 8 GB RAM), both editions installed from USB; and one user's Lenovo C340.
 
 | Edition | What was seen |
 |---|---|
 | Phai Desktop 1.0.0 Preview (24 December 2026) | installs and reaches the desktop; 195 of 7830 MiB of RAM two minutes after starting; every service up 10.4 seconds after the kernel starts; 2.2 GB of disk; Wi-Fi connects; the firewall is on; a helper can come in from another machine when allowed |
+| Phai Desktop 1.0.0 Preview on a Lenovo C340 (Core i3-3240, 4 GB RAM, 2013; 25 December 2026) | installs to the end, then does not start (Error 1962), UEFI and Legacy; mended in the 1.0.1 installer, which passes in a virtual machine and has **not yet been tried again on this machine** |
 | Phai Server (23 December 2026) | installs; its `/phai/` pages open from another computer on the LAN; 248 of 7830 MiB of RAM |
 
-Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetooth, printers, other makes of computer.
+Not yet tried on a real machine: long uptime, sleep on closing the lid, Bluetooth, printers, most other makes of computer.
 
 ### Phai Server
 
@@ -163,7 +164,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ## Try it
 
-**Download:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/SHA256SUMS)
+**Download:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/SHA256SUMS)
 
 **Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).
 Installing erases the whole disk chosen.
@@ -176,7 +177,7 @@ signing in. (In short: write the ISO to a stick with Rufus in DD mode, or `dd`, 
 ```sh
 qemu-img create -f qcow2 phai.qcow2 20G
 qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -device virtio-vga \
-  -cdrom phai-desktop-1.0.0-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
+  -cdrom phai-desktop-1.0.1-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
   -nic user,model=virtio-net-pci
 ```
 

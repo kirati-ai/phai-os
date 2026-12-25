@@ -40,13 +40,13 @@
 
 สำหรับคอมพิวเตอร์ที่บ้าน โรงเรียน และสำนักงาน (ไฟล์ 1.60 GB)
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso>**
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso>**
 
 ### เซิร์ฟเวอร์ไผ่ · Phai Server
 
 สำหรับทำเครื่องเซิร์ฟเวอร์ของสำนักงาน (ไฟล์ 1.40 GB)
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso>**
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
 
 ### โหลดเสร็จแล้วทำอะไรต่อ
 
@@ -60,11 +60,11 @@
 <summary>ตรวจว่าไฟล์มาครบ (SHA-256)</summary>
 
 ```text
-4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf  phai-desktop-1.0.0-preview-x86_64.iso
-f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089  phai-server-1.0.0-preview-x86_64.iso
+2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
+c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
 ```
 
-ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.0-preview>
+ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
 
 </details>
 
@@ -88,20 +88,21 @@ f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089  phai-server-1.
 
 ## สถานะ
 
-อัปเดต 24 ธันวาคม 2569
+อัปเดต 25 ธันวาคม 2569
 
 คำว่า **เสร็จ** ในตารางนี้หมายถึงลองบนเครื่องเสมือน (QEMU หรือ VirtualBox) แล้ว
 
 ### ลองบนเครื่องจริงแล้ว
 
-โน้ตบุ๊ก Dell Vostro 14-5459 (Intel Core i3-6100U, RAM 8 GB) ติดตั้งจาก USB ทั้งสองรุ่น เครื่องเดียวเท่านั้น
+โน้ตบุ๊ก Dell Vostro 14-5459 (Intel Core i3-6100U, RAM 8 GB) ติดตั้งจาก USB ทั้งสองรุ่น และ Lenovo C340 ของผู้ใช้หนึ่งเครื่อง
 
 | รุ่น | ที่เห็นจริง |
 |---|---|
 | เดสก์ท็อปไผ่ 1.0.0 Preview (24 ธันวาคม 2569) | ติดตั้งและเข้าเดสก์ท็อปได้; ใช้ RAM 195 จาก 7830 MiB หลังเปิดเครื่อง 2 นาที; บริการครบใน 10.4 วินาทีหลัง kernel เริ่ม; ใช้ดิสก์ 2.2 GB; ต่อ Wi-Fi ได้; ไฟร์วอลล์ทำงาน; ให้ช่างเข้าดูแลจากอีกเครื่องได้ |
+| เดสก์ท็อปไผ่ 1.0.0 Preview บน Lenovo C340 (Core i3-3240, RAM 4 GB, ปี 2013; 25 ธันวาคม 2569) | ติดตั้งจบ แต่เปิดเครื่องไม่ขึ้น (Error 1962) ทั้งแบบ UEFI และ Legacy; ตัวติดตั้ง 1.0.1 แก้แล้วและผ่านในเครื่องเสมือน **ยังไม่ได้ลองซ้ำบนเครื่องนี้** |
 | เซิร์ฟเวอร์ไผ่ (23 ธันวาคม 2569) | ติดตั้งได้; เปิดหน้า `/phai/` จากคอมเครื่องอื่นในวงแลนได้; ใช้ RAM 248 จาก 7830 MiB |
 
-ยังไม่ได้ลองบนเครื่องจริง: เปิดทิ้งไว้นานๆ, พับจอแล้วพักเครื่อง, บลูทูธ, เครื่องพิมพ์ และคอมยี่ห้ออื่น
+ยังไม่ได้ลองบนเครื่องจริง: เปิดทิ้งไว้นานๆ, พับจอแล้วพักเครื่อง, บลูทูธ, เครื่องพิมพ์ และคอมยี่ห้ออื่นอีกมาก
 
 ### เซิร์ฟเวอร์ไผ่
 
@@ -160,7 +161,7 @@ f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089  phai-server-1.
 
 ## ลองใช้
 
-**ดาวน์โหลด:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-desktop-1.0.0-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/phai-server-1.0.0-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview/SHA256SUMS)
+**ดาวน์โหลด:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/SHA256SUMS)
 
 **เครื่องที่ต้องมีอย่างน้อย:** x86-64, RAM 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB, บูต BIOS หรือ UEFI (ปิด Secure Boot)
 การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก
@@ -173,7 +174,7 @@ f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089  phai-server-1.
 ```sh
 qemu-img create -f qcow2 phai.qcow2 20G
 qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -device virtio-vga \
-  -cdrom phai-desktop-1.0.0-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
+  -cdrom phai-desktop-1.0.1-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
   -nic user,model=virtio-net-pci
 ```
 

@@ -28,8 +28,8 @@
 ### 1. ดาวน์โหลดไฟล์และโปรแกรม
 
 1. เปิดหน้า [Releases](https://github.com/kirati-ai/phai-os/releases) แล้วโหลดไฟล์ของรุ่นที่ต้องการ รอจนโหลดครบ
-   - เซิร์ฟเวอร์ไผ่: `phai-server-1.0.0-preview-x86_64.iso`
-   - เดสก์ท็อปไผ่: `phai-desktop-1.0.0-preview-x86_64.iso`
+   - เซิร์ฟเวอร์ไผ่: `phai-server-1.0.1-preview-x86_64.iso`
+   - เดสก์ท็อปไผ่: `phai-desktop-1.0.1-preview-x86_64.iso`
 2. ดาวน์โหลดโปรแกรม **Rufus** (ฟรี) ไว้เขียน USB จากหน้าเว็บของผู้ทำ: [rufus.ie](https://rufus.ie/th/) เลือกรุ่น Portable เปิดใช้ได้ทันที ไม่ต้องติดตั้ง
 
 ไฟล์ `.iso` ไม่ต้องแตก ไม่ต้องดับเบิลคลิก และ**ห้ามลากไปวางใน USB เฉยๆ** จะเปิดเครื่องไม่ขึ้น
@@ -37,7 +37,7 @@
 **ตรวจว่าไฟล์มาครบ:** เปิด PowerShell ในโฟลเดอร์ที่เก็บไฟล์ แล้วเทียบเลขที่ได้กับเลขในไฟล์ `SHA256SUMS` ที่หน้า Releases ต้องตรงกันทุกตัว
 
 ```powershell
-Get-FileHash phai-server-1.0.0-preview-x86_64.iso
+Get-FileHash phai-server-1.0.1-preview-x86_64.iso
 ```
 
 ### 2. ตั้งค่าใน Rufus
@@ -68,7 +68,7 @@ Get-FileHash phai-server-1.0.0-preview-x86_64.iso
 ดูชื่อของ USB ด้วย `lsblk` ก่อนและหลังเสียบ แล้วเขียนลงทั้งตัว (`/dev/sdX` ไม่ใช่ `/dev/sdX1`) **ใส่ชื่อผิด ดิสก์ตัวนั้นหายทั้งตัว**
 
 ```sh
-sudo dd if=phai-server-1.0.0-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=phai-server-1.0.1-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 </details>
 
@@ -180,6 +180,7 @@ sudo dd if=phai-server-1.0.0-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync sta
 | ขึ้นคำว่า Secure Boot Violation หรือ Access Denied | ยังไม่ได้ปิด Secure Boot ทำข้อ 4 |
 | ไม่เห็น USB ในรายการ | ย้ายไปเสียบช่องอื่นที่ตัวเครื่อง อย่าเสียบผ่านฮับ แล้วเปิดเครื่องใหม่ ถ้ายังไม่เห็น เขียน USB ใหม่ |
 | เปิดเครื่องแล้วเข้า Windows ทุกครั้ง | กดปุ่มในข้อ 5 ให้เร็วขึ้น เริ่มกดรัวๆ ตั้งแต่กดปุ่มเปิดเครื่อง |
+| ติดตั้งเสร็จ ถอด USB แล้วขึ้นว่าไม่พบระบบปฏิบัติการ (Lenovo: Error 1962) | แผ่น 1.0.0 มีข้อผิดพลาดนี้ในบางเครื่อง ติดตั้งใหม่ด้วยแผ่น 1.0.1 (ดิสก์จะถูกล้างอีกครั้ง) ถ้าใช้ 1.0.1 แล้วยังเป็น ถ่ายรูปหน้า Startup หรือ Boot ใน BIOS ส่งมาให้เรา |
 | ขึ้นว่า ไม่พบดิสก์ที่ติดตั้งได้ | เข้า BIOS ดูหัวข้อ SATA หรือ Storage ถ้าเป็น RAID หรือ RST ให้เปลี่ยนเป็น AHCI (Windows ในเครื่องนั้นอาจเปิดไม่ขึ้นจนกว่าจะเปลี่ยนกลับ) |
 | ติดตั้งเสร็จแล้วกลับมาหน้าติดตั้งอีก | ยังไม่ได้ถอด USB ถอดแล้วเริ่มเครื่องใหม่ |
 | อยากเอา USB กลับมาใช้ตามปกติ | เปิด Rufus ช่อง Boot selection เลือก Non bootable แล้วกด START |

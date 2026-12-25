@@ -26,8 +26,8 @@ With no spare machine, use a virtual one: the `.iso` as its CD, 2 GB of RAM (4 G
 ### 1. Download
 
 1. Open [Releases](https://github.com/kirati-ai/phai-os/releases) and download the edition you want:
-   - Phai Server: `phai-server-1.0.0-preview-x86_64.iso`
-   - Phai Desktop: `phai-desktop-1.0.0-preview-x86_64.iso`
+   - Phai Server: `phai-server-1.0.1-preview-x86_64.iso`
+   - Phai Desktop: `phai-desktop-1.0.1-preview-x86_64.iso`
 2. Download **Rufus** (free) from its maker, [rufus.ie](https://rufus.ie/en/): the Portable version runs without being installed.
 
 Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: the machine would not start from it.
@@ -35,7 +35,7 @@ Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: th
 **Check the file:** open PowerShell in its folder and compare the result with `SHA256SUMS` on the Releases page. They must be the same.
 
 ```powershell
-Get-FileHash phai-server-1.0.0-preview-x86_64.iso
+Get-FileHash phai-server-1.0.1-preview-x86_64.iso
 ```
 
 ### 2. Set Rufus
@@ -65,7 +65,7 @@ If Windows then asks to format the stick, press **Cancel**.
 Find the stick's name with `lsblk` before and after plugging it in, and write to the whole stick (`/dev/sdX`, not `/dev/sdX1`). **A wrong name erases that disk.**
 
 ```sh
-sudo dd if=phai-server-1.0.0-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=phai-server-1.0.1-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 </details>
 
@@ -164,6 +164,7 @@ Phai Desktop:
 | Secure Boot Violation or Access Denied | Secure Boot is still on: step 4 |
 | No USB in the menu | another port on the machine itself, not a hub, and restart; if it is still not there, write the stick again |
 | Windows starts every time | press the key of step 5 sooner, from the moment the machine is turned on |
+| Installed, the stick out, and no operating system is found (Lenovo: Error 1962) | the 1.0.0 image had this fault on some machines: install again from 1.0.1 (the disk is erased again). If 1.0.1 does it too, send us a photo of the Startup or Boot page of the BIOS |
 | No disk that can be installed on | in the BIOS, under SATA or Storage, change RAID or RST to AHCI (Windows on that machine may not start until it is changed back) |
 | The installer again after installing | the stick is still in: take it out and restart |
 | Using the stick as a normal one again | Rufus, Boot selection, Non bootable, START |

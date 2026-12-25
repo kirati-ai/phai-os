@@ -5,8 +5,8 @@ use crate::phs_site::prelude::*;
 pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
      let title = req.tr("ดาวน์โหลด · ระบบปฏิบัติการไผ่", "Download · Phai OS"); 
      let home = "/"; 
-     let releases = "https://github.com/kirati-ai/phai-os/releases/download/v1.0.0-preview"; 
-     let version = "1.0.0-preview"; 
+     let releases = "https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview"; 
+     let version = "1.0.1-preview"; 
     out.text("<!doctype html>\n<html lang=\"")?;
     phs_put!(out, ( req.lang() ))?;
     out.text("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"theme-color\" content=\"#000000\">\n<title>")?;
@@ -126,7 +126,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ของออฟฟิศ ติดตั้งแบบเดียวกับเดสก์ท็อป แล้วดูแลจากจัดการเซิร์ฟเวอร์", "The office's server: installed as the Desktop is, then run from Server Manager")))?;
     out.text("</p><p class=\"ver\">")?;
     phs_put!(out, (req.tr("รุ่น", "Release")))?;
-    out.text(" <b>Phai OS 1.0 Preview</b></p><dl><dt>")?;
+    out.text(" <b>Phai OS 1.0.1 Preview</b></p><dl><dt>")?;
     phs_put!(out, (req.tr("เครื่อง", "Machine")))?;
     out.text("</dt><dd>x86-64 · BIOS / UEFI</dd></dl><a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
     phs_put_url!(out, ( releases ))?;
@@ -144,7 +144,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, ( releases ))?;
     out.text("/phai-server-")?;
     phs_put!(out, ( version ))?;
-    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>f4f2bc9c84f221ba3333d9d2570cbbbf717d6584901f6ff760c07d0490612089</code></p><div class=\"svc-more\" hidden><ul><li>")?;
+    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0</code></p><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("ติดตั้งด้วยหน้าต่างเดียวกับเดสก์ท็อป: เลือกดิสก์ ตั้งชื่อเครื่อง สร้างผู้ใช้ ไม่ต้องต่อเน็ต บอกทุกขั้นบนจอ", "Installs with the same windows as the Desktop: the disk, the machine's name, its person; no internet, each step said on the screen.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("เข้าระบบแล้ว จัดการเซิร์ฟเวอร์ เปิดขึ้นเอง", "Logged in, Server Manager opens by itself.")))?;
@@ -174,7 +174,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("คอมพิวเตอร์ภาษาไทยสำหรับบ้าน โรงเรียน และออฟฟิศ ลองใช้ก่อนติดตั้งได้", "The Thai computer for homes, schools and offices; try it before installing")))?;
     out.text("</p><p class=\"ver\">")?;
     phs_put!(out, (req.tr("รุ่น", "Release")))?;
-    out.text(" <b>Phai OS 1.0 Preview</b></p><dl><dt>")?;
+    out.text(" <b>Phai OS 1.0.1 Preview</b></p><dl><dt>")?;
     phs_put!(out, (req.tr("เครื่อง", "Machine")))?;
     out.text("</dt><dd>x86-64 · BIOS / UEFI</dd></dl><a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
     phs_put_url!(out, ( releases ))?;
@@ -192,7 +192,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, ( releases ))?;
     out.text("/phai-desktop-")?;
     phs_put!(out, ( version ))?;
-    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>4ee4544a94e831068638ab1637e74d3a8cf3a2768f0418dd81da6bc6c16b92cf</code></p><div class=\"svc-more\" hidden><ul><li>")?;
+    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003</code></p><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("ลองใช้จากแผ่นได้เลยโดยไม่แตะดิสก์ ชอบแล้วค่อยติดตั้ง", "Use it straight from the image without touching the disk; install when you like it.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("ภาษาไทยมาก่อน แป้นเกษมณีและปัตตะโชติ ตัวอักษรไทยวาดถูก", "Thai first: Kedmanee and Pattachote keyboards, Thai drawn right.")))?;
