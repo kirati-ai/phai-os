@@ -35,7 +35,7 @@
 - แสดงเฉพาะ USB แบบแท่ง ถามก่อนลบ แล้วอ่านกลับมาเทียบจนครบ ลองเขียน USB จริงบน Windows 11 แล้วหนึ่งอัน ยังไม่ได้ลองบน Windows 10
 - Windows จะเตือนว่าไม่รู้จักผู้เผยแพร่ เพราะยังไม่มีใบรับรองลายเซ็นโค้ด
 
-**วิธีติดตั้ง** เขียนไฟล์ ISO ลง USB (เช่น ทำ USB ไผ่, Rufus แบบ DD หรือ `dd`) แล้วบูตจาก USB แผ่นจะเปิดหน้าติดตั้งภาษาไทยเอง เลือกดิสก์ ตั้งชื่อเครื่องและผู้ใช้ แล้วรอจนเสร็จ ถอด USB แล้วเปิดเครื่องใหม่
+**วิธีติดตั้ง** เขียนไฟล์ ISO ลง USB ด้วย ทำ USB ไผ่ (บน Linux ใช้ `dd`) แล้วบูตจาก USB แผ่นจะเปิดหน้าติดตั้งภาษาไทยเอง เลือกดิสก์ ตั้งชื่อเครื่องและผู้ใช้ แล้วรอจนเสร็จ ถอด USB แล้วเปิดเครื่องใหม่
 
 **เครื่องที่ต้องมีอย่างน้อย** x86-64 (64 บิต), หน่วยความจำ 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB ขึ้นไป, บูตแบบ BIOS หรือ UEFI (ปิด Secure Boot)
 
@@ -76,7 +76,7 @@ Phai DB Studio and Phai Desk are not on it.
 English. It offers USB sticks only, asks before erasing, and reads the whole stick back. It has written one real stick on Windows 11; not yet tried on
 Windows 10. Windows will say it does not know the publisher: there is no code-signing certificate yet.
 
-**Installing**: write the ISO to a USB stick (Phai USB, Rufus in DD mode, or `dd`), boot from it; the Thai installer opens by itself: choose the disk,
+**Installing**: write the ISO to a USB stick with Phai USB (`dd` on Linux), boot from it; the Thai installer opens by itself: choose the disk,
 name the machine and the person, wait, take the stick out and restart.
 
 **Minimum hardware**: x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).

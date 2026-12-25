@@ -11,8 +11,8 @@ LINE = (255, 59, 48)
 CARD = (280, 190, 1000, 640)
 # name: (file, the part shown, underlines (x0, x1, y) in the whole picture)
 PICS = {
-    "rufus": (os.path.join(old, "install-a2-rufus.webp"), None, [(42, 276, 220), (750, 830, 307), (564, 634, 1034)]),
-    "dd": (os.path.join(old, "install-a2-dd.webp"), None, [(159, 427, 445), (712, 750, 535)]),
+    "phai-usb": (os.path.join(old, "install-a2-phai-usb.webp"), None, []),
+    "phai-usb-done": (os.path.join(old, "install-a2-phai-usb-done.webp"), None, []),
     "secureboot": (os.path.join(old, "install-a3-secureboot.webp"), None, [(240, 304, 117)]),
     "bootmenu": (os.path.join(old, "install-a4-bootmenu.webp"), None, [(22, 386, 156)]),
     "lang": ("lang.png", CARD, [(561, 594, 340), (552, 605, 395), (855, 895, 609)]),

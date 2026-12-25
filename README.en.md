@@ -59,7 +59,7 @@ A Windows program that writes a file above to a USB stick with one button (7.6 M
 ### After the download
 
 1. Have a USB stick of 4 GB or more ready (everything on it will be erased).
-2. Open **Phai USB**, plug the stick in and press **Make USB** (Windows will say it does not know the publisher: there is no code-signing certificate yet). Rufus in DD mode works too.
+2. Open **Phai USB**, plug the stick in and press **Make USB** (Windows will say it does not know the publisher: there is no code-signing certificate yet).
 3. Start the computer from the stick and follow the screen. **The disk you choose is erased whole**: back up first.
 
 Every step with pictures: the **[installation guide](INSTALL.en.md)**
@@ -177,7 +177,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 Installing erases the whole disk chosen.
 
 **On a real machine:** follow the **[installation guide](INSTALL.en.md)**, step by step with pictures, from making the USB stick to
-signing in. (In short: write the ISO to a stick with Phai USB, Rufus in DD mode, or `dd`, and boot from it; the installer opens by itself.)
+signing in. (In short: write the ISO to a stick with Phai USB (`dd` on Linux) and boot from it; the installer opens by itself.)
 
 **In QEMU on Linux** (an example):
 

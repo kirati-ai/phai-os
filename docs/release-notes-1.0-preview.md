@@ -25,7 +25,7 @@
 - ยังไม่มีเบราว์เซอร์ไผ่บนแผ่น ใช้ Firefox ESR ไปก่อน
 - ฐานข้อมูลไผ่, สตูดิโอไผ่, สตูดิโอฐานข้อมูลไผ่ และรีโมทไผ่ ไม่อยู่บนแผ่น
 
-**วิธีติดตั้ง** เขียนไฟล์ ISO ลง USB (เช่น Rufus หรือ `dd`) แล้วบูตจาก USB แผ่นจะเปิดหน้าติดตั้งภาษาไทยเอง เลือกดิสก์ ตั้งชื่อเครื่องและผู้ใช้ แล้วรอจนเสร็จ ถอด USB แล้วเปิดเครื่องใหม่
+**วิธีติดตั้ง** เขียนไฟล์ ISO ลง USB ด้วย [ทำ USB ไผ่](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe) (บน Linux ใช้ `dd`) แล้วบูตจาก USB แผ่นจะเปิดหน้าติดตั้งภาษาไทยเอง เลือกดิสก์ ตั้งชื่อเครื่องและผู้ใช้ แล้วรอจนเสร็จ ถอด USB แล้วเปิดเครื่องใหม่
 
 **เครื่องที่ต้องมีอย่างน้อย** x86-64 (64 บิต), หน่วยความจำ 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB ขึ้นไป, บูตแบบ BIOS หรือ UEFI (ปิด Secure Boot)
 
@@ -57,7 +57,7 @@ after install. This disc draws with the processor, not the graphics card. Both e
 real machine only (a Dell Vostro 14-5459). No Phai Browser on the disc yet: Firefox ESR is there meanwhile. Phai SQL, Phai Studio,
 Phai DB Studio and Phai Desk are not on it.
 
-**Installing**: write the ISO to a USB stick (Rufus, or `dd`), boot from it; the Thai installer opens by itself: choose the disk,
+**Installing**: write the ISO to a USB stick with [Phai USB](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe) (`dd` on Linux), boot from it; the Thai installer opens by itself: choose the disk,
 name the machine and the person, wait, take the stick out and restart.
 
 **Minimum hardware**: x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).

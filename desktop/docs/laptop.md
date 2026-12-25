@@ -51,8 +51,8 @@ not shipped by a large company), so Secure Boot must be off to start it:
 ## 2. The stick
 
 The CD's file (`desktop/out/phai-desktop-0.1.0-x86_64.iso`, 880 MB) is a hybrid image: written
-byte for byte to a stick of 2 GB or more, it starts like a CD. On Windows: **Rufus** (free
-software, rufus.ie), choose the stick and the ISO, and when it asks, **DD image mode**. Everything
+byte for byte to a stick of 2 GB or more, it starts like a CD. On Windows: **Phai USB**
+(`phai-usb.exe`), choose the ISO and the stick, press **Make USB**. Everything
 on the stick is erased.
 
 ## 3. Start from it

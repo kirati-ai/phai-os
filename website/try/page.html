@@ -56,21 +56,18 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 <h2 class="part">ช่วงที่ 1 · ทำ USB</h2>
 <section class="step" id="s1"><h2><span class="n">1</span>ดาวน์โหลดไฟล์และโปรแกรม</h2>
 <ol><li>กดปุ่ม <u>โหลด Desktop</u> หรือ <u>โหลด Server</u> <a href="#get">ข้างบน</a> รอจนโหลดครบ จะได้ไฟล์ .iso หนึ่งไฟล์</li>
-<li>ดาวน์โหลดโปรแกรม Rufus (ฟรี) ไว้เขียน USB กดปุ่มนี้ได้เลย เปิดใช้ได้ทันที ไม่ต้องติดตั้ง<br><a target="_blank" class="get two" href="https://github.com/pbatard/rufus/releases/download/v4.16/rufus-4.16p.exe" rel="noopener noreferrer">ดาวน์โหลด Rufus</a><span class="size">จากผู้ทำ Rufus โดยตรง · รุ่น 4.16 Portable สำหรับ Windows · หน้าเว็บ <a target="_blank" href="https://rufus.ie/th/" rel="noopener noreferrer">rufus.ie</a></span></li></ol>
+<li>ดาวน์โหลดโปรแกรม ทำ USB ไผ่ · Phai USB ไว้เขียน USB เปิดใช้ได้ทันที ไม่ต้องติดตั้ง<br><a target="_blank" class="get two" href="https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe" rel="noopener noreferrer">ดาวน์โหลด Phai USB</a><span class="size">สำหรับ Windows</span></li></ol>
 <p class="tip">ไฟล์ .iso ไม่ต้องแตก ไม่ต้องดับเบิลคลิก และห้ามลากไปวางใน USB เฉยๆ จะเปิดเครื่องไม่ขึ้น</p>
 </section>
-<section class="step" id="s2"><h2><span class="n">2</span>ตั้งค่าใน Rufus</h2>
+<section class="step" id="s2"><h2><span class="n">2</span>เปิดโปรแกรม ทำ USB ไผ่</h2>
 <ol><li>เสียบ USB ถอด USB และฮาร์ดดิสก์ภายนอกตัวอื่นออกก่อน จะได้ไม่เลือกผิด</li>
-<li>เปิด Rufus ช่อง <b>Device</b> เลือก <u>USB ของคุณ</u> ดูขนาดให้ตรง</li>
-<li>กด <u>SELECT</u> แล้วเลือกไฟล์ <u>.iso ที่โหลดมา</u></li>
-<li>ช่องอื่นไม่ต้องแก้ กด <u>START</u></li></ol>
-<figure><img src="shots/rufus.webp" width="936" height="1050" alt="Rufus: ช่อง Device ปุ่ม SELECT และปุ่ม START" loading="lazy"><figcaption>สามจุดที่ต้องดู: Device, SELECT และ START (ชื่อไฟล์ในรูปเป็นรุ่นก่อน)</figcaption></figure></section>
-<section class="step" id="s3"><h2><span class="n">3</span>เลือก DD Image <span class="must">สำคัญที่สุด</span></h2>
-<ol><li>มีหน้าต่างถามขึ้นมา ตอนแรกมันเลือก ISO ไว้ให้ <b>ต้องเปลี่ยน</b> เป็น <u>Write in DD Image mode</u></li>
-<li>กด <u>OK</u></li>
-<li>ถ้าเตือนว่าข้อมูลใน USB จะหาย กด <u>OK</u> อีกครั้ง</li>
-<li>รอจนแถบเขียวเต็มและขึ้นว่า <b>READY</b> แล้วกด CLOSE</li></ol>
-<figure><img src="shots/dd.webp" width="1040" height="579" alt="หน้าต่างของ Rufus ถามว่าจะเขียนแบบ ISO หรือ DD" loading="lazy"><figcaption>เลือกข้อล่าง: Write in DD Image mode</figcaption></figure>
+<li>เปิด phai-usb.exe ถ้าขึ้นหน้า Windows protected your PC กด <u>More info</u> แล้ว <u>Run anyway</u></li></ol>
+<figure><img src="shots/phai-usb.webp" width="1120" height="880" alt="หน้าต่างทำ USB ไผ่: เลือกแผ่นและ USB แล้ว" loading="lazy"><figcaption>ช่องบนไฟล์ .iso ช่องล่าง USB ของคุณ</figcaption></figure></section>
+<section class="step" id="s3"><h2><span class="n">3</span>เขียนลง USB</h2>
+<ol><li>ดูยี่ห้อและขนาดของ <u>USB ของคุณ</u> ให้ตรง แล้วกด <u>ทำ USB</u></li>
+<li>กด <u>ลบแล้วทำ</u> เมื่อ Windows ถามสิทธิ์ กด <u>ใช่</u></li>
+<li>รอราว 3 นาที จนขึ้นว่า <b>เสร็จแล้ว ถอด USB ได้เลย</b></li></ol>
+<figure><img src="shots/phai-usb-done.webp" width="1120" height="880" alt="ทำ USB ไผ่ขึ้นว่า เสร็จแล้ว" loading="lazy"><figcaption>ขึ้นแบบนี้แล้วถอด USB ได้</figcaption></figure>
 <p class="tip">เสร็จแล้วถ้า Windows ถามว่าจะ Format USB ไหม ให้กด <u>Cancel</u> ห้ามกด Format</p>
 </section>
 <h2 class="part">ช่วงที่ 2 · เปิดเครื่องจาก USB</h2>
@@ -119,13 +116,13 @@ dt{font-weight:700;margin-top:14px} dt:first-child{margin-top:0} dd{margin:2px 0
 <figure><img src="shots/login.webp" width="1280" height="800" alt="หน้าเข้าระบบ" loading="lazy"><figcaption>หน้าแรกหลังเปิดเครื่อง กด Enter</figcaption></figure><figure><img src="shots/desktop.webp" width="1280" height="800" alt="เดสก์ท็อปไผ่ เปิดแผงโปรแกรม" loading="lazy"><figcaption>Desktop: กดรูปต้นไผ่ เห็นโปรแกรมทั้งหมด</figcaption></figure><figure><img src="shots/manager.webp" width="1280" height="800" alt="จัดการเซิร์ฟเวอร์ไผ่" loading="lazy"><figcaption>Server: จัดการเซิร์ฟเวอร์ไผ่</figcaption></figure></section>
 <h2 class="part">ถ้าติดตรงไหน</h2>
 <section><dl>
-<dt>เปิดจาก USB แล้วค้างที่จอดำ มีคำว่า SYSLINUX</dt><dd>USB เขียนผิดแบบ กลับไป<a href="#s2">ข้อ 2</a> เขียนใหม่ และเลือก <u>DD Image</u></dd>
+<dt>เปิดจาก USB แล้วค้างที่จอดำ มีคำว่า SYSLINUX</dt><dd>USB เขียนผิดแบบ กลับไป<a href="#s2">ข้อ 2</a> เขียนใหม่ด้วย ทำ USB ไผ่</dd>
 <dt>ขึ้นคำว่า Secure Boot Violation หรือ Access Denied</dt><dd>ยังไม่ได้ปิด Secure Boot ทำ<a href="#s4">ข้อ 4</a></dd>
 <dt>ไม่เห็น USB ในรายการ</dt><dd>ย้ายไปเสียบช่องอื่นที่ตัวเครื่อง อย่าเสียบผ่านฮับ แล้วเปิดเครื่องใหม่ ถ้ายังไม่เห็น เขียน USB ใหม่</dd>
 <dt>เปิดเครื่องแล้วเข้า Windows ทุกครั้ง</dt><dd>กดปุ่มใน<a href="#s5">ข้อ 5</a> ให้เร็วขึ้น เริ่มกดรัวๆ ตั้งแต่กดปุ่มเปิดเครื่อง</dd>
 <dt>ขึ้นว่า ไม่พบดิสก์ที่ติดตั้งได้</dt><dd>เข้า BIOS ดูหัวข้อ SATA หรือ Storage ถ้าเป็น RAID หรือ RST ให้เปลี่ยนเป็น <u>AHCI</u></dd>
 <dt>ติดตั้งเสร็จแล้วกลับมาหน้าติดตั้งอีก</dt><dd>ยังไม่ได้ถอด USB ถอดแล้วเริ่มเครื่องใหม่</dd>
-<dt>อยากเอา USB กลับมาใช้ตามปกติ</dt><dd>เปิด Rufus ช่อง Boot selection เลือก <u>Non bootable</u> แล้วกด START</dd>
+<dt>อยากเอา USB กลับมาใช้ตามปกติ</dt><dd>กดขวาที่ปุ่ม Start เลือก <u>Disk Management</u> หา USB ของคุณ (ดูขนาดให้ตรง) กดขวาแล้ว Delete Volume จนว่าง แล้ว New Simple Volume</dd>
 </dl></section>
 
 <section><h2>เจออะไรผิด บอกเราได้</h2>
