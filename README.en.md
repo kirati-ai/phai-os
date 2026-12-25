@@ -241,7 +241,7 @@ Everything on the CDs comes from this repository and Alpine's packages: no other
 
 ## Contributing
 
-Issues and pull requests are welcome. This repository is GPL-2.0-or-later, so contributions come under the same licence.
+Found a problem, or have an idea? Open an issue. This repository takes no pull requests from outside; it is GPL-2.0-or-later, so you may fork it and carry on with your own. The code here is written so:
 
 - Phai's parts are written from the specifications, not wrapped around other programs; each has tests against the spec or a reference program.
 - Desktop and Server screens are Phai Studio `.phf` forms; `*_ui.rs` is written by Studio, never by hand.
