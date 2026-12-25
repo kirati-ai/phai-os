@@ -79,9 +79,13 @@ fn boot_arg(arg: &str) -> ExitCode {
             }
         }
     }
-    let conf = "/boot/extlinux.conf";
-    if let Ok(old) = std::fs::read_to_string(conf) {
-        let new = phai_install::efi::extlinux_set_arg(&old, key, value);
+    // BIOS's menu, and the one on the removable path for a UEFI that does not keep Phai's entries: both, or an encrypted
+    // root starts one way and not the other.
+    type Set = fn(&str, &str, Option<&str>) -> String;
+    let menus: [(&str, Set, &str); 2] = [("/boot/extlinux.conf", phai_install::efi::extlinux_set_arg, "APPEND "), ("/boot/grub/grub.cfg", phai_install::efi::grub_set_arg, "linux ")];
+    for (conf, set, line) in menus {
+        let Ok(old) = std::fs::read_to_string(conf) else { continue };
+        let new = set(&old, key, value);
         let tmp = format!("{conf}.new");
         // synced again under its new name and the folder too: on vfat the renamed file's size
         // reaches its new directory entry only then (a power cut after a rename left a header
@@ -91,17 +95,17 @@ fn boot_arg(arg: &str) -> ExitCode {
             std::fs::File::open(&tmp)?.sync_all()?;
             std::fs::rename(&tmp, conf)?;
             std::fs::OpenOptions::new().write(true).open(conf)?.sync_all()?;
-            std::fs::File::open("/boot")?.sync_all()
+            std::fs::File::open(std::path::Path::new(conf).parent().unwrap_or(std::path::Path::new("/boot")))?.sync_all()
         };
         if let Err(e) = write() {
             eprintln!("phai-install: {conf}: {e}");
             return ExitCode::FAILURE;
         }
-        println!("{conf}: {} APPEND lines", new.lines().filter(|l| l.trim_start().starts_with("APPEND")).count());
+        println!("{conf}: {} entries", new.lines().filter(|l| l.trim_start().starts_with(line)).count());
         changed += 1;
     }
     if changed == 0 {
-        eprintln!("phai-install: no boot entry of Phai's found (no UEFI entry, no {conf})");
+        eprintln!("phai-install: no boot entry of Phai's found (no UEFI entry, no menu in /boot)");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
@@ -401,7 +405,13 @@ fn mbr_code(disk: &str) -> Result<(), String> {
     let code = std::fs::read(&code_path).map_err(|e| format!("{code_path}: {e}"))?;
     let n = code.len().min(440);
     let mut f = std::fs::OpenOptions::new().write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
-    f.write_all(&code[..n]).and_then(|_| f.sync_all()).map_err(|e| format!("{disk}: {e}"))
+    f.write_all(&code[..n]).map_err(|e| format!("{disk}: {e}"))?;
+    // Some BIOSes start only a disk whose table has an active partition, the protective one too (UEFI 2.10, 5.2.3 wants it 0,
+    // so a machine started by UEFI is left as the specification says).
+    if !std::path::Path::new("/sys/firmware/efi").exists() {
+        f.seek(SeekFrom::Start(446)).and_then(|_| f.write_all(&[0x80])).map_err(|e| format!("{disk}: {e}"))?;
+    }
+    f.sync_all().map_err(|e| format!("{disk}: {e}"))
 }
 
 /// A file system made by `phai-fs` (ร5) on a partition; FAT32 is told where its partition starts
@@ -440,51 +450,71 @@ fn mkswap(dev: &str, uuid: &[u8; 16]) -> Result<(), String> {
     Ok(())
 }
 
-/// The UEFI step (ร5): on an x86 machine started by UEFI, a firmware boot entry for the kernel
-/// itself; otherwise grub on the removable path, as before.
-/// `cmdline` is phai-init's line (quiet), `recovery` the way back's (its words kept, for rescue).
+/// The UEFI step (ร5): on an x86 machine started by UEFI, firmware boot entries for the kernel itself; and on every machine
+/// grub on the removable path, `EFI/BOOT/BOOTX64.EFI`, where a firmware looks by itself. The entries alone were not enough: one
+/// that loses them, or keeps only names it knows, found nothing on a disk whole and well (a Lenovo C340, "Error 1962",
+/// 2026-12-25). One of the two must work; the other failing is said.
 #[allow(clippy::too_many_arguments)]
 fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, recovery: &str, direct: bool, fallback: &str, phai_init: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    if direct && phai_install::efi::booted_by_uefi() {
-        use phai_install::efi;
-        let p = efi::partition_of(disk, boot).map_err(|e| e.to_string())?;
-        // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is first in
-        // BootOrder when its initramfs was made; OpenRC's entry is then the way back
-        let phai_first = phai_init && std::path::Path::new(&format!("{}/boot/initramfs-phai", phai_install::install::TARGET)).metadata().is_ok_and(|m| m.len() > 0);
-        let d1 = if phai_init { format!("{description} (recovery)") } else { description.to_string() };
-        // the way back keeps its words (it was given the quiet line too until 2026-12-08)
-        let line1 = if phai_init { recovery } else { cmdline };
-        let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", line1);
-        // first now; Phai's initramfs entry, when it comes, goes in front of it (so a failure
-        // there leaves OpenRC's first)
-        let n = efi::add_entry(&d1, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
-        println!("  Boot{n:04X} \"{d1}\": \\vmlinuz-lts {line1}");
-        if phai_init {
-            let d2 = format!("{description} (phai-init)");
-            let c2 = format!("{cmdline} {}", phai_install::install::INIT_ARG);
-            let opt2 = efi::load_option(&d2, &p, "\\vmlinuz-lts", &c2);
-            match efi::add_entry(&d2, &opt2, false) {
-                Ok(n2) => println!("  Boot{n2:04X} \"{d2}\""),
-                Err(e) => println!("  (no phai-init entry: {e})"),
-            }
-            if phai_first {
-                let c3 = c2.replace("\\initramfs-lts", "\\initramfs-phai");
-                let opt3 = efi::load_option(description, &p, "\\vmlinuz-lts", &c3);
-                match efi::add_entry(description, &opt3, true) {
-                    Ok(n3) => println!("  Boot{n3:04X} \"{description}\": phai-init, Phai's initramfs (first)"),
-                    Err(e) => println!("  (no Phai initramfs entry: {e}; the recovery entry stays first)"),
-                }
-            }
-        }
-        return Ok(());
+    let entries = (direct && phai_install::efi::booted_by_uefi()).then(|| firmware_entries(disk, boot, description, cmdline, recovery, phai_init));
+    #[cfg(not(target_os = "linux"))]
+    let entries: Option<Result<(), String>> = {
+        let _ = (disk, boot, description, cmdline, recovery, direct, phai_init);
+        None
+    };
+    if let Some(Err(e)) = &entries {
+        println!("  (no entry in the firmware: {e}; the disk's own EFI/BOOT starts it)");
     }
-    let _ = (disk, boot, description, cmdline, recovery, direct, phai_init);
-    match std::process::Command::new("sh").args(["-c", fallback]).status() {
+    let grub = match std::process::Command::new("sh").args(["-c", fallback]).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("grub ended with {s}")),
         Err(e) => Err(format!("sh: {e}")),
+    };
+    match (entries, grub) {
+        (Some(Ok(())), Err(e)) => {
+            println!("  (nothing on EFI/BOOT: {e}; the firmware's entry starts it)");
+            Ok(())
+        }
+        (_, r) => r,
     }
+}
+
+/// `cmdline` is phai-init's line (quiet), `recovery` the way back's (its words kept, for rescue).
+#[cfg(target_os = "linux")]
+fn firmware_entries(disk: &str, boot: &str, description: &str, cmdline: &str, recovery: &str, phai_init: bool) -> Result<(), String> {
+    use phai_install::efi;
+    let p = efi::partition_of(disk, boot).map_err(|e| e.to_string())?;
+    // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is first in
+    // BootOrder when its initramfs was made; OpenRC's entry is then the way back
+    let phai_first = phai_init && std::path::Path::new(&format!("{}/boot/initramfs-phai", phai_install::install::TARGET)).metadata().is_ok_and(|m| m.len() > 0);
+    let d1 = if phai_init { format!("{description} (recovery)") } else { description.to_string() };
+    // the way back keeps its words (it was given the quiet line too until 2026-12-08)
+    let line1 = if phai_init { recovery } else { cmdline };
+    let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", line1);
+    // first now; Phai's initramfs entry, when it comes, goes in front of it (so a failure
+    // there leaves OpenRC's first)
+    let n = efi::add_entry(&d1, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
+    println!("  Boot{n:04X} \"{d1}\": \\vmlinuz-lts {line1}");
+    if !phai_init {
+        return Ok(());
+    }
+    let d2 = format!("{description} (phai-init)");
+    let c2 = format!("{cmdline} {}", phai_install::install::INIT_ARG);
+    let opt2 = efi::load_option(&d2, &p, "\\vmlinuz-lts", &c2);
+    match efi::add_entry(&d2, &opt2, false) {
+        Ok(n2) => println!("  Boot{n2:04X} \"{d2}\""),
+        Err(e) => println!("  (no phai-init entry: {e})"),
+    }
+    if phai_first {
+        let c3 = c2.replace("\\initramfs-lts", "\\initramfs-phai");
+        let opt3 = efi::load_option(description, &p, "\\vmlinuz-lts", &c3);
+        match efi::add_entry(description, &opt3, true) {
+            Ok(n3) => println!("  Boot{n3:04X} \"{description}\": phai-init, Phai's initramfs (first)"),
+            Err(e) => println!("  (no Phai initramfs entry: {e}; the recovery entry stays first)"),
+        }
+    }
+    Ok(())
 }
 
 fn write_gpt(target: &str) -> ExitCode {

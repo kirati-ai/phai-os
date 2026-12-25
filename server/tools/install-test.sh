@@ -148,10 +148,12 @@ else
 		echo "$s" | grep -q "^/dev/sda2" && pass "the root is /dev/sda2" || fail "the root is not on the disk"
 		echo "$s" | tail -n 1 | grep -q '^0$' && pass "no crashed service" || fail "a service crashed"
 		if [ "$firmware" = efi ]; then
-			# ร5: on UEFI the firmware starts the kernel itself; no grub on the removable path
+			# ร5: on UEFI the firmware starts the kernel itself; and the removable path holds the way for a
+			# firmware that keeps no entries (2026-12-25)
 			e=$($SSH '[ -e /boot/EFI/BOOT/BOOTX64.EFI ] && echo "grub there" || echo "no grub"; cat /proc/cmdline' 2>&1)
 			echo "$e" | sed 's/^/      /'
-			echo "$e" | grep -q "^no grub" && pass "booted with no boot loader (the kernel's EFI stub, ร5)" || echo "      (grub on the removable path: the way back was used)"
+			echo "$e" | grep -q "initrd=" && pass "booted with no boot loader (the kernel's EFI stub, ร5)" || echo "      (by the removable path)"
+			echo "$e" | grep -q "^grub there" && pass "the removable path can start it too" || fail "nothing on EFI/BOOT: a firmware that loses its entries finds no system"
 		fi
 		m=$($SSH 'awk "/^MemTotal/ {t=\$2} /^MemFree/ {f=\$2} /^Buffers/ {b=\$2} /^Cached/ {c=\$2} /^SReclaimable/ {r=\$2} /^Shmem:/ {s=\$2} END {print int((t-f-b-c-r+s)/1024)}" /proc/meminfo' 2>&1)
 		[ "$m" -le 120 ] 2> /dev/null && pass "$m MiB in use on the disk with the pages and mDNS (ก5: 120)" || fail "$m MiB in use on the disk (ก5: 120)"

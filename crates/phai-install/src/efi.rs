@@ -352,6 +352,26 @@ mod linux {
     }
 }
 
+/// grub.cfg with `key` set (or taken out) on every `linux` line, and Phai's initramfs on every `initrd` line when the root
+/// is encrypted (as [`set_arg`]).
+pub fn grub_set_arg(conf: &str, key: &str, value: Option<&str>) -> String {
+    let mut out = String::with_capacity(conf.len() + 64);
+    for l in conf.split_inclusive('\n') {
+        let body = l.trim_end_matches(['\r', '\n']);
+        let end = &l[body.len()..];
+        let t = body.trim_start();
+        let indent = &body[..body.len() - t.len()];
+        if let Some((kernel, args)) = t.strip_prefix("linux ").map(|r| r.trim_start()).map(|r| r.split_once(' ').unwrap_or((r, ""))) {
+            out += &format!("{indent}linux {kernel} {}{end}", set_arg(args, key, value));
+        } else if t.starts_with("initrd ") && key == "luks" && value.is_some() {
+            out += &format!("{}{end}", body.replace("/initramfs-lts", "/initramfs-phai"));
+        } else {
+            out += l;
+        }
+    }
+    out
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::{add_entry, booted_by_uefi, partition_of, set_boot_arg, setup_next, setup_offered};
 
@@ -451,6 +471,15 @@ mod tests {
         assert_eq!(set_arg("root=a", "quiet", Some("")), "root=a quiet");
         assert_eq!(cmdline_of(&load_option("x", &part(), "\\vmlinuz-lts", "")), None);
         assert_eq!(cmdline_of(&[1, 0]), None);
+    }
+
+    #[test]
+    fn grub_entries_changed() {
+        let conf = "set default=0\nmenuentry \"a\" {\n  linux /vmlinuz-lts root=LABEL=phai-root quiet\n  initrd /amd-ucode.img /initramfs-lts\n}\n";
+        let c = grub_set_arg(conf, "luks", Some("UUID=u"));
+        assert_eq!(c, "set default=0\nmenuentry \"a\" {\n  linux /vmlinuz-lts root=LABEL=phai-root quiet luks=UUID=u\n  initrd /amd-ucode.img /initramfs-phai\n}\n");
+        assert_eq!(grub_set_arg(conf, "quiet", None), conf.replace(" quiet", ""));
+        assert_eq!(grub_set_arg("linux /k", "a", Some("1")), "linux /k a=1");
     }
 
     #[test]

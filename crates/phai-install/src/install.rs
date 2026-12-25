@@ -5,7 +5,8 @@
 //! (blueprint 2.8), its file systems (`phai-fs`) are Phai's own, and an x86 machine started by
 //! UEFI boots the kernel straight from a firmware entry (`efi`); BIOS machines use syslinux, and
 //! grub stays only as the way back where that entry cannot be written (an ARM board, a CD started
-//! by BIOS), until Phai has its own loader for the removable path. Running the whole install again on a half-installed
+//! by BIOS) and, since 2026-12-25, beside the entry on the removable path, for a firmware that loses the entry or knows only
+//! names of its own (a Lenovo C340: "Error 1962"), until Phai has its own loader for that path. Running the whole install again on a half-installed
 //! disk starts it over cleanly, which is how a power cut in the middle is recovered.
 
 use crate::answers::Answers;
@@ -367,13 +368,21 @@ pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
 /// grub's menu for a UEFI machine (the same partition, so the same paths); microcode only on x86.
 pub fn grub_cfg(version: &str, arch: Arch, e: Edition, swap: Option<&Swap>) -> String {
     let n = e.name();
-    let initrd = if arch == Arch::X86_64 { "/amd-ucode.img /intel-ucode.img /initramfs-lts" } else { "/initramfs-lts" };
     // the menu hidden (Esc or Shift in that second shows it), the line quiet
     let hidden = "set timeout_style=hidden\nset timeout=1\n";
-    let args = format!("{}{}", kernel_args(e), resume_arg(swap));
-    format!(
-        "# {n} {version}, installed by phai-install\n{hidden}set default=0\nmenuentry \"{n} {version}\" {{\n  linux /vmlinuz-lts {args}\n  initrd {initrd}\n}}\n"
-    )
+    let resume = resume_arg(swap);
+    let args = format!("{}{resume}", kernel_args(e));
+    let head = format!("# {n} {version}, installed by phai-install\n{hidden}set default=0\n");
+    let entry = |title: &str, args: &str, initrd: &str| format!("menuentry \"{title}\" {{\n  linux /vmlinuz-lts {args}\n  initrd {initrd}\n}}\n");
+    if arch != Arch::X86_64 {
+        return head + &entry(&format!("{n} {version}"), &args, "/initramfs-lts");
+    }
+    // The same two as the firmware's own entries: phai-init with Phai's initramfs, and the way back, which is the default
+    // when that initramfs was not made.
+    let micro = "/amd-ucode.img /intel-ucode.img";
+    head + "if [ ! -s /initramfs-phai ]; then set default=1; fi\n"
+        + &entry(&format!("{n} {version}"), &format!("{args} {INIT_ARG}"), &format!("{micro} /initramfs-phai"))
+        + &entry(&format!("{n} {version} (recovery)"), &format!("{KERNEL_ARGS}{resume}"), &format!("{micro} /initramfs-lts"))
 }
 
 /// mkinitfs's settings: what the initramfs must hold to find the root on SATA, NVMe, USB and
@@ -476,8 +485,8 @@ pub enum Step {
     /// device, with what UUID.
     Mkswap(String, [u8; 16]),
     /// On an x86 machine started by UEFI (`direct`), a firmware boot entry that starts the
-    /// kernel itself (`efi`, ร5: no boot loader); otherwise the `fallback` command (grub,
-    /// removable path) as before, until Phai has its own loader for the removable path.
+    /// kernel itself (`efi`, ร5: no boot loader). On every machine the `fallback` command too (grub, on the
+    /// removable path), until Phai has its own loader for that path.
     UefiBoot { boot: String, description: String, cmdline: String, recovery: String, direct: bool, fallback: String, phai_init: bool },
 }
 
@@ -959,6 +968,9 @@ mod tests {
         assert!(d.contains("DEFAULT phai-initramfs\n") && d.contains("Phai Desktop 0.1.0 (recovery)") && d.contains("/initramfs-phai\n"));
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server, None);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
+        let first = g.split("menuentry").nth(1).unwrap();
+        assert!(first.contains(INIT_ARG) && first.contains("/initramfs-phai") && !first.contains("recovery"), "{g}");
+        assert!(g.contains("if [ ! -s /initramfs-phai ]; then set default=1; fi"), "{g}");
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
         assert_eq!(installed_file("0.1.0", "/dev/sda", 5), "version=0.1.0\ndisk=/dev/sda\ninstalled_unix=5\n");
     }
@@ -1375,7 +1387,7 @@ mod swap_tests {
         assert!(x.lines().filter(|l| l.contains("APPEND")).all(|l| l.contains(&resume)), "{x}");
         assert!(x.contains(&format!("APPEND {KERNEL_ARGS} {resume}\n")), "the way back too: {x}");
         assert!(!extlinux_conf("0.1.0", Edition::Desktop, None).contains("resume="));
-        assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop, Some(&sw)).contains(&format!("loglevel=0 vt.global_cursor_default=0 console=tty2 {resume}\n")));
+        assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop, Some(&sw)).contains(&format!("loglevel=0 vt.global_cursor_default=0 console=tty2 {resume} {INIT_ARG}\n")));
         let a = answers::parse("disk = /dev/nvme0n1\nerase = yes\nuser = rung\n").unwrap();
         let s = steps_with(Arch::X86_64, Edition::Desktop, &a, "0.1.0", &[], 1, Some(sw));
         let at = |f: &dyn Fn(&Step) -> bool| s.iter().position(|(_, x)| f(x)).unwrap();
