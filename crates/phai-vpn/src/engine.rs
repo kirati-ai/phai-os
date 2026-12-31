@@ -259,6 +259,11 @@ impl VpnEngine {
         self.config = new_cfg;
     }
 
+    /// The office's networks as they are now: a card that came up, or got its address, after the service began.
+    pub fn set_office_lans(&mut self, lans: Vec<Ipv4Net>) {
+        self.office_lans = lans;
+    }
+
     /// Marks `device_name` unlocked after the inside-tunnel login gate verifies `user_login`'s
     /// Phai Directory password (and TOTP if required). Refuses if `user_login` does not own the key!
     pub fn unlock_device(&mut self, device_name: &str, user_login: &str, now_secs: u64) -> bool {
@@ -799,6 +804,14 @@ mod tests {
             engine.handle_udp(&wire_spoof, &ep_4g, 1_013, &[0; 32]),
             UdpOutcome::Dropped(DropReason::SpoofedSourceIp)
         );
+
+        // 6b. The office's cable is pulled, then back: out of reach, then in reach again, with no restart
+        engine.set_office_lans(Vec::new());
+        let out = seal_transport(&mut client_sess, &lan_pkt, DEFAULT_MTU, 1_020).unwrap();
+        assert_eq!(engine.handle_udp(&out, &ep_4g, 1_020, &[0; 32]), UdpOutcome::Dropped(DropReason::DestinationOutOfReach));
+        engine.set_office_lans(vec![Ipv4Net { addr: [192, 168, 50, 0], prefix: 24 }]);
+        let back = seal_transport(&mut client_sess, &lan_pkt, DEFAULT_MTU, 1_021).unwrap();
+        assert!(matches!(engine.handle_udp(&back, &ep_4g, 1_021, &[0; 32]), UdpOutcome::ForwardToTun { .. }));
 
         // 7. Background WireGuard 2-minute rekey (at t = 1_130) keeps the user Unlocked without
         // asking for the password again!

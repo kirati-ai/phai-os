@@ -136,6 +136,18 @@ pub fn check_with_groups(s: &Standing, who: (u32, u32), keep: u64, last_cap: u32
     wrong
 }
 
+/// Kept while /etc/passwd and /etc/group are changed; let go with the file. Each daemon makes its own user as it starts and phaid makes
+/// others at the same time: `addgroup` reads the whole file, writes it anew and puts it in the old one's place, so of two at once one is
+/// lost (seen on 2026-12-30: ten roles turned on one after another, and the mail's group gone). None where /run cannot be written:
+/// then `addgroup` cannot write either and says so itself.
+#[cfg(unix)]
+pub fn alone() -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open("/run/phai-account.lock").ok()?;
+    f.lock().ok()?;
+    Some(f)
+}
+
 /// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S), made
 /// when it is not there yet; its uid and gid. Lifted from phaid (the roles' users, made when a role
 /// is turned on), so a daemon can make its own the same way.
@@ -151,6 +163,8 @@ pub fn system_user(user: &str, home: &str) -> Result<(u32, u32), String> {
             Err(format!("{}: {} ({})", args.join(" "), String::from_utf8_lossy(&o.stderr).trim(), o.status))
         }
     };
+    // looked at again once alone: another may have made it while this one waited
+    let _alone = if has("/etc/group") && has("/etc/passwd") { None } else { alone() };
     if !has("/etc/group") {
         run(&["addgroup", "-S", user])?;
     }

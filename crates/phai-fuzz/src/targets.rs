@@ -550,5 +550,6 @@ pub fn all() -> Vec<Target> {
     v.extend(crate::media::targets());
     v.extend(crate::system::targets());
     v.extend(crate::bt::targets());
+    v.extend(crate::families::targets());
     v
 }

@@ -29,6 +29,9 @@ pub static FORM: Form = Form {
     ],
 };
 
+/// A window of one size (the form's `border` is a fixed one): the program's `one_size()` gives it.
+pub const ONE_SIZE: bool = true;
+
 /// The languages the form has words in besides its own (Thai): a table beside it each
 /// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.
 pub const LANGUAGES: &[&str] = &["en"];

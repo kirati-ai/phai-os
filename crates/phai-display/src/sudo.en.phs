@@ -9,6 +9,8 @@ title.Text = Confirm you own this machine
 line.Text = Type the password of Rung to open the admin terminal
 # สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้
 warn.Text = What opens can do anything to this machine
+# เลข 6 หลัก
+code.Text = 6 digits
 # รหัสผ่านไม่ถูกต้อง
 note.Text = Wrong password
 # ยกเลิก

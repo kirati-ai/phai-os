@@ -124,6 +124,16 @@ on_click = "install"
 
 [[control]]
 kind = "button"
+id = "restart"
+text = "เริ่มเครื่องใหม่"
+class = "primary"
+image = "restart"
+bounds = [408, 468, 180, 38]
+anchor = "left bottom"
+on_click = "restart"
+
+[[control]]
+kind = "button"
 id = "remove"
 text = "ถอนออก"
 image = "delete"

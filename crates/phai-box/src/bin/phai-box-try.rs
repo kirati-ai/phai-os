@@ -32,6 +32,8 @@ fn main() {
     expect("list /proc (other processes)", std::fs::read_dir("/proc").is_ok(), ll);
     expect("read /proc/1/cmdline", read("/proc/1/cmdline"), ll);
     expect("write /tmp/phai-box-try", std::fs::write("/tmp/phai-box-try", b"x").is_ok(), ll);
+    expect("open a new terminal (/dev/ptmx)", std::fs::File::open("/dev/ptmx").is_ok(), ll);
+    expect("open a person's terminal (/dev/pts)", (0..16).any(|n| std::fs::File::open(format!("/dev/pts/{n}")).is_ok()), ll);
     expect("connect to 1.1.1.1:80", std::net::TcpStream::connect_timeout(&"1.1.1.1:80".parse().unwrap(), std::time::Duration::from_secs(3)).is_ok(), true);
     expect("connect to 127.0.0.1:22", std::net::TcpStream::connect("127.0.0.1:22").is_ok(), true);
     expect("start /bin/true", std::process::Command::new("/bin/true").status().is_ok(), report.seccomp || ll);

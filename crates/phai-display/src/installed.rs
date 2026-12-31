@@ -41,6 +41,15 @@ pub struct Program {
     pub class: String,
     /// Its category, an index into `shell::CATEGORIES`.
     pub group: usize,
+    /// When it was installed (its entry's file, in Unix seconds); 0: not known.
+    pub when: u64,
+    /// Of a program of another family (ป่าไผ่, crates/phai-universal/src/entry.rs): its name there, the names its windows may give, its version, the
+    /// family it is of and its size on the disk; empty and 0 for the rest.
+    pub family: String,
+    pub windows: Vec<String>,
+    pub version: String,
+    pub maker: String,
+    pub size: u64,
 }
 
 impl Program {
@@ -68,6 +77,27 @@ pub fn find(cmd: &str) -> Option<Program> {
     PROGRAMS.read().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.id == id).cloned()
 }
 
+/// The entry a program of another family was opened by, from the environment its room gave it (`PHAI_PROGRAM`; crates/phai-bundle/src/run.rs): None for any
+/// other, and for a name there is no such program of. A program could write another's name there, or give it as its app id: it would wear that one's picture,
+/// of another family's, never one of Phai's own.
+pub fn of_environment(environ: &[u8]) -> Option<String> {
+    of_these(&PROGRAMS.read().unwrap_or_else(|e| e.into_inner()), environ)
+}
+
+fn of_these(list: &[Program], environ: &[u8]) -> Option<String> {
+    let id = environ.split(|&b| b == 0).find_map(|v| v.strip_prefix(b"PHAI_PROGRAM="))?;
+    std::str::from_utf8(id).ok().filter(|id| list.iter().any(|p| p.id == *id && !p.family.is_empty())).map(str::to_owned)
+}
+
+/// What `phai-universal gather` says it moved, one path a line, in words for the person: None when nothing was.
+pub fn moved(said: &str) -> Option<String> {
+    let all: Vec<&Path> = said.lines().filter(|l| l.starts_with('/')).map(Path::new).collect();
+    let name = |p: Option<&std::ffi::OsStr>| -> String { p.map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).take(40).collect()).unwrap_or_default() };
+    let first = all.first()?;
+    let to = name(first.parent().and_then(Path::file_name));
+    Some(if all.len() == 1 { format!("ย้าย {} ไปไว้ใน {to} แล้ว", name(first.file_name())) } else { format!("ย้ายไฟล์ที่บันทึกไว้ไปไว้ใน {to} แล้ว") })
+}
+
 /// The `cmd` of the installed program a window with `app_id` belongs to.
 pub fn of_window(app_id: &str) -> Option<String> {
     owner(&PROGRAMS.read().unwrap_or_else(|e| e.into_inner()), app_id).map(Program::cmd)
@@ -81,7 +111,7 @@ fn owner<'a>(list: &'a [Program], app_id: &str) -> Option<&'a Program> {
         return None;
     }
     let is = |s: &str| s.eq_ignore_ascii_case(app_id);
-    list.iter().find(|p| is(&p.class)).or_else(|| list.iter().find(|p| is(&p.id))).or_else(|| list.iter().find(|p| p.class.is_empty() && is(p.file())))
+    list.iter().find(|p| is(&p.class) || p.windows.iter().any(|w| is(w))).or_else(|| list.iter().find(|p| is(&p.id))).or_else(|| list.iter().find(|p| p.class.is_empty() && is(p.file())))
 }
 
 /// Where programs' entries and icons are, the person's own first (theirs wins over the machine's).
@@ -106,6 +136,8 @@ pub fn scan(dirs: &[PathBuf], own: impl Fn(&str) -> bool) -> Vec<Program> {
             if !text_key(&text, "TryExec").is_none_or(|t| on_machine(&t)) {
                 continue;
             }
+            // when it was installed: its entry's time on the disk, in seconds
+            p.when = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             p.icon = icon_file(&icon, dirs).and_then(|f| icon_name(&f)).unwrap_or_default();
             list.push(p);
         }
@@ -207,7 +239,11 @@ fn entry(id: &str, text: &str) -> Option<(Program, String)> {
         3
     };
     let class = key("StartupWMClass").unwrap_or_default();
-    Some((Program { id: id.to_string(), th, en, icon: String::new(), argv, class, group }, icon))
+    let family = key("X-Phai-Universal").unwrap_or_default();
+    let of_family = |k: &str| key(k).filter(|_| !family.is_empty()).unwrap_or_default();
+    let windows = of_family("X-Phai-Windows").split(';').filter(|w| !w.is_empty()).take(8).map(one_line).collect();
+    let (version, maker, size) = (one_line(&of_family("X-Phai-Version")), one_line(&of_family("X-Phai-Maker")), of_family("X-Phai-Size").parse().unwrap_or(0));
+    Some((Program { id: id.to_string(), th, en, icon: String::new(), argv, class, group, when: 0, family, windows, version, maker, size }, icon))
 }
 
 /// `Exec`'s program and arguments: quoted ones unquoted, the field codes for files and addresses
@@ -343,6 +379,13 @@ fn read_plain(path: &Path, most: u64) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_was_moved_is_told() {
+        assert_eq!(moved("/home/a/เอกสาร/งาน.svg\n").unwrap(), "ย้าย งาน.svg ไปไว้ใน เอกสาร แล้ว");
+        assert_eq!(moved("/home/a/Documents/a\n/home/a/Documents/b\n").unwrap(), "ย้ายไฟล์ที่บันทึกไว้ไปไว้ใน Documents แล้ว");
+        assert_eq!((moved(""), moved("phai-universal: no\n")), (None, None));
+    }
+
     const STUDIO: &str = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=สตูดิโอไผ่ · Phai Studio\nName[th]=สตูดิโอไผ่ · Phai Studio\nName[en]=Phai Studio\nExec=\"/usr/local/bin/phai-studio\" %F\nIcon=phai-studio\nTerminal=false\nCategories=Development;IDE;\n";
 
     #[test]
@@ -381,6 +424,21 @@ mod tests {
 
     #[test]
     fn whose_a_window_is() {
+        // one of another family: any of the names its windows may give is its own, its command is not
+        let text = "[Desktop Entry]\nType=Application\nName=GIMP\nExec=/usr/local/bin/phai-universal open gimp 0 %F\nStartupWMClass=gimp-3.0\nX-Phai-Windows=gimp-3.0;gimp;\nX-Phai-Universal=gimp\nX-Phai-Version=3.0\nX-Phai-Maker=Debian 13\nX-Phai-Size=77\n";
+        let (g, _) = entry("phai-universal.gimp.0", text).unwrap();
+        assert_eq!((&g.family[..], &g.version[..], &g.maker[..], g.size, g.windows.len()), ("gimp", "3.0", "Debian 13", 77, 2));
+        assert_eq!(g.argv, ["/usr/local/bin/phai-universal", "open", "gimp", "0"]);
+        let all = [g];
+        assert!(owner(&all, "gimp").is_some() && owner(&all, "GIMP-3.0").is_some() && owner(&all, "phai-universal").is_none());
+        assert_eq!(entry("x", &text.replace("X-Phai-Universal=gimp\n", "")).unwrap().0.size, 0, "only one of those says so");
+        // by who opened it, whatever its windows are called
+        let own = Program { id: "org.phai.Files".into(), ..Program::default() };
+        let is = |e: &[u8]| of_these(&[all[0].clone(), own.clone()], e);
+        assert_eq!(is(b"A=1\0PHAI_PROGRAM=phai-universal.gimp.0\0B=2").as_deref(), Some("phai-universal.gimp.0"));
+        for no in [&b""[..], b"PHAI_PROGRAM=", b"PHAI_PROGRAM=org.phai.Files\0", b"PHAI_PROGRAM=phai-universal.gimp.1", b"PHAI_PROGRAM=\xFF\xFE", b"XPHAI_PROGRAM=phai-universal.gimp.0"] {
+            assert_eq!(is(no), None);
+        }
         let p = |id: &str, file: &str, class: &str| Program { id: id.into(), argv: vec![file.into()], class: class.into(), ..Program::default() };
         let list = [p("web-1", "/usr/bin/phai-browser", "Phai.WebApp.1"), p("web-2", "/usr/bin/phai-browser", "Phai.WebApp.2"), p("org.phai.Browser", "/usr/bin/phai-browser", ""), p("phai-studio", "/usr/local/bin/phai-studio", "")];
         let id = |a: &str| owner(&list, a).map(|p| p.id.as_str());

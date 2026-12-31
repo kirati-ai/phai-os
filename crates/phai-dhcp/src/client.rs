@@ -25,7 +25,52 @@ pub struct Lease {
     pub start: f64,
 }
 
+/// The addresses of a list that a machine can have. Home routers fill an empty second DNS with
+/// 0.0.0.0 (seen 2026-12-26), which to a resolver means this machine itself, where nothing answers.
+fn machines(mut list: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    list.retain(|a| !a.is_unspecified() && !a.is_broadcast() && !a.is_multicast());
+    list
+}
+
+/// The first words of a resolv.conf of ours.
+pub const RESOLV_OURS: &str = "# Written by phai-dhcp from ";
+
+/// /etc/resolv.conf for these cards' leases, the card used first being first: three name servers at most
+/// (resolv.conf(5)), none twice, and one of each card's before a second of any but the first's.
+/// None: they name no server.
+pub fn resolv(leases: &[(&str, &Lease)]) -> Option<String> {
+    let with: Vec<_> = leases.iter().filter(|(_, l)| !l.dns.is_empty()).collect();
+    let (first, lease) = with.first()?;
+    let own = 3 - (with.len() - 1).min(2);
+    let each = with[1..].iter().filter_map(|(_, l)| l.dns.first());
+    let mut servers: Vec<Ipv4Addr> = Vec::new();
+    for d in lease.dns.iter().take(own).chain(each).chain(with.iter().flat_map(|(_, l)| &l.dns)) {
+        if servers.len() < 3 && !servers.contains(d) {
+            servers.push(*d);
+        }
+    }
+    let search = lease.domain.as_ref().map(|d| format!("search {d}\n")).unwrap_or_default();
+    let servers: String = servers.iter().map(|d| format!("nameserver {d}\n")).collect();
+    Some(format!("{RESOLV_OURS}{first}'s lease\n{search}{servers}"))
+}
+
 impl Lease {
+    /// A card's fixed setting (/etc/network/interfaces) in a lease's shape, with no end: put on the card and into
+    /// resolv.conf by the same code.
+    pub fn fixed(way: &phai_sys::ifaces::Way) -> Option<Lease> {
+        let phai_sys::ifaces::Way::Fixed { address, prefix, gateway, dns } = way else { return None };
+        let routes = gateway.iter().map(|g| (Ipv4Addr::UNSPECIFIED, 0, *g)).collect();
+        Some(Lease { addr: *address, prefix: *prefix, routes, dns: machines(dns.clone()), domain: None, ntp: Vec::new(), server: Ipv4Addr::UNSPECIFIED, time: u32::MAX, t1: u32::MAX, t2: u32::MAX, start: 0.0 })
+    }
+
+    /// What a network on a USB cable may ask for: its own subnet, no wider than a /16, and to be the way to the rest. Routes of
+    /// its own to particular places would go before every other card's however low it ranks, so a stick that says it
+    /// is a network could draw this machine's traffic to itself with the lock screen on.
+    pub fn from_usb(mut self) -> Option<Lease> {
+        self.routes.retain(|(_, len, _)| *len == 0);
+        (self.prefix >= 16).then_some(self)
+    }
+
     pub fn broadcast(&self) -> Ipv4Addr {
         bcast(self.addr, self.prefix)
     }
@@ -44,7 +89,7 @@ impl Lease {
         let prefix = m.addr(opt::SUBNET_MASK).and_then(prefix_len).unwrap_or_else(|| class_prefix(addr));
         let routes = match m.option(opt::CLASSLESS_ROUTES).and_then(classless_routes) {
             Some(r) => r,
-            None => m.addrs(opt::ROUTER).first().map(|gw| vec![(Ipv4Addr::UNSPECIFIED, 0, *gw)]).unwrap_or_default(),
+            None => machines(m.addrs(opt::ROUTER)).first().map(|gw| vec![(Ipv4Addr::UNSPECIFIED, 0, *gw)]).unwrap_or_default(),
         };
         let time = m.secs_opt(opt::LEASE_TIME).unwrap_or(3600);
         let t1 = m.secs_opt(opt::T1).unwrap_or(time / 2);
@@ -53,9 +98,9 @@ impl Lease {
             addr,
             prefix,
             routes,
-            dns: m.addrs(opt::DNS),
+            dns: machines(m.addrs(opt::DNS)),
             domain: m.text(opt::DOMAIN).filter(|d| !d.is_empty()),
-            ntp: m.addrs(opt::NTP),
+            ntp: machines(m.addrs(opt::NTP)),
             server: m.addr(opt::SERVER_ID).unwrap_or(m.siaddr),
             time,
             t1: t1.min(t2),
@@ -122,7 +167,7 @@ impl Lease {
                     let (d, p) = v.split_once('/')?;
                     l.routes.push((d.parse().ok()?, p.parse().ok()?, w.next()?.parse().ok()?));
                 }
-                ("dns", Some(v)) => l.dns.push(v.parse().ok()?),
+                ("dns", Some(v)) => l.dns.extend(machines(vec![v.parse().ok()?])),
                 ("domain", Some(v)) => l.domain = Some(v.to_string()),
                 ("ntp", Some(v)) => l.ntp.push(v.parse().ok()?),
                 _ => {}
@@ -200,6 +245,11 @@ impl Client {
     /// When [`Client::timer`] wants calling.
     pub fn next(&self) -> f64 {
         self.next
+    }
+
+    /// Whether an answer may come: in every state but BOUND, where nothing was asked and what comes is discarded (Figure 5).
+    pub fn awaits(&self) -> bool {
+        self.state != State::Bound
     }
 
     fn random(&mut self) -> u64 {

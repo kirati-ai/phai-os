@@ -121,7 +121,7 @@ fn check(file: &str) -> ExitCode {
     };
     match answers::parse(&text) {
         Ok(a) => {
-            println!("disk      {} (erased)", a.disk);
+            println!("disk      {} ({})", a.disk, if a.keep { "its people and files kept" } else { "erased" });
             println!("hostname  {}", a.hostname);
             println!("timezone  {}", a.timezone);
             println!("boot      {:?}", a.boot);
@@ -236,6 +236,9 @@ fn table(target: &str, boot_code: &[u8], swap_bytes: u64) -> Result<String, Stri
     let mut f = std::fs::OpenOptions::new().write(true).open(target).map_err(|e| e.to_string())?;
     (|| -> std::io::Result<()> {
         f.write_all(&w.start)?;
+        // a disc written on it once is not one any more (phai_sys::medium::install_stick reads this)
+        f.seek(SeekFrom::Start(32768))?;
+        f.write_all(&[0; 2048])?;
         f.seek(SeekFrom::Start(w.end_lba * gpt::BLOCK))?;
         f.write_all(&w.end)?;
         f.sync_all()
@@ -267,6 +270,15 @@ fn install_disk(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if a.keep {
+        eprintln!("phai-install: keep = yes is not done by this installer: nothing was changed");
+        return ExitCode::FAILURE;
+    }
+    // whatever asked: the page, the web, a file written by hand
+    if phai_sys::medium::install_stick(a.disk.trim_start_matches("/dev/")) {
+        eprintln!("phai-install: {}: this is Phai's install stick, not a disk to install on: nothing was changed", a.disk);
+        return ExitCode::FAILURE;
+    }
     // a test CD only (PHAI_TEST_KEY=1; the CD for people has no key and no SSH server): the
     // installed disk lets the same key in, so tests reach it as they reached the CD
     if a.ssh_key.is_none() {
@@ -318,6 +330,16 @@ fn install_disk(file: &str) -> ExitCode {
             Step::Write(p, body) => {
                 let path = at(p);
                 std::path::Path::new(&path).parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&path, body)).map_err(|e| format!("{path}: {e}"))
+            }
+            Step::Secret(p, body) => {
+                let path = at(p);
+                // one the CD's /etc/phai brought would keep its own mode
+                let _ = std::fs::remove_file(&path);
+                let mut o = std::fs::OpenOptions::new();
+                o.write(true).create_new(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+                o.open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, body.as_bytes())).map_err(|e| format!("{path}: {e}"))
             }
             Step::Dir(p) => std::fs::create_dir_all(at(p)).map_err(|e| format!("{}: {e}", at(p))),
             Step::Copy(paths) => {

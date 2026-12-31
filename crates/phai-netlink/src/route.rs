@@ -20,6 +20,8 @@
 //!   [`crate::MAX_NEST`] is `EINVAL`.
 //! - Messages without `NLM_F_REQUEST` and netlink's own types (below 16) are ignored; a type not in the list
 //!   above is `EOPNOTSUPP`; a change (NEW/DEL) from a sender without `CAP_NET_ADMIN` is `EPERM`.
+//! - `RTM_GETROUTE` with no dump asks the way to one address ([`way`]): `ENETUNREACH` where there is none. By a source, a card it
+//!   came in by, or another table than the main one: `EOPNOTSUPP`, since the stack goes by none of them.
 //! - An error is an `NLMSG_ERROR` with the errno and the request's header (`NLM_F_CAPPED`); a request with
 //!   `NLM_F_ACK` that worked gets an `NLMSG_ERROR` of 0.
 //! - A dump is not made at once: the socket keeps where it is and writes the next messages when the program
@@ -279,7 +281,8 @@ impl Socket {
             0..NLMSG_MIN_TYPE => Ok(()),
             RTM_GETLINK | RTM_GETADDR | RTM_GETROUTE if h.flags & NLM_F_DUMP == NLM_F_DUMP => self.start_dump(stack, m),
             RTM_GETLINK => self.get_link(stack, m),
-            RTM_GETADDR | RTM_GETROUTE => Err(EOPNOTSUPP),
+            RTM_GETROUTE => self.get_route(stack, m),
+            RTM_GETADDR => Err(EOPNOTSUPP),
             RTM_NEWLINK | RTM_SETLINK | RTM_NEWADDR | RTM_DELADDR | RTM_NEWROUTE | RTM_DELROUTE if !admin => Err(EPERM),
             RTM_NEWLINK | RTM_SETLINK => new_link(stack, m),
             RTM_NEWADDR | RTM_DELADDR => parse_address(m).and_then(|a| {
@@ -328,6 +331,41 @@ impl Socket {
         Ok(())
     }
 
+    fn get_route(&mut self, stack: &dyn Stack, m: Message<'_>) -> Result<(), i32> {
+        let p = m.payload;
+        if p.len() < 12 {
+            return Err(EINVAL);
+        }
+        let (family, dst_len) = (p[0], p[1]);
+        if family != AF_INET && family != AF_INET6 {
+            return Err(EAFNOSUPPORT);
+        }
+        if p[2] != 0 || dst_len != 0 && dst_len != max_prefix(family) {
+            return Err(EINVAL);
+        }
+        let asked = u32::from_ne_bytes([p[8], p[9], p[10], p[11]]);
+        check_attrs(&p[12..])?;
+        let (mut dst, mut oif) = (None, None);
+        for a in Attrs::new(&p[12..]).flatten() {
+            match a.kind {
+                RTA_DST => dst = Some(Ip::from(family, a.data).ok_or(EINVAL)?),
+                RTA_OIF => oif = Some(a.u32().ok_or(EINVAL)?).filter(|&o| o != 0),
+                RTA_SRC | RTA_IIF => return Err(EOPNOTSUPP),
+                RTA_TABLE if a.u32().ok_or(EINVAL)? != RT_TABLE_MAIN as u32 => return Err(EOPNOTSUPP),
+                _ => {}
+            }
+        }
+        if oif.is_some_and(|o| stack.link_by_index(o).is_none()) {
+            return Err(ENODEV);
+        }
+        let entry = asked & RTM_F_FIB_MATCH != 0;
+        let r = way(stack, dst.ok_or(EINVAL)?, oif, entry).ok_or(ENETUNREACH)?;
+        let mut w = Writer::new();
+        write_a_route(&mut w, &r, if entry { 0 } else { RTM_F_CLONED }, 0, m.header.seq, self.pid);
+        self.queue_msg(w.into_bytes());
+        Ok(())
+    }
+
     fn error(&mut self, h: Header, errno: i32) {
         let mut w = Writer::new();
         w.begin(NLMSG_ERROR, NLM_F_CAPPED, h.seq, self.pid);
@@ -345,6 +383,45 @@ impl Socket {
         } else {
             self.queue.push_back(b);
         }
+    }
+
+    /// What [`Socket::recv`] would give now, left where it is (MSG_PEEK): `ip` looks so for an error in the middle of a flush. An
+    /// overrun is told once, by whichever comes first, as on Linux.
+    pub fn peek(&mut self, stack: &dyn Stack, max: usize) -> Result<Received, i32> {
+        if self.overrun {
+            self.overrun = false;
+            return Err(ENOBUFS);
+        }
+        // the answers waiting that fit (the first cut when not even it does); none waiting: the dump's next part, from a copy of where it is
+        if self.queue.is_empty() {
+            let at = self.dump;
+            let r = self.recv(stack, max);
+            self.dump = at;
+            return r;
+        }
+        let mut out = Vec::new();
+        for m in &self.queue {
+            if out.len() + m.len() > max {
+                break;
+            }
+            if out.try_reserve(m.len()).is_err() {
+                if out.is_empty() {
+                    return Err(ENOBUFS);
+                }
+                break;
+            }
+            out.extend_from_slice(m);
+        }
+        if out.is_empty() {
+            let m = &self.queue[0];
+            let n = m.len().min(max);
+            if out.try_reserve(n).is_err() {
+                return Err(ENOBUFS);
+            }
+            out.extend_from_slice(&m[..n]);
+            return Ok(Received { bytes: out, truncated: true });
+        }
+        Ok(Received { bytes: out, truncated: false })
     }
 
     /// One `recvmsg` with a buffer of `max` bytes: the waiting answers that fit, or else the next part of the
@@ -442,6 +519,62 @@ impl Socket {
         self.dump = Some(d);
         Ok(Received { bytes: out, truncated })
     }
+}
+
+/// Whether `a` and `b` agree in their first `len` bits.
+fn same_net(a: &Ip, b: &Ip, len: u8) -> bool {
+    a.family() == b.family()
+        && a.bytes().iter().zip(b.bytes()).enumerate().all(|(i, (x, y))| {
+            let keep = (len as usize).saturating_sub(i * 8).min(8) as u32;
+            (x ^ y) & !0xffu8.checked_shr(keep).unwrap_or(0) == 0
+        })
+}
+
+/// The way to `dst`, by `oif` alone where one is given: this machine's own addresses first, then the entry of the longest prefix and
+/// of those the lowest metric (RFC 1812 5.2.4.3), with the address a program that names none would send from. `entry`: the table's
+/// entry as it stands there. Goes over the table once.
+pub fn way(stack: &dyn Stack, dst: Ip, oif: Option<u32>, entry: bool) -> Option<Route> {
+    let family = dst.family();
+    let addresses = || (0..).map_while(|i| stack.address(i)).filter(|a| a.family() == family);
+    let to = |kind, scope, index, gateway, prefsrc| Route {
+        family,
+        dst,
+        dst_len: max_prefix(family),
+        table: if kind == RTN_UNICAST { RT_TABLE_MAIN } else { RT_TABLE_LOCAL } as u32,
+        protocol: 0,
+        scope,
+        kind,
+        gateway,
+        oif: Some(index),
+        priority: 0,
+        prefsrc,
+    };
+    let loops = |index| stack.link_by_index(index).is_some_and(|l| l.flags & IFF_LOOPBACK != 0);
+    // All of 127.0.0.0/8 is this machine, not its one address alone (RFC 1122 3.2.1.3).
+    if let Some(a) = addresses().find(|a| a.local == dst || family == AF_INET && same_net(&a.local, &dst, a.prefix) && loops(a.index)) {
+        let lo = (0..).map_while(|i| stack.link(i)).find(|l| l.flags & IFF_LOOPBACK != 0).map_or(a.index, |l| l.index);
+        return Some(to(RTN_LOCAL, RT_SCOPE_HOST, lo, None, Some(if a.local == dst { dst } else { a.local })));
+    }
+    if let Some(a) = addresses().find(|a| a.broadcast == Some(dst) && oif.is_none_or(|o| o == a.index)) {
+        return Some(to(RTN_BROADCAST, RT_SCOPE_LINK, a.index, None, Some(a.local)));
+    }
+    let best = (0..)
+        .map_while(|i| stack.route(i))
+        .filter(|r| r.family == family && r.table == RT_TABLE_MAIN as u32 && (oif.is_none() || r.oif == oif) && same_net(&r.dst, &dst, r.dst_len))
+        // The first of equals: the one the table names first.
+        .reduce(|a, b| if (b.dst_len, core::cmp::Reverse(b.priority)) > (a.dst_len, core::cmp::Reverse(a.priority)) { b } else { a })?;
+    if entry {
+        return Some(best);
+    }
+    let index = best.oif?;
+    // On that card: in the next hop's own network, else of the destination's scope, else any.
+    let hop = best.gateway.unwrap_or(dst);
+    let near = matches!(dst, Ip::V6([0xfe, b, ..]) if b & 0xc0 == 0x80);
+    let from = best.prefsrc.or_else(|| {
+        let fit = |a: &Address| ((a.scope == RT_SCOPE_LINK) == near, same_net(&a.local, &hop, a.prefix));
+        addresses().filter(|a| a.index == index).reduce(|a, b| if fit(&b) > fit(&a) { b } else { a }).map(|a| a.local)
+    });
+    Some(to(RTN_UNICAST, RT_SCOPE_UNIVERSE, index, best.gateway, from))
 }
 
 /// The ifindex a link request names: ifi_index, or IFLA_IFNAME when it is 0; with neither, the error `nameless`.
@@ -700,10 +833,15 @@ pub fn write_address(w: &mut Writer, a: &Address, flags: u16, seq: u32, pid: u32
 
 /// Writes an RTM_NEWROUTE for `r`.
 pub fn write_route(w: &mut Writer, r: &Route, flags: u16, seq: u32, pid: u32) {
+    write_a_route(w, r, 0, flags, seq, pid);
+}
+
+/// The same with its rtm_flags.
+fn write_a_route(w: &mut Writer, r: &Route, about: u32, flags: u16, seq: u32, pid: u32) {
     w.begin(RTM_NEWROUTE, flags, seq, pid);
     let table8 = if r.table < 256 { r.table as u8 } else { RT_TABLE_COMPAT };
     w.push(&[r.family, r.dst_len, 0, 0, table8, r.protocol, r.scope, r.kind]);
-    w.push(&0u32.to_ne_bytes());
+    w.push(&about.to_ne_bytes());
     w.attr(RTA_TABLE, &r.table.to_ne_bytes());
     if r.dst_len > 0 {
         w.attr(RTA_DST, r.dst.bytes());

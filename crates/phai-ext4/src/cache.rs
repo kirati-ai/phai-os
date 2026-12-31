@@ -29,6 +29,9 @@ pub(crate) const fn pool_for(most: usize) -> usize {
 struct Entry {
     data: Vec<u8>,
     dirty: bool,
+    /// The inodes of these very bytes whose checksum was found right, a bit each; for a block of an extent tree, whose it was
+    /// found right for (extent.rs `node_find`): none once the bytes may have changed.
+    good: u64,
 }
 
 pub(crate) struct Cache {
@@ -48,6 +51,9 @@ pub(crate) struct Cache {
     /// that was not held or was clean, for it is on the disk.
     undo: Option<BTreeMap<u64, Option<Vec<u8>>>>,
     copies: usize,
+    /// Something was changed since every block was clean. A change of a file's times alone takes it back ([`crate::Fs::write`]):
+    /// fdatasync(2) need not write those.
+    pub more: bool,
     pub overlay: BTreeMap<u64, LogCopy>,
 }
 
@@ -64,6 +70,7 @@ impl Cache {
             most: CHANGED_MOST,
             undo: None,
             copies: 0,
+            more: true,
             overlay: BTreeMap::new(),
         }
     }
@@ -88,7 +95,7 @@ impl Cache {
         // Room is made before the new block goes in, so the block asked for is always there after.
         self.clean += 1;
         self.evict();
-        self.map.insert(blk, Entry { data, dirty: false });
+        self.map.insert(blk, Entry { data, dirty: false, good: 0 });
         self.queue(blk);
         Ok(())
     }
@@ -129,6 +136,13 @@ impl Cache {
         Ok(&self.map.get(&blk).ok_or(Error::Io)?.data)
     }
 
+    /// The same, with the marks of its inodes found right since these bytes came: what holds them may add to them.
+    pub fn get_marked<D: BlockDevice>(&mut self, dev: &mut D, blk: u64) -> Result<(&[u8], &mut u64)> {
+        self.load(dev, blk)?;
+        let e = self.map.get_mut(&blk).ok_or(Error::Io)?;
+        Ok((&e.data, &mut e.good))
+    }
+
     fn note_undo(&mut self, blk: u64) {
         if let Some(u) = self.undo.as_mut() {
             if !u.contains_key(&blk) {
@@ -167,6 +181,8 @@ impl Cache {
             e.dirty = true;
             self.clean -= 1;
         }
+        e.good = 0;
+        self.more = true;
         Ok(&mut e.data)
     }
 
@@ -174,6 +190,7 @@ impl Cache {
     pub fn zeroed(&mut self, blk: u64) -> Result<&mut [u8]> {
         self.room(blk)?;
         self.note_undo(blk);
+        self.more = true;
         let bs = self.bs;
         match self.map.get_mut(&blk) {
             Some(e) => {
@@ -181,10 +198,11 @@ impl Cache {
                     e.dirty = true;
                     self.clean -= 1;
                 }
+                e.good = 0;
                 e.data.fill(0);
             }
             None => {
-                self.map.insert(blk, Entry { data: alloc::vec![0u8; bs], dirty: true });
+                self.map.insert(blk, Entry { data: alloc::vec![0u8; bs], dirty: true, good: 0 });
                 self.evict();
             }
         }
@@ -222,6 +240,7 @@ impl Cache {
 
     /// After a commit: every block is clean.
     pub fn mark_clean(&mut self) {
+        self.more = false;
         for (k, e) in self.map.iter_mut() {
             if e.dirty {
                 e.dirty = false;
@@ -256,7 +275,7 @@ impl Cache {
             for (k, prev) in u {
                 match prev {
                     Some(data) => {
-                        self.map.insert(k, Entry { data, dirty: true });
+                        self.map.insert(k, Entry { data, dirty: true, good: 0 });
                     }
                     None => {
                         self.map.remove(&k);

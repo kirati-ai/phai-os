@@ -9,6 +9,10 @@
 //! Limits of ustar, kept on purpose so every tar can read Phai's archives: a name is at most
 //! 100 bytes, or a prefix of at most 155 and a name of at most 100 split at a `/`; a link target
 //! at most 100; a member's size under 8 GiB (11 octal digits).
+//!
+//! [`Reader::of_others`] also reads what other tars write for longer names: GNU's `L` and `K` members and the standard's own
+//! pax headers (`x`, `g`; "pax Extended Header"). Phai's own archives (a backup) are read by [`Reader::new`], which refuses them.
+//! [`Writer::header_for_others`] writes any name, size and number so (`L`, `K`, and numbers in base 256), as every tar today reads them.
 
 #![forbid(unsafe_code)]
 
@@ -73,12 +77,14 @@ pub struct Header {
     pub link: Vec<u8>,
     pub uname: Vec<u8>,
     pub gname: Vec<u8>,
+    /// A device's major and minor number; 0 for the rest.
+    pub dev: (u32, u32),
 }
 
 impl Header {
     /// A header with zeros and empty names, to fill in.
     pub fn new(path: impl Into<Vec<u8>>, kind: Kind) -> Header {
-        Header { path: path.into(), kind, mode: 0o644, uid: 0, gid: 0, size: 0, mtime: 0, link: vec![], uname: vec![], gname: vec![] }
+        Header { path: path.into(), kind, mode: 0o644, uid: 0, gid: 0, size: 0, mtime: 0, link: vec![], uname: vec![], gname: vec![], dev: (0, 0) }
     }
 }
 
@@ -160,6 +166,17 @@ pub fn split_name(path: &[u8]) -> Option<(&[u8], &[u8])> {
     })
 }
 
+/// A number too large for its field's octal digits: base 256, the first bit set (GNU's, read by every tar today).
+fn put_number(field: &mut [u8], n: u64) {
+    if !put_octal(field, n) {
+        field.fill(0);
+        let (len, b) = (field.len(), n.to_be_bytes());
+        let k = b.len().min(len);
+        field[len - k..].copy_from_slice(&b[b.len() - k..]);
+        field[0] |= 0x80;
+    }
+}
+
 /// The 512 bytes of `h`'s header block.
 pub fn encode_header(h: &Header) -> Result<[u8; BLOCK], TarError> {
     if h.path.contains(&0) || h.link.contains(&0) {
@@ -189,17 +206,22 @@ pub fn encode_header(h: &Header) -> Result<[u8; BLOCK], TarError> {
     b[263..265].copy_from_slice(b"00");
     put_bytes(&mut b[265..297], &h.uname[..h.uname.len().min(31)]);
     put_bytes(&mut b[297..329], &h.gname[..h.gname.len().min(31)]);
-    put_octal(&mut b[329..337], 0);
-    put_octal(&mut b[337..345], 0);
+    if !(put_octal(&mut b[329..337], h.dev.0 as u64) & put_octal(&mut b[337..345], h.dev.1 as u64)) {
+        return Err(TarError::BadNumber("device"));
+    }
     put_bytes(&mut b[345..500], prefix);
-    // The checksum: every byte summed with the checksum field counted as eight spaces; written
-    // as six octal digits, NUL, space (the form every tar reads).
+    seal(&mut b);
+    Ok(b)
+}
+
+/// The checksum: every byte summed with the checksum field counted as eight spaces; written as six octal digits, NUL,
+/// space (the form every tar reads).
+fn seal(b: &mut [u8; BLOCK]) {
     b[148..156].copy_from_slice(b"        ");
     let sum: u64 = b.iter().map(|&x| x as u64).sum();
     b[148..154].copy_from_slice(format!("{sum:06o}").as_bytes());
     b[154] = 0;
     b[155] = b' ';
-    Ok(b)
 }
 
 /// A field's bytes up to its first NUL.
@@ -229,6 +251,17 @@ fn octal(field: &[u8], name: &'static str) -> Result<u64, TarError> {
 
 /// Reads one header block: `None` for a block of zeros (the archive's end).
 pub fn decode_header(b: &[u8; BLOCK]) -> Result<Option<Header>, TarError> {
+    decode(b, false)
+}
+
+/// `others`: numbers may be in base 256 too, times before 1970 (0 here) among them.
+fn decode(b: &[u8; BLOCK], others: bool) -> Result<Option<Header>, TarError> {
+    let octal = |field: &[u8], name: &'static str| match field[0] {
+        0x80 if others => field[1..].iter().try_fold(0u64, |n, c| n.checked_mul(256).map(|n| n + *c as u64)).ok_or(TarError::BadNumber(name)),
+        0xff if others && name == "mtime" => Ok(0),
+        _ => octal(field, name),
+    };
+    let small = |n: u64, name: &'static str| u32::try_from(n).map_err(|_| TarError::BadNumber(name));
     if b.iter().all(|&x| x == 0) {
         return Ok(None);
     }
@@ -254,14 +287,15 @@ pub fn decode_header(b: &[u8; BLOCK]) -> Result<Option<Header>, TarError> {
         path,
         kind,
         mode: octal(&b[100..108], "mode")? as u32,
-        uid: octal(&b[108..116], "uid")? as u32,
-        gid: octal(&b[116..124], "gid")? as u32,
+        uid: small(octal(&b[108..116], "uid")?, "uid")?,
+        gid: small(octal(&b[116..124], "gid")?, "gid")?,
         // Only files (and contiguous files, '7') carry data; for the rest the size field means nothing.
         size: if matches!(kind, Kind::File | Kind::Other(b'7')) { size } else { 0 },
         mtime: octal(&b[136..148], "mtime")?,
         link: text(&b[157..257]).to_vec(),
         uname: text(&b[265..297]).to_vec(),
         gname: text(&b[297..329]).to_vec(),
+        dev: if matches!(kind, Kind::Other(b'3' | b'4')) { (small(octal(&b[329..337], "device")?, "device")?, small(octal(&b[337..345], "device")?, "device")?) } else { (0, 0) },
     }))
 }
 
@@ -304,6 +338,44 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
+    /// As [`Writer::header`], for a name of any length, a file of any size, any owner's number.
+    pub fn header_for_others(&mut self, h: &Header) -> io::Result<()> {
+        if h.path.contains(&0) || h.link.contains(&0) {
+            return Err(TarError::NulInName(h.path.clone()).into());
+        }
+        self.close_member()?;
+        let mut short = h.clone();
+        if h.link.len() > 100 {
+            self.beside(b'K', &h.link)?;
+            short.link.truncate(100);
+        }
+        if split_name(&h.path).is_none() {
+            self.beside(b'L', &h.path)?;
+            short.path.truncate(100);
+        }
+        (short.size, short.uid, short.gid, short.mtime) = (0, 0, 0, 0);
+        let mut b = encode_header(&short)?;
+        let size = if h.kind == Kind::File { h.size } else { 0 };
+        put_number(&mut b[108..116], h.uid as u64);
+        put_number(&mut b[116..124], h.gid as u64);
+        put_number(&mut b[124..136], size);
+        put_number(&mut b[136..148], h.mtime);
+        seal(&mut b);
+        self.out.write_all(&b)?;
+        self.owed = size;
+        self.pad = pad_of(size);
+        Ok(())
+    }
+
+    /// GNU's member that holds the next one's long name (`L`) or link (`K`).
+    fn beside(&mut self, what: u8, name: &[u8]) -> io::Result<()> {
+        let mut h = Header::new(&b"././@LongLink"[..], Kind::Other(what));
+        h.size = name.len() as u64 + 1;
+        self.out.write_all(&encode_header(&h)?)?;
+        self.out.write_all(name)?;
+        self.out.write_all(&[0; BLOCK][..1 + pad_of(h.size)])
+    }
+
     /// A whole member whose data is in memory.
     pub fn member(&mut self, h: &Header, data: &[u8]) -> io::Result<()> {
         let mut h = h.clone();
@@ -343,11 +415,32 @@ pub struct Reader<R: Read> {
     left: u64,
     pad: usize,
     done: bool,
+    others: bool,
 }
+
+/// The most a name written beside its header may take: far over any system's longest path.
+const BESIDE: u64 = 64 << 10;
 
 impl<R: Read> Reader<R> {
     pub fn new(input: R) -> Reader<R> {
-        Reader { input, left: 0, pad: 0, done: false }
+        Reader { input, left: 0, pad: 0, done: false, others: false }
+    }
+
+    /// For archives other programs made: names of any length, however they are written.
+    pub fn of_others(input: R) -> Reader<R> {
+        Reader { others: true, ..Reader::new(input) }
+    }
+
+    /// The bytes of a member that only tells of the next one.
+    fn beside(&mut self, block: &[u8; BLOCK]) -> io::Result<Vec<u8>> {
+        let size = octal(&block[124..136], "size")?;
+        if size > BESIDE {
+            return Err(TarError::TooBig(size).into());
+        }
+        let mut b = vec![0; size as usize + pad_of(size)];
+        self.input.read_exact(&mut b).map_err(|_| io::Error::from(TarError::Truncated))?;
+        b.truncate(size as usize);
+        Ok(b)
     }
 
     /// The input, to read what follows the archive's end (a sealed backup checks its own end there).
@@ -370,6 +463,43 @@ impl<R: Read> Reader<R> {
 
     /// The next member's header; `None` at the end of the archive.
     pub fn next_header(&mut self) -> io::Result<Option<Header>> {
+        let (mut path, mut link, mut size) = (None, None, None);
+        // A run of members that only tell of the next one ends somewhere: two of GNU's and two of pax's are the most there is use for.
+        for _ in 0..5 {
+            let Some((mut h, block)) = self.one_header()? else { return Ok(None) };
+            match h.kind {
+                Kind::Other(b'L') if self.others => path = Some(text(&self.beside(&block)?).to_vec()),
+                Kind::Other(b'K') if self.others => link = Some(text(&self.beside(&block)?).to_vec()),
+                Kind::Other(b'g') if self.others => drop(self.beside(&block)?),
+                Kind::Other(b'x') if self.others => {
+                    for (key, value) in records(&self.beside(&block)?)? {
+                        match &key[..] {
+                            b"path" => path = Some(value),
+                            b"linkpath" => link = Some(value),
+                            b"size" => size = Some(std::str::from_utf8(&value).ok().and_then(|v| v.parse().ok()).ok_or(TarError::BadNumber("size"))?),
+                            _ => {}
+                        }
+                    }
+                }
+                kind => {
+                    h.path = path.unwrap_or(h.path);
+                    h.link = link.unwrap_or(h.link);
+                    if let (Kind::File, Some(n)) = (kind, size) {
+                        h.size = n;
+                    }
+                    if h.path.contains(&0) || h.link.contains(&0) {
+                        return Err(TarError::NulInName(h.path).into());
+                    }
+                    self.left = h.size;
+                    self.pad = pad_of(h.size);
+                    return Ok(Some(h));
+                }
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::InvalidData, "headers that tell of no member"))
+    }
+
+    fn one_header(&mut self) -> io::Result<Option<(Header, [u8; BLOCK])>> {
         if self.done {
             return Ok(None);
         }
@@ -379,7 +509,12 @@ impl<R: Read> Reader<R> {
         self.pad = 0;
         let mut block = [0u8; BLOCK];
         self.input.read_exact(&mut block).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { TarError::Truncated.into() } else { e })?;
-        match decode_header(&block)? {
+        match decode(&block, self.others)? {
+            // some tars end with one zero block, or with none after it that is whole
+            None if self.others => {
+                self.done = true;
+                Ok(None)
+            }
             None => {
                 // The end is two zero blocks; the second is read so a cut archive is noticed.
                 self.input.read_exact(&mut block).map_err(|_| io::Error::from(TarError::Truncated))?;
@@ -389,13 +524,32 @@ impl<R: Read> Reader<R> {
                 self.done = true;
                 Ok(None)
             }
-            Some(h) => {
-                self.left = h.size;
-                self.pad = pad_of(h.size);
-                Ok(Some(h))
+            Some(mut h) => {
+                // GNU's own header ("ustar  ") has times where the standard's has the name's beginning.
+                if self.others && &block[257..265] == b"ustar  \0" {
+                    h.path = text(&block[0..100]).to_vec();
+                }
+                Ok(Some((h, block)))
             }
         }
     }
+}
+
+/// A pax header's records: "LENGTH KEY=VALUE\n", the length counting all of itself.
+fn records(mut b: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut all = vec![];
+    while !b.is_empty() {
+        let one = (|| {
+            let space = b.iter().take(12).position(|&c| c == b' ')?;
+            let long: usize = std::str::from_utf8(&b[..space]).ok()?.parse().ok()?;
+            let record = b.get(space + 1..long)?.strip_suffix(b"\n")?;
+            let equals = record.iter().position(|&c| c == b'=')?;
+            b = &b[long..];
+            Some((record[..equals].to_vec(), record[equals + 1..].to_vec()))
+        })();
+        all.push(one.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a pax header that cannot be read"))?);
+    }
+    Ok(all)
 }
 
 impl<R: Read> Read for Reader<R> {
@@ -539,5 +693,65 @@ mod tests {
         assert!(w.write_all(b"1234").is_err());
         w.write_all(b"12").unwrap();
         assert!(w.finish().is_err());
+    }
+
+    /// Made by Python's tarfile (testdata/others.py): the same three members in GNU's way and in pax's, names of 150 letters of Thai and
+    /// a link of 150.
+    #[test]
+    fn long_names_of_other_tars_are_read_when_asked_for() {
+        for bytes in [&include_bytes!("../testdata/gnu-long.tar")[..], include_bytes!("../testdata/pax-long.tar")] {
+            let mut r = Reader::of_others(bytes);
+            let name = format!("dir/{}/x", "ก".repeat(150));
+            let h = r.next_header().unwrap().unwrap();
+            assert_eq!((String::from_utf8(h.path).unwrap(), h.kind, h.size), (name.clone(), Kind::File, 6));
+            let mut data = vec![];
+            r.read_to_end(&mut data).unwrap();
+            assert_eq!(data, b"hello\n");
+            let h = r.next_header().unwrap().unwrap();
+            assert_eq!((h.path, h.kind, h.link), (b"link".to_vec(), Kind::Symlink, name.into_bytes()));
+            let h = r.next_header().unwrap().unwrap();
+            assert_eq!((h.path, h.size, h.link.len()), (b"short".to_vec(), 0, 0));
+            assert!(r.next_header().unwrap().is_none());
+            // Phai's own reader does not take them, and no cut makes a panic.
+            assert!((|| { let mut r = Reader::new(bytes); while r.next_header()?.is_some() {} io::Result::Ok(()) })().is_err());
+            for n in (0..bytes.len()).step_by(37) {
+                let mut r = Reader::of_others(&bytes[..n]);
+                while let Ok(Some(_)) = r.next_header() {}
+            }
+        }
+        for wrong in ["9 a=b\n", "x", "5 a=b\n6 c=d\n", "3 \n", "99999999999 a=b\n"] {
+            assert!(records(wrong.as_bytes()).is_err(), "{wrong}");
+        }
+    }
+
+    /// Any name, link, size, owner and device written for other tars comes back the same, and Phai's strict reader never takes it for a member.
+    #[test]
+    fn anything_goes_when_written_for_others() {
+        for n in [1, 99, 100, 101, 255, 256, 511, 512, 513, 5000] {
+            let mut w = Writer::new(Vec::new());
+            let mut h = Header::new(vec![b'n'; n], Kind::HardLink);
+            (h.link, h.uid, h.gid, h.mtime) = (vec![b'l'; n], 4_000_000_000, 2_097_152, 1 << 34);
+            w.header_for_others(&h).unwrap();
+            let mut f = Header::new(vec![b'f'; n], Kind::File);
+            f.size = 3;
+            w.header_for_others(&f).unwrap();
+            w.write_all(b"abc").unwrap();
+            let mut d = Header::new(&b"dev"[..], Kind::Other(b'3'));
+            d.dev = (1, 5);
+            w.header_for_others(&d).unwrap();
+            let a = w.finish().unwrap();
+            let mut r = Reader::of_others(&a[..]);
+            assert_eq!([r.next_header().unwrap(), r.next_header().unwrap()], [Some(h), Some(f)], "{n}");
+            let mut t = String::new();
+            r.read_to_string(&mut t).unwrap();
+            assert_eq!((t.as_str(), r.next_header().unwrap(), r.next_header().unwrap()), ("abc", Some(d), None));
+            assert!(!matches!(Reader::new(&a[..]).next_header(), Ok(Some(h)) if h.kind == Kind::HardLink), "the strict reader took it");
+        }
+        // more than eight digits of octal hold: the header alone
+        let mut w = Writer::new(Vec::new());
+        let mut h = Header::new(&b"big"[..], Kind::File);
+        h.size = 9 << 40;
+        w.header_for_others(&h).unwrap();
+        assert_eq!(Reader::of_others(&w.out[..]).next_header().unwrap(), Some(h));
     }
 }

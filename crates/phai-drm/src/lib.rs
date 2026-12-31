@@ -154,12 +154,12 @@ pub const PAGE_FLIP_EVENT: u32 = 0x01;
 /// DRM_EVENT_FLIP_COMPLETE, a `struct drm_event`'s type.
 pub const EVENT_FLIP_COMPLETE: u32 = 0x02;
 
-/// How many flips are done in what the DRM file gave to read: `struct drm_event`s one after another
-/// (type u32, length u32 counting itself, then the event's own fields); a short or broken one ends
-/// the reading.
-pub fn flips_done(bytes: &[u8]) -> usize {
+/// The flips done in what the DRM file gave to read, each by its CRTC (0: a kernel that does not say
+/// which): `struct drm_event`s one after another (type u32, length u32 counting itself, then the
+/// event's own fields, `struct drm_event_vblank`'s last the CRTC); a short or broken one ends the reading.
+pub fn flips_done(bytes: &[u8]) -> Vec<u32> {
     let mut at = 0;
-    let mut n = 0;
+    let mut done = Vec::new();
     while at + 8 <= bytes.len() {
         let kind = u32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
         let len = u32::from_ne_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
@@ -167,11 +167,11 @@ pub fn flips_done(bytes: &[u8]) -> usize {
             break;
         }
         if kind == EVENT_FLIP_COMPLETE {
-            n += 1;
+            done.push(bytes[at..at + len].get(28..32).map_or(0, |b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]])));
         }
         at += len;
     }
-    n
+    done
 }
 
 /// What to copy into the buffer about to be shown, with two buffers flipping: this frame's change
@@ -189,6 +189,115 @@ pub fn flip_region(now: (i32, i32, i32, i32), before: Option<(i32, i32, i32, i32
     let (x1, y1) = ((now.0 + now.2).max(b.0 + b.2), (now.1 + now.3).max(b.1 + b.3));
     (x0, y0, x1 - x0, y1 - y0)
 }
+
+/// `struct drm_mode_get_plane_res`: the planes over the screens' pictures.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct PlaneRes {
+    pub plane_id_ptr: u64,
+    pub count_planes: u32,
+}
+
+/// `struct drm_mode_get_plane`.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct GetPlane {
+    pub plane_id: u32,
+    pub crtc_id: u32,
+    pub fb_id: u32,
+    /// A bit for each CRTC of the resources' list.
+    pub possible_crtcs: u32,
+    pub gamma_size: u32,
+    pub count_format_types: u32,
+    pub format_type_ptr: u64,
+}
+
+/// `struct drm_mode_set_plane`: the picture's part is in 65536ths of a pixel; framebuffer 0 puts it off.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct SetPlane {
+    pub plane_id: u32,
+    pub crtc_id: u32,
+    pub fb_id: u32,
+    pub flags: u32,
+    pub crtc_x: i32,
+    pub crtc_y: i32,
+    pub crtc_w: u32,
+    pub crtc_h: u32,
+    pub src_x: u32,
+    pub src_y: u32,
+    pub src_h: u32,
+    pub src_w: u32,
+}
+
+/// `struct drm_mode_fb_cmd2`: a framebuffer of a format (four letters), of up to four parts.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct FbCmd2 {
+    pub fb_id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixel_format: u32,
+    pub flags: u32,
+    pub handles: [u32; 4],
+    pub pitches: [u32; 4],
+    pub offsets: [u32; 4],
+    pub modifier: [u64; 4],
+}
+
+/// `struct drm_mode_obj_get_properties`.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct ObjProps {
+    pub props_ptr: u64,
+    pub prop_values_ptr: u64,
+    pub count_props: u32,
+    pub obj_id: u32,
+    pub obj_type: u32,
+}
+
+/// `struct drm_mode_get_property`.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct GetProperty {
+    pub values_ptr: u64,
+    pub enum_blob_ptr: u64,
+    pub prop_id: u32,
+    pub flags: u32,
+    pub name: [u8; 32],
+    pub count_values: u32,
+    pub count_enum_blobs: u32,
+}
+
+/// `struct drm_mode_property_enum`.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct PropertyEnum {
+    pub value: u64,
+    pub name: [u8; 32],
+}
+
+/// `struct drm_mode_obj_set_property`.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct ObjSetProperty {
+    pub value: u64,
+    pub prop_id: u32,
+    pub obj_id: u32,
+    pub obj_type: u32,
+}
+
+/// `DRM_FORMAT_NV12`: a byte of brightness a pixel, then rows of the two colours by turns, for each four pixels.
+pub const NV12: u32 = u32::from_le_bytes(*b"NV12");
+/// `DRM_MODE_OBJECT_PLANE`.
+pub const OBJECT_PLANE: u32 = 0xeeee_eeee;
+pub const GETPROPERTY: u32 = iowr(0xAA, std::mem::size_of::<GetProperty>());
+pub const GETPLANERESOURCES: u32 = iowr(0xB5, std::mem::size_of::<PlaneRes>());
+pub const GETPLANE: u32 = iowr(0xB6, std::mem::size_of::<GetPlane>());
+pub const SETPLANE: u32 = iowr(0xB7, std::mem::size_of::<SetPlane>());
+pub const ADDFB2: u32 = iowr(0xB8, std::mem::size_of::<FbCmd2>());
+pub const OBJ_GETPROPERTIES: u32 = iowr(0xB9, std::mem::size_of::<ObjProps>());
+pub const OBJ_SETPROPERTY: u32 = iowr(0xBA, std::mem::size_of::<ObjSetProperty>());
 
 pub const GETRESOURCES: u32 = iowr(0xA0, std::mem::size_of::<CardRes>());
 pub const VERSION: u32 = iowr(0x00, std::mem::size_of::<Version>());
@@ -318,6 +427,8 @@ pub fn width_in_eights(mut m: ModeInfo) -> ModeInfo {
 
 #[cfg(unix)]
 pub mod card;
+#[cfg(unix)]
+pub mod plane;
 
 #[cfg(test)]
 mod tests {
@@ -376,24 +487,30 @@ mod tests {
         assert_eq!(DESTROY_DUMB, 0xC004_64B4);
         assert_eq!(PAGE_FLIP, 0xC018_64B0);
         assert_eq!(std::mem::size_of::<ModeInfo>(), 68);
+        // the planes (drm_mode.h)
+        assert_eq!((GETPLANERESOURCES, GETPLANE, SETPLANE), (0xC010_64B5, 0xC020_64B6, 0xC030_64B7));
+        assert_eq!((ADDFB2, GETPROPERTY), (0xC068_64B8, 0xC040_64AA));
+        assert_eq!((OBJ_GETPROPERTIES, OBJ_SETPROPERTY), (0xC020_64B9, 0xC018_64BA));
+        assert_eq!(NV12, u32::from_le_bytes(*b"NV12"));
     }
 
     /// The kernel's events read back: two flips done and a vblank between them (type 1).
     #[test]
     fn flip_events_read() {
-        let ev = |kind: u32| {
+        let ev = |kind: u32, crtc: u32| {
             let mut v = Vec::new();
             v.extend_from_slice(&kind.to_ne_bytes());
             v.extend_from_slice(&32u32.to_ne_bytes());
-            v.extend_from_slice(&[0u8; 24]);
+            v.extend_from_slice(&[0u8; 20]);
+            v.extend_from_slice(&crtc.to_ne_bytes());
             v
         };
-        let mut bytes = ev(EVENT_FLIP_COMPLETE);
-        bytes.extend(ev(1));
-        bytes.extend(ev(EVENT_FLIP_COMPLETE));
-        assert_eq!(flips_done(&bytes), 2);
-        assert_eq!(flips_done(&bytes[..40]), 1, "a cut event is not counted");
-        assert_eq!(flips_done(&[]), 0);
+        let mut bytes = ev(EVENT_FLIP_COMPLETE, 6);
+        bytes.extend(ev(1, 9));
+        bytes.extend(ev(EVENT_FLIP_COMPLETE, 3));
+        assert_eq!(flips_done(&bytes), [6, 3]);
+        assert_eq!(flips_done(&bytes[..40]), [6], "a cut event is not counted");
+        assert_eq!(flips_done(&[]), []);
     }
 
     /// What to copy before a flip: all of it the first time, then this frame's change with the

@@ -530,12 +530,13 @@ pub fn eye_rect(r: Rect) -> Rect {
 /// Where a text box's words go: a password box's stop short of its eye (inside its ring: the ring
 /// is the box's whole place, as the form has it).
 fn text_rect(c: &Control, r: Rect) -> Rect {
-    if c.kind == Kind::Edit && c.is("password") {
-        Rect::new(r.x, r.y, (r.w - 32).max(0), r.h)
-    } else {
-        r
-    }
+    let front = if c.kind == Kind::Edit && !c.image.is_empty() { EDIT_ICON_W.min(r.w) } else { 0 };
+    let end = if c.kind == Kind::Edit && c.is("password") { 32 } else { 0 };
+    Rect::new(r.x + front, r.y, (r.w - front - end).max(0), r.h)
 }
+
+/// What a one-line text box's icon (`image`, a search box's glass) takes at its front.
+const EDIT_ICON_W: i32 = 24;
 
 /// How much of the right of a one-line text box the language typed takes ([`Live::typing`]).
 const TYPING_W: i32 = 26;
@@ -738,6 +739,8 @@ pub struct Live {
     pub theme: Theme,
     /// Pictures from the program on panels and pictures, by id ([`Live::set_image`]).
     pub images: HashMap<String, Picture>,
+    /// The icon a picture shows now by its name, by id, in place of the form's `image` (a notice's, by what it is of).
+    pub icons: HashMap<String, String>,
     /// Each list's rows and the one chosen, by id.
     pub lists: HashMap<String, List>,
     /// Each chart's chart, by id: what it shows and how ([`Kind::Chart`]).
@@ -889,6 +892,10 @@ impl Live {
     /// its shape kept, in the middle (a program's icon from its .exe).
     pub fn set_image(&mut self, id: &str, w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) {
         self.images.insert(id.to_string(), Picture::new(w, h, rgba));
+    }
+    /// The icon picture `c` shows: the program's ([`Live::icons`]), else the form's.
+    fn icon_of<'a>(&'a self, c: &'a Control<'a>) -> &'a str {
+        self.icons.get(c.id).map_or(c.image, String::as_str)
     }
     /// Takes the picture off `id`.
     pub fn clear_image(&mut self, id: &str) {
@@ -2979,6 +2986,21 @@ fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: 
     true
 }
 
+/// How wide a time (class `clock`) is taken to be, the same whatever its last number is: what stands before that number, and the mean of
+/// its script's ten digits for each of its own.
+fn clock_width(p: &mut dyn Painter, words: &str, size: f32, bold: bool) -> f32 {
+    let zero = |c: char| match c {
+        '0'..='9' => Some('0'),
+        '๐'..='๙' => Some('๐'),
+        _ => None,
+    };
+    let head = words.trim_end_matches(|c| zero(c).is_some());
+    let last = &words[head.len()..];
+    let Some(first) = last.chars().next().and_then(zero) else { return p.width(words, size, bold) };
+    let ten: String = (0..10).filter_map(|d| char::from_u32(first as u32 + d)).collect();
+    p.width(head, size, bold) + p.width(&ten, size, bold) / 10.0 * last.chars().count() as f32
+}
+
 /// The baseline of words of `size` centred in a row `r`.
 fn baseline(r: Rect, size: f32) -> i32 {
     r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32
@@ -3123,6 +3145,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                         let t = fit(p, rest.trim_end(), size, bold, r.w as f32);
                         p.text(&t, size, r.x, baseline(Rect::new(r.x, top + i as i32 * line_h, r.w, line_h), size), color, bold);
                     }
+                    continue;
+                }
+                // class `clock`: a time that goes on does not sway at each second: it is placed by what stands before its
+                // last number and by that number's usual width, not by the digits it has now (Thai's ๖ is a third
+                // narrower than ๗); too long for the label, as any other's
+                if c.is("clock") && p.width(words, size, bold) <= r.w as f32 {
+                    let spare = (r.w as f32 - clock_width(p, words, size, bold)).max(0.0);
+                    let x = r.x + if c.is("right") { spare } else if c.is("center") { spare / 2.0 } else { 0.0 } as i32;
+                    p.text(words, size, x, baseline(r, size), color, bold);
                     continue;
                 }
                 let t = fit(p, words, size, bold, r.w as f32);
@@ -3486,20 +3517,20 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 combo::draw(p, r, cb, live.focus.as_deref() == Some(c.id), hint, swell(c), t);
             }
             // an icon on a coloured tile (Look 2's settings rows and side bars)
-            Kind::Picture if c.is("tile") => modern::tile(p, r, c.image, modern::tile_colour(c.class)),
+            Kind::Picture if c.is("tile") => modern::tile(p, r, live.icon_of(c), modern::tile_colour(c.class)),
             // a program's colour icon as large as the picture (a boot screen's mark: phai-os's
             // phai-splash), its glyph in the accent where the painter has no colour icon
             Kind::Picture if c.is("app") => {
-                if !c.image.is_empty() {
-                    p.app_icon(c.image, r, st.color.map(|k| (k.r, k.g, k.b)).unwrap_or(t.accent));
+                if !live.icon_of(c).is_empty() {
+                    p.app_icon(live.icon_of(c), r, st.color.map(|k| (k.r, k.g, k.b)).unwrap_or(t.accent));
                 }
             }
             // an icon: in its sheet's `color` when the project's sheet gives one (its state's too:
             // `:checked`, `:disabled`), else the accent (`dim`: the quieter words' colour)
             Kind::Picture => {
-                if !c.image.is_empty() {
+                if !live.icon_of(c).is_empty() {
                     let ink = st.color.map(|k| (k.r, k.g, k.b)).unwrap_or(if c.is("dim") { t.dim } else { t.accent });
-                    p.icon(c.image, r.x, r.y, ink);
+                    p.icon(live.icon_of(c), r.x, r.y, ink);
                 }
             }
             // their on colour from the sheet (Phai OS's own: phai:os)
@@ -3568,6 +3599,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let room = text_rect(c, r);
                 let radius = st.border_radius.map_or(8.0, |k| k as f32);
                 edit::draw_box(p, e, r, words_rect(c, room, live, focused), radius, zoomed_font(c, live), c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                if c.kind == Kind::Edit && !c.image.is_empty() {
+                    p.icon(&format!("{}-16", c.image), r.x + 10, r.y + (r.h - 16) / 2, if focused { t.accent } else { t.dim });
+                }
                 // the language typed, inside at its right (`lang-th-16`)
                 if let (Some(m), Some(lang)) = (typing_rect(c, room, live, focused), live.typing.as_deref()) {
                     p.icon(&format!("{lang}-16"), m.x, m.y, t.text);
@@ -4162,6 +4196,13 @@ mod tests {
         let mut p = Paper::new(420, 200);
         draw(&mut p, &form, area, &live, None);
         assert_eq!(p.at(10 + 46 - 5, 10 + 13), rgba(250, 255, 252, 255).max(p.at(10 + 46 - 5, 10 + 13)).min(p.at(10 + 46 - 5, 10 + 13)));
+        // the program names a picture's icon in place of the form's
+        assert!(p.icons.iter().any(|i| i.0.starts_with("wifi")));
+        live.icons.insert("t".into(), "usb".into());
+        let mut q = Paper::new(420, 200);
+        draw(&mut q, &form, area, &live, None);
+        assert!(q.icons.iter().any(|i| i.0.starts_with("usb")) && !q.icons.iter().any(|i| i.0.starts_with("wifi")));
+        live.icons.clear();
         // the chosen segment is emerald water (phai-os's ข้อ 47: "ปุ่ม ก็โปร่งใสด้วย"), its words bright, never bold
         let chosen = p.words.iter().find(|w| w.0 == "150%").expect("the chosen segment's words");
         let other = p.words.iter().find(|w| w.0 == "100%").expect("another segment's words");
@@ -4468,6 +4509,44 @@ mod tests {
         assert!(x > 5, "centred: at {x}");
     }
 
+    /// Class `clock`: a time stands where it stood whatever its seconds are; one too long is cut as any label is.
+    #[test]
+    fn a_clock_s_digits_stand_still() {
+        struct Uneven(Vec<(String, i32)>);
+        impl Painter for Uneven {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.0.push((s.to_string(), x));
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().map(|c| match c { '๖' => 12.0, '๗' => 20.0, ':' => 6.0, '1' => 8.0, _ => 14.0 }).sum()
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let drawn = |words: &str, class: &'static str, w: i32| {
+            let controls = [Control { kind: Kind::Label, id: "t", text: "", bounds: [0, 0, w, 40], anchor: LEFT | TOP, class, image: "", font_size: 0, bold: false, on_click: "" }];
+            let form = Form { name: "f", title: "", size: [w, 40], controls: &controls };
+            let mut live = Live::default();
+            live.text.insert("t".into(), words.into());
+            let mut p = Uneven(Vec::new());
+            draw(&mut p, &form, Rect::new(0, 0, w, 40), &live, None);
+            p.0
+        };
+        for class in ["clock center", "clock right", "clock"] {
+            let at = |words: &str| drawn(words, class, 300)[0].1;
+            for sec in ["๖๖", "๗๗", "๑๖", "๕๗"] {
+                assert_eq!(at(&format!("๐๗:๐๕:{sec}")), at("๐๗:๐๕:๐๐"), "{class} {sec}");
+            }
+            assert_eq!(at("07:05:11"), at("07:05:59"), "{class}");
+        }
+        assert_ne!(drawn("๐๗:๐๕:๖๖", "center", 300), drawn("๐๗:๐๕:๗๗", "center", 300), "without it, it sways");
+        assert_eq!(drawn("๐๗", "clock", 300).len() + drawn("--:--", "clock center", 300).len(), 2, "a number alone, and none");
+        assert_ne!(drawn("๐๗:๐๕:๓๕", "clock center", 40)[0].0, "๐๗:๐๕:๓๕", "too long: cut");
+    }
+
     /// A slider of class `slim` (Word's zoom): a thin line and a knob in the words' colour where its value is, no
     /// accent; the place a click means is the plain slider's.
     #[test]
@@ -4590,6 +4669,19 @@ mod tests {
         let mut p = Paper::new(300, 200);
         draw(&mut p, &form, area, &live, None);
         assert!(p.px.iter().all(|c| *c == 0));
+    }
+
+    /// A one-line box with an icon (a search box's glass): its words begin after it, its other end as it was; a box without
+    /// one, and a text area, are as before; a box narrower than the icon has no words, never a negative place.
+    #[test]
+    fn a_box_with_an_icon_at_its_front() {
+        let c = |kind, image, class| Control { kind, id: "find", text: "", bounds: [0, 0, 200, 36], anchor: 0, class, image, font_size: 0, bold: false, on_click: "" };
+        let r = Rect::new(10, 0, 200, 36);
+        assert_eq!(text_rect(&c(Kind::Edit, "search", ""), r), Rect::new(34, 0, 176, 36));
+        assert_eq!(text_rect(&c(Kind::Edit, "search", "password"), r), Rect::new(34, 0, 144, 36));
+        assert_eq!(text_rect(&c(Kind::Edit, "", ""), r), r);
+        assert_eq!(text_rect(&c(Kind::Text, "search", ""), r), r);
+        assert_eq!(text_rect(&c(Kind::Edit, "search", ""), Rect::new(0, 0, 10, 36)).w, 0);
     }
 
     /// A picture of class `app`: the program's colour icon drawn as large as the picture (a boot

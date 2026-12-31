@@ -283,6 +283,7 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
         return match No::from_word(why) {
             Some(No::Off) => {
                 // the remembered copy may not let them in either
+                let _users = crate::dir::alone(&desk.etc);
                 let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
                 if sign::is_office(&passwd, login) {
                     write(desk, "shadow", &sign::lock(&passwd, &shadow, login), 0o640)?;
@@ -298,8 +299,10 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
     if a.login != login {
         return Err(fault("the Server answered for someone else"));
     }
+    let hash = crate::dir::hash(password); // slow on purpose: before the others are kept waiting
+    let users = crate::dir::alone(&desk.etc);
     let (passwd, group, shadow) = (read(desk, "passwd")?, read(desk, "group")?, read(desk, "shadow").unwrap_or_default());
-    let (p, g, s) = match sign::remember(&passwd, &group, &shadow, &a, &crate::dir::hash(password), today) {
+    let (p, g, s) = match sign::remember(&passwd, &group, &shadow, &a, &hash, today) {
         Ok(t) => t,
         Err(c) => return Ok(refused("clash", &c.thai())),
     };
@@ -307,6 +310,7 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
     write(desk, "shadow", &s, 0o640)?;
     write(desk, "group", &g, 0o644)?;
     write(desk, "passwd", &p, 0o644)?;
+    drop(users);
     home(desk, &a);
     keep_policy(desk, login, &a.policy);
     eprintln!("phaid: office sign-in of {login} (uid {}): the Server said yes{}", a.uid, if a.policy.is_empty() { String::new() } else { format!("; policy: {}", a.policy.describe()) });
@@ -356,9 +360,10 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
         }
         return Ok(refused(why, thai));
     }
+    let h = crate::dir::hash(new);
+    let _users = crate::dir::alone(&desk.etc);
     let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
     if sign::is_office(&passwd, login) {
-        let h = crate::dir::hash(new);
         let s: String = shadow
             .lines()
             .map(|l| {
@@ -571,12 +576,14 @@ pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
             false
         }
     };
+    let users = crate::dir::alone(&desk.etc);
     let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
     let people = sign::office_people(&passwd);
     let locked = people.iter().fold(shadow.clone(), |s, p| sign::lock(&passwd, &s, p));
     if locked != shadow {
         write(desk, "shadow", &locked, 0o640)?;
     }
+    drop(users);
     if let Err(e) = relay_settings(&desk.etc, None) {
         eprintln!("phaid: {RELAY_SETTINGS}: {e}");
     }

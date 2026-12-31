@@ -8,7 +8,7 @@
 #                                              # log in as root (server/tools/iso-test.sh)
 #   ARCH=aarch64 server/tools/iso-build.sh     # for 64-bit ARM boards (milestone ก9; UEFI only)
 #   PHAI_STAGE=preview server/tools/iso-build.sh
-#                                              # a stage's CD: phai-server-1.0.0-preview-x86_64.iso
+#                                              # a stage's CD: phai-server-1.5.6-alpha-linux-kernel-x86_64.iso
 #                                              # (preview, alpha, beta, rc; docs/decisions.md 2026-12-21)
 #   PHAI_OFFLINE=1 server/tools/iso-build.sh   # with no network: Alpine's packages from the last CD's
 #                                              # apks/ kept on the build machine (/var/cache/phai-iso/
@@ -126,16 +126,9 @@ stage=${PHAI_STAGE:-}
 case "$stage" in "" | preview | alpha | beta | rc) ;; *) die "PHAI_STAGE is preview, alpha, beta or rc" ;; esac
 rm -f "$server/iso/STAGE"
 [ -n "$stage" ] && printf '%s\n' "$stage" > "$server/iso/STAGE"
-# Phai OS's licence (GPL-2.0-only), its NOTICE, the written offer for the source (GPL-2.0 section 3) and the commit the
-# CD is built from, made fresh each build
-lic="$server/iso/overlay/usr/share/licenses/phai-os"
-rm -rf "$lic"
-mkdir -p "$lic"
-cp "$root/LICENSE" "$root/NOTICE" "$lic/"
-cp "$root/docs/source-offer.txt" "$lic/SOURCE-OFFER.txt"
-commit=$(git -C "$root" rev-parse HEAD)
-[ -z "$(git -C "$root" status --porcelain --untracked-files=no -- crates server desktop assets Cargo.toml)" ] || commit="$commit (with changes not yet committed)"
-printf '%s\n' "$commit" > "$lic/SOURCE-COMMIT"
+# The licences the CD carries: Phai OS's, the GPL, the offer for the source, the firmware makers'
+edition=server
+. "$root/server/tools/licences.sh"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
 
@@ -172,7 +165,9 @@ $SSH "$offline_env ARCH=$arch sh /root/phai-server/iso/build-iso.sh" 2>&1 | tee 
 took=$(( $(date +%s) - start ))
 
 name="phai-server-$version${stage:+-$stage}-$arch"
-dest="$server/out/$name${test_build:+-test}.iso"
+# Beside it is a CD of the same version with Phai Kernel, so the name says the kernel (blueprint 5.3)
+shown="phai-server-$version${stage:+-$stage}-linux-kernel-$arch"
+dest="$server/out/$shown${test_build:+-test}.iso"
 scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@$HOST:/root/phai-server/iso/out/$name.iso" "$dest"
 rm -f "$server/iso/test-key.pub" "$server/iso/STAGE"
 

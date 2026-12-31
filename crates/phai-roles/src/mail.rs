@@ -512,6 +512,10 @@ impl Program for Mail {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::mail_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

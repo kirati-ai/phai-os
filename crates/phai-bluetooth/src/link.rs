@@ -33,6 +33,11 @@ const BTPROTO_L2CAP: i32 = 0;
 const SOL_SOCKET: i32 = 1;
 const SO_ERROR: i32 = 4;
 const SO_PEERCRED: i32 = 17;
+const AF_UNIX: i32 = 1;
+const SOL_L2CAP: i32 = 6;
+const L2CAP_OPTIONS: i32 = 1;
+/// L2CAP's default MTU (Vol 3 Part A 5.1), when the kernel does not say.
+const DEFAULT_MTU: usize = 672;
 const EINPROGRESS: i32 = 115;
 const O_NONBLOCK: i32 = 0o4000;
 const O_CLOEXEC: i32 = 0o2000000;
@@ -128,6 +133,17 @@ impl L2cap {
             Ok(())
         } else {
             Err(io::Error::from_raw_os_error(v))
+        }
+    }
+
+    /// The longest packet the other side takes (`omtu` of struct l2cap_options).
+    pub fn mtu(&self) -> usize {
+        let mut v = [0u8; 16];
+        let mut len = v.len() as u32;
+        // SAFETY: the kernel writes at most `len` bytes into `v`.
+        match unsafe { getsockopt(self.fd(), SOL_L2CAP, L2CAP_OPTIONS, v.as_mut_ptr(), &mut len) } {
+            0 if len >= 2 => usize::from(u16::from_ne_bytes([v[0], v[1]])),
+            _ => DEFAULT_MTU,
         }
     }
 
@@ -239,6 +255,78 @@ impl Uhid {
             Err(e) => Err(e),
         }
     }
+}
+
+/// A Unix socket whose packets stay whole (SOCK_SEQPACKET), listened on or accepted: std has none.
+pub struct Seq {
+    file: File,
+}
+
+impl Seq {
+    /// Listened on at `path`, its file made with the bits `mode` takes away already gone.
+    pub fn listen(path: &std::path::Path, mask: u32) -> io::Result<Seq> {
+        use std::os::unix::ffi::OsStrExt;
+        let p = path.as_os_str().as_bytes();
+        // struct sockaddr_un: the family, then the path and a 0
+        if p.len() > 107 || p.contains(&0) {
+            return Err(io::Error::other("a socket's path is at most 107 bytes"));
+        }
+        let mut sa = (AF_UNIX as u16).to_ne_bytes().to_vec();
+        sa.extend_from_slice(p);
+        sa.push(0);
+        // SAFETY: plain socket(2); the descriptor goes straight into a File that closes it.
+        let fd = check(unsafe { socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) })?;
+        // SAFETY: a new descriptor nobody else owns.
+        let s = Seq { file: unsafe { File::from_raw_fd(fd) } };
+        // SAFETY: the kernel reads `sa.len()` bytes of `sa`.
+        with_umask(mask, || check(unsafe { bind(s.fd(), sa.as_ptr(), sa.len() as u32) }))?;
+        // SAFETY: plain listen(2) on our socket.
+        check(unsafe { listen(s.fd(), 4) })?;
+        Ok(s)
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.file.as_raw_fd()
+    }
+
+    pub fn accept(&self) -> io::Result<Option<Seq>> {
+        // SAFETY: accept4(2) with no address asked for.
+        let fd = unsafe { accept4(self.fd(), std::ptr::null_mut(), std::ptr::null_mut(), SOCK_NONBLOCK | SOCK_CLOEXEC) };
+        if fd < 0 {
+            let e = io::Error::last_os_error();
+            return if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) { Ok(None) } else { Err(e) };
+        }
+        // SAFETY: a new descriptor nobody else owns.
+        Ok(Some(Seq { file: unsafe { File::from_raw_fd(fd) } }))
+    }
+
+    /// One packet sent; false: it cannot take it now.
+    pub fn send(&mut self, p: &[u8]) -> io::Result<bool> {
+        match self.file.write(p) {
+            Ok(_) => Ok(true),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One packet read; None: nothing waits; Err: the other side is gone.
+    pub fn recv(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        match self.file.read(buf) {
+            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => Ok(Some(n)),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The number of the group `name` in /etc/group; None: no such group.
+pub fn group(name: &str) -> Option<u32> {
+    let t = std::fs::read_to_string("/etc/group").ok()?;
+    t.lines().find_map(|l| {
+        let mut f = l.split(':');
+        (f.next()? == name).then(|| f.nth(1)?.parse().ok())?
+    })
 }
 
 /// The uid of the program at the other end of a Unix socket (SO_PEERCRED's struct ucred: pid,

@@ -306,7 +306,7 @@ fn inter_expected(key: &[Vec<u16>; 3]) -> [Vec<u16>; 3] {
 }
 
 fn planes(f: &Frame) -> [Vec<u16>; 3] {
-    f.planes.clone()
+    f.planes.each_ref().map(|p| p.to_vec())
 }
 
 #[test]

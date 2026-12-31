@@ -46,3 +46,39 @@ fn a_group_with_more_directories_than_inodes_is_refused() {
         .and_then(|mut fs| fs.mkdir(2, b"one", 0o755, 0, 0).map(|_| ()));
     assert_eq!(r, Err(Error::Corrupt("group descriptor counts")));
 }
+
+/// The superblock's totals of what is free are behind after another kernel's power cut (Linux keeps them out of its journal and
+/// adds the groups' up at mount): the next writable mount adds them up too, or a disk ended clean would still ask for a repair.
+#[test]
+fn totals_behind_the_groups_are_added_up_at_mount() {
+    for (blocks, inodes) in [(-36i64, -1i64), (13, 1), (-100_000, -100_000), (1 << 20, 1 << 20)] {
+        let mut img = img_bytes(&mut fresh(8 << 20, &opts4k()));
+        let right = (l32(&img, 1024 + 0xC), l32(&img, 1024 + 0x10));
+        pl32(&mut img, 1024 + 0xC, (i64::from(right.0) + blocks).max(0) as u32);
+        pl32(&mut img, 1024 + 0x10, (i64::from(right.1) + inodes).max(0) as u32);
+        seal_super(&mut img);
+        let opts = || MountOptions { time: T0, ..MountOptions::default() };
+        let mut fs = Fs::mount(mem_from(&img), opts()).unwrap();
+        assert_eq!(fs.free_counts(), Ok((u64::from(right.0), right.1)), "{blocks} {inodes}");
+        fs.mkdir(2, b"one", 0o755, 0, 0).unwrap();
+        let img = img_bytes(&mut fs.unmount().unwrap());
+        assert_eq!((l32(&img, 1024 + 0xC), l32(&img, 1024 + 0x10)), (right.0 - 1, right.1 - 1), "{blocks} {inodes}");
+    }
+}
+
+/// Only read, the disk is not mended, and what it says is free is the groups' sum all the same; its bytes stay as they were.
+#[test]
+fn totals_behind_the_groups_are_not_believed_when_only_read() {
+    for (blocks, inodes) in [(0u32, 0u32), (u32::MAX, u32::MAX), (7, 9)] {
+        let mut img = img_bytes(&mut fresh(8 << 20, &opts4k()));
+        let right = (l32(&img, 1024 + 0xC), l32(&img, 1024 + 0x10));
+        pl32(&mut img, 1024 + 0xC, blocks);
+        pl32(&mut img, 1024 + 0x10, inodes);
+        seal_super(&mut img);
+        let mut fs = Fs::mount(mem_from(&img), MountOptions { time: T0, read_only: true, ..MountOptions::default() }).unwrap();
+        assert_eq!(fs.free_counts(), Ok((u64::from(right.0), right.1)), "{blocks} {inodes}");
+        let c = fs.counts().unwrap();
+        assert_eq!((c.free, c.free_inodes), (u64::from(right.0), right.1));
+        assert!(img_bytes(&mut fs.unmount().unwrap()) == img, "written to");
+    }
+}

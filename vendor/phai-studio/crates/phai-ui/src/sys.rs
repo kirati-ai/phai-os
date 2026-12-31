@@ -5,7 +5,8 @@
 /// Keeps the screen on and the computer awake while `on` (a video, slides, a long copy), as the
 /// system's own players do; `false` lets it sleep as set again. Windows: SetThreadExecutionState
 /// (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED), for the thread that asks - the
-/// window's. Linux (Wayland's idle-inhibit): not yet, `false`.
+/// window's. Linux: Wayland's idle-inhibit for the program's window, which the window's loop asks for
+/// (drawn/mod.rs) and which holds while the window can be seen; `false` with a compositor that has none.
 pub fn keep_awake(on: bool) -> bool {
     #[cfg(windows)]
     {
@@ -21,10 +22,35 @@ pub fn keep_awake(on: bool) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = on;
-        false
+        use std::sync::atomic::Ordering;
+        AWAKE.store(on, Ordering::Relaxed);
+        CAN_KEEP_AWAKE.load(Ordering::Relaxed)
     }
 }
+
+/// What [`keep_awake`] was last told, for the window's loop.
+#[cfg(not(windows))]
+pub(crate) static AWAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The compositor has zwp_idle_inhibit_manager_v1.
+#[cfg(not(windows))]
+pub(crate) static CAN_KEEP_AWAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the desktop takes a film's pictures as the decoder makes them ([`crate::drawn::film::Film`]); known once the window is open.
+/// Windows: not yet, `false`.
+pub fn shows_films() -> bool {
+    #[cfg(windows)]
+    {
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        SHOWS_FILMS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The compositor said wl_shm.format.nv12, and has subsurfaces and viewports.
+#[cfg(not(windows))]
+pub(crate) static SHOWS_FILMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Window `hwnd` (Windows' HWND as a number) told whenever anything is copied anywhere
 /// (`on`), or no longer: Windows' AddClipboardFormatListener, then WM_CLIPBOARDUPDATE (0x031D) to
@@ -96,14 +122,14 @@ static OTHERS: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::n
 /// Tests that press a pen on the screen take turns for all of their run (each one's window could lie
 /// over the other's spot).
 /// Tests that put things on the person's clipboard take turns.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) static ONE_CLIPBOARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) static ONE_PEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Tests of one copy at a time take turns: the first copy's name is one for the whole process.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Arguments as WM_COPYDATA carries them: UTF-8, each ended by a NUL.

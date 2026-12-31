@@ -13,12 +13,8 @@ fn main() {
     let given = args.iter().filter(|a| !a.starts_with("--") && Some(*a) != out.as_ref()).last().map(std::path::PathBuf::from);
     let path = given.unwrap_or_else(|| {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-        let pics = home.join("รูปภาพ");
-        if pics.is_dir() {
-            pics
-        } else {
-            home
-        }
+        // the person's pictures by its name on the disk (user-dirs.dirs; people see รูปภาพ), an older home's Thai one after it
+        ["Pictures", "รูปภาพ"].map(|n| home.join(n)).into_iter().find(|p| p.is_dir()).unwrap_or(home)
     });
     let mut v = view::View::open(&path);
     if let Some(out) = out {

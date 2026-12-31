@@ -597,6 +597,44 @@ fn normal_window_mapped_with_title_class_and_protocols() {
     assert_eq!(t.wm.pending_count(), 0);
 }
 
+/// A window told it fills the screen keeps that size whatever it asks (GTK 3 asked for its own back), until it does not.
+#[test]
+fn one_that_fills_the_screen_keeps_its_size() {
+    let mut t = start(|_| {});
+    t.ev(ev_create_notify(W, 0, 0, 300, 200, false));
+    t.ev(ev_map_request(W));
+    t.pump();
+    let size = config::WIDTH | config::HEIGHT;
+    for (full, max) in [(false, true), (true, false), (true, true)] {
+        t.wm.set_state(&mut t.conn, W, full, max, false);
+        t.wm.configure(&mut t.conn, W, 0, 28, 1366, 740);
+        t.pump();
+        t.ev(ev_configure_request(W, 0, 0, 1346, 749, size));
+        assert_eq!(t.pump(), vec![]);
+        let sent = t.fake.borrow().logged(op::SEND_EVENT).last().unwrap().to_vec();
+        assert_eq!(&sent[12..44], &proto::configure_notify(W, 0, 28, 1366, 740, 0), "told the size it has");
+    }
+    t.wm.set_state(&mut t.conn, W, false, false, false);
+    t.ev(ev_configure_request(W, 0, 0, 640, 480, size));
+    assert_eq!(t.pump(), vec![WmEvent::Configure { window: W, x: 0, y: 28, w: 640, h: 480 }]);
+}
+
+/// Tk's menus: made as windows, made override-redirect after, moved, then mapped.
+#[test]
+fn a_menu_that_became_one_after_it_was_made() {
+    let mut t = start(|_| {});
+    t.ev(ev_create_notify(W, 0, 0, 1, 1, false));
+    t.pump();
+    t.ev(ev_configure_notify(W, 210, 95, 120, 64, true));
+    assert_eq!(
+        t.pump(),
+        vec![WmEvent::OverrideRedirect { window: W, on: true }, WmEvent::Configure { window: W, x: 210, y: 95, w: 120, h: 64 }]
+    );
+    t.ev(ev_map_notify(W, true));
+    assert_eq!(t.pump(), vec![WmEvent::Map { window: W }]);
+    assert!(!t.wm.is_managed(W));
+}
+
 #[test]
 fn close_without_wm_delete_window_kills_the_client() {
     let mut t = start(|_| {});

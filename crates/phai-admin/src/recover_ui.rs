@@ -10,7 +10,7 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Recover",
     title: "ตั้งรหัสผ่านใหม่",
-    size: [420, 470],
+    size: [420, 536],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "ตั้งรหัสผ่านใหม่", bounds: [16, 12, 388, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "done", text: "", bounds: [16, 52, 388, 24], anchor: 3, class: "success start-hidden", image: "yes", font_size: 0, bold: false, on_click: "" },
@@ -26,9 +26,11 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "password", text: "อย่างน้อย 8 ตัว", bounds: [16, 272, 388, 32], anchor: 3, class: "password new-password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_again", text: "รหัสผ่านใหม่อีกครั้ง", bounds: [16, 312, 388, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "again", text: "ให้ตรงกับช่องบน", bounds: [16, 334, 388, 32], anchor: 3, class: "password new-password", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "reset", text: "ตั้งรหัสผ่านใหม่", bounds: [16, 378, 180, 40], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "reset" },
-        Control { kind: Kind::Button, id: "make_first", text: "สร้างผู้ดูแล", bounds: [208, 378, 196, 40], anchor: 3, class: "primary start-hidden", image: "user", font_size: 0, bold: false, on_click: "make_first" },
-        Control { kind: Kind::Label, id: "note", text: "ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่", bounds: [16, 428, 388, 36], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_spare", text: "รหัสกู้คืนหนึ่งชุด หรือเลข 6 หลักจากมือถือ", bounds: [16, 374, 388, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "spare", text: "เช่น K7QM-4XNP", bounds: [16, 396, 388, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "reset", text: "ตั้งรหัสผ่านใหม่", bounds: [16, 444, 180, 40], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "reset" },
+        Control { kind: Kind::Button, id: "make_first", text: "สร้างผู้ดูแล", bounds: [208, 444, 196, 40], anchor: 3, class: "primary start-hidden", image: "user", font_size: 0, bold: false, on_click: "make_first" },
+        Control { kind: Kind::Label, id: "note", text: "ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่", bounds: [16, 494, 388, 36], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 

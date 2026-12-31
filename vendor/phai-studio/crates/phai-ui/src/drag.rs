@@ -30,7 +30,7 @@ extern "system" fn ghost_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             let mut r = RECT::default();
             let _ = wm::GetClientRect(h, &mut r);
             let th = crate::theme::current();
-            let accent = th.var_color("--accent").unwrap_or(crate::theme::Color::rgb(0x12, 0x85, 0x5f));
+            let accent = th.var_color("--accent").unwrap_or(crate::theme::Color::rgb(0xc2, 0x41, 0x0c));
             win::fill(dc, &r, accent);
             let f = win::font(h, 0, false);
             let old = Gdi::SelectObject(dc, f.into());

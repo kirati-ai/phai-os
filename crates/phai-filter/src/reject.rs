@@ -93,6 +93,30 @@ fn pseudo(p: &Packet, proto: u8, len: usize) -> Vec<u8> {
     ph
 }
 
+/// The ICMP error (RFC 792) from `ours` to who sent the IPv4 datagram that begins with `head` (its header and eight bytes more): `kind`
+/// and `code`, `rest` the message's second word. None: none may be sent about it.
+pub(crate) fn error(ours: [u8; 4], head: &[u8], kind: u8, code: u8, rest: [u8; 4]) -> Option<Vec<u8>> {
+    let mut p = Packet::blank(crate::Dir::In, Family::V4);
+    p.src[..4].copy_from_slice(head.get(12..16)?);
+    p.dst[..4].copy_from_slice(head.get(16..20)?);
+    let l4 = (head[0] & 0x0f) as usize * 4;
+    // RFC 1122 3.2.2: never about an ICMP error.
+    if !answerable(Family::V4, &p.src, &p.dst) || head[9] == ICMP && !matches!(head.get(l4)?, 0 | 8 | 13..=18) {
+        return None;
+    }
+    p.dst[..4].copy_from_slice(&ours);
+    let mut m = Vec::with_capacity(8 + head.len());
+    m.extend_from_slice(&[kind, code, 0, 0]);
+    m.extend_from_slice(&rest);
+    m.extend_from_slice(head);
+    let c = checksum(&[&m]);
+    m[2..4].copy_from_slice(&c.to_be_bytes());
+    let mut out = Vec::with_capacity(20 + m.len());
+    ip_header(&p, ICMP, m.len(), &mut out);
+    out.extend_from_slice(&m);
+    Some(out)
+}
+
 /// The datagram that answers `p` (read from `bytes`), or None when none may be sent.
 pub fn answer(p: &Packet, bytes: &[u8]) -> Option<Vec<u8>> {
     if !answerable(p.family, &p.src, &p.dst) || p.end > bytes.len() {

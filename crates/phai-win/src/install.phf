@@ -7,6 +7,7 @@ format = 1
 name = "Install"
 title = "แอป Windows"
 size = [560, 300]
+border = "fixed_dialog"
 platform = "phai"
 
 [[control]]

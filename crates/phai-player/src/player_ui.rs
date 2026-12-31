@@ -13,27 +13,27 @@ pub static FORM: Form = Form {
     size: [960, 600],
     controls: &[
         Control { kind: Kind::Panel, id: "menubar", text: "file | ไฟล์\nplay | เล่น\naudio | เสียง\nsubs | คำบรรยาย\nview | มุมมอง\n", bounds: [0, 0, 960, 32], anchor: 7, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "screen", text: "", bounds: [0, 32, 960, 488], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "screen", text: "", bounds: [0, 32, 960, 528], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "welcome", text: "", bounds: [300, 176, 360, 200], anchor: 16, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "welcome_title", text: "วิดีโอไผ่", bounds: [320, 196, 320, 36], anchor: 16, class: "heading center", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "welcome_note", text: "ลากไฟล์วิดีโอมาวางที่นี่ หรือเปิดไฟล์", bounds: [320, 240, 320, 48], anchor: 16, class: "dim center", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "open", text: "เปิดไฟล์...", bounds: [400, 304, 160, 40], anchor: 16, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "open_file" },
-        Control { kind: Kind::Slider, id: "seek", text: "", bounds: [12, 524, 936, 24], anchor: 13, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "time_at", text: "0:00", bounds: [16, 562, 70, 24], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "time_len", text: "0:00", bounds: [88, 562, 90, 24], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "stop", text: "", bounds: [366, 556, 34, 34], anchor: 8, class: "flat", image: "stop", font_size: 0, bold: false, on_click: "stop" },
-        Control { kind: Kind::Button, id: "back", text: "", bounds: [406, 556, 34, 34], anchor: 8, class: "flat", image: "back-10", font_size: 0, bold: false, on_click: "back" },
-        Control { kind: Kind::Button, id: "play", text: "", bounds: [446, 552, 44, 42], anchor: 8, class: "primary", image: "play", font_size: 0, bold: false, on_click: "play" },
-        Control { kind: Kind::Button, id: "pause", text: "", bounds: [446, 552, 44, 42], anchor: 8, class: "primary", image: "pause", font_size: 0, bold: false, on_click: "play" },
-        Control { kind: Kind::Button, id: "ahead", text: "", bounds: [496, 556, 34, 34], anchor: 8, class: "flat", image: "ahead-10", font_size: 0, bold: false, on_click: "ahead" },
-        Control { kind: Kind::Label, id: "status", text: "", bounds: [186, 562, 170, 24], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "speed", text: "", bounds: [540, 562, 150, 24], anchor: 12, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "subs", text: "", bounds: [696, 556, 34, 34], anchor: 12, class: "flat", image: "subtitles", font_size: 0, bold: false, on_click: "subs" },
-        Control { kind: Kind::Button, id: "mute", text: "", bounds: [736, 556, 34, 34], anchor: 12, class: "flat", image: "sound", font_size: 0, bold: false, on_click: "mute" },
-        Control { kind: Kind::Button, id: "muted", text: "", bounds: [736, 556, 34, 34], anchor: 12, class: "flat", image: "mute", font_size: 0, bold: false, on_click: "mute" },
-        Control { kind: Kind::Slider, id: "volume", text: "", bounds: [774, 558, 130, 30], anchor: 12, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "full", text: "", bounds: [914, 556, 34, 34], anchor: 12, class: "flat", image: "fullscreen", font_size: 0, bold: false, on_click: "full" },
-        Control { kind: Kind::Button, id: "unfull", text: "", bounds: [914, 556, 34, 34], anchor: 12, class: "flat", image: "fullscreen-exit", font_size: 0, bold: false, on_click: "full" },
+        Control { kind: Kind::Slider, id: "seek", text: "", bounds: [198, 568, 426, 24], anchor: 13, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "time_at", text: "0:00", bounds: [134, 568, 60, 24], anchor: 9, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "time_len", text: "0:00", bounds: [632, 568, 64, 24], anchor: 12, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "back", text: "", bounds: [8, 563, 34, 34], anchor: 9, class: "flat", image: "back-10", font_size: 0, bold: false, on_click: "back" },
+        Control { kind: Kind::Button, id: "play", text: "", bounds: [46, 563, 42, 34], anchor: 9, class: "primary", image: "play", font_size: 0, bold: false, on_click: "play" },
+        Control { kind: Kind::Button, id: "pause", text: "", bounds: [46, 563, 42, 34], anchor: 9, class: "primary", image: "pause", font_size: 0, bold: false, on_click: "play" },
+        Control { kind: Kind::Button, id: "ahead", text: "", bounds: [92, 563, 34, 34], anchor: 9, class: "flat", image: "ahead-10", font_size: 0, bold: false, on_click: "ahead" },
+        Control { kind: Kind::Label, id: "status", text: "", bounds: [500, 4, 310, 24], anchor: 6, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "speed", text: "", bounds: [420, 4, 76, 24], anchor: 6, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "subs", text: "", bounds: [700, 563, 34, 34], anchor: 12, class: "flat", image: "subtitles", font_size: 0, bold: false, on_click: "subs" },
+        Control { kind: Kind::Button, id: "mute", text: "", bounds: [736, 563, 34, 34], anchor: 12, class: "flat", image: "sound", font_size: 0, bold: false, on_click: "mute" },
+        Control { kind: Kind::Button, id: "muted", text: "", bounds: [736, 563, 34, 34], anchor: 12, class: "flat", image: "mute", font_size: 0, bold: false, on_click: "mute" },
+        Control { kind: Kind::Slider, id: "volume", text: "", bounds: [774, 565, 94, 30], anchor: 12, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "volume_at", text: "100%", bounds: [870, 568, 46, 24], anchor: 12, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "full", text: "", bounds: [918, 563, 34, 34], anchor: 12, class: "flat", image: "fullscreen", font_size: 0, bold: false, on_click: "full" },
+        Control { kind: Kind::Button, id: "unfull", text: "", bounds: [918, 563, 34, 34], anchor: 12, class: "flat", image: "fullscreen-exit", font_size: 0, bold: false, on_click: "full" },
     ],
 };
 
@@ -83,6 +83,9 @@ pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> O
         "audio" => Some(menu_audio_in(table)),
         "subs" => Some(menu_subs_in(table)),
         "view" => Some(menu_view_in(table)),
+        "picture" => Some(menu_picture_in(table)),
+        "shape" => Some(menu_shape_in(table)),
+        "pace" => Some(menu_pace_in(table)),
         _ => None,
     }
 }
@@ -105,7 +108,7 @@ pub fn menu_file_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
     vec![
         MenuItem::new("open_file", word(table, "menu.file.open_file", "เปิดไฟล์...")).icon("folder").keys("Ctrl+O"),
         MenuItem::new("open_subs", word(table, "menu.file.open_subs", "เปิดไฟล์คำบรรยาย...")).icon("subtitles").keys(""),
-        MenuItem::new("recent", word(table, "menu.file.recent", "เปิดล่าสุด")).icon("clock").keys(""),
+        MenuItem::new("recent", word(table, "menu.file.recent", "ดูต่อจากที่ค้างไว้")).icon("clock").keys(""),
         MenuItem::line(),
         MenuItem::new("info", word(table, "menu.file.info", "ข้อมูลไฟล์")).icon("help").keys("Ctrl+I"),
         MenuItem::new("about", word(table, "menu.file.about", "เกี่ยวกับวิดีโอไผ่")).icon("video").keys(""),
@@ -167,6 +170,11 @@ pub fn menu_audio_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surf
         MenuItem::new("volume_down", word(table, "menu.audio.volume_down", "ลดเสียง")).icon("sound-1").keys("F8"),
         MenuItem::new("volume_up", word(table, "menu.audio.volume_up", "เพิ่มเสียง")).icon("sound-3").keys("F9"),
         MenuItem::line(),
+        MenuItem::new("loud_50", word(table, "menu.audio.loud_50", "ความดัง 50%")).icon("").keys(""),
+        MenuItem::new("loud_100", word(table, "menu.audio.loud_100", "ความดัง 100% (เสียงเดิมของหนัง)")).icon("").keys(""),
+        MenuItem::new("loud_150", word(table, "menu.audio.loud_150", "ความดัง 150%")).icon("").keys(""),
+        MenuItem::new("loud_200", word(table, "menu.audio.loud_200", "ความดัง 200% (ดังสุด)")).icon("").keys(""),
+        MenuItem::line(),
         MenuItem::new("audio_next", word(table, "menu.audio.audio_next", "ช่องเสียงถัดไป")).icon("headphones").keys("A"),
     ]
 }
@@ -225,13 +233,97 @@ pub fn menu_view_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
     ]
 }
 
+/// The menu "picture" as designed.
+pub fn menu_picture() -> Vec<phai_surface::MenuItem> {
+    menu_picture_in(None)
+}
+
+/// The menu "picture", in English when `english`.
+pub fn menu_picture_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_picture_in(if english { words("en") } else { None })
+}
+
+/// The menu "picture" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_picture_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    use phai_surface::words::word;
+    let _ = table;
+    vec![
+        MenuItem::new("play_pause", word(table, "menu.picture.play_pause", "เล่น")).icon("play").keys("Space"),
+        MenuItem::new("stop_menu", word(table, "menu.picture.stop_menu", "หยุด")).icon("stop").keys("Ctrl+S"),
+        MenuItem::new("back_10", word(table, "menu.picture.back_10", "ย้อนหลัง 10 วินาที")).icon("back-10").keys("Left"),
+        MenuItem::new("ahead_10", word(table, "menu.picture.ahead_10", "ข้ามไป 10 วินาที")).icon("ahead-10").keys("Right"),
+        MenuItem::new("recent", word(table, "menu.picture.recent", "ดูต่อจากที่ค้างไว้")).icon("clock").keys(""),
+        MenuItem::line(),
+        MenuItem::new("fullscreen_menu", word(table, "menu.picture.fullscreen_menu", "เต็มจอ")).icon("fullscreen").keys("F11"),
+        MenuItem::line(),
+        MenuItem::new("in_audio", word(table, "menu.picture.in_audio", "เสียง")).icon("sound").keys(""),
+        MenuItem::new("in_shape", word(table, "menu.picture.in_shape", "ภาพ")).icon("video").keys(""),
+        MenuItem::new("in_subs", word(table, "menu.picture.in_subs", "คำบรรยาย")).icon("subtitles").keys(""),
+        MenuItem::new("in_pace", word(table, "menu.picture.in_pace", "การเล่น")).icon("clock").keys(""),
+        MenuItem::line(),
+        MenuItem::new("open_file", word(table, "menu.picture.open_file", "เปิดไฟล์...")).icon("folder").keys("Ctrl+O"),
+        MenuItem::new("info", word(table, "menu.picture.info", "ข้อมูลไฟล์")).icon("help").keys("Ctrl+I"),
+        MenuItem::new("quit", word(table, "menu.picture.quit", "ปิดหน้าต่าง")).icon("").keys("Ctrl+W"),
+    ]
+}
+
+/// The menu "shape" as designed.
+pub fn menu_shape() -> Vec<phai_surface::MenuItem> {
+    menu_shape_in(None)
+}
+
+/// The menu "shape", in English when `english`.
+pub fn menu_shape_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_shape_in(if english { words("en") } else { None })
+}
+
+/// The menu "shape" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_shape_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    use phai_surface::words::word;
+    let _ = table;
+    vec![
+        MenuItem::new("fit_window", word(table, "menu.shape.fit_window", "พอดีหน้าต่าง")).icon("").keys(""),
+        MenuItem::new("fill_window", word(table, "menu.shape.fill_window", "เต็มหน้าต่าง (ตัดขอบ)")).icon("").keys(""),
+        MenuItem::line(),
+        MenuItem::new("aspect_16_9", word(table, "menu.shape.aspect_16_9", "สัดส่วน 16:9")).icon("").keys(""),
+        MenuItem::new("aspect_4_3", word(table, "menu.shape.aspect_4_3", "สัดส่วน 4:3")).icon("").keys(""),
+    ]
+}
+
+/// The menu "pace" as designed.
+pub fn menu_pace() -> Vec<phai_surface::MenuItem> {
+    menu_pace_in(None)
+}
+
+/// The menu "pace", in English when `english`.
+pub fn menu_pace_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_pace_in(if english { words("en") } else { None })
+}
+
+/// The menu "pace" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_pace_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    use phai_surface::words::word;
+    let _ = table;
+    vec![
+        MenuItem::new("back_60", word(table, "menu.pace.back_60", "ย้อนหลัง 1 นาที")).icon("").keys("Down"),
+        MenuItem::new("ahead_60", word(table, "menu.pace.ahead_60", "ข้ามไป 1 นาที")).icon("").keys("Up"),
+        MenuItem::new("frame_step", word(table, "menu.pace.frame_step", "ทีละภาพ")).icon("").keys("."),
+        MenuItem::line(),
+        MenuItem::new("speed_slower", word(table, "menu.pace.speed_slower", "ช้าลง")).icon("").keys("["),
+        MenuItem::new("speed_normal", word(table, "menu.pace.speed_normal", "ความเร็วปกติ")).icon("").keys("Backspace"),
+        MenuItem::new("speed_faster", word(table, "menu.pace.speed_faster", "เร็วขึ้น")).icon("").keys("]"),
+        MenuItem::line(),
+        MenuItem::new("repeat_menu", word(table, "menu.pace.repeat_menu", "เล่นซ้ำ")).icon("repeat").keys(""),
+    ]
+}
+
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
 pub trait PlayerEvents {
     fn open_file(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn stop(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn back(&mut self, sender: &Control) {
@@ -258,7 +350,6 @@ pub trait PlayerEvents {
 pub fn clicked<E: PlayerEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
         "open_file" => events.open_file(c),
-        "stop" => events.stop(c),
         "back" => events.back(c),
         "play" => events.play(c),
         "ahead" => events.ahead(c),

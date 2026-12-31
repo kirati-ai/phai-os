@@ -40,7 +40,7 @@ fn base(o: &MkfsOptions, size: u64, pending: bool) -> MemDevice {
     }
     // Keep everything up to the last commit's flush: the journal holds a transaction to replay.
     let flushes: Vec<usize> = rec.log.iter().enumerate().filter(|(_, e)| matches!(e, Ev::Flush)).map(|(i, _)| i).collect();
-    let cut = flushes[flushes.len() - 2] + 1;
+    let cut = flushes[flushes.len() - 1] + 1;
     let mut d = start;
     for e in &rec.log[..cut] {
         if let Ev::W(off, data) = e {

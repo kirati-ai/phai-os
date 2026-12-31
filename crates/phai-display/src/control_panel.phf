@@ -435,7 +435,7 @@ share = "1/2 0 1 0"
 [[control]]
 kind = "button"
 id = "go_programs"
-text = "โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ"
+text = "โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน"
 class = "link tile tile-green"
 image = "install"
 bounds = [260, 290, 356, 58]
@@ -485,44 +485,17 @@ bounds = [314, 503, 240, 28]
 [[control]]
 kind = "list"
 id = "apps"
-text = "ไม่มีโปรแกรม"
-bounds = [260, 110, 720, 450]
+text = "ไม่มีโปรแกรมชื่อนี้"
+bounds = [260, 110, 720, 504]
 anchor = "all"
 
 [[control]]
-kind = "button"
-id = "install_new"
-text = "ติดตั้งโปรแกรม"
-class = "primary"
-image = "install"
-bounds = [260, 576, 180, 38]
-anchor = "left bottom"
-on_click = "install_new"
-
-[[control]]
-kind = "button"
-id = "uninstall"
-text = "ถอนโปรแกรม"
-image = "delete"
-bounds = [448, 576, 150, 38]
-anchor = "left bottom"
-on_click = "uninstall"
-
-[[control]]
 kind = "edit"
-id = "new_name"
-text = "ชื่อใหม่"
-bounds = [606, 576, 230, 38]
-anchor = "left bottom"
-
-[[control]]
-kind = "button"
-id = "rename"
-text = "เปลี่ยนชื่อ"
-image = "edit"
-bounds = [844, 576, 136, 38]
-anchor = "left bottom"
-on_click = "rename"
+id = "apps_find"
+text = "ค้นหาโปรแกรม"
+image = "search"
+bounds = [260, 64, 720, 36]
+anchor = "left top right"
 
 [[control]]
 kind = "button"
@@ -741,7 +714,7 @@ bounds = [274, 379, 28, 28]
 [[control]]
 kind = "label"
 id = "lbl_dock_hide"
-text = "ซ่อน Dock เมื่อหน้าต่างเต็มจอ"
+text = "ซ่อนแถบบนและ Dock เมื่อหน้าต่างเต็มจอ"
 bounds = [314, 379, 520, 28]
 
 [[control]]
@@ -953,6 +926,17 @@ id = "t_n2"
 image = "web"
 class = "tile tile-indigo"
 bounds = [274, 148, 22, 22]
+
+# the cards' addresses, from DHCP or fixed: เครือข่ายไผ่ (phai-roles net), after the owner's password (2026-12-29)
+[[control]]
+kind = "button"
+id = "open_net"
+class = "owner"
+text = "ตั้ง IP"
+image = "network"
+bounds = [846, 102, 120, 38]
+anchor = "right top"
+on_click = "open_net"
 
 [[control]]
 kind = "label"
@@ -3111,7 +3095,7 @@ anchor = "left top right"
 [[control]]
 kind = "button"
 id = "r_apps"
-text = "โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ"
+text = "โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน"
 class = "link tile tile-green"
 image = "install"
 bounds = [260, 70, 720, 60]

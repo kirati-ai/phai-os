@@ -4,7 +4,8 @@
 //! The startup (sign-in) and shutdown sounds are the ระนาดเอก (ranat ek): the owner chose "ระนาด 2" by ear
 //! on 2026-12-21 from six drafts of ranat and khlui ("ฉันชอบ ระนาด 2 จัดเลย เอาเก่าเอาออก"), after the
 //! older ones were "คล้ายกับ windows เกินไป": a slower pentatonic phrase struck in octaves, its last
-//! note rolled (ระนาดรัว) and ringing; the shutdown the same falling. The shorter sounds (lock, a
+//! note rolled (ระนาดรัว) and ringing; the shutdown the same falling, and signing out the same as the shutdown
+//! (the owner, 2026-12-28: "ทุกเครื่องต้องเป็นเสียงระนาด เข้าและออก"). The shorter sounds (lock, a
 //! notice, mail...) are wooden bamboo notes over a breath of wind (2026-12-13).
 //!
 //! Every sound is equally loud (-23 dB RMS) and never above -6 dB at its peak: a system sound is
@@ -296,8 +297,8 @@ fn take(id: &str, n: &mut Noise) -> Option<Take> {
     let r = |total, notes, chord, breeze, chord_gain, low, low_gain| Recipe { total, notes, chord, breeze, chord_gain, low, low_gain };
     let t = match id {
         "login" => ranat_up(n),
-        "shutdown" => ranat_down(n),
-        "logout" => grove(&r(2.8, &[(0.3, "C6", 0.5), (0.62, "E5", 0.7), (0.94, "G4", 0.3)], &["C4", "G4", "C5"], 0.25, 0.4, Some("C2"), 1.0), n),
+        // Out is the same falling ranat, whether the person leaves or the machine does (the owner, 2026-12-28).
+        "logout" | "shutdown" => ranat_down(n),
         "unlock" => grove(&r(1.5, &[(0.12, "E5", 0.4), (0.36, "C6", 0.6)], &["C4", "G4"], 0.15, 0.3, Some("C2"), 0.5), n),
         "lock" => grove(&r(1.3, &[(0.08, "C6", 0.6), (0.32, "E5", 0.4)], &["C4", "G4"], 0.12, 0.25, Some("C2"), 0.5), n),
         "notice" => grove(&r(1.0, &[(0.04, "G5", 0.45), (0.2, "C6", 0.55)], &[], 0.06, 0.4, None, 0.0), n),
@@ -488,7 +489,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_as_long_as_its_recipe_equally_loud_and_never_above_minus_6_db() {
-        let lengths = [2.8, 2.8, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6, 1.95];
+        let lengths = [2.8, 1.95, 1.5, 1.3, 1.0, 1.3, 1.1, 1.3, 0.75, 0.75, 1.6, 1.95];
         for (e, secs) in EVENTS.iter().zip(lengths) {
             let x = render(e.id).unwrap();
             assert_eq!(x.len(), len(secs) * 2, "{}", e.id);
@@ -510,6 +511,11 @@ mod tests {
         let up = render("login").unwrap();
         let down = render("shutdown").unwrap();
         assert_eq!(render("shutdown").unwrap(), down, "the same every time");
+        // Signing out is the ranat too: the same but for each one's own grain of noise.
+        let out = render("logout").unwrap();
+        assert_eq!(out.len(), down.len());
+        let apart = out.iter().zip(&down).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(apart < 0.25, "{apart}");
         for (x, max) in [(&up, STARTUP_MAX_SECONDS), (&down, SHUTDOWN_MAX_SECONDS)] {
             let secs = x.len() as f64 / 2.0 / RATE as f64;
             assert!(secs <= max, "{secs} s");

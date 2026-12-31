@@ -243,6 +243,25 @@ pub fn hid_records(h: &HidInfo) -> Vec<Record> {
     vec![hid, pnp]
 }
 
+/// Audio Sink, Advanced Audio Distribution, AVDTP (Assigned Numbers; A2DP 1.3 5.3).
+pub const AUDIO_SINK: u16 = 0x110b;
+pub const A2DP_PROFILE: u16 = 0x110d;
+pub const AVDTP_UUID: u16 = 0x0019;
+
+/// A speaker's one record (A2DP 5.3, Table 5.2).
+pub fn speaker_records(name: &str) -> Vec<Record> {
+    vec![Record(vec![
+        (0x0000, De::U32(0x0001_0000)),
+        (0x0001, De::Seq(vec![De::Uuid16(AUDIO_SINK)])),
+        (0x0004, De::Seq(vec![De::Seq(vec![De::Uuid16(L2CAP_UUID), De::U16(0x0019)]), De::Seq(vec![De::Uuid16(AVDTP_UUID), De::U16(0x0103)])])),
+        (0x0005, De::Seq(vec![De::Uuid16(PUBLIC_BROWSE)])),
+        (0x0009, De::Seq(vec![De::Seq(vec![De::Uuid16(A2DP_PROFILE), De::U16(0x0103)])])),
+        (0x0100, De::Text(name.as_bytes().to_vec())),
+        // SupportedFeatures: a speaker
+        (0x0311, De::U16(0x0002)),
+    ])]
+}
+
 /// PDU ids (4.2).
 pub const ERROR_RSP: u8 = 0x01;
 pub const SEARCH_ATTR_REQ: u8 = 0x06;

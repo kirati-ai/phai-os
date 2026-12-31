@@ -25,6 +25,7 @@ struct Work<'a> {
     net: &'a dyn Fn(&Request) -> Result<Value, Fault>,
     /// The machine's name (`hostname`).
     host: &'a dyn Fn(&Request) -> Result<Value, Fault>,
+    programs: &'a dyn Fn(&Request) -> Result<Value, Fault>,
     disk: &'a dyn Fn(&Request) -> Result<Value, Fault>,
     /// SSH access (`ssh-*`, ssh_access.rs).
     ssh: &'a dyn Fn(&Request) -> Result<Value, Fault>,
@@ -58,6 +59,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "services" | "service-on" | "service-off" => (work.services)(req),
         "net-set" => (work.net)(req),
         "set-hostname" => (work.host)(req),
+        "program-remove" => (work.programs)(req),
         // the backups' keys share the recovery key the disk page makes and keeps (disk.rs)
         "disk-state" | "disk-recovery-key" | "disk-recovery-kept" | "disk-recovery-save" | "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" | "disk-cancel" | "backup-keys" | "backup-recovery-set" => (work.disk)(req),
         "ssh-state" | "ssh-on" | "ssh-off" | "ssh-key-make" | "ssh-key-add" | "ssh-key-remove" | "ssh-door" => (work.ssh)(req),
@@ -83,11 +85,11 @@ mod net;
 mod office_fs;
 mod per_address;
 mod print;
+mod remove;
 mod services;
 mod site;
 mod sql;
 mod ssh_access;
-mod two_step;
 mod vpn;
 #[cfg(unix)]
 mod web;
@@ -273,7 +275,7 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
 
 #[cfg(unix)]
 mod serve {
-    use super::{answer, dir, disk, hostname, job_now, link, machine_now, net, services, ssh_access, Work};
+    use super::{answer, dir, disk, hostname, job_now, link, machine_now, net, remove, services, ssh_access, Work};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::io::AsRawFd;
@@ -350,7 +352,7 @@ mod serve {
                     return;
                 }
                 Ok(Some(Ok(body))) => {
-                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command, dir: &dir::command, services: &services::command, net: &net::command, host: &hostname::command, disk: &disk::command, ssh: &ssh_access::command };
+                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command, dir: &dir::command, services: &services::command, net: &net::command, host: &hostname::command, programs: &remove::command, disk: &disk::command, ssh: &ssh_access::command };
                     if phai_ipc::write_frame(&mut s, &answer(&body, &work)).is_err() {
                         return;
                     }
@@ -411,6 +413,8 @@ fn main() -> std::process::ExitCode {
             Ok(None) => {}
             Err(e) => eprintln!("phaid: finishing a stopped update: {e}"),
         }
+        // a program taken off that an update brought again goes again
+        remove::again();
         web::start(http, !desktop && !args.iter().any(|a| a == "--no-mdns"));
         // `--link ADDR` ("none" for none): phai-link's port (docs/link.md)
         match value("--link") {
@@ -453,7 +457,7 @@ mod tests {
     }
 
     fn reply(body: &str) -> phai_ipc::Reply {
-        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job, ssh: &job })).unwrap()
+        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, programs: &job, disk: &job, ssh: &job })).unwrap()
     }
 
     /// One phaid, both editions: a Desktop's opens no network port by default, a Server's (or an old
@@ -484,7 +488,7 @@ mod tests {
         assert_eq!(reply("{oops").result.unwrap_err().code, Code::BadJson);
         assert_eq!(reply(r#"{"v":1,"id":1,"cmd":"status","args":{"x":1}}"#).result.unwrap_err().code, Code::BadArgs);
         let failing = |_: &str| -> Result<Value, String> { Err("no /proc".into()) };
-        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, disk: &job, ssh: &job })).unwrap();
+        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job, dir: &job, services: &job, net: &job, host: &job, programs: &job, disk: &job, ssh: &job })).unwrap();
         assert_eq!(r.result.unwrap_err(), Fault::new(Code::Failed, "no /proc"));
     }
 

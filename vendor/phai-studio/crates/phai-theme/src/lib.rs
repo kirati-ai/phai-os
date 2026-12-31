@@ -2062,7 +2062,7 @@ mod tests {
             }
         }
         let primary = light.style(&q("button", &["primary"], None, State::default()));
-        assert_eq!(primary.background, Some(Color::rgb(0x12, 0x85, 0x5f)), "Phai green");
+        assert_eq!(primary.background, Some(Color::rgb(0xc2, 0x41, 0x0c)), "the standard: rust orange");
     }
 
     #[test]
@@ -2090,7 +2090,7 @@ mod tests {
         assert_eq!(s.color, Some(Color::rgb(255, 255, 255)));
         assert_eq!(s.border_color, base.border_color, "what it does not say stays the theme's");
         assert!(declarations_style("background: blurple").is_err());
-        assert_eq!(declarations_style("color: var(--accent)").unwrap().color, Some(Color::rgb(0x12, 0x85, 0x5f)));
+        assert_eq!(declarations_style("color: var(--accent)").unwrap().color, Some(Color::rgb(0xc2, 0x41, 0x0c)));
         assert_eq!(parse_color("Orange"), Some(Color::rgb(0xff, 0xa5, 0)));
     }
 
@@ -2183,7 +2183,7 @@ button.alert { background: #ffffff; animation: glow 1s linear infinite alternate
     fn a_theme_holds_its_modes_in_one_file() {
         let light = Theme::light();
         assert_eq!(light.modes(), vec!["contrast", "dark"]);
-        assert_eq!((light.mode(), light.var("--accent").as_deref()), (None, Some("#12855f")));
+        assert_eq!((light.mode(), light.var("--accent").as_deref()), (None, Some("#c2410c")));
         let dark = light.in_mode("dark");
         assert_eq!(dark.mode(), Some("dark"));
         assert_eq!(dark.var_color("--surface"), Some(Color::rgb(0x20, 0x20, 0x20)));

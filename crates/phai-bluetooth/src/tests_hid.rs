@@ -1011,6 +1011,40 @@ fn le_ready(r: &mut Rig, s: &mut Server) -> (hid::LinkId, hid::UhidId) {
     (att, uh)
 }
 
+/// Paired while its link was already up: it was never found by a scan, so no class of it is known.
+#[test]
+fn a_classic_device_of_no_known_class_is_asked_whether_it_types() {
+    let pair_unseen = |r: &mut Rig| {
+        r.feed(&addr_ev(ev::DEVICE_CONNECTED, 0, DEV, 0, &[0, 0, 0, 0, 0, 0]));
+        r.d.core.pair(0, dev(), r.now).unwrap();
+        r.feed(&link_key_ev(1, DEV));
+        let mut p = DEV.to_vec();
+        p.push(0);
+        r.feed(&cc(0, op::PAIR_DEVICE, 0, &p));
+    };
+    let mut r = Rig::new("hid-unseen");
+    pair_unseen(&mut r);
+    assert!(r.mgmt().iter().filter_map(|p| add_device(p)).next().is_none(), "not taken for an input device yet");
+    let io = r.io();
+    let io = answer_sdp(&mut r, &io);
+    assert!(connect_of(&io, LinkKind::Control).is_some(), "a keyboard after all");
+    assert!(r.mgmt().iter().filter_map(|p| add_device(p)).any(|x| x == (dev(), 0, 1)));
+
+    // headphones: asked once, let go of, and no failure told
+    let mut r = Rig::new("hid-unseen-2");
+    pair_unseen(&mut r);
+    let sdp = connect_of(&r.io(), LinkKind::Sdp).expect("asked");
+    r.log();
+    r.d.hid.link_up(sdp, r.now);
+    let q = sent(&r.io(), sdp);
+    let tid = u16::from_be_bytes([q[0][1], q[0][2]]);
+    r.d.hid.link_data(sdp, &sdp_rsp(tid, &[0x35, 0], &[]), r.now);
+    assert!(r.io().iter().any(|x| matches!(x, Io::Close { link } if *link == sdp)));
+    assert!(!r.log().iter().any(|l| l.contains("input-failed")));
+    r.at(r.now + 600_000);
+    assert!(!r.io().iter().any(|x| matches!(x, Io::Connect { .. })), "never asked again");
+}
+
 #[test]
 fn an_le_mouse_works_after_pairing_by_hid_over_gatt_and_uhid() {
     let mut r = Rig::new("hid-le");
@@ -1394,4 +1428,91 @@ fn a_hid_name_of_control_characters_is_no_name() {
         assert_eq!(h.name, None);
         assert_eq!(HidCache::from_text(&h.to_text()), Some(h), "written and read again, the same");
     }
+}
+
+// ---- a speaker, through the whole service ----
+
+#[test]
+fn a_speaker_found_twice_is_listed_once_and_connected_when_paired() {
+    use crate::audio::Io as SoundIo;
+    let mut r = Rig::new("speaker");
+    r.d.audio.on_core(&Event::AdapterAdded(0), &r.d.core, 3);
+    let name = [7, 9, b'J', b'B', b'L', b' ', b'G', b'o'];
+    // its Low Energy face at an address of its own, then the classic one: Class of Device 0x240414, a loudspeaker
+    let low = [9, 8, 7, 6, 5, 0xC4];
+    r.feed(&found(0, low, 2, -50, 0, &name));
+    let id = r.d.client_open().unwrap();
+    let list = |r: &mut Rig| r.d.request(id, "devices", r.now).into_iter().filter(|l| l.starts_with("device ")).collect::<Vec<_>>();
+    assert_eq!(list(&mut r).len(), 1);
+    let mut eir = vec![4, 0x0d, 0x14, 0x04, 0x24];
+    eir.extend_from_slice(&name);
+    r.feed(&found(0, DEV, 0, -50, 0, &eir));
+    let l = list(&mut r);
+    assert!(l.len() == 1 && l[0].contains(" bredr speaker "), "{l:?}");
+    // paired: a moment for it to begin by itself, then called
+    r.d.core.pair(0, dev(), r.now).unwrap();
+    r.feed(&link_key_ev(1, DEV));
+    let mut p = DEV.to_vec();
+    p.push(0);
+    r.feed(&cc(0, op::PAIR_DEVICE, 0, &p));
+    r.at(20);
+    assert!(r.d.audio.pop_io().is_none());
+    r.at(20 + 2 * crate::audio::LET_IT_BEGIN);
+    assert!(matches!(r.d.audio.pop_io(), Some(SoundIo::Connect { peer, .. }) if peer.0 == DEV));
+    assert!(list(&mut r)[0].contains("input=connecting"));
+}
+
+/// The kernel's word that `random` said `public` is its own, with no key.
+fn also_ev(random: [u8; 6], public: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0];
+    p.extend_from_slice(&random);
+    p.extend_from_slice(&public);
+    p.push(1);
+    p.extend_from_slice(&[0; 16]);
+    packet(ev::NEW_IRK, 0, &p)
+}
+
+#[test]
+fn a_speaker_paired_by_low_energy_is_paired_again_where_its_sound_is() {
+    use crate::audio::Io as SoundIo;
+    let mut r = Rig::new("speaker-low");
+    r.d.audio.on_core(&Event::AdapterAdded(0), &r.d.core, 3);
+    let low = [9, 8, 7, 6, 5, 0x55];
+    r.feed(&found(0, low, 2, -50, 0, &[7, 9, b'J', b'B', b'L', b' ', b'G', b'o']));
+    r.d.core.pair(0, Address(low), r.now).unwrap();
+    r.mgmt();
+    r.feed(&also_ev(low, DEV));
+    assert!(r.d.core.device(0, Address(low)).is_some(), "it stays where it is");
+    let mut p = low.to_vec();
+    p.push(2);
+    r.feed(&cc(0, op::PAIR_DEVICE, 0, &p));
+    let asked = r.mgmt();
+    let pair = asked.iter().find(|m| m[..2] == op::PAIR_DEVICE.to_le_bytes()).expect("the classic one is paired by itself");
+    assert_eq!((&pair[6..12], pair[12]), (&DEV[..], 0));
+    // it answers: the sound's channel is called for, and the first face let go of
+    r.feed(&link_key_ev(1, DEV));
+    let mut p = DEV.to_vec();
+    p.push(0);
+    r.feed(&cc(0, op::PAIR_DEVICE, 0, &p));
+    r.d.pump(r.now);
+    assert!(r.mgmt().iter().any(|m| m[..2] == op::UNPAIR_DEVICE.to_le_bytes() && m[6..12] == low));
+    r.at(r.now + 2 * crate::audio::LET_IT_BEGIN);
+    assert!(matches!(r.d.audio.pop_io(), Some(SoundIo::Connect { peer, .. }) if peer.0 == DEV));
+    let d = r.d.core.device(0, dev()).unwrap();
+    assert_eq!((d.name.as_deref(), d.kind.group()), (Some("JBL Go"), crate::Group::Audio));
+}
+
+#[test]
+fn a_mouse_that_tells_its_own_address_is_paired_once() {
+    let mut r = Rig::new("mouse-also");
+    let low = [9, 8, 7, 6, 5, 0x55];
+    // flags, appearance: a mouse
+    r.feed(&found(0, low, 2, -50, 0, &[3, 0x19, 0xC2, 0x03]));
+    r.d.core.pair(0, Address(low), r.now).unwrap();
+    r.mgmt();
+    r.feed(&also_ev(low, DEV));
+    let mut p = low.to_vec();
+    p.push(2);
+    r.feed(&cc(0, op::PAIR_DEVICE, 0, &p));
+    assert!(!r.mgmt().iter().any(|m| m[..2] == op::PAIR_DEVICE.to_le_bytes()));
 }

@@ -1,2 +1,4 @@
 /* The dashboard sits in the admin pages, which are dark glass (phai-admin look.rs): Phai's dark theme. */
 @import "phai:dark";
+/* Phai OS is green: said here, so a change of Studio's own colour does not reach these pages. */
+:root { --brand: #12855f; }

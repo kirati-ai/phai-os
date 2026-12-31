@@ -37,6 +37,10 @@ pub struct Status {
     pub battery: Option<phai_sys::Battery>,
     /// Drives the person plugged in: a button to take them off.
     pub drives: usize,
+    /// Something the machine told is unread: a dot on the bell (bell.rs).
+    pub unread: bool,
+    /// The bell's panel is open: the bell lit.
+    pub bell_open: bool,
 }
 
 /// The clock's words in the language the desktop shows: `อา. 6 ธ.ค.  14:05`, or `Sun 6 Dec  14:05` in
@@ -114,7 +118,7 @@ pub fn live_in(s: &Status, lang: &str) -> Live {
     match s.battery.filter(|_| !s.installing) {
         Some(b) => {
             let low = b.percent <= 20 && !b.plugged;
-            let words = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
+            let words = if b.charging { format!("{}% {}", b.percent, if lang == "en" { "charging" } else { "ชาร์จ" }) } else { format!("{}%", b.percent) };
             text = menu::set_bar_words(&text, "battery", &words);
             let icon = if b.charging {
                 "battery-charge-16"
@@ -143,7 +147,7 @@ pub fn live_in(s: &Status, lang: &str) -> Live {
                 }
             };
             text = menu::set_bar_icon(&text, "sound", icon);
-            text = menu::set_bar_words(&text, "sound", &if muted { "ปิด".to_string() } else { format!("{v}%") });
+            text = menu::set_bar_words(&text, "sound", &if muted { if lang == "en" { "Off" } else { "ปิด" }.to_string() } else { format!("{v}%") });
         }
         None => bar.hidden.push("sound".into()),
     }
@@ -152,17 +156,43 @@ pub fn live_in(s: &Status, lang: &str) -> Live {
     } else {
         bar.ringed.push("drive".into());
     }
-    if !s.installing {
+    if s.installing {
+        bar.hidden.push("bell".into());
+    } else {
         bar.tabs = s.tabs.clone();
+        if s.unread {
+            bar.dots.push("bell".into());
+        }
+        if s.bell_open {
+            bar.on.push("bell".into());
+        }
     }
     live.text.insert(ID.into(), text);
     live.bars.insert(ID.into(), bar);
     live
 }
 
-/// Where the form stands on a screen `w` wide: the whole width, the menu bar's height.
+/// How far up the bar has gone: it hides with the dock while the window in front is maximized, and slides down when the
+/// pointer rests at the screen's top edge (the owner, 2026-12-28: "พอเอาเม้าไปข้างบน และค่อยๆ เลื่อนลงมา จะดูดีกว่าไหมนะ").
+static UP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn up() -> i32 {
+    UP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_up(px: i32) {
+    UP.store(px.max(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Where the form stands on a screen `w` wide: the whole width, the menu bar's height; higher while it hides.
 pub fn area(w: i32) -> Rect {
-    Rect::new(0, 0, w, shell::menubar_h())
+    Rect::new(0, -up(), w, shell::menubar_h())
+}
+
+/// Where a maximized window's content begins, `top` being its place with the bar away and `up` how far the bar has gone: the
+/// window goes down as the bar comes, so its title and its buttons are never under it.
+pub fn pushed(top: i32, up: i32) -> i32 {
+    top + (shell::menubar_h() - up).max(0)
 }
 
 /// What is at (x, y): a title's name (`start`, `drive`, `battery`, `sound`, `lang`, `clock`) or a
@@ -207,12 +237,27 @@ mod tests {
         }
     }
 
+    /// The bar in English has the titles and the icons it has in Thai, in their order: one written in one table alone would be missing.
+    #[test]
+    fn every_title_in_both_languages() {
+        let en = include_str!("topbar.en.phs").lines().find_map(|l| l.strip_prefix("bar.Text = ")).unwrap().replace("\\n", "\n");
+        let of = |t: &str| t.lines().map(|l| (l.split('|').next().unwrap_or("").trim().to_string(), l.split(['@', ' ']).find(|w| w.contains('-')).unwrap_or("").to_string())).collect::<Vec<_>>();
+        let th = FORM.get(ID).unwrap().text;
+        assert_eq!(of(&en), of(th));
+        assert!(of(th).iter().any(|t| t.0 == "bell"));
+        // what the program itself puts in it, too
+        let s = Status { battery: Some(phai_sys::Battery { percent: 76, charging: true, plugged: true }), volume: Some((40, true)), ..status(0) };
+        let words = |lang| live_in(&Status { clock: "12:00".into(), ..s.clone() }, lang).text[ID].clone();
+        assert!(words("en").contains("76% charging") && words("en").contains("Off") && words("en").is_ascii(), "{}", words("en"));
+        assert!(words("").contains("76% ชาร์จ") && words("").contains("ปิด"));
+    }
+
     /// Every title and tab is reached by a click at its place; between them, nothing.
     #[test]
     fn a_click_names_the_title_or_the_window() {
         for w in [800, 1280, 1920, 3840] {
             let live = live(&status(5));
-            for name in ["start", "drive", "battery", "sound", "lang", "clock"] {
+            for name in ["start", "drive", "battery", "sound", "lang", "bell", "clock"] {
                 let titles = menu::bar_titles(&live.text[ID]);
                 let i = titles.iter().position(|t| t.name == name).unwrap();
                 let p = menu::bar_layout(shell::to_surface(area(w)), &titles, &live.bars[ID]);
@@ -237,9 +282,12 @@ mod tests {
         let l = live(&s);
         let b = &l.bars[ID];
         assert!(b.tabs.is_empty());
-        for n in ["battery", "sound", "drive"] {
+        for n in ["battery", "sound", "drive", "bell"] {
             assert!(b.hidden.iter().any(|h| h == n), "{n}");
         }
+        // the bell: always there on the desktop, its dot only while something is unread
+        let dots = |unread| live(&Status { unread, ..status(1) }).bars[ID].dots.clone();
+        assert_eq!((dots(false), dots(true)), (vec![], vec!["bell".to_string()]));
         let mut s = status(0);
         s.battery = None;
         s.drives = 0;
@@ -258,7 +306,7 @@ mod tests {
         assert_eq!((t(&l, "battery").icon.as_str(), t(&l, "battery").words.as_str()), ("battery-16", "80%"));
         assert_eq!(l.bars[ID].levels, vec![("battery".to_string(), 0.8)]);
         assert_eq!(t(&l, "clock").words, "อา. 6 ธ.ค.  14:05");
-        assert_eq!(t(&l, "start").icon, "mark-18:accent");
+        assert_eq!(t(&l, "start").icon, "mark-18:own");
         // the edition by its own name, never the bare ไผ่ (the owner, 2026-12-10)
         assert!(t(&l, "start").words == edition(false) || t(&l, "start").words == edition(true), "{}", t(&l, "start").words);
         assert_eq!((edition(false).ends_with("ไผ่"), edition(true).starts_with("Phai ")), (true, true));

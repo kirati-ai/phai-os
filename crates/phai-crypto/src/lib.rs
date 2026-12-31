@@ -59,6 +59,7 @@ pub mod crc;
 pub mod ecdsa;
 pub mod ed25519;
 pub mod elligator;
+pub mod keywrap;
 pub mod mac;
 pub mod otp;
 pub mod rc2;

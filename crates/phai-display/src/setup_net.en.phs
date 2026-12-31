@@ -1,0 +1,35 @@
+# SetupNet (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งระบบปฏิบัติการไผ่
+form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# ต่อเครือข่าย
+title.Text = Connect to a network
+# ข้ามได้ ติดตั้งโดยไม่มีอินเทอร์เน็ตก็ได้
+line.Text = You can skip this: installing needs no internet
+# กำลังค้นหาเครือข่าย…
+nets.Text = Looking for networks…
+# รหัสผ่าน Wi-Fi
+pass_label.Text = Wi-Fi password
+# รหัสของเครือข่ายที่เลือก
+pass.Text = The chosen network's password
+# ย้อนกลับ
+back.Text = Back
+# หาใหม่
+scan.Text = Look again
+# ข้าม
+skip.Text = Skip
+# ต่อแล้วไปต่อ
+join.Text = Connect
+# เปิด Wi-Fi
+power.Text = Turn on Wi-Fi
+# ถัดไป
+next.Text = Next

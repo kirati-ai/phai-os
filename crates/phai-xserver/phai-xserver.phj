@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-xserver"
+about = "X server ของไผ่เอง เขียนด้วย Rust มาแทน Xwayland: เปิดโปรแกรม X11 รุ่นเก่าบนเดสก์ท็อปไผ่ ใช้บรรทัดคำสั่งเดียวกับ Xwayland แบบ rootless"
+cargo = "Cargo.toml"

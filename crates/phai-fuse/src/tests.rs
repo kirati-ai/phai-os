@@ -176,7 +176,7 @@ fn the_structs_are_their_size() {
     assert_eq!(entry_out(2, &a, 1).len(), 128);
     assert_eq!(attr_out(&a, 1).len(), 104);
     assert_eq!(init_out(31, 0, 0, 4096).len(), 64);
-    assert_eq!(statfs_out(1, 1).len(), 80);
+    assert_eq!(statfs_out(4096, 1, 1).len(), 80);
     assert_eq!(open_out().len(), 16);
     assert_eq!(write_out(5).len(), 8);
     let mut o = vec![];

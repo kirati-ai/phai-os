@@ -1,0 +1,24 @@
+[package]
+name = "phai-universal"
+description = "ป่าไผ่ · Phai Universal: programs of other families (Debian's first) found, installed for the person alone, opened in a room of their own, brought up to date and taken away whole; what works below stands apart from the window (blueprint 2.9)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-beneath = { path = "../phai-beneath" }
+phai-box = { path = "../phai-box" }
+phai-bundle = { path = "../phai-bundle" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+phai-image = { path = "../../../phai-studio/crates/phai-image" }
+phai-json = { path = "../phai-json" }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-sys = { path = "../phai-sys" }
+phai-tar = { path = "../phai-tar" }
+phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
+phai-update = { path = "../phai-update" }
+
+[dev-dependencies]
+phai-crypto = { path = "../phai-crypto" }

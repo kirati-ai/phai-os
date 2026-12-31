@@ -277,8 +277,18 @@ impl Obj {
     }
 }
 
+/// The CSS name of a shape of cursor-shape-v1 version 1 (`wp_cursor_shape_device_v1.shape`, from 1).
+fn shape_name(shape: u32) -> Option<&'static str> {
+    const NAMES: [&str; 34] = [
+        "default", "context-menu", "help", "pointer", "progress", "wait", "cell", "crosshair", "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed", "grab", "grabbing",
+        "e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize", "se-resize", "sw-resize", "w-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize",
+        "all-scroll", "zoom-in", "zoom-out",
+    ];
+    NAMES.get((shape as usize).checked_sub(1)?).copied()
+}
+
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 11] = [(11, "org_kde_kwin_server_decoration_manager", 1), (10, "wp_fractional_scale_manager_v1", 1), (9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
+pub const GLOBALS: [(u32, &str, u32); 13] = [(13, "zwp_idle_inhibit_manager_v1", 1), (12, "wp_cursor_shape_manager_v1", 1), (11, "org_kde_kwin_server_decoration_manager", 1), (10, "wp_fractional_scale_manager_v1", 1), (9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 8), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -287,34 +297,93 @@ pub struct Seen {
     pub toplevels: u32,
     pub title: Option<String>,
     pub acked: u32,
+    /// Whether a test reads `frames` and `lit`: off, no picture is summed and no list grows (the sum alone took a third of a
+    /// frame of YouTube over the whole screen on the Dell, 2026-12-28).
+    pub pictures: bool,
     /// Commits that carried a buffer, with the buffer's size and a sum of its pixels.
     pub frames: Vec<(i32, i32, u64)>,
     pub lit: u64,
 }
 
 /// A buffer's pixels as the screen takes them (premultiplied 0xAARRGGBB, `stride` bytes a row):
-/// an XRGB buffer opaque whatever its top byte; with how many are not black and whether any is
-/// see-through (ARGB with alpha below 255). Rows the bytes do not reach are left out.
-pub fn read_pixels(bytes: &[u8], w: usize, h: usize, stride: usize, xrgb: bool) -> (Vec<u32>, u64, bool) {
-    let mut px = Vec::with_capacity(w * h);
-    let (mut lit, mut clear) = (0u64, false);
-    'rows: for row in 0..h {
-        for x in 0..w {
-            let i = row * stride + x * 4;
-            let Some(p) = bytes.get(i..i + 4) else { break 'rows };
-            let mut v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
-            if xrgb {
-                v |= 0xFF00_0000;
-            } else if v >> 24 != 255 {
-                clear = true;
-            }
-            if v & 0x00FF_FFFF != 0 {
-                lit += 1;
-            }
-            px.push(v);
+/// an XRGB buffer opaque whatever its top byte; into `px` (emptied first, its memory used again: a
+/// film's frame is some MB, and new memory for each is a fault a page); whether any is
+/// see-through (ARGB with alpha below 255). What the bytes do not reach is left out.
+pub fn read_pixels(bytes: &[u8], w: usize, h: usize, stride: usize, xrgb: bool, px: &mut Vec<u32>) -> bool {
+    px.clear();
+    px.reserve_exact(w * h);
+    let opaque = if xrgb { 0xFF00_0000 } else { 0 };
+    let mut all = u32::MAX;
+    for row in 0..h {
+        let Some(from) = bytes.get(row * stride..) else { break };
+        let line = &from[..from.len().min(w * 4)];
+        px.extend(line.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]) | opaque));
+        let new = px.len() - line.len() / 4;
+        all &= px[new..].iter().fold(u32::MAX, |a, v| a & v);
+        if line.len() < w * 4 {
+            break;
         }
     }
-    (px, lit, clear)
+    all >> 24 != 255
+}
+
+/// A run of rows of a surface's picture that its last commit changed (`h` rows from `y`, in the buffer's pixels); `solid`: not one
+/// pixel of them see-through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub y: usize,
+    pub h: usize,
+    pub solid: bool,
+}
+
+/// Runs of changed rows this near each other are one.
+const NEAR: usize = 16;
+/// More of them than this in a commit are one, over all.
+const PARTS: usize = 6;
+
+/// [`read_pixels`] over the surface's last picture, of the same size (`px`): which rows changed too. What the program says it
+/// damaged is not asked: many say all of it, and a film's window is then drawn whole, its glass and the bars with it, 24 times a
+/// second (40 ms a frame on the Dell, 2026-12-28).
+pub fn read_changed(bytes: &[u8], w: usize, h: usize, stride: usize, xrgb: bool, px: &mut [u32]) -> (bool, Vec<Part>) {
+    let opaque = if xrgb { 0xFF00_0000 } else { 0 };
+    let mut all = u32::MAX;
+    let mut parts: Vec<Part> = Vec::new();
+    // the rows since the last part: all solid?
+    let mut between = true;
+    for (row, old) in px.chunks_exact_mut(w.max(1)).take(h).enumerate() {
+        let line = bytes.get(row * stride..).and_then(|b| b.get(..w * 4)).unwrap_or(&[]);
+        let (mut diff, mut and) = (0u32, u32::MAX);
+        for (o, p) in old.iter_mut().zip(line.chunks_exact(4)) {
+            let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]) | opaque;
+            diff |= *o ^ v;
+            and &= v;
+            *o = v;
+        }
+        // a row the buffer does not hold is clear, as in a first picture
+        if line.is_empty() {
+            for o in old.iter_mut() {
+                diff |= *o;
+                *o = 0;
+            }
+            and = 0;
+        }
+        all &= and;
+        let solid = and >> 24 == 255;
+        if diff == 0 {
+            between &= solid;
+            continue;
+        }
+        match parts.last_mut() {
+            Some(l) if row - (l.y + l.h) <= NEAR && l.solid == solid && (between || !solid) => l.h = row + 1 - l.y,
+            _ => parts.push(Part { y: row, h: 1, solid }),
+        }
+        between = true;
+    }
+    if parts.len() > PARTS {
+        let (a, b) = (parts[0].y, parts[parts.len() - 1]);
+        parts = vec![Part { y: a, h: b.y + b.h - a, solid: all >> 24 == 255 }];
+    }
+    (all >> 24 != 255, parts)
 }
 
 /// A surface's committed picture: premultiplied ARGB (0xAARRGGBB), rows top to bottom.
@@ -334,6 +403,30 @@ pub struct Picture {
     /// see-through and the display draws frost behind it (phai-app's clear ground). An XRGB
     /// buffer (GTK, Wine) is never see-through, so nothing is frosted under it in vain.
     pub see_through: bool,
+    /// A film's picture (an NV12 buffer): `px` is then one black pixel over all of `dest`, until the compositor makes the film's
+    /// pixels itself or has the card show the film.
+    pub film: Option<Film>,
+}
+
+/// A film's picture as the program gave it: the brightness, then the colours, `w` bytes a row, no gap between.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Film {
+    pub w: usize,
+    pub h: usize,
+    pub bytes: Vec<u8>,
+}
+
+impl Film {
+    /// The part of an NV12 buffer from pixel `(x, y)`, all of it even and inside; None when the buffer has not the bytes.
+    fn read(b: &[u8], stride: usize, h: usize, part: (usize, usize, usize, usize), mut bytes: Vec<u8>) -> Option<Film> {
+        let (x, y, pw, ph) = part;
+        bytes.clear();
+        bytes.reserve_exact(pw * ph * 3 / 2);
+        for row in (y..y + ph).chain((h + y / 2)..(h + (y + ph) / 2)) {
+            bytes.extend_from_slice(b.get(row * stride + x..row * stride + x + pw)?);
+        }
+        Some(Film { w: pw, h: ph, bytes })
+    }
 }
 
 impl Picture {
@@ -364,6 +457,8 @@ pub enum MadeUp {
 /// A toplevel window as the compositor sees it.
 #[derive(Debug, Clone, Default)]
 pub struct Window {
+    /// The size last asked of it while neither maximized nor full screen, until a picture answers: serial, width, height, whether it has taken note.
+    pub asked: Option<(u32, i32, i32, bool)>,
     pub toplevel: u32,
     pub surface: u32,
     pub title: String,
@@ -374,6 +469,15 @@ pub struct Window {
     /// It asked Phai to draw its frame (xdg-decoration, server side); otherwise it draws its own
     /// (Wine, toolkits without the protocol) and Phai adds none, so frames never stack.
     pub framed: bool,
+    /// The least and the most it may be (set_min_size, set_max_size); 0: no such limit.
+    pub least: (i32, i32),
+    pub most: (i32, i32),
+    /// It belongs to another window (xdg_toplevel.set_parent; X's transient): a dialog.
+    pub child: bool,
+    /// That window, 0 for none. Only what the program said: it may name one that is not there, or itself.
+    pub parent: u32,
+    /// It said unset_maximized before it was there: a tool, which opens at its own size.
+    pub own: bool,
 }
 
 /// What a client asked the compositor to do with one of its windows.
@@ -417,7 +521,7 @@ pub struct Client {
     /// Surfaces whose program asked for Phai's frame by org_kde_kwin_server_decoration (true) or draws
     /// its own (false): GTK asks before the window is made.
     asked_frame: HashMap<u32, bool>,
-    waiting_frames: Vec<u32>,
+    waiting_frames: Vec<(u32, u32)>,
     configure_sent: Vec<u32>,
     screen: Screen,
     /// The XKB keymap given to keyboards: (descriptor, size with its closing zero).
@@ -432,12 +536,28 @@ pub struct Client {
     /// hotspot. `cursor_changed` until the compositor looks.
     pub cursor: Option<Option<(u32, i32, i32)>>,
     pub cursor_changed: bool,
+    /// The shape it asked for by name (wp_cursor_shape_device_v1.set_shape), in place of a picture; the
+    /// later of the two holds.
+    pub cursor_shape: Option<&'static str>,
+    /// Its idle inhibitors (idle-inhibit-v1: a film playing keeps the screen on and unlocked), each with its surface.
+    awake: HashMap<u32, u32>,
     pub windows: Vec<Window>,
+    /// The size of a window that fills the screen, when a program's first window is to open so; and the programs that open
+    /// at a size of their own instead, by app id (the compositor fills both in).
+    pub open_large: Option<(i32, i32)>,
+    pub open_sizes: std::sync::Arc<HashMap<String, (i32, i32)>>,
+    /// The app ids of the windows its process had open by other connections when this one came (the compositor fills it in): a
+    /// window of the same one here is a second window, as a dialog on a thread of its own is.
+    pub open_already: Vec<String>,
+    /// The program it is, when that is known from elsewhere than its own word (the compositor fills it in): the app id of its windows, whatever it says.
+    pub program: Option<String>,
     pub asks: Vec<(u32, Ask)>,
     /// Something to draw again (a new or gone window, a title).
     pub changed: bool,
     /// Surfaces with a new picture since the compositor last looked.
     pub committed: Vec<u32>,
+    /// What changed in those of `committed` whose picture came over one of the same size; all of it in the others.
+    pub parts: HashMap<u32, Vec<Part>>,
     pub popups: Vec<PopupView>,
     pub subsurfaces: Vec<SubView>,
     /// The clipboard this client set: Some(None) when it cleared it (the compositor takes it).
@@ -458,6 +578,8 @@ pub struct Client {
     viewports: HashMap<u32, ((f64, f64, f64, f64), (i32, i32))>,
     pub seen: Seen,
     pub error: Option<String>,
+    /// Films are taken as they are (NV12): to be set before the program binds wl_shm, which hears of it then.
+    pub films: bool,
     /// What the compositor asked of toplevels it made up ([`MADE_UP`]), oldest first.
     pub made_up: Vec<MadeUp>,
 }
@@ -518,10 +640,17 @@ impl Client {
             fractional: Vec::new(),
             cursor: None,
             cursor_changed: false,
+            cursor_shape: None,
+            awake: HashMap::new(),
             windows: vec![],
+            open_large: None,
+            open_sizes: Default::default(),
+            open_already: Vec::new(),
+            program: None,
             asks: vec![],
             changed: false,
             committed: vec![],
+            parts: HashMap::new(),
             popups: vec![],
             subsurfaces: vec![],
             new_selection: None,
@@ -533,8 +662,15 @@ impl Client {
             viewports: HashMap::new(),
             seen: Seen::default(),
             error: None,
+            films: false,
             made_up: Vec::new(),
         }
+    }
+
+    /// Whether the window of `surface` keeps the screen on: an inhibitor on it, or on a part of the program that is no
+    /// window itself (a browser's film is a surface within its window).
+    pub fn keeps_on(&self, surface: u32) -> bool {
+        self.awake.values().any(|s| *s == surface || !self.windows.iter().any(|w| w.surface == *s))
     }
 
     pub fn fd(&self) -> RawFd {
@@ -712,6 +848,9 @@ impl Client {
                     "wl_shm" => {
                         self.send(id, wl_shm::event::FORMAT, vec![Arg::Uint(wl_shm::format::ARGB8888)])?;
                         self.send(id, wl_shm::event::FORMAT, vec![Arg::Uint(wl_shm::format::XRGB8888)])?;
+                        if self.films {
+                            self.send(id, wl_shm::event::FORMAT, vec![Arg::Uint(wl_shm::format::NV12)])?;
+                        }
                     }
                     "org_kde_kwin_server_decoration_manager" => {
                         self.send(id, kwin_manager::event::DEFAULT_MODE, vec![Arg::Uint(kwin_manager::mode::SERVER)])?;
@@ -818,7 +957,12 @@ impl Client {
                 let Some(Obj::Pool(p)) = self.objects.get(&m.object) else { return Ok(()) };
                 let pool = p.clone();
                 // inside its pool and no larger than the compositor takes (HIGH-05)
-                if let Err(why) = crate::shm_buffer_fits(pool.size, int(1), int(2), int(3), int(4)) {
+                let fits = match u(5) == wl_shm::format::NV12 {
+                    true if !self.films => return self.fail(m.object, wl_shm::error::INVALID_FORMAT, "a format never offered".into()),
+                    true => crate::nv12_buffer_fits,
+                    false => crate::shm_buffer_fits,
+                };
+                if let Err(why) = fits(pool.size, int(1), int(2), int(3), int(4)) {
                     return self.fail(m.object, wl_shm::error::INVALID_STRIDE, format!("{why} ({} x {}, stride {}, offset {})", int(2), int(3), int(4), int(1)));
                 }
                 self.objects.insert(u(0), Obj::Buffer { pool, offset: int(1), width: int(2), height: int(3), stride: int(4), format: u(5) });
@@ -860,9 +1004,16 @@ impl Client {
                     frames.push(cb);
                 }
             }
-            ("wl_surface", "commit") => self.commit(m.object)?,
+            ("wl_surface", "commit") => {
+                // a size it had taken note of holds from this picture on
+                if let Some(w) = self.windows.iter_mut().find(|w| w.surface == m.object && w.asked.is_some_and(|a| a.3)) {
+                    w.asked = None;
+                }
+                self.commit(m.object)?
+            }
             ("wl_surface", "destroy") => {
                 self.pictures.remove(&m.object);
+                self.awake.retain(|_, s| *s != m.object);
                 self.changed = true;
             }
             ("xdg_wm_base", "get_xdg_surface") => {
@@ -876,7 +1027,7 @@ impl Client {
                 };
                 self.objects.insert(u(0), Obj::Toplevel { xdg: m.object });
                 let framed = self.asked_frame.get(&surface).copied().unwrap_or(false);
-                self.windows.push(Window { toplevel: u(0), surface, framed, ..Default::default() });
+                self.windows.push(Window { toplevel: u(0), surface, framed, app_id: self.program.clone().unwrap_or_default(), ..Default::default() });
                 self.seen.toplevels += 1;
                 self.changed = true;
             }
@@ -884,6 +1035,13 @@ impl Client {
                 self.seen.acked += 1;
                 if let Some(Obj::XdgSurface { configured, .. }) = self.objects.get_mut(&m.object) {
                     *configured = true;
+                }
+                let serial = u(0);
+                for w in &mut self.windows {
+                    let its = matches!(self.objects.get(&w.toplevel), Some(Obj::Toplevel { xdg }) if *xdg == m.object);
+                    if let Some(a) = w.asked.as_mut().filter(|a| its && serial.wrapping_sub(a.0) < u32::MAX / 2) {
+                        a.3 = true;
+                    }
                 }
             }
             ("xdg_surface", "set_window_geometry") => {
@@ -909,18 +1067,43 @@ impl Client {
             ("xdg_toplevel", "set_app_id") => {
                 let t = text(0);
                 if let Some(w) = self.windows.iter_mut().find(|w| w.toplevel == m.object) {
-                    w.app_id = t;
+                    w.app_id = self.program.clone().unwrap_or(t);
+                }
+            }
+            ("xdg_toplevel", "set_parent") => {
+                let parent = u(0);
+                if let Some(w) = self.windows.iter_mut().find(|w| w.toplevel == m.object) {
+                    (w.child, w.parent) = (parent != 0, parent);
+                    self.changed = true;
+                }
+            }
+            ("xdg_toplevel", limit @ ("set_min_size" | "set_max_size")) => {
+                let to = (int(0), int(1));
+                if let Some(w) = self.windows.iter_mut().find(|w| w.toplevel == m.object).filter(|_| to.0 >= 0 && to.1 >= 0) {
+                    if limit == "set_min_size" {
+                        w.least = to;
+                    } else {
+                        w.most = to;
+                    }
                 }
             }
             ("xdg_toplevel", "move") => self.asks.push((m.object, Ask::Move)),
             ("xdg_toplevel", "resize") => self.asks.push((m.object, Ask::Resize(u(2)))),
             ("xdg_toplevel", "set_maximized") => self.asks.push((m.object, Ask::Maximize(true))),
+            ("xdg_toplevel", "unset_maximized") if !self.configure_sent.contains(&m.object) => {
+                if let Some(w) = self.windows.iter_mut().find(|w| w.toplevel == m.object) {
+                    w.own = true;
+                }
+            }
             ("xdg_toplevel", "unset_maximized") => self.asks.push((m.object, Ask::Maximize(false))),
             ("xdg_toplevel", "set_minimized") => self.asks.push((m.object, Ask::Minimize)),
             ("xdg_toplevel", "set_fullscreen") => self.asks.push((m.object, Ask::Fullscreen(true))),
             ("xdg_toplevel", "unset_fullscreen") => self.asks.push((m.object, Ask::Fullscreen(false))),
             ("xdg_toplevel", "destroy") => {
+                // its dialogs belong to what it belonged to (its number may be another window's next)
+                let up = self.windows.iter().find(|w| w.toplevel == m.object).map_or(0, |w| w.parent);
                 self.windows.retain(|w| w.toplevel != m.object);
+                self.windows.iter_mut().filter(|w| w.parent == m.object).for_each(|w| w.parent = up);
                 self.changed = true;
             }
             ("xdg_wm_base", "create_positioner") => {
@@ -1043,6 +1226,24 @@ impl Client {
                 // serial, surface (or none: hidden), hotspot x, y (wayland.xml, wl_pointer.set_cursor)
                 let surface = u(1);
                 self.cursor = Some(if surface == 0 { None } else { Some((surface, int(2), int(3))) });
+                self.cursor_shape = None;
+                self.cursor_changed = true;
+            }
+            ("zwp_idle_inhibit_manager_v1", "create_inhibitor") => {
+                self.objects.insert(u(0), Obj::Other("zwp_idle_inhibitor_v1"));
+                self.awake.insert(u(0), u(1));
+            }
+            ("zwp_idle_inhibitor_v1", "destroy") => {
+                self.awake.remove(&m.object);
+            }
+            // cursor-shape-v1: the pointer's shape by its CSS name (Phai's own drawings of them, cursor.rs)
+            ("wp_cursor_shape_manager_v1", "get_pointer" | "get_tablet_tool_v2") => {
+                self.objects.insert(u(0), Obj::Other("wp_cursor_shape_device_v1"));
+            }
+            ("wp_cursor_shape_device_v1", "set_shape") => {
+                let Some(name) = shape_name(u(1)) else { return self.fail(m.object, 1, format!("no cursor shape {}", u(1))) };
+                self.cursor_shape = Some(name);
+                self.cursor = None;
                 self.cursor_changed = true;
             }
             ("wl_seat", "get_pointer") => {
@@ -1113,10 +1314,14 @@ impl Client {
                 }
             }
             if let Some(t) = self.objects.iter().find_map(|(id, o)| matches!(o, Obj::Toplevel { xdg } if *xdg == x).then_some(*id)) {
-                // 0 x 0: the client picks its own size; one state, activated
                 if !self.configure_sent.contains(&t) {
                     self.configure_sent.push(t);
-                    self.configure(t, 0, 0, &[xdg_toplevel::state::ACTIVATED])?;
+                    match self.opens(t) {
+                        Some((w, h, true)) => self.configure(t, w, h, &[xdg_toplevel::state::MAXIMIZED, xdg_toplevel::state::ACTIVATED])?,
+                        Some((w, h, false)) => self.configure(t, w, h, &[xdg_toplevel::state::ACTIVATED])?,
+                        // 0 x 0: the client picks its own size; one state, activated
+                        None => self.configure(t, 0, 0, &[xdg_toplevel::state::ACTIVATED])?,
+                    }
                 }
             }
         }
@@ -1137,9 +1342,39 @@ impl Client {
                         // create_buffer refuses these; kept here too, so no path allocates them
                         return self.fail(b, wl_shm::error::INVALID_STRIDE, format!("a buffer of {w} x {h}"));
                     }
-                    let mut lit = 0;
+                    let sums = self.seen.pictures;
                     let scale = self.buffer_scale.get(&surface).copied().unwrap_or(1).max(1) as u32;
-                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale, dest: None, see_through: false };
+                    let mut pic = Picture { w, h, px: Vec::new(), scale, dest: None, see_through: false, film: None };
+                    if format == wl_shm::format::NV12 {
+                        let off = (*offset).max(0) as usize;
+                        let need = stride * (h + h / 2 - 1) + w;
+                        if file_size(pool.fd).is_ok_and(|n| n < (off + need) as u64) {
+                            return self.fail(b, wl_shm::error::INVALID_FD, "the buffer's file was cut short".into());
+                        }
+                        // what a viewport shows of it, to the pair of pixels that share a colour
+                        let ((sx, sy, sw, sh), (dw, dh)) = self.viewports.get(&surface).copied().unwrap_or(((0.0, 0.0, -1.0, -1.0), (0, 0)));
+                        let pair = |v: f64, most: usize| ((v.max(0.0) as usize) & !1).min(most);
+                        let part = if sw > 0.0 && sh > 0.0 {
+                            let (x, y) = (pair(sx, w - 2), pair(sy, h - 2));
+                            (x, y, pair(sw + 1.0, w - x).max(2), pair(sh + 1.0, h - y).max(2))
+                        } else {
+                            (0, 0, w, h)
+                        };
+                        let dest = match (dw, dh) {
+                            (1.., 1..) if crate::picture_fits(dw as usize, dh as usize) => (dw as usize, dh as usize),
+                            _ => ((part.2 / scale as usize).max(1), (part.3 / scale as usize).max(1)),
+                        };
+                        let old = self.pictures.remove(&surface);
+                        let first = old.is_none();
+                        let was = old.and_then(|p| p.film).map(|f| f.bytes).unwrap_or_default();
+                        let (film, cut) = bus::guarded(pool.ptr, pool.size, || pool.bytes(off, need).and_then(|bytes| Film::read(bytes, stride, h, part, was)));
+                        let (Some(film), false) = (film, cut) else {
+                            return self.fail(b, wl_shm::error::INVALID_FD, "the buffer's file was cut short while it was read".into());
+                        };
+                        self.parts.remove(&surface);
+                        self.pictures.insert(surface, Picture { w: 1, h: 1, px: vec![0xFF00_0000], scale: 1, dest: Some(dest), see_through: false, film: Some(film) });
+                        return self.pictured(surface, first, b, frames);
+                    }
                     let xrgb = format == wl_shm::format::XRGB8888;
                     let off = (*offset).max(0) as usize;
                     // the file cut short since the pool was made: told, not read (HIGH-05)
@@ -1147,12 +1382,28 @@ impl Client {
                     if file_size(pool.fd).is_ok_and(|n| n < need.min(pool.size as u64)) {
                         return self.fail(b, wl_shm::error::INVALID_FD, "the buffer's file was cut short".into());
                     }
+                    // the surface's last picture gives its memory; one much smaller now does not keep it all
+                    let first = !self.pictures.contains_key(&surface);
+                    // over a picture of the same size, shown the same way: only what changed
+                    let same = !sums && self.viewports.get(&surface).is_none_or(|v| v.0 .2 <= 0.0) && self.pictures.get(&surface).is_some_and(|p| (p.w, p.h, p.scale) == (w, h, scale) && p.px.len() == w * h) && w > 0;
+                    let was = self.pictures.get(&surface).and_then(|p| p.dest);
+                    let mut parts = None;
+                    if let Some(old) = self.pictures.get_mut(&surface).filter(|p| p.px.capacity() <= (w * h).saturating_mul(2)) {
+                        pic.px = std::mem::take(&mut old.px);
+                        if !same {
+                            pic.px.clear();
+                        }
+                    }
                     // and cut short while it is read: zeros read, the client let go
                     let (sum, cut) = bus::guarded(pool.ptr, pool.size, || {
                         pool.bytes(off, stride * h).map(|bytes| {
-                            let (px, l, clear) = read_pixels(bytes, w, h, stride, xrgb);
-                            (pic.px, lit, pic.see_through) = (px, l, clear);
-                            bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64))
+                            if same {
+                                let (clear, changed) = read_changed(bytes, w, h, stride, xrgb, &mut pic.px);
+                                (pic.see_through, parts) = (clear, Some(changed));
+                                return 0;
+                            }
+                            pic.see_through = read_pixels(bytes, w, h, stride, xrgb, &mut pic.px);
+                            if sums { bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64)) } else { 0 }
                         })
                     });
                     if cut {
@@ -1174,7 +1425,7 @@ impl Client {
                             pic.dest = Some((dw, dh));
                         } else if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
                             // a viewport's size is in units: resampled to it, scale 1
-                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1, dest: None, see_through: pic.see_through };
+                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1, dest: None, see_through: pic.see_through, film: None };
                             for oy in 0..dh {
                                 let iy = ((sy + (oy as f64 + 0.5) * sh / dh as f64) as usize).min(h.saturating_sub(1));
                                 for ox in 0..dw {
@@ -1185,38 +1436,75 @@ impl Client {
                             pic = out;
                         }
                     }
-                    self.seen.lit += lit;
-                    self.seen.frames.push((w as i32, h as i32, sum.unwrap_or(0)));
+                    if sums {
+                        self.seen.lit += pic.px.iter().filter(|v| *v & 0x00FF_FFFF != 0).count() as u64;
+                        self.seen.frames.push((w as i32, h as i32, sum.unwrap_or(0)));
+                    }
                     // its first picture: the surface is on the screen; it hears which output (and
                     // so its scale), as foot and GTK choose their buffer scale from it
-                    let first = !self.pictures.contains_key(&surface);
-                    self.pictures.insert(surface, pic);
-                    self.committed.push(surface);
-                    if first {
-                        let outputs: Vec<u32> = self.objects.iter().filter(|(_, o)| matches!(o, Obj::Output)).map(|(id, _)| *id).collect();
-                        for o in outputs {
-                            self.send(surface, wl_surface::event::ENTER, vec![Arg::Object(o)])?;
+                    // known only when it is shown at the size it was, and nothing unknown waits to be drawn
+                    match parts.filter(|_| pic.dest == was && (pic.w, pic.h) == (w, h)) {
+                        Some(new) if !self.committed.contains(&surface) => {
+                            self.parts.insert(surface, new);
+                        }
+                        Some(new) => {
+                            if let Some(p) = self.parts.get_mut(&surface) {
+                                p.extend(new);
+                                if p.len() > 8 * PARTS {
+                                    self.parts.remove(&surface);
+                                }
+                            }
+                        }
+                        None => {
+                            self.parts.remove(&surface);
                         }
                     }
-                    // the picture is copied: the client may draw into the buffer again
-                    self.send(b, wl_buffer::event::RELEASE, vec![])?;
+                    self.pictures.insert(surface, pic);
+                    return self.pictured(surface, first, b, frames);
                 }
             }
             Some(None) => {
                 // a null buffer: the window is unmapped
                 self.pictures.remove(&surface);
+                self.parts.remove(&surface);
                 self.changed = true;
             }
             None => {}
         }
-        self.waiting_frames.extend(frames);
+        self.waiting_frames.extend(frames.into_iter().map(|cb| (surface, cb)));
+        Ok(())
+    }
+
+    /// `surface` has a new picture, copied from buffer `b`.
+    fn pictured(&mut self, surface: u32, first: bool, b: u32, frames: Vec<u32>) -> io::Result<()> {
+        if !self.committed.contains(&surface) {
+            self.committed.push(surface);
+        }
+        if first {
+            let outputs: Vec<u32> = self.objects.iter().filter(|(_, o)| matches!(o, Obj::Output)).map(|(id, _)| *id).collect();
+            for o in outputs {
+                self.send(surface, wl_surface::event::ENTER, vec![Arg::Object(o)])?;
+            }
+        }
+        // the client may draw into the buffer again
+        self.send(b, wl_buffer::event::RELEASE, vec![])?;
+        self.waiting_frames.extend(frames.into_iter().map(|cb| (surface, cb)));
         Ok(())
     }
 
     /// After the screen is drawn: tells the client's frame callbacks it may draw the next frame.
     pub fn frame_done(&mut self) -> io::Result<()> {
+        self.frame_done_except(&[])
+    }
+
+    /// As [`Self::frame_done`], the callbacks of `hidden` surfaces (minimized windows) kept waiting: what
+    /// nobody sees is not drawn (wl_surface.frame). Whoever hides them answers now and then all the same,
+    /// for a program that stands still until it is told.
+    pub fn frame_done_except(&mut self, hidden: &[u32]) -> io::Result<()> {
         let t = self.now_ms();
-        for cb in std::mem::take(&mut self.waiting_frames) {
+        let (kept, due): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting_frames).into_iter().partition(|f| hidden.contains(&f.0));
+        self.waiting_frames = kept;
+        for (_, cb) in due {
             self.send(cb, wl_callback::event::DONE, vec![Arg::Uint(t)])?;
             self.objects.remove(&cb);
             self.send(1, wl_display::event::DELETE_ID, vec![Arg::Uint(cb)])?;
@@ -1224,9 +1512,19 @@ impl Client {
         Ok(())
     }
 
+    /// The surfaces whose frame callbacks wait.
+    pub fn frames_waiting(&self) -> impl Iterator<Item = u32> + '_ {
+        self.waiting_frames.iter().map(|f| f.0)
+    }
+
     /// Whether frame callbacks wait for a repaint.
     pub fn wants_frame(&self) -> bool {
         !self.waiting_frames.is_empty()
+    }
+
+    /// Whether one waits for a surface that is not `hidden`.
+    pub fn wants_frame_except(&self, hidden: &[u32]) -> bool {
+        self.waiting_frames.iter().any(|f| !hidden.contains(&f.0))
     }
 
     /// The screen changed size: every wl_output this client bound hears its new mode (wl_output
@@ -1256,9 +1554,37 @@ impl Client {
         let Some(Obj::Toplevel { xdg }) = self.objects.get(&toplevel) else { return Ok(()) };
         let xdg = *xdg;
         let s = self.next_serial();
+        // only the last word counts: "your own size", said as the keyboard comes or goes, must not undo a size asked a moment before that no picture has answered yet
+        let (mut w, mut h) = (w, h);
+        if let Some(win) = self.windows.iter_mut().find(|w| w.toplevel == toplevel) {
+            let own = !states.iter().any(|s| matches!(s, 1 | 2));
+            if (w, h) != (0, 0) || !own {
+                win.asked = own.then_some((s, w, h, false));
+            } else if let Some(a) = win.asked.as_mut() {
+                (w, h) = (a.1, a.2);
+                (a.0, a.3) = (s, false);
+            }
+        }
         let arr: Vec<u8> = states.iter().flat_map(|v| v.to_ne_bytes()).collect();
         self.send(toplevel, xdg_toplevel::event::CONFIGURE, vec![Arg::Int(w), Arg::Int(h), Arg::Array(arr)])?;
         self.send(xdg, xdg_surface::event::CONFIGURE, vec![Arg::Uint(s)])
+    }
+
+    /// The size `toplevel` is asked to open at (0 x 0: its own, as a tool's the first time), and whether that is filling the screen; None: its own. Only a program's main
+    /// window: not a dialog, nor one of one size, nor a second window of the same program, by this connection or another.
+    pub fn opens(&self, toplevel: u32) -> Option<(i32, i32, bool)> {
+        let w = self.windows.iter().find(|w| w.toplevel == toplevel)?;
+        let large = self.open_large?;
+        if w.app_id.is_empty() || w.child || self.open_already.contains(&w.app_id) || self.one_size(toplevel) || self.windows.iter().any(|o| o.toplevel != toplevel && o.app_id == w.app_id) {
+            return None;
+        }
+        let first = if w.own { (0, 0, false) } else { (large.0, large.1, true) };
+        Some(self.open_sizes.get(&w.app_id).map_or(first, |s| (s.0, s.1, false)))
+    }
+
+    /// Whether a toplevel says it has one size only (its least is its most): no edge of it is pulled.
+    pub fn one_size(&self, toplevel: u32) -> bool {
+        self.windows.iter().any(|w| w.toplevel == toplevel && w.most.0 > 0 && w.most.1 > 0 && w.most == w.least)
     }
 
     /// Asks a toplevel to close (the user pressed its close button).
@@ -1416,10 +1742,22 @@ impl Client {
         Ok(())
     }
 
-    /// The wheel: `v` steps of 15 (positive: down), vertical (0) or horizontal (1).
+    /// The wheel: `v` steps of 15 (positive: down), vertical (0) or horizontal (1). A program of
+    /// wl_seat 5 and later is told it is a wheel, and how far it turned: whole notches before 8,
+    /// 120ths of one from 8 (what is less than a notch is then not lost).
     pub fn pointer_axis(&mut self, axis: u32, v: f64) -> io::Result<()> {
         let t = self.now_ms();
+        let v120 = (v * 120.0 / 15.0).round() as i32;
         for p in self.pointers() {
+            let version = self.versions.get(&p).copied().unwrap_or(1);
+            if version >= 5 {
+                self.send(p, wl_pointer::event::AXIS_SOURCE, vec![Arg::Uint(wl_pointer::axis_source::WHEEL)])?;
+            }
+            if version >= 8 && v120 != 0 {
+                self.send(p, wl_pointer::event::AXIS_VALUE120, vec![Arg::Uint(axis), Arg::Int(v120)])?;
+            } else if (5..8).contains(&version) && v120 / 120 != 0 {
+                self.send(p, wl_pointer::event::AXIS_DISCRETE, vec![Arg::Uint(axis), Arg::Int(v120 / 120)])?;
+            }
             self.send(p, wl_pointer::event::AXIS, vec![Arg::Uint(t), Arg::Uint(axis), Arg::Fixed(Fixed::from_f64(v))])?;
             self.pointer_frame(p)?;
         }
@@ -1668,6 +2006,77 @@ mod tests {
         assert!(!framed(&s, 20) && !s.asked_frame.contains_key(&20));
     }
 
+    /// A program's film keeps the screen on for its own window alone, until its inhibitor or its surface is gone.
+    #[test]
+    fn a_film_keeps_the_screen_on() {
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        for (name, v, id) in [("wl_compositor", 4, 3), ("zwp_idle_inhibit_manager_v1", 1, 4)] {
+            let n = GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+            c.req(2, "bind", vec![Arg::Uint(n), Arg::String(Some(name.into())), Arg::Uint(v), Arg::NewId(id)], &[]);
+        }
+        c.req(3, "create_surface", vec![Arg::NewId(5)], &[]);
+        c.req(3, "create_surface", vec![Arg::NewId(6)], &[]);
+        assert!(pump(&mut s) && !s.keeps_on(5));
+        c.req(4, "create_inhibitor", vec![Arg::NewId(7), Arg::Object(5)], &[]);
+        assert!(pump(&mut s));
+        s.windows = [5, 6].map(|surface| Window { surface, ..Default::default() }).into();
+        assert!(s.keeps_on(5) && !s.keeps_on(6), "the other window of the program does not");
+        s.windows.remove(0);
+        assert!(s.keeps_on(6), "asked for a part of a window (a browser's film)");
+        c.req(7, "destroy", vec![], &[]);
+        assert!(pump(&mut s) && !s.keeps_on(6));
+        c.req(4, "create_inhibitor", vec![Arg::NewId(8), Arg::Object(5)], &[]);
+        c.req(5, "destroy", vec![], &[]);
+        assert!(pump(&mut s) && !s.keeps_on(6) && s.awake.is_empty());
+    }
+
+    /// A shape by its name, then a picture of the program's own: the later holds; a shape the protocol
+    /// has not is an error. The wheel is told as far as it turned, by each version of the seat.
+    #[test]
+    fn named_cursors_and_the_wheels_notches() {
+        for (version, turned) in [(8u32, ("axis_value120", 120)), (5, ("axis_discrete", 1))] {
+            let (mut c, mut s) = pair();
+            c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+            for (name, v, id) in [("wl_compositor", 4, 3), ("wl_seat", version, 4), ("wp_cursor_shape_manager_v1", 1, 5)] {
+                let n = GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+                c.req(2, "bind", vec![Arg::Uint(n), Arg::String(Some(name.into())), Arg::Uint(v), Arg::NewId(id)], &[]);
+            }
+            c.req(4, "get_pointer", vec![Arg::NewId(6)], &[]);
+            c.req(5, "get_pointer", vec![Arg::NewId(7), Arg::Object(6)], &[]);
+            c.req(3, "create_surface", vec![Arg::NewId(8)], &[]);
+            c.req(7, "set_shape", vec![Arg::Uint(1), Arg::Uint(9)], &[]);
+            assert!(pump(&mut s));
+            assert_eq!((s.cursor_shape, s.cursor), (Some("text"), None));
+            c.req(6, "set_cursor", vec![Arg::Uint(1), Arg::Object(0), Arg::Int(0), Arg::Int(0)], &[]);
+            assert!(pump(&mut s));
+            assert_eq!((s.cursor_shape, s.cursor), (None, Some(None)), "hidden");
+            c.events();
+            s.pointer_enter(8, 1.0, 1.0).unwrap();
+            c.events();
+            s.pointer_axis(0, 15.0).unwrap();
+            let ev = c.events();
+            assert_eq!(ev.iter().map(|e| e.1).collect::<Vec<_>>(), ["axis_source", turned.0, "axis", "frame"]);
+            assert_eq!(ev[1].2, vec![Arg::Uint(0), Arg::Int(turned.1)]);
+            c.req(7, "set_shape", vec![Arg::Uint(1), Arg::Uint(35)], &[]);
+            pump(&mut s);
+            assert!(c.events().iter().any(|e| e.1 == "error"), "35 is version 2's");
+        }
+    }
+
+    /// A minimized window's frame callback waits; the others are answered.
+    #[test]
+    fn a_hidden_surface_draws_no_frames() {
+        let (_c, mut s) = pair();
+        s.waiting_frames = vec![(8, 20), (9, 21)];
+        s.objects.extend([(20, Obj::Callback), (21, Obj::Callback)]);
+        assert!(s.wants_frame_except(&[8]) && !s.wants_frame_except(&[8, 9]));
+        s.frame_done_except(&[8]).unwrap();
+        assert_eq!(s.waiting_frames, [(8, 20)]);
+        s.frame_done().unwrap();
+        assert!(!s.wants_frame());
+    }
+
     /// A menu closed under the pointer: its surface is gone, so no leave names it, and its id used
     /// again is entered anew.
     #[test]
@@ -1707,6 +2116,52 @@ mod tests {
         assert!(!s.pointer_is_on(8));
         s.pointer_leave(8).unwrap();
         assert_eq!(said(&mut c, "leave"), 0);
+    }
+
+    /// NV12: heard of and taken only where films are; kept as it came, a part of it from an odd place on whole pairs; the place it is
+    /// shown on is the viewport's.
+    #[test]
+    fn a_film_s_picture_is_taken_as_it_is() {
+        for films in [false, true] {
+            let (mut c, mut s) = pair();
+            s.films = films;
+            let num = |name: &str| GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+            c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+            c.req(2, "bind", vec![Arg::Uint(num("wl_compositor")), Arg::String(Some("wl_compositor".into())), Arg::Uint(4), Arg::NewId(4)], &[]);
+            c.req(2, "bind", vec![Arg::Uint(num("wl_shm")), Arg::String(Some("wl_shm".into())), Arg::Uint(1), Arg::NewId(5)], &[]);
+            c.req(2, "bind", vec![Arg::Uint(num("wp_viewporter")), Arg::String(Some("wp_viewporter".into())), Arg::Uint(1), Arg::NewId(6)], &[]);
+            c.req(4, "create_surface", vec![Arg::NewId(7)], &[]);
+            // 6 x 4, rows of 8 bytes: 4 of brightness, 2 of colours
+            let px: Vec<u8> = (0..48).collect();
+            let fd = memory_file("t", &px).unwrap();
+            c.req(5, "create_pool", vec![Arg::NewId(8), Arg::Fd, Arg::Int(48)], &[fd]);
+            socket::close_fd(fd);
+            c.req(8, "create_buffer", vec![Arg::NewId(9), Arg::Int(0), Arg::Int(6), Arg::Int(4), Arg::Int(8), Arg::Uint(wl_shm::format::NV12)], &[]);
+            c.req(7, "attach", vec![Arg::Object(9), Arg::Int(0), Arg::Int(0)], &[]);
+            c.req(7, "commit", vec![], &[]);
+            pump(&mut s);
+            let told = c.events().iter().any(|e| e.1 == "format" && e.2 == vec![Arg::Uint(wl_shm::format::NV12)]);
+            assert_eq!((told, s.error.is_some()), (films, !films));
+            if !films {
+                continue;
+            }
+            let p = &s.pictures[&7];
+            let row = |r: u8| (r * 8..r * 8 + 6).collect::<Vec<u8>>();
+            assert_eq!((p.units(), p.see_through, &p.px[..]), ((6, 4), false, &[0xFF00_0000][..]));
+            assert_eq!(p.film, Some(Film { w: 6, h: 4, bytes: (0..6).flat_map(row).collect() }));
+            assert!(s.committed.contains(&7));
+            let fixed = |v: f64| Arg::Fixed(Fixed::from_f64(v));
+            c.req(6, "get_viewport", vec![Arg::NewId(10), Arg::Object(7)], &[]);
+            c.req(10, "set_source", vec![fixed(3.0), fixed(1.0), fixed(2.0), fixed(2.0)], &[]);
+            c.req(10, "set_destination", vec![Arg::Int(1366), Arg::Int(768)], &[]);
+            c.req(7, "attach", vec![Arg::Object(9), Arg::Int(0), Arg::Int(0)], &[]);
+            c.req(7, "commit", vec![], &[]);
+            assert!(pump(&mut s), "{:?}", s.error);
+            let p = &s.pictures[&7];
+            assert_eq!(p.units(), (1366, 768));
+            assert_eq!(p.film, Some(Film { w: 2, h: 2, bytes: vec![2, 3, 10, 11, 34, 35] }));
+            assert_eq!(c.events().iter().filter(|e| e.0 == 9 && e.1 == "release").count(), 1);
+        }
     }
 
     /// A whole program's first window, as a toolkit makes it (wayland.xml, xdg-shell.xml): the
@@ -1760,6 +2215,66 @@ mod tests {
         assert!(pump(&mut s));
         assert!(s.error.is_none(), "{:?}", s.error);
         assert_eq!(s.windows.len(), 1);
+        // asked to be smaller, and in the same moment given the keyboard: still asked to be smaller, until a picture answers (GTK's window for saving stood below the screen's edge)
+        let sizes = |c: &mut Peer| -> Vec<(Arg, Arg)> { c.events().into_iter().filter(|e| e.0 == 11 && e.1 == "configure").map(|e| (e.2[0].clone(), e.2[1].clone())).collect() };
+        let size = |w, h| (Arg::Int(w), Arg::Int(h));
+        s.configure(11, 1096, 622, &[4]).unwrap();
+        s.configure(11, 0, 0, &[4]).unwrap();
+        c.req(7, "commit", vec![], &[]);
+        assert!(pump(&mut s));
+        s.configure(11, 0, 0, &[]).unwrap();
+        assert_eq!(sizes(&mut c), [size(1096, 622), size(1096, 622), size(1096, 622)], "a picture begun before it knew answers nothing");
+        let last = s.windows[0].asked.unwrap().0;
+        c.req(10, "ack_configure", vec![Arg::Uint(last - 1)], &[]);
+        assert!(pump(&mut s) && !s.windows[0].asked.unwrap().3, "an older word");
+        c.req(10, "ack_configure", vec![Arg::Uint(last)], &[]);
+        c.req(7, "commit", vec![], &[]);
+        assert!(pump(&mut s) && s.windows[0].asked.is_none());
+        // its own size again: after a picture, and after filling the screen
+        s.configure(11, 0, 0, &[4]).unwrap();
+        s.configure(11, 900, 500, &[4]).unwrap();
+        s.configure(11, 1366, 700, &[1, 4]).unwrap();
+        s.configure(11, 0, 0, &[4]).unwrap();
+        assert_eq!(sizes(&mut c), [size(0, 0), size(900, 500), size(1366, 700), size(0, 0)]);
+        // a program's main window fills the screen, or comes at the size it had; a dialog and a second window do not
+        assert_eq!(s.opens(11), None, "nobody asked for it");
+        s.open_large = Some((1366, 700));
+        assert_eq!(s.opens(11), Some((1366, 700, true)));
+        s.open_sizes = std::sync::Arc::new(HashMap::from([("phai-files".to_string(), (640, 480))]));
+        assert_eq!(s.opens(11), Some((640, 480, false)));
+        s.windows.push(Window { toplevel: 99, app_id: "phai-files".into(), ..Default::default() });
+        assert_eq!((s.opens(11), s.opens(99), s.opens(5)), (None, None, None));
+        s.windows.pop();
+        s.windows[0].child = true;
+        assert_eq!(s.opens(11), None);
+        s.windows[0].child = false;
+        // a tool: its own size until the person made it another
+        s.windows[0].own = true;
+        assert_eq!(s.opens(11), Some((640, 480, false)));
+        let sizes = std::mem::take(&mut s.open_sizes);
+        assert_eq!(s.opens(11), Some((0, 0, false)));
+        (s.open_sizes, s.windows[0].own) = (sizes, false);
+        // said once it is there, it is the window asking to come back from filling the screen
+        c.req(11, "unset_maximized", vec![], &[]);
+        assert!(pump(&mut s) && !s.windows[0].own && s.asks.pop() == Some((11, Ask::Maximize(false))));
+        // known from elsewhere: not what it says
+        s.program = Some("phai-universal.gimp.0".into());
+        c.req(11, "set_app_id", vec![Arg::String(Some("phai-files".into()))], &[]);
+        assert!(pump(&mut s) && s.windows[0].app_id == "phai-universal.gimp.0");
+        s.program = None;
+        c.req(11, "set_app_id", vec![Arg::String(Some("phai-files".into()))], &[]);
+        assert!(pump(&mut s) && s.windows[0].app_id == "phai-files");
+        // its process has one open by another connection: a dialog on its own thread. Another program's name changes nothing
+        s.open_already = vec!["phai-files".into()];
+        assert_eq!(s.opens(11), None);
+        s.open_already = vec!["phai-calc".into()];
+        assert_eq!(s.opens(11), Some((640, 480, false)));
+        // its limits: of one size only when both are given and the same
+        for (what, w, h, one) in [("set_min_size", 300, 200, false), ("set_max_size", 900, 0, false), ("set_max_size", 300, 200, true), ("set_max_size", -1, 5, true), ("set_max_size", 0, 0, false)] {
+            c.req(11, what, vec![Arg::Int(w), Arg::Int(h)], &[]);
+            assert!(pump(&mut s));
+            assert_eq!(s.one_size(11), one, "{what} {w}x{h}");
+        }
         assert_eq!((s.windows[0].title.as_str(), s.windows[0].app_id.as_str(), s.windows[0].surface), ("ไฟล์ไผ่ · Phai Files", "phai-files", 7));
         let p = &s.pictures[&7];
         assert_eq!((p.w, p.h, p.px[0], p.px[1]), (4, 2, 0xFF00_8040, 0));
@@ -1768,6 +2283,13 @@ mod tests {
         let ev = c.events();
         assert!(ev.iter().any(|e| e.0 == 12 && e.1 == "done"), "the frame callback: {ev:?}");
         assert!(ev.iter().any(|e| e.1 == "delete_id" && e.2 == vec![Arg::Uint(12)]));
+        // a dialog's window; the window gone, its number names no other by mistake
+        c.req(11, "set_parent", vec![Arg::Object(11)], &[]);
+        assert!(pump(&mut s));
+        assert_eq!((s.windows[0].child, s.windows[0].parent), (true, 11));
+        c.req(11, "set_parent", vec![Arg::Object(0)], &[]);
+        assert!(pump(&mut s));
+        assert_eq!((s.windows[0].child, s.windows[0].parent), (false, 0));
         // the window closed by the program: the compositor lets it go
         c.req(11, "destroy", vec![], &[]);
         assert!(pump(&mut s));
@@ -1851,28 +2373,69 @@ mod tests {
 
 #[cfg(test)]
 mod units_tests {
-    use super::{read_pixels, Picture};
+    use super::{read_changed, read_pixels, Part, Picture};
 
     /// A surface's size in units: its buffer over its scale (2x at 200 %), or a viewport's
     /// destination (a 1.5x buffer at 150 %, wp_fractional_scale_v1), kept with all its pixels.
     /// A see-through program (phai-app's clear ground, ARGB) is known as one, so the display frosts
     /// behind it; an XRGB one never is, whatever its top byte holds; an opaque ARGB one is not.
+    /// The rows a commit changed, and no others, whatever the program said; the picture is what a first reading makes.
+    #[test]
+    fn what_a_commit_changed() {
+        let (w, h, stride) = (3usize, 200usize, 16usize);
+        let mut b = vec![0xFFu8; stride * h];
+        let mut px = Vec::new();
+        read_pixels(&b, w, h, stride, false, &mut px);
+        let step = |b: &[u8], px: &mut Vec<u32>| {
+            let got = read_changed(b, w, h, stride, false, px);
+            let mut fresh = Vec::new();
+            assert_eq!(got.0, read_pixels(b, w, h, stride, false, &mut fresh));
+            assert_eq!(*px, fresh);
+            got.1
+        };
+        assert_eq!(step(&b, &mut px), vec![]);
+        // past the row's pixels: nothing of the picture
+        b[13] = 0;
+        assert_eq!(step(&b, &mut px), vec![]);
+        // rows 20 and 30 are one run; 100 stands alone, see-through
+        (b[20 * stride], b[30 * stride + 8], b[100 * stride + 3]) = (1, 1, 0x80);
+        assert_eq!(step(&b, &mut px), vec![Part { y: 20, h: 11, solid: true }, Part { y: 100, h: 1, solid: false }]);
+        // a solid run never takes a clear row lying between in with it
+        (b[95 * stride], b[104 * stride]) = (7, 7);
+        assert_eq!(step(&b, &mut px), vec![Part { y: 95, h: 1, solid: true }, Part { y: 104, h: 1, solid: true }]);
+        // many: one, solid only when all is
+        for y in (0..200).step_by(20) {
+            b[y * stride + 1] ^= 3;
+        }
+        assert_eq!(step(&b, &mut px), vec![Part { y: 0, h: 181, solid: false }]);
+        // a buffer shorter than it said: the rows it has not are clear, nothing of the last picture stays in them
+        let (clear, parts) = read_changed(&b[..stride * 150], w, h, stride, false, &mut px);
+        assert_eq!((clear, parts), (true, vec![Part { y: 150, h: 50, solid: false }]));
+        assert!(px[150 * w..].iter().all(|p| *p == 0) && px[149 * w..150 * w].iter().all(|p| *p != 0));
+    }
+
     #[test]
     fn see_through_pictures() {
         let bytes = |v: &[u32]| v.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>();
-        let (px, lit, clear) = read_pixels(&bytes(&[0x0000_0000, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000]), 2, 2, 8, false);
-        assert_eq!((px, lit, clear), (vec![0, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000], 2, true));
-        let (px, _, clear) = read_pixels(&bytes(&[0x0010_2030, 0x0000_0000]), 2, 1, 8, true);
+        // the last picture's memory, whatever it held
+        let read = |b: &[u8], w, h, stride, xrgb| {
+            let mut px = vec![7; 3];
+            let clear = read_pixels(b, w, h, stride, xrgb, &mut px);
+            (px, clear)
+        };
+        let (px, clear) = read(&bytes(&[0x0000_0000, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000]), 2, 2, 8, false);
+        assert_eq!((px, clear), (vec![0, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000], true));
+        let (px, clear) = read(&bytes(&[0x0010_2030, 0x0000_0000]), 2, 1, 8, true);
         assert_eq!((px, clear), (vec![0xFF_10_20_30, 0xFF00_0000], false), "XRGB: opaque");
-        assert!(!read_pixels(&bytes(&[0xFF_10_20_30; 4]), 2, 2, 8, false).2, "ARGB all opaque");
+        assert!(!read(&bytes(&[0xFF_10_20_30; 4]), 2, 2, 8, false).1, "ARGB all opaque");
         // a stride wider than the row, and bytes that end early
-        let (px, _, _) = read_pixels(&bytes(&[0xFF00_0001, 0xDEAD_BEEF, 0xFF00_0002]), 1, 3, 8, false);
+        let (px, _) = read(&bytes(&[0xFF00_0001, 0xDEAD_BEEF, 0xFF00_0002]), 1, 3, 8, false);
         assert_eq!(px, vec![0xFF00_0001, 0xFF00_0002], "the third row is not there");
     }
 
     #[test]
     fn a_picture_in_units() {
-        let p = |w, h, scale, dest| Picture { w, h, px: vec![0; w * h], scale, dest, see_through: false };
+        let p = |w, h, scale, dest| Picture { w, h, px: vec![0; w * h], scale, dest, see_through: false, film: None };
         assert_eq!(p(800, 600, 1, None).units(), (800, 600));
         assert_eq!(p(1600, 1200, 2, None).units(), (800, 600));
         assert_eq!(p(1200, 900, 1, Some((800, 600))).units(), (800, 600));

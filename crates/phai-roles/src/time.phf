@@ -7,6 +7,7 @@ format = 1
 name = "Time"
 title = "นาฬิกาไผ่ · Phai Clock"
 size = [640, 600]
+opens = "own"
 platform = "phai"
 
 [[control]]

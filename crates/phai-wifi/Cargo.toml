@@ -8,5 +8,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+phai-crypto = { path = "../phai-crypto" }
 phai-dbus = { path = "../phai-dbus" }
 phai-sys = { path = "../phai-sys" }

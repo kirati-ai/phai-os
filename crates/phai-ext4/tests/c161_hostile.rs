@@ -126,7 +126,7 @@ fn c161_03_journal_replay_of_garbage_superblock_refused() {
     }
     let flushes: Vec<usize> = rec.log.iter().enumerate().filter(|(_, e)| matches!(e, Ev::Flush)).map(|(i, _)| i).collect();
     assert!(flushes.len() >= 2);
-    let cut = flushes[flushes.len() - 2] + 1;
+    let cut = flushes[flushes.len() - 1] + 1;
     let mut img = start;
     for e in &rec.log[..cut] {
         if let Ev::W(off, data) = e {

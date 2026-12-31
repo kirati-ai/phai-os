@@ -39,6 +39,29 @@ fn reply(kind: u8, xid: u32, lease: u32) -> Message {
     m
 }
 
+/// A home router's lease of 2026-12-26: its empty second DNS sent as 0.0.0.0.
+#[test]
+fn addresses_no_machine_can_have_are_left_out() {
+    let mut m = reply(ACK, 1, 3600);
+    let none = [0, 0, 0, 0];
+    let good = SERVER.octets();
+    m.set(opt::DNS, &[good, none, [255; 4], [224, 0, 0, 251], [8, 8, 8, 8]].concat());
+    m.set(opt::NTP, &[none, good].concat());
+    m.set(opt::ROUTER, &[none, good].concat());
+    let l = Lease::from_ack(&m, 0.0).unwrap();
+    assert_eq!(l.dns, vec![SERVER, Ipv4Addr::new(8, 8, 8, 8)]);
+    assert_eq!(l.ntp, vec![SERVER]);
+    assert_eq!(l.routes, vec![(Ipv4Addr::UNSPECIFIED, 0, SERVER)]);
+    // a lease kept by an older version is cleaned as it is read
+    let old = l.to_text(0.0, 1_800_000_000.0) + "dns 0.0.0.0\n";
+    assert_eq!(Lease::from_text(&old, 0.0, 1_800_000_000.0).unwrap().dns, l.dns);
+    // nothing usable: no router and no DNS, not 0.0.0.0
+    m.set(opt::DNS, &none);
+    m.set(opt::ROUTER, &none);
+    let l = Lease::from_ack(&m, 0.0).unwrap();
+    assert!(l.dns.is_empty() && l.routes.is_empty());
+}
+
 #[test]
 fn a_hand_made_offer_is_read() {
     let m = Message::parse(&hand_made_offer(0xabcd1234)).unwrap();
@@ -154,6 +177,7 @@ fn bound_client(lease: u32) -> Client {
     assert_eq!(r.addr(opt::SERVER_ID), Some(SERVER));
     let a = c.receive(&reply(ACK, d.xid, lease), 0.6);
     assert_eq!(c.state, State::Bound);
+    assert!(!c.awaits(), "with a lease and nothing asked, nothing is listened for");
     match &a[..] {
         [Action::Configure(l)] => {
             assert_eq!((l.addr, l.prefix), (ME, 24));
@@ -381,4 +405,40 @@ fn log_times() {
     assert_eq!(crate::stamp(0), "1970-01-01T00:00:00Z");
     assert_eq!(crate::stamp(951_782_400), "2000-02-29T00:00:00Z");
     assert_eq!(crate::stamp(1_800_000_000), "2027-01-15T08:00:00Z");
+}
+
+/// Only a machine that says it is a Desktop waits less.
+#[test]
+fn a_desktop_alone_does_not_stand_at_the_cable() {
+    for (release, tenths) in [("NAME=x\nVARIANT_ID=desktop\n", 10), ("VARIANT_ID=\"desktop\"", 10), ("VARIANT_ID=server\n", 40), ("", 40), ("XVARIANT_ID=desktop", 40)] {
+        assert_eq!(grace(release), tenths, "{release}");
+    }
+}
+
+/// Several cards with leases: the names are asked where the traffic goes, and every card has a server in the file.
+#[test]
+fn resolv_conf_from_every_card_s_lease() {
+    use crate::client::resolv;
+    let l = |dns: &[[u8; 4]], domain: Option<&str>| Lease {
+        dns: dns.iter().map(|d| (*d).into()).collect(),
+        domain: domain.map(String::from),
+        ..Lease::from_text("address 10.0.0.5/24\nserver 10.0.0.1\nlease 60\nt1 30\nt2 50\nstart_unix 0\n", 0.0, 0.0).unwrap()
+    };
+    let (cable, phone, none) = (l(&[[1, 1, 1, 1], [2, 2, 2, 2], [3, 3, 3, 3]], Some("office")), l(&[[9, 9, 9, 9], [8, 8, 8, 8]], Some("phone")), l(&[], None));
+    let servers = |v: &[(&str, &Lease)]| resolv(v).map(|s| s.lines().filter_map(|l| l.strip_prefix("nameserver ").map(String::from)).collect::<Vec<_>>());
+    assert_eq!(resolv(&[("eth0", &cable)]).unwrap(), "# Written by phai-dhcp from eth0's lease\nsearch office\nnameserver 1.1.1.1\nnameserver 2.2.2.2\nnameserver 3.3.3.3\n");
+    assert_eq!(servers(&[("eth0", &cable), ("usb0", &phone)]).unwrap(), ["1.1.1.1", "2.2.2.2", "9.9.9.9"]);
+    assert_eq!(servers(&[("usb0", &phone), ("usb1", &phone)]).unwrap(), ["9.9.9.9", "8.8.8.8"], "none twice");
+    assert_eq!(servers(&[("eth0", &none), ("usb0", &phone)]).unwrap(), ["9.9.9.9", "8.8.8.8"]);
+    assert_eq!(servers(&[("eth0", &cable), ("wlan0", &phone), ("usb0", &l(&[[7, 7, 7, 7]], None)), ("usb1", &l(&[[6, 6, 6, 6]], None))]).unwrap(), ["1.1.1.1", "9.9.9.9", "7.7.7.7"]);
+    assert_eq!((resolv(&[]), resolv(&[("eth0", &none)])), (None, None));
+}
+
+/// A stick that says it is a network: no routes but the default, no subnet as wide as the internet.
+#[test]
+fn what_a_network_on_usb_may_ask_for() {
+    let l = |prefix: u8| Lease::from_text(&format!("address 192.168.42.7/{prefix}\nserver 192.168.42.1\nlease 60\nt1 30\nt2 50\nstart_unix 0\nroute 0.0.0.0/0 192.168.42.1\nroute 0.0.0.0/1 192.168.42.1\nroute 128.0.0.0/1 192.168.42.1\nroute 8.8.8.8/32 192.168.42.1\n"), 0.0, 0.0).unwrap();
+    let got = l(24).from_usb().unwrap();
+    assert_eq!(got.routes, [("0.0.0.0".parse().unwrap(), 0, "192.168.42.1".parse().unwrap())]);
+    assert!(l(16).from_usb().is_some() && l(15).from_usb().is_none() && l(1).from_usb().is_none());
 }

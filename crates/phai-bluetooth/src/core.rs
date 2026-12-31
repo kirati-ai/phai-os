@@ -141,6 +141,8 @@ pub struct Device {
     /// It pairs the old way, with a PIN.
     pub legacy_pairing: bool,
     pub connectable: bool,
+    /// The public address it said is its own while pairing over LE by another: its classic face, where music goes.
+    pub also: Option<Address>,
     /// The core's clock when it was last heard in a scan; 0: not heard (known from the store or a
     /// connection only).
     pub last_seen: u64,
@@ -167,6 +169,7 @@ impl Device {
             pairing: false,
             legacy_pairing: false,
             connectable: true,
+            also: None,
             last_seen: 0,
             order: 0,
         }
@@ -801,6 +804,14 @@ impl Core {
             }
             M::NewIrk { store, random, key } => {
                 if !self.slots.contains_key(&index) {
+                    return;
+                }
+                if key.value == [0; 16] {
+                    // no key: it only tells an address of its own. The pairing stays where it was made
+                    let public = key.address_type == AddressType::LePublic && key.address != random;
+                    if let Some(d) = self.slots.get_mut(&index).and_then(|s| s.devices.get_mut(&random)).filter(|_| public) {
+                        d.also = Some(key.address);
+                    }
                     return;
                 }
                 if random != Address::ANY && random != key.address {
@@ -1539,6 +1550,45 @@ impl Core {
         self.send(index, Command::PairDevice(a, t, self.opts.io_capability), Action::Pair, now);
         self.changed(index, a);
         Ok(())
+    }
+
+    /// `a` was paired over LE and said it has a public address too: that one paired as a classic device, taken for a speaker until
+    /// it is found not to be. (A speaker's LE face carries no music, and is often the only one heard.) The address, if it was begun.
+    pub fn pair_twin(&mut self, index: u16, a: Address, now: u64) -> Option<Address> {
+        let d = self.device(index, a).filter(|d| d.paired && d.address_type() != AddressType::BrEdr && d.kind.group() != kind::Group::Input)?;
+        let (twin, name) = (d.also?, d.name.clone());
+        if self.device(index, twin).is_some_and(|t| t.bredr && t.paired) {
+            return None;
+        }
+        self.pair_as(index, twin, AddressType::BrEdr, now).ok()?;
+        if !self.slots.get(&index)?.devices.contains_key(&twin) {
+            return None;
+        }
+        let t = self.dev(index, twin);
+        t.name = t.name.clone().or(name);
+        if !t.uuids.contains(&crate::audio::AUDIO_SINK) {
+            t.uuids.push(crate::audio::AUDIO_SINK);
+        }
+        t.kind = kind::kind(t.class, t.appearance, &t.uuids);
+        Some(twin)
+    }
+
+    /// The LE faces paired here of the classic device `a`.
+    pub fn twins_of(&self, index: u16, a: Address) -> Vec<Address> {
+        self.devices(index).iter().filter(|d| d.also == Some(a) && d.address != a && d.paired).map(|d| d.address).collect()
+    }
+
+    /// `a` took sound: a speaker, remembered so where its class was never heard (it was reached without a search).
+    pub fn is_a_speaker(&mut self, index: u16, a: Address) {
+        const LOUDSPEAKER: u32 = 0x24_0414;
+        if self.device(index, a).is_none_or(|d| d.class.is_some()) {
+            return;
+        }
+        let d = self.dev(index, a);
+        d.class = Some(LOUDSPEAKER);
+        d.kind = kind::kind(d.class, d.appearance, &d.uuids);
+        self.save_meta(index, a);
+        self.changed(index, a);
     }
 
     /// A pairing on its way stopped.

@@ -7,7 +7,8 @@ format = 1
 [form]
 name = "Print"
 title = "งานพิมพ์ไผ่ · Phai Print"
-size = [640, 800]
+size = [900, 524]
+opens = "own"
 platform = "phai"
 
 [[control]]
@@ -15,7 +16,7 @@ kind = "label"
 id = "title"
 text = "เครื่องพิมพ์ของออฟฟิศ"
 class = "heading"
-bounds = [24, 16, 440, 36]
+bounds = [24, 16, 690, 36]
 
 # เปิดใช้ while the role is off, ปิดใช้ while it is on, ยืนยันปิด after a first press
 [[control]]
@@ -24,7 +25,7 @@ id = "toggle"
 text = "เปิดใช้"
 class = "primary"
 image = "power"
-bounds = [476, 16, 140, 36]
+bounds = [736, 16, 140, 36]
 anchor = "top right"
 on_click = "toggle"
 
@@ -33,14 +34,14 @@ kind = "label"
 id = "state"
 text = "กำลังอ่าน…"
 class = "dim"
-bounds = [24, 58, 592, 26]
+bounds = [24, 58, 852, 26]
 anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "l_printers"
 text = "เครื่องพิมพ์ที่แชร์"
-bounds = [24, 96, 260, 26]
+bounds = [24, 96, 150, 26]
 bold = true
 
 # the Thai test page through the server to the chosen printer
@@ -49,7 +50,7 @@ kind = "button"
 id = "test"
 text = "หน้าทดสอบ"
 image = "printer"
-bounds = [316, 92, 150, 34]
+bounds = [178, 92, 136, 34]
 on_click = "test"
 
 # the chosen printer taken away (ยืนยันลบ after a first press)
@@ -58,29 +59,28 @@ kind = "button"
 id = "remove"
 text = "เอาออก"
 image = "delete"
-bounds = [476, 92, 140, 34]
-anchor = "top right"
+bounds = [322, 92, 118, 34]
 on_click = "remove"
 
 [[control]]
 kind = "list"
 id = "printers"
 text = "ยังไม่มีเครื่องพิมพ์ เพิ่มด้วยที่อยู่ข้างล่าง"
-bounds = [24, 132, 592, 120]
-anchor = "all"
+bounds = [24, 132, 416, 132]
+anchor = "left top bottom"
 
 [[control]]
 kind = "edit"
 id = "uri"
 text = "ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40"
-bounds = [24, 262, 264, 38]
+bounds = [24, 274, 232, 38]
 anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "ptitle"
 text = "ชื่อที่คนเห็น"
-bounds = [296, 262, 186, 38]
+bounds = [264, 274, 176, 38]
 anchor = "left bottom"
 
 [[control]]
@@ -88,8 +88,8 @@ kind = "button"
 id = "add"
 text = "เพิ่ม"
 image = "add"
-bounds = [490, 262, 126, 38]
-anchor = "right bottom"
+bounds = [314, 321, 126, 38]
+anchor = "left bottom"
 on_click = "add"
 
 # the printers found on the LAN shared at each start too (print-server.conf's find)
@@ -97,22 +97,22 @@ on_click = "add"
 kind = "checkbox"
 id = "find"
 text = "แชร์เครื่องพิมพ์ที่เจอในวงเองด้วย"
-bounds = [24, 310, 592, 28]
-anchor = "left right bottom"
+bounds = [24, 326, 280, 28]
+anchor = "left bottom"
 
 [[control]]
 kind = "panel"
 id = "divider"
 text = ""
 class = "line"
-bounds = [24, 348, 592, 1]
-anchor = "left right bottom"
+bounds = [24, 372, 416, 1]
+anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_who"
 text = "ใครพิมพ์ได้"
-bounds = [24, 362, 260, 26]
+bounds = [24, 384, 260, 26]
 anchor = "left bottom"
 bold = true
 
@@ -121,14 +121,14 @@ bold = true
 kind = "checkbox"
 id = "signin"
 text = "ต้องลงชื่อก่อนพิมพ์"
-bounds = [24, 396, 260, 28]
+bounds = [24, 420, 200, 28]
 anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "groups"
 text = "กลุ่มที่พิมพ์ได้ เช่น office"
-bounds = [292, 390, 324, 38]
+bounds = [232, 414, 208, 38]
 anchor = "left bottom"
 
 [[control]]
@@ -136,15 +136,14 @@ kind = "panel"
 id = "divider2"
 text = ""
 class = "line"
-bounds = [24, 440, 592, 1]
-anchor = "left right bottom"
+bounds = [452, 96, 1, 356]
+anchor = "left top bottom"
 
 [[control]]
 kind = "label"
 id = "l_jobs"
 text = "งานพิมพ์"
-bounds = [24, 454, 300, 26]
-anchor = "left bottom"
+bounds = [464, 96, 240, 26]
 bold = true
 
 # the chosen job canceled, whoever sent it (ยืนยันยกเลิก after a first press)
@@ -153,22 +152,22 @@ kind = "button"
 id = "cancel"
 text = "ยกเลิกงาน"
 image = "cancel"
-bounds = [466, 450, 150, 34]
-anchor = "right bottom"
+bounds = [726, 92, 150, 34]
+anchor = "top right"
 on_click = "cancel"
 
 [[control]]
 kind = "list"
 id = "jobs"
 text = "ยังไม่มีงานพิมพ์"
-bounds = [24, 490, 592, 124]
-anchor = "left right bottom"
+bounds = [464, 132, 412, 132]
+anchor = "all"
 
 [[control]]
 kind = "label"
 id = "l_pages"
 text = "เดือนนี้ใครพิมพ์ไปเท่าไร"
-bounds = [24, 624, 400, 26]
+bounds = [464, 274, 400, 26]
 anchor = "left bottom"
 bold = true
 
@@ -176,15 +175,15 @@ bold = true
 kind = "list"
 id = "pages"
 text = "เดือนนี้ยังไม่มีใครพิมพ์"
-bounds = [24, 654, 592, 84]
+bounds = [464, 304, 412, 148]
 anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 756, 420, 26]
-anchor = "left bottom"
+bounds = [24, 476, 680, 26]
+anchor = "left right bottom"
 
 [[control]]
 kind = "button"
@@ -192,6 +191,6 @@ id = "save"
 text = "บันทึก"
 class = "primary"
 image = "ok"
-bounds = [466, 750, 150, 40]
+bounds = [726, 470, 150, 40]
 anchor = "right bottom"
 on_click = "save"

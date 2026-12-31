@@ -35,7 +35,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-users -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound -p phai-fw -p phaid
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-universal -p phai-view -p phai-font-manager -p phai-help -p phai-center -p phai-users -p phai-roles -p phai-keys -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-luks -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-update -p phai-cron -p phai-dhcp -p phai-print -p phai-sound -p phai-fw -p phaid
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
@@ -59,7 +59,7 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ -f "$root/../phai-saphan/Cargo.toml" ]; then
 	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$desktop/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phaid phai-display phai-install phai-calc phai-notes phai-files phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-users phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound phai-fw; do
+for p in phai phaid phai-display phai-install phai-calc phai-notes phai-files phai-universal phai-view phai-font-manager phai-help phai-center phai-ntp phai-update phai-cron phai-dhcp phai-print phai-users phai-roles phai-keys phai-init phai-rc phai-initramfs phai-splash phai-luks phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound phai-fw; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 # The firewall's service is the Server's own files, copied at each build so the two never drift apart; its
@@ -101,16 +101,9 @@ stage=${PHAI_STAGE:-}
 case "$stage" in "" | preview | alpha | beta | rc) ;; *) die "PHAI_STAGE is preview, alpha, beta or rc" ;; esac
 rm -f "$desktop/iso/STAGE"
 [ -n "$stage" ] && printf '%s\n' "$stage" > "$desktop/iso/STAGE"
-# Phai OS's licence (GPL-2.0-only), its NOTICE, the written offer for the source (GPL-2.0 section 3) and the commit the
-# CD is built from, made fresh each build
-lic="$desktop/iso/overlay/usr/share/licenses/phai-os"
-rm -rf "$lic"
-mkdir -p "$lic"
-cp "$root/LICENSE" "$root/NOTICE" "$lic/"
-cp "$root/docs/source-offer.txt" "$lic/SOURCE-OFFER.txt"
-commit=$(git -C "$root" rev-parse HEAD)
-[ -z "$(git -C "$root" status --porcelain --untracked-files=no -- crates server desktop assets Cargo.toml)" ] || commit="$commit (with changes not yet committed)"
-printf '%s\n' "$commit" > "$lic/SOURCE-COMMIT"
+# The licences the CD carries: Phai OS's, the GPL, the offer for the source, the firmware makers'
+edition=desktop
+. "$root/server/tools/licences.sh"
 rm -f "$desktop/iso/test-key.pub"
 if [ "${PHAI_TEST_KEY:-}" = 1 ]; then
 	echo ">>> A TEST CD: SSH with this computer's key"
@@ -152,9 +145,11 @@ $SSH "$offline_env EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 
 took=$(( $(date +%s) - start ))
 
 name="phai-desktop-$version${stage:+-$stage}-x86_64"
+# Beside it is a CD of the same version with Phai Kernel, so the name says the kernel (blueprint 5.3)
+shown="phai-desktop-$version${stage:+-$stage}-linux-kernel-x86_64"
 # a TEST disc has a name of its own, as the Server's has: it never takes the place of the one for people
 test_name=${test_build:+-test}
-scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@$HOST:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name$test_name.iso"
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@$HOST:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$shown$test_name.iso"
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"
 	if [ "$BUILD_VM" = qemu ]; then
@@ -164,4 +159,4 @@ if [ -n "$started" ]; then
 	fi
 fi
 rm -f "$desktop/iso/STAGE"
-echo ">>> Done: $desktop/out/$name$test_name.iso ($(du -h "$desktop/out/$name$test_name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"
+echo ">>> Done: $desktop/out/$shown$test_name.iso ($(du -h "$desktop/out/$shown$test_name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"

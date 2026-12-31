@@ -1,0 +1,11 @@
+[package]
+name = "phai-second"
+description = "The second key of the people who look after a machine: codes from the phone (TOTP), recovery codes, a wrong clock found; one place for the installer, the screen and the admin pages"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }

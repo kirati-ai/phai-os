@@ -1,0 +1,66 @@
+du	/t/du; /t/du -s; /t/du dir
+du -a	/t/du -a dir; /t/du -a -d 1 dir; /t/du a.txt
+du -h	/t/du -h; /t/du -sh big.txt
+du -k -m	/t/du -sk dir a.txt; /t/du -sm dir; /t/du -m big.txt; /t/du -sm .
+du -d	/t/du -d 1; /t/du -d 0; /t/du -s -d 1
+du -c	/t/du -c dir a.txt; /t/du -sc a.txt b.txt
+du -b	/t/du -b a.txt; /t/du -b dir; /bb/dd if=/dev/zero of=sp bs=1 seek=5M count=1 2>/dev/null; /t/du sp; /t/du -b sp; /t/du -hb sp
+du links	/t/du a.txt a.txt hard; /t/du -l a.txt hard; /t/du -s . dir; /t/du dir dir/sub
+du -L	/t/du -L symdir; /t/du symdir; /t/du -H symdir; /t/du -L dir
+du -x	/t/du -x dir; mkdir m; /bb/mount -t tmpfs q m; echo x > m/f; /t/du -xa m; /t/du -x . | grep -c m; /bb/umount m
+du odd	/t/du fifo; /t/du /dev/null; /t/du empty
+du none	/t/du nope; echo $?; /t/du nope a.txt; echo $?
+du bad	/t/du -d x; echo $?
+du opt	/t/du -Z
+install	/t/install a.txt new; /t/install -m 644 a.txt dir; /t/install -d x/y/z; /t/install -D a.txt p/q/r; /t/install -m 600 -o 1000 -g 1000 a.txt b.txt dir/sub
+install name	/t/install -o somchai -g wheel a.txt n1; /t/install -o nosuch a.txt n2; echo $?; /t/install -g nosuch a.txt n2; echo $?
+install -p	/t/install -p a.txt pp; /t/install -m u=rw,go=r a.txt mm; /t/install -m 4755 a.txt su; /t/install -m x a.txt n; echo $?
+install same	/t/install a.txt a.txt; echo $?
+install link	/t/install a.txt sym
+install link dir	/t/install a.txt symdir
+install over	/t/install b.txt a.txt; cat hard
+install from link	/t/install sym q; /t/install dangling q; echo $?
+install -t	/t/install -t dir a.txt b.txt; /t/install -Dt q1/q2 a.txt; echo $?
+install dir	/t/install dir zz; echo $?
+install -d	/t/install -d dir/a -m 700; /t/install -d dir; /t/install -d a.txt; echo $?; /t/install -d -m 1777 -o 1000 t1 t2/t3
+install none	/t/install nope x; echo $?; /t/install a.txt nodir/x; echo $?
+install one	/t/install a.txt
+install many	/t/install a.txt b.txt nodir; echo $?
+install -s	/t/install -s run.sh st; echo $?
+install -v	/t/install -v a.txt vv
+install ro	/t/install a.txt ro.txt; /t/install -m 000 a.txt z0
+install -c	/t/install -c -m 755 run.sh bin1; ./bin1
+cmp	/t/cmp a.txt b.txt; echo $?; /t/cmp a.txt hard; echo $?; /t/cmp -s a.txt b.txt; echo $?; /t/cmp -s a.txt hard; echo $?
+cmp -l	/t/cmp -l a.txt b.txt; echo $?; /t/cmp -l a.txt a.txt; echo $?
+cmp line	printf 'a\nb\nc\nd' > x; printf 'a\nb\nX\nd' > y; /t/cmp x y; /t/cmp - x < y; /t/cmp x < y; echo $?; /t/cmp x - < x; echo $?
+cmp skip	printf 'a\nb\nc\nd' > x; printf 'a\nb\nX\nd' > y; /t/cmp x y 5 5; echo $?; /t/cmp x y 1 0; /t/cmp x y 5; echo $?
+cmp -n	printf 'a\nb\nc\nd' > x; printf 'a\nb\nX\nd' > y; /t/cmp -n 3 x y; echo $?; /t/cmp -n 5 x y; echo $?; /t/cmp -l -n 2 x y; echo $?; /t/cmp -n 0 x y; echo $?
+cmp eof	printf 'alpha' > x; /t/cmp x a.txt; echo $?; /t/cmp a.txt x; echo $?; /t/cmp -s x a.txt; echo $?; /t/cmp a.txt empty.txt; echo $?
+cmp none	/t/cmp a.txt nope; echo $?; /t/cmp -s nope a.txt; echo $?; /t/cmp a.txt dir; echo $?
+cmp two dirs	/t/cmp dir dir; echo $?
+cmp nothing	/t/cmp
+cmp big	/bb/seq 100000 > x; /bb/seq 100000 > y; echo z >> y; /t/cmp x y; echo $?; /bb/sed 's/^99999$/X/' x > z; /t/cmp x z; /t/cmp -l x z
+cmp -ls	/t/cmp -l -s a.txt b.txt
+dd	/t/dd if=a.txt bs=4 count=2 2>/dev/null; /t/dd if=a.txt bs=4 count=2 2>&1 >/dev/null | sed 3d; /t/dd if=a.txt of=o bs=1 skip=2 seek=3 count=4 2>/dev/null; /t/dd if=/dev/zero of=z bs=1k count=3 2>/dev/null; /t/dd if=a.txt 2>/dev/null
+dd says	/t/dd if=big.txt of=/dev/null bs=1000 2>&1 | sed '3s/copied.*/copied/'; /t/dd if=empty.txt 2>&1 | sed '3s/copied.*/copied/'; /t/dd if=big.txt of=/dev/null status=none 2>&1; /t/dd if=big.txt of=/dev/null status=noxfer 2>&1
+dd ibs obs	/t/dd if=a.txt ibs=5 obs=7 2>&1 | grep +; /t/dd if=a.txt ibs=7 obs=100 2>&1 | grep +; /bb/cat a.txt big.txt | /t/dd ibs=300 obs=1000 2>&1 >/dev/null | grep out
+dd sync	/t/dd if=a.txt bs=10 conv=sync 2>/dev/null | /bb/od -c | tail -2; /t/dd if=a.txt ibs=10 obs=40 conv=sync 2>/dev/null | wc -c
+dd seek	/t/dd if=a.txt of=nn bs=3 seek=2 2>/dev/null; /t/dd if=a.txt of=big.txt bs=4 count=1 2>/dev/null; /t/dd if=/dev/zero of=big1 bs=1M count=0 seek=5 2>/dev/null; /bb/stat -c '%s %b' big1; rm big1
+dd notrunc	/t/dd if=a.txt of=big.txt bs=4 count=1 conv=notrunc 2>/dev/null; /t/dd if=a.txt of=a.txt bs=4 count=1 conv=notrunc 2>/dev/null; /t/dd if=a.txt of=b.txt seek=2 bs=5 count=1 conv=notrunc 2>/dev/null
+dd seek cut	/t/dd if=a.txt of=big.txt bs=10 seek=1 count=1 2>/dev/null; wc -c big.txt
+dd skip	/t/dd if=a.txt skip=1 2>/dev/null; /t/dd if=a.txt bs=1 skip=5b 2>/dev/null; echo $?; /t/dd if=a.txt bs=6 skip=2 2>/dev/null; /bb/cat a.txt | /t/dd bs=6 skip=2 2>/dev/null
+dd flags	/t/dd if=a.txt count=4 iflag=count_bytes 2>/dev/null; echo; /t/dd if=a.txt skip=4 iflag=skip_bytes bs=100 2>/dev/null; /t/dd if=a.txt oflag=seek_bytes seek=3 of=qq 2>/dev/null; /t/dd if=a.txt of=b.txt oflag=append conv=notrunc 2>/dev/null; /t/dd if=a.txt skip=1 count=9 iflag=skip_bytes,count_bytes 2>/dev/null
+dd swab	/t/dd if=a.txt conv=swab 2>/dev/null; printf abc | /t/dd conv=swab 2>/dev/null
+dd ucase	/t/dd if=a.txt conv=ucase 2>/dev/null
+dd fullblock	(printf 12; /bb/sleep 0.2; printf 34; /bb/sleep 0.2; printf 56) | /t/dd bs=4 count=1 iflag=fullblock 2>/dev/null; echo; (printf 12; /bb/sleep 0.2; printf 34) | /t/dd bs=4 count=1 2>/dev/null
+dd in place	/t/dd if=b.txt of=b.txt bs=4 conv=notrunc 2>/dev/null; /t/dd if=big.txt of=copy bs=4k conv=fsync 2>/dev/null
+dd none	/t/dd if=nope; echo $?; /t/dd if=a.txt of=dir; echo $?; /t/dd if=a.txt of=nodir/x; echo $?; /t/dd if=dir 2>/dev/null; echo $?
+dd bad	/t/dd bs=0 if=a.txt; echo $?; /t/dd bs=x; echo $?; /t/dd conv=nothing; echo $?; /t/dd count=-1; echo $?
+dd bad name	/t/dd if2=x
+dd x	/t/dd if=a.txt bs=2x3 count=1 2>/dev/null; echo $?
+dd suffix	for b in 1k 1K 1kB 2b 3w 1M 1MB 10c; do /t/dd if=/dev/zero bs=$b count=1 2>/dev/null | wc -c; done
+dd full	/t/dd if=/dev/zero of=/dev/full bs=1k count=2 2>/dev/null; echo $?; mkdir m; /bb/mount -t tmpfs -o size=8k q m; /t/dd if=/dev/zero of=m/f bs=3k count=9 2>/dev/null; echo $?; /bb/umount m
+dd device	/t/dd if=/dev/zero of=/dev/null bs=1M count=200 2>/dev/null; echo $?; /t/dd if=/dev/urandom bs=16 count=1 2>/dev/null | wc -c
+chroot	/t/chroot / /bb/echo hi; /t/chroot nodir; echo $?; /t/chroot / nocmd; echo $?; mkdir r; /bb/cp /bin/busybox r/b; mkdir r/lib; /bb/cp /lib/ld-musl* r/lib/; /t/chroot r /b pwd; /t/chroot r /b ls /; rm -r r
+chroot bad	/t/chroot nodir /bb/true 2>/dev/null; [ $? != 0 ] && echo no
+chroot none	/t/chroot

@@ -176,7 +176,7 @@ pub fn base_pending(o: &MkfsOptions, size: u64) -> MemDevice {
         fs.sync().unwrap();
     }
     let fl: Vec<usize> = rec.log.iter().enumerate().filter(|(_, e)| matches!(e, Ev::Flush)).map(|(i, _)| i).collect();
-    let cut = fl[fl.len() - 2] + 1;
+    let cut = fl[fl.len() - 1] + 1;
     let mut img = start;
     for e in &rec.log[..cut] {
         if let Ev::W(off, data) = e {

@@ -2,7 +2,10 @@
 
 use crate::*;
 use std::io;
+use std::cell::RefCell;
 use std::os::unix::io::AsRawFd;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 extern "C" {
     fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
@@ -74,7 +77,7 @@ fn connector_modes(file: &std::fs::File, connector: u32) -> io::Result<(GetConne
     Ok((gc, modes, cencs))
 }
 
-fn call<T>(f: &std::fs::File, req: u32, arg: &mut T) -> io::Result<()> {
+pub(crate) fn call<T>(f: &std::fs::File, req: u32, arg: &mut T) -> io::Result<()> {
     // SAFETY: `arg` is a #[repr(C)] struct of exactly the size encoded in `req` (checked against
     // the kernel's numbers in the tests); the kernel reads and writes only inside it, and any
     // pointers it carries point into buffers that outlive the call.
@@ -85,9 +88,52 @@ fn call<T>(f: &std::fs::File, req: u32, arg: &mut T) -> io::Result<()> {
     Ok(())
 }
 
+/// The open card, shared by the screens shown on it: whoever reads its events keeps the others' for them.
+pub(crate) struct Card {
+    pub(crate) file: std::fs::File,
+    /// CRTCs whose flips are done and not yet asked about.
+    done: RefCell<Vec<u32>>,
+}
+
+impl Card {
+    /// Reads the events there are (the file has something to read, or this waits).
+    fn read(&self) {
+        let mut buf = [0u8; 1024];
+        let n = std::io::Read::read(&mut &self.file, &mut buf).unwrap_or(0);
+        let mut done = self.done.borrow_mut();
+        for crtc in crate::flips_done(&buf[..n]) {
+            // one flip at a time on a CRTC, so once is enough
+            if !done.contains(&crtc) {
+                done.push(crtc);
+            }
+        }
+    }
+
+    /// Whether `crtc`'s flip is done; asked once for each.
+    fn take(&self, crtc: u32) -> bool {
+        let mut done = self.done.borrow_mut();
+        let at = done.iter().position(|&c| c == crtc || c == 0);
+        at.map(|i| done.swap_remove(i)).is_some()
+    }
+
+    /// The connectors and CRTCs the card has.
+    pub(crate) fn parts(&self) -> io::Result<(Vec<u32>, Vec<u32>)> {
+        let mut res = CardRes::default();
+        call(&self.file, GETRESOURCES, &mut res)?;
+        let mut crtcs = vec![0u32; res.count_crtcs as usize];
+        let mut conns = vec![0u32; res.count_connectors as usize];
+        // the lists not wanted: no room for them, so none are written
+        let mut res = CardRes { crtc_id_ptr: crtcs.as_mut_ptr() as u64, count_crtcs: crtcs.len() as u32, connector_id_ptr: conns.as_mut_ptr() as u64, count_connectors: conns.len() as u32, ..Default::default() };
+        call(&self.file, GETRESOURCES, &mut res)?;
+        crtcs.truncate(res.count_crtcs as usize);
+        conns.truncate(res.count_connectors as usize);
+        Ok((conns, crtcs))
+    }
+}
+
 /// The screen being drawn: its mode and a mapped framebuffer of `width` x `height` XRGB8888.
 pub struct Screen {
-    file: std::fs::File,
+    card: Rc<Card>,
     pub width: usize,
     pub height: usize,
     /// Bytes from one row to the next.
@@ -121,65 +167,85 @@ impl Screen {
     /// (the boot screen to the desktop). A picture of another size is not used.
     pub fn open_with(path: &str, first: Option<&[u32]>) -> io::Result<Screen> {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-        let mut res = CardRes::default();
-        call(&file, GETRESOURCES, &mut res)?;
-        let mut crtcs = vec![0u32; res.count_crtcs as usize];
-        let mut conns = vec![0u32; res.count_connectors as usize];
-        let mut encs = vec![0u32; res.count_encoders as usize];
-        let mut fbs = vec![0u32; res.count_fbs as usize];
-        res.crtc_id_ptr = crtcs.as_mut_ptr() as u64;
-        res.connector_id_ptr = conns.as_mut_ptr() as u64;
-        res.encoder_id_ptr = encs.as_mut_ptr() as u64;
-        res.fb_id_ptr = fbs.as_mut_ptr() as u64;
-        call(&file, GETRESOURCES, &mut res)?;
+        let card = Rc::new(Card { file, done: RefCell::new(Vec::new()) });
+        let (conns, crtcs) = card.parts()?;
         for &c in &conns {
-            let (gc, modes, cencs) = connector_modes(&file, c)?;
-            if gc.connection != CONNECTED || modes.is_empty() {
-                continue;
+            if let Some(s) = Screen::on(&card, c, &crtcs, 0, first)? {
+                return Ok(s);
             }
-            let even = driver_name(&file).is_some_and(|d| crate::WIDTH_IN_EIGHTS_DRIVERS.contains(&d.as_str()));
-            let Some(listed) = pick_mode(&modes) else { continue };
-            let mode = if even { crate::width_in_eights(listed) } else { listed };
-            // the CRTC: the encoder's current one, else the first it can drive
-            let mut crtc = 0;
-            for &e in cencs.iter().chain(std::iter::once(&gc.encoder_id)) {
-                if e == 0 {
-                    continue;
-                }
-                let mut ge = GetEncoder { encoder_id: e, ..Default::default() };
-                if call(&file, GETENCODER, &mut ge).is_err() {
-                    continue;
-                }
-                crtc = if ge.crtc_id != 0 { ge.crtc_id } else { crtcs.iter().enumerate().find(|(i, _)| ge.possible_crtcs & (1 << i) != 0).map(|(_, c)| *c).unwrap_or(0) };
-                if crtc != 0 {
-                    break;
-                }
-            }
-            if crtc == 0 {
-                continue;
-            }
-            let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
-            let b = buffer(&file, w, h)?;
-            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None, dark: false, even, listed: (listed.hdisplay, listed.vdisplay) };
-            s.pixels_mut().fill(0);
-            if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
-                let (pitch, wu) = (s.pitch, w as usize);
-                let fb = s.pixels_mut();
-                for (y, row) in p.chunks_exact(wu).enumerate() {
-                    for (x, v) in row.iter().enumerate() {
-                        let at = y * pitch + x * 4;
-                        if let Some(d) = fb.get_mut(at..at + 4) {
-                            d.copy_from_slice(&v.to_le_bytes());
-                        }
+        }
+        Err(io::Error::new(io::ErrorKind::NotFound, "no connected screen with a mode and a CRTC"))
+    }
+
+    /// The connectors that have a screen plugged in now, but for this one's.
+    pub fn others(&self) -> io::Result<Vec<u32>> {
+        let (conns, _) = self.card.parts()?;
+        Ok(conns.into_iter().filter(|&c| c != self.connector && connector_modes(&self.card.file, c).is_ok_and(|(gc, modes, _)| gc.connection == CONNECTED && !modes.is_empty())).collect())
+    }
+
+    /// The screen on `connector` (of [`Screen::others`]) beside this one, black, in its preferred
+    /// mode: drawn and flipped on its own; the two share the card's file. [`Screen::end`] when it is
+    /// pulled out.
+    pub fn open_other(&self, connector: u32) -> io::Result<Screen> {
+        let (_, crtcs) = self.card.parts()?;
+        Screen::on(&self.card, connector, &crtcs, self.crtc, None)?.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no screen there, or no CRTC left for it"))
+    }
+
+    /// This screen off, and its buffers given back.
+    pub fn end(mut self) {
+        self.wait_flip(100);
+        let mut set = Crtc { crtc_id: self.crtc, ..Default::default() };
+        let _ = call(&self.card.file, SETCRTC, &mut set);
+        if let Some(f) = self.flip.take() {
+            self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
+        }
+        self.free(self.handle, self.fb_id, self.pixels, self.size);
+        self.card.take(self.crtc);
+    }
+
+    /// The screen on connector `c` shown black (or `first`), on a CRTC other than `taken`. None: nothing is plugged in
+    /// there, or no CRTC is left for it.
+    fn on(card: &Rc<Card>, c: u32, crtcs: &[u32], taken: u32, first: Option<&[u32]>) -> io::Result<Option<Screen>> {
+        let file = &card.file;
+        let (gc, modes, cencs) = connector_modes(file, c)?;
+        if gc.connection != CONNECTED {
+            return Ok(None);
+        }
+        let even = driver_name(file).is_some_and(|d| crate::WIDTH_IN_EIGHTS_DRIVERS.contains(&d.as_str()));
+        let Some(listed) = pick_mode(&modes) else { return Ok(None) };
+        let mode = if even { crate::width_in_eights(listed) } else { listed };
+        // the CRTC: the encoder's current one, else the first it can drive
+        let free = |c: u32| c != 0 && c != taken;
+        let crtc = cencs.iter().chain(std::iter::once(&gc.encoder_id)).filter(|&&e| e != 0).find_map(|&e| {
+            let mut ge = GetEncoder { encoder_id: e, ..Default::default() };
+            call(file, GETENCODER, &mut ge).ok()?;
+            let can = crtcs.iter().enumerate().take(32).filter(|(i, _)| ge.possible_crtcs & (1 << i) != 0).map(|(_, c)| *c);
+            std::iter::once(ge.crtc_id).chain(can).find(|&c| free(c))
+        });
+        let Some(crtc) = crtc else { return Ok(None) };
+        let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
+        let b = buffer(file, w, h)?;
+        let mut s = Screen { card: card.clone(), width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None, dark: false, even, listed: (listed.hdisplay, listed.vdisplay) };
+        s.pixels_mut().fill(0);
+        if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
+            let (pitch, wu) = (s.pitch, w as usize);
+            let fb = s.pixels_mut();
+            for (y, row) in p.chunks_exact(wu).enumerate() {
+                for (x, v) in row.iter().enumerate() {
+                    let at = y * pitch + x * 4;
+                    if let Some(d) = fb.get_mut(at..at + 4) {
+                        d.copy_from_slice(&v.to_le_bytes());
                     }
                 }
             }
-            let mut conn = [c];
-            let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: crtc, fb_id: s.fb_id, mode_valid: 1, mode, ..Default::default() };
-            call(&s.file, SETCRTC, &mut set)?;
-            return Ok(s);
         }
-        Err(io::Error::new(io::ErrorKind::NotFound, "no connected screen with a mode and a CRTC"))
+        let mut conn = [c];
+        let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: crtc, fb_id: s.fb_id, mode_valid: 1, mode, ..Default::default() };
+        if let Err(e) = call(&card.file, SETCRTC, &mut set) {
+            s.free(s.handle, s.fb_id, s.pixels, s.size);
+            return Err(e);
+        }
+        Ok(Some(s))
     }
 
     /// Gives the screen to another program (phai-splash to phai-display): this one is no longer
@@ -187,18 +253,18 @@ impl Screen {
     /// until then: when the last file of the card closes, the kernel puts its text console back.
     pub fn drop_master(&self) -> io::Result<()> {
         let mut none = 0u8;
-        call(&self.file, DROP_MASTER, &mut none)
+        call(&self.card.file, DROP_MASTER, &mut none)
     }
 
     /// The modes the screen offers now (the kernel asks the screen again).
     pub fn modes(&self) -> io::Result<Vec<ModeInfo>> {
-        Ok(connector_modes(&self.file, self.connector)?.1)
+        Ok(connector_modes(&self.card.file, self.connector)?.1)
     }
 
     /// The screen's size in millimetres, as its EDID told the kernel (0 x 0 when it did not say:
     /// a projector, some VMs).
     pub fn size_mm(&self) -> io::Result<(u32, u32)> {
-        let gc = connector_modes(&self.file, self.connector)?.0;
+        let gc = connector_modes(&self.card.file, self.connector)?.0;
         Ok((gc.mm_width, gc.mm_height))
     }
 
@@ -221,12 +287,12 @@ impl Screen {
         let listed = (mode.hdisplay, mode.vdisplay);
         let mode = self.shown(mode);
         let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
-        let b = buffer(&self.file, w, h)?;
+        let b = buffer(&self.card.file, w, h)?;
         // SAFETY: the mapping `buffer` just made, `b.size` bytes.
         unsafe { std::slice::from_raw_parts_mut(b.pixels, b.size) }.fill(0);
         let mut conn = [self.connector];
         let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: b.fb_id, mode_valid: 1, mode, ..Default::default() };
-        if let Err(e) = call(&self.file, SETCRTC, &mut set) {
+        if let Err(e) = call(&self.card.file, SETCRTC, &mut set) {
             self.free(b.handle, b.fb_id, b.pixels, b.size);
             return Err(e);
         }
@@ -247,7 +313,7 @@ impl Screen {
         if self.flip.is_some() {
             return Ok(());
         }
-        let back = buffer(&self.file, self.width as u32, self.height as u32)?;
+        let back = buffer(&self.card.file, self.width as u32, self.height as u32)?;
         if back.pitch != self.pitch {
             self.free(back.handle, back.fb_id, back.pixels, back.size);
             return Err(io::Error::other("the second buffer's rows differ"));
@@ -263,7 +329,7 @@ impl Screen {
         let Some(f) = self.flip.take() else { return };
         let mut conn = [self.connector];
         let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: self.fb_id, mode_valid: 1, mode: self.mode, ..Default::default() };
-        let _ = call(&self.file, SETCRTC, &mut set);
+        let _ = call(&self.card.file, SETCRTC, &mut set);
         self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
     }
 
@@ -278,7 +344,7 @@ impl Screen {
         if off {
             self.wait_flip(100);
             let mut set = Crtc { crtc_id: self.crtc, ..Default::default() };
-            call(&self.file, SETCRTC, &mut set)?;
+            call(&self.card.file, SETCRTC, &mut set)?;
         } else {
             self.crtc_on()?;
         }
@@ -308,7 +374,7 @@ impl Screen {
     fn crtc_on(&mut self) -> io::Result<()> {
         let mut conn = [self.connector];
         let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: self.fb_id, mode_valid: 1, mode: self.mode, ..Default::default() };
-        call(&self.file, SETCRTC, &mut set)?;
+        call(&self.card.file, SETCRTC, &mut set)?;
         if let Some(f) = self.flip.as_mut() {
             // no flip is on its way to a CRTC just set; the next picture is drawn whole
             f.pending = false;
@@ -324,27 +390,17 @@ impl Screen {
 
     /// Whether a screen other than this one is connected (a laptop on a desk with a monitor).
     pub fn others_connected(&self) -> bool {
-        let mut res = CardRes::default();
-        if call(&self.file, GETRESOURCES, &mut res).is_err() {
-            return false;
-        }
-        let mut crtcs = vec![0u32; res.count_crtcs as usize];
-        let mut conns = vec![0u32; res.count_connectors as usize];
-        let mut encs = vec![0u32; res.count_encoders as usize];
-        let mut fbs = vec![0u32; res.count_fbs as usize];
-        res.crtc_id_ptr = crtcs.as_mut_ptr() as u64;
-        res.connector_id_ptr = conns.as_mut_ptr() as u64;
-        res.encoder_id_ptr = encs.as_mut_ptr() as u64;
-        res.fb_id_ptr = fbs.as_mut_ptr() as u64;
-        if call(&self.file, GETRESOURCES, &mut res).is_err() {
-            return false;
-        }
-        conns.iter().take(res.count_connectors as usize).filter(|&&c| c != self.connector).any(|&c| connector_modes(&self.file, c).is_ok_and(|(gc, _, _)| gc.connection == CONNECTED))
+        self.others().is_ok_and(|o| !o.is_empty())
     }
 
     /// The card's file, to wait on with the rest (its events: a flip done).
     pub fn fd(&self) -> i32 {
-        self.file.as_raw_fd()
+        self.card.file.as_raw_fd()
+    }
+
+    /// A plane over this screen for a film's picture, when the card has one (plane.rs).
+    pub fn film(&self) -> Option<crate::plane::FilmPlane> {
+        crate::plane::FilmPlane::find(&self.card, self.crtc)
     }
 
     /// Whether a flip was asked for and is not done yet (no new picture may be drawn).
@@ -378,23 +434,20 @@ impl Screen {
 
     /// Waits at most `ms` for the flip asked for to be done; true when no flip is waiting.
     pub fn wait_flip(&mut self, ms: i32) -> bool {
-        let fd = self.file.as_raw_fd();
-        let Some(f) = self.flip.as_mut() else { return true };
-        if !f.pending {
-            return true;
+        let Some(f) = self.flip.as_mut().filter(|f| f.pending) else { return true };
+        let until = Instant::now() + Duration::from_millis(ms.max(0) as u64);
+        // another screen's events may come first: read, kept for it
+        while !self.card.take(self.crtc) {
+            let left = until.saturating_duration_since(Instant::now()).as_millis() as i32;
+            let mut p = PollFd { fd: self.card.file.as_raw_fd(), events: 1, revents: 0 };
+            // SAFETY: one pollfd, alive for the call.
+            if unsafe { poll(&mut p, 1, left) } <= 0 {
+                return false;
+            }
+            self.card.read();
         }
-        let mut p = PollFd { fd, events: 1, revents: 0 };
-        // SAFETY: one pollfd, alive for the call.
-        if unsafe { poll(&mut p, 1, ms) } <= 0 {
-            return false;
-        }
-        let mut buf = [0u8; 1024];
-        // the file has something to read (poll): the kernel's events
-        let n = std::io::Read::read(&mut &self.file, &mut buf).unwrap_or(0);
-        if n > 0 && crate::flips_done(&buf[..n]) > 0 {
-            f.pending = false;
-        }
-        !f.pending
+        f.pending = false;
+        true
     }
 
     /// Shows what was drawn, `changed` (x, y, w, h) being what changed: flipping, the back buffer
@@ -409,8 +462,10 @@ impl Screen {
             let (x, y, w, h) = changed;
             return self.flush_rect(x.max(0) as u16, y.max(0) as u16, w.max(0) as u16, h.max(0) as u16);
         };
+        // the word of a flip that a mode set since cut short is not this one's
+        self.card.take(self.crtc);
         let mut pf = PageFlip { crtc_id: self.crtc, fb_id: f.back.fb_id, flags: PAGE_FLIP_EVENT, ..Default::default() };
-        match call(&self.file, PAGE_FLIP, &mut pf) {
+        match call(&self.card.file, PAGE_FLIP, &mut pf) {
             Ok(()) => {
                 // the back is shown at the next refresh: the two trade places
                 let f = self.flip.as_mut().expect("flipping");
@@ -450,9 +505,9 @@ impl Screen {
         // SAFETY: a mapping made by `buffer`, `size` bytes, no longer referenced by the Screen.
         unsafe { munmap(pixels, size) };
         let mut id = fb_id;
-        let _ = call(&self.file, RMFB, &mut id);
+        let _ = call(&self.card.file, RMFB, &mut id);
         let mut h = handle;
-        let _ = call(&self.file, DESTROY_DUMB, &mut h);
+        let _ = call(&self.card.file, DESTROY_DUMB, &mut h);
     }
 
     /// The framebuffer's bytes: `height` rows of `pitch` bytes, 4 a pixel (B, G, R, unused).
@@ -465,7 +520,7 @@ impl Screen {
     /// directly answer ENOSYS, which is fine).
     pub fn flush(&self) -> io::Result<()> {
         let mut d = FbDirty { fb_id: self.fb_id, ..Default::default() };
-        match call(&self.file, DIRTYFB, &mut d) {
+        match call(&self.card.file, DIRTYFB, &mut d) {
             Err(e) if e.raw_os_error() == Some(38) => Ok(()),
             r => r,
         }
@@ -476,7 +531,7 @@ impl Screen {
         // struct drm_clip_rect: x1, y1, x2, y2 (u16)
         let mut clip = [x, y, x.saturating_add(w), y.saturating_add(h)];
         let mut d = FbDirty { fb_id: self.fb_id, num_clips: 1, clips_ptr: clip.as_mut_ptr() as u64, ..Default::default() };
-        match call(&self.file, DIRTYFB, &mut d) {
+        match call(&self.card.file, DIRTYFB, &mut d) {
             Err(e) if e.raw_os_error() == Some(38) => Ok(()),
             r => r,
         }

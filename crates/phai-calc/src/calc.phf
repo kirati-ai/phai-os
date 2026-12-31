@@ -8,6 +8,7 @@ format = 1
 name = "Calc"
 title = "เครื่องคิดเลขไผ่ · Phai Calculator"
 size = [580, 340]
+opens = "own"
 platform = "phai"
 
 [[control]]

@@ -1,0 +1,43 @@
+# SetupAddress (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งระบบปฏิบัติการไผ่
+form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# ที่อยู่ของเครื่องนี้
+title.Text = This server's address
+# เครื่องอื่นหาเซิร์ฟเวอร์จากที่อยู่นี้ จึงไม่ควรเปลี่ยน
+line.Text = Other computers find the server at it, so it should not change
+# IP คงที่ (แนะนำ)
+fixed.Text = Fixed IP (recommended)
+# อัตโนมัติ (DHCP)
+auto.Text = Automatic (DHCP)
+# IP
+address_label.Text = IP
+# เช่น 192.168.1.10
+address.Text = e.g. 192.168.1.10
+# Subnet
+mask_label.Text = Subnet
+# เช่น 255.255.255.0
+mask.Text = e.g. 255.255.255.0
+# Gateway
+gateway_label.Text = Gateway
+# เช่น 192.168.1.1
+gateway.Text = e.g. 192.168.1.1
+# DNS
+dns_label.Text = DNS
+# เช่น 192.168.1.1
+dns.Text = e.g. 192.168.1.1
+# ใช้กับ{card}
+card.Text = For {card}
+# ย้อนกลับ
+back.Text = Back
+# ถัดไป
+next.Text = Next

@@ -95,7 +95,10 @@ pub(crate) static TRYING: Mutex<()> = Mutex::new(());
 /// The lock above, taken; a test that panicked while holding it does not stop the next.
 #[cfg(test)]
 pub(crate) fn trying() -> std::sync::MutexGuard<'static, ()> {
-    TRYING.lock().unwrap_or_else(|e| e.into_inner())
+    let held = TRYING.lock().unwrap_or_else(|e| e.into_inner());
+    // whatever look the test before it left (a light one turned the glass white under `behind`'s)
+    phai_surface::look::set(None, 12, None);
+    held
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
@@ -140,8 +143,8 @@ const MOST_BYTES: u64 = 64 << 20;
 /// still answers at once).
 const MOST_LOOKED: usize = 4000;
 
-/// What is worn before anyone chooses, on the CD and installed: the bamboo grove, Phai's original, swaying
-/// (the owner, 2026-12-23: "เปลี่ยนเป็นป่าไผ่เลย"). The lake and the others are there to choose.
+/// What is worn before anyone chooses, on the CD and installed: the bamboo grove, Phai's original, standing
+/// still (the owner, 2026-12-23: "เปลี่ยนเป็นป่าไผ่เลย"; 2026-12-27, of its sway: "ใช่มันลายตา"). The lake and the others are there to choose.
 pub fn first_look() -> Look {
     Look::default()
 }
@@ -868,7 +871,7 @@ mod tests {
     #[test]
     fn nothing_chosen_is_the_grove() {
         assert_eq!(first_look().wallpaper, Wallpaper::Grove);
-        assert!(first_look().wind, "it sways");
+        assert!(first_look().wind, "it moves on the login page until someone turns that off");
         for l in [Look::default(), Look::parse(""), Look::parse("theme =\nmode = ???\n"), Look::parse("theme = no-such-theme\n")] {
             assert_eq!((l.theme.as_str(), l.mode, l.wallpaper), ("grove", Mode::Dark, Wallpaper::Grove), "{l:?}");
             for hour in [0, 12, 23] {

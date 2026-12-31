@@ -1,0 +1,214 @@
+# The installer's page 3 of 4, after the person: the code from the phone. setup.rs fills it (the QR, the secret).
+format = 1
+
+[form]
+name = "SetupTwoStep"
+title = "ติดตั้งระบบปฏิบัติการไผ่"
+size = [640, 450]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+font_size = 10
+bounds = [48, 16, 64, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick1"
+class = "success"
+image = "yes-16"
+bounds = [28, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+font_size = 10
+bounds = [144, 16, 76, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick2"
+class = "success"
+image = "yes-16"
+bounds = [124, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center"
+font_size = 10
+bold = true
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ยืนยันตัวตนด้วยมือถือ"
+font_size = 15
+bold = true
+bounds = [24, 48, 510, 30]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "must"
+class = "card warning"
+bounds = [24, 88, 592, 54]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "must_icon"
+class = "warning"
+image = "shield-24"
+bounds = [38, 103, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "must_line"
+text = "ต้องยืนยันด้วยรหัสจากมือถือเท่านั้น จึงจะใช้เครื่องนี้ได้\nควรยืนยันด้วยรหัสจากมือถือ เครื่องนี้จึงจะปลอดภัย"
+class = "warning"
+font_size = 11
+bold = true
+bounds = [74, 92, 530, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "must_note"
+text = "รหัสผ่านอย่างเดียวเข้าไม่ได้ ขั้นนี้ข้ามไม่ได้\nใครรู้รหัสผ่านก็แก้เครื่องนี้ไม่ได้ ถ้าไม่มีมือถือของเจ้าของ"
+font_size = 10
+bounds = [74, 116, 530, 20]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "qr"
+bounds = [24, 154, 204, 204]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step_app"
+text = "1. ลงแอปนี้ในมือถือ (ฟรี)"
+font_size = 11
+bold = true
+bounds = [246, 152, 370, 22]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "apps"
+text = "Google Authenticator หรือ Microsoft Authenticator"
+class = "dim"
+font_size = 10
+bounds = [246, 174, 370, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step_scan"
+text = "2. ในแอปกด + แล้วสแกนรูปนี้"
+font_size = 11
+bold = true
+bounds = [246, 204, 370, 22]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "l_secret"
+text = "สแกนไม่ได้ ให้พิมพ์รหัสนี้ในแอป"
+class = "dim"
+font_size = 10
+bounds = [246, 226, 370, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "secret"
+text = ""
+font_size = 10
+bounds = [246, 246, 370, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step_code"
+text = "3. พิมพ์เลข 6 หลักที่แอปแสดง"
+font_size = 11
+bold = true
+bounds = [246, 278, 370, 22]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "code"
+text = "เลข 6 หลัก"
+bounds = [246, 304, 150, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "warning"
+font_size = 10
+bounds = [246, 342, 370, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "back"
+text = "ย้อนกลับ"
+bounds = [20, 396, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "skip"
+text = "ไว้ทีหลัง"
+bounds = [340, 396, 124, 34]
+anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "next"
+text = "ยืนยัน\nแก้นาฬิกา"
+class = "primary"
+bounds = [476, 396, 144, 34]
+anchor = "right bottom"

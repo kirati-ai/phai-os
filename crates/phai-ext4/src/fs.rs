@@ -241,6 +241,9 @@ pub struct Fs<D: BlockDevice> {
     pub(crate) cache: Cache,
     pub(crate) rw: bool,
     pub(crate) ro_reason: Option<&'static str>,
+    /// What the groups say is free, when the disk is only read: the superblock's totals may be behind (`add_up_free`), and are
+    /// not mended there.
+    totals: Option<(u64, u32)>,
     pub(crate) journal: Option<Journal>,
     pub(crate) pending_free: List<(u64, u64)>,
     pub(crate) dirty_groups: BTreeSet<u32>,
@@ -257,6 +260,10 @@ pub struct Fs<D: BlockDevice> {
     pub(crate) next_gen: u32,
     /// By group: no inode below this index is free (a hint, so allocation does not rescan). None for a group not looked at.
     pub(crate) inode_hint: BTreeMap<u32, u32>,
+    /// The group whose inode table was asked for last, and where that table begins: asked at every look at an inode.
+    pub(crate) table_of: Option<(u32, u64)>,
+    /// The room for one inode's bytes while its file is read, kept from read to read; nothing in it counts between them.
+    hand: Vec<u8>,
     pub(crate) commit_every: usize,
     tables_limit: usize,
     pub(crate) replayed: usize,
@@ -309,6 +316,7 @@ impl<D: BlockDevice> Fs<D> {
             cache: Cache::new(bs, opts.cache_blocks),
             rw: false,
             ro_reason,
+            totals: None,
             journal: None,
             pending_free: List::new(),
             dirty_groups: BTreeSet::new(),
@@ -319,6 +327,8 @@ impl<D: BlockDevice> Fs<D> {
             journal_blocks: BTreeMap::new(),
             next_gen: (opts.time.sec as u32).wrapping_mul(2_654_435_761) | 1,
             inode_hint: BTreeMap::new(),
+            table_of: None,
+            hand: Vec::new(),
             commit_every: opts.commit_every,
             tables_limit: opts.tables_limit,
             replayed: 0,
@@ -391,6 +401,7 @@ impl<D: BlockDevice> Fs<D> {
             fs.ro_reason = fs.ro_reason.or(why);
             fs.journal = Some(j);
             fs.cache.clear();
+            fs.table_of = None;
             // The replay may have changed the superblock: read it again through the overlay.
             let mut raw = alloc::vec![0u8; 1024];
             if fs.cache.overlay.contains_key(&fs.sb.sb_blk) {
@@ -401,6 +412,7 @@ impl<D: BlockDevice> Fs<D> {
                 }
                 raw.copy_from_slice(&b[off..off + 1024]);
                 fs.cache.clear();
+                fs.table_of = None;
             } else {
                 fs.dev.read_at(1024, &mut raw).map_err(|_| Error::Io)?;
             }
@@ -432,6 +444,7 @@ impl<D: BlockDevice> Fs<D> {
                 }
                 fs.check_journal_bitmap(what)?;
                 fs.cache.clear();
+                fs.table_of = None;
             }
             if let Some(next) = replay_pending {
                 if fs.ro_reason.is_none() && what != Open::Look {
@@ -489,6 +502,9 @@ impl<D: BlockDevice> Fs<D> {
             p16(sb, S_MNT_COUNT, mc.wrapping_add(1));
             p32(sb, S_MTIME, now.sec as u32);
             p32(sb, S_WTIME, now.sec as u32);
+            if what == Open::Use {
+                fs.add_up_free()?;
+            }
             fs.write_dirty_home()?;
             let dev = &mut fs.dev;
             if let Some(j) = fs.journal.as_mut() {
@@ -518,6 +534,9 @@ impl<D: BlockDevice> Fs<D> {
                     }
                 }
             }
+        }
+        if what == Open::Use && !fs.rw {
+            fs.totals = Some(fs.groups_free().map(|(b, i)| (b, i as u32))?);
         }
         Ok(fs)
     }
@@ -652,6 +671,11 @@ impl<D: BlockDevice> Fs<D> {
         self.dev
     }
 
+    /// The device, to look at (for tests).
+    pub fn device(&self) -> &D {
+        &self.dev
+    }
+
     /// Why the file system is read-only, or `None` when it can be written.
     pub fn read_only_reason(&self) -> Option<&'static str> {
         if self.rw { None } else { self.ro_reason.or(Some("an earlier write failed")) }
@@ -715,6 +739,9 @@ impl<D: BlockDevice> Fs<D> {
     }
 
     pub fn free_counts(&mut self) -> Result<(u64, u32)> {
+        if let Some(t) = self.totals {
+            return Ok(t);
+        }
         let (blk, off) = (self.sb.sb_blk, self.sb.sb_off);
         let is64 = self.sb.is64();
         let b = &self.cache.get(&mut self.dev, blk)?[off..off + 1024];
@@ -794,6 +821,7 @@ impl<D: BlockDevice> Fs<D> {
 
     /// A group descriptor's bytes to change (its checksum is set at commit).
     pub(crate) fn gd_mut(&mut self, g: u32) -> Result<&mut [u8]> {
+        self.table_of = None;
         let (blk, off) = self.sb.gd_loc(g);
         let ds = self.sb.desc_size as usize;
         if !self.dirty_groups.contains(&g) {
@@ -1044,6 +1072,34 @@ impl<D: BlockDevice> Fs<D> {
         Ok(gi.ib)
     }
 
+    fn groups_free(&mut self) -> Result<(u64, u64)> {
+        let (mut blocks, mut inodes) = (0u64, 0u64);
+        for g in 0..self.sb.groups {
+            let gi = self.gd(g)?;
+            blocks += u64::from(gi.free_blocks);
+            inodes += u64::from(gi.free_inodes);
+        }
+        Ok((blocks, inodes))
+    }
+
+    /// The superblock's totals of what is free, from the groups' own: whoever wrote the disk before may have kept them out of its
+    /// journal (Linux does), so that after its power cut they are behind.
+    fn add_up_free(&mut self) -> Result<()> {
+        let (blocks, inodes) = self.groups_free()?;
+        if self.free_counts()? == (blocks, inodes as u32) {
+            return Ok(());
+        }
+        let is64 = self.sb.is64();
+        let sb = self.sb_mut()?;
+        p32(sb, S_FREE_BLOCKS_LO, blocks as u32);
+        if is64 {
+            p32(sb, S_FREE_BLOCKS_HI, (blocks >> 32) as u32);
+        }
+        // Each group has no more than its inodes, and the superblock's own number of them all is 32 bits.
+        p32(sb, S_FREE_INODES, inodes as u32);
+        Ok(())
+    }
+
     fn sb_add_free_blocks(&mut self, delta: i64) -> Result<()> {
         let is64 = self.sb.is64();
         let sb = self.sb_mut()?;
@@ -1265,25 +1321,46 @@ impl<D: BlockDevice> Fs<D> {
         }
         let g = (ino - 1) / self.sb.ipg;
         let idx = ((ino - 1) % self.sb.ipg) as u64;
-        let gi = self.gd(g)?;
+        let table = match self.table_of {
+            Some((of, table)) if of == g => table,
+            _ => {
+                let table = self.gd(g)?.it;
+                self.table_of = Some((g, table));
+                table
+            }
+        };
         let byte = idx * self.sb.isz as u64;
-        Ok((gi.it + byte / self.sb.bs as u64, (byte % self.sb.bs as u64) as usize))
+        Ok((table + byte / self.sb.bs as u64, (byte % self.sb.bs as u64) as usize))
     }
 
     pub(crate) fn read_inode(&mut self, ino: u32) -> Result<Inode> {
+        Ok(Inode { ino, raw: self.inode_raw(ino)?.to_vec() })
+    }
+
+    /// An inode's bytes as they are held, its checksum right. Summed once for the bytes held, not at every look: a call on a file
+    /// asks for its inode several times. An inode past the block's 64th has no mark (none in blocks of 4 KiB with 128 bytes or
+    /// more each), and is summed each time.
+    pub(crate) fn inode_raw(&mut self, ino: u32) -> Result<&[u8]> {
         let (blk, off) = self.inode_loc(ino)?;
         let isz = self.sb.isz as usize;
         let seed = self.sb.seed;
         let meta = self.sb.meta_csum();
-        let b = self.meta(blk)?;
-        let ino_s = Inode { ino, raw: b[off..off + isz].to_vec() };
-        if meta && !ino_s.csum_ok(seed) {
-            return Err(Error::Corrupt("inode checksum"));
+        if blk >= self.sb.blocks {
+            return Err(Error::Corrupt("block number outside the file system"));
         }
-        if ino_s.raw.len() > 128 && 128 + g16(&ino_s.raw, I_EXTRA_ISIZE) as usize > isz {
+        let (b, good) = self.cache.get_marked(&mut self.dev, blk)?;
+        let raw = &b[off..off + isz];
+        let mark = 1u64.checked_shl((off / isz) as u32).unwrap_or(0);
+        if meta && *good & mark == 0 {
+            if !(Inode { ino, raw }).csum_ok(seed) {
+                return Err(Error::Corrupt("inode checksum"));
+            }
+            *good |= mark;
+        }
+        if raw.len() > 128 && 128 + g16(raw, I_EXTRA_ISIZE) as usize > isz {
             return Err(Error::Corrupt("inode extra size"));
         }
-        Ok(ino_s)
+        Ok(raw)
     }
 
     /// Whether inode `ino` is the file system's own, which no name leads to: those below the first for files (the journal's
@@ -1296,19 +1373,20 @@ impl<D: BlockDevice> Fs<D> {
 
     /// An inode that is in use (a directory entry or the caller names it).
     pub(crate) fn live_inode(&mut self, ino: u32) -> Result<Inode> {
+        Ok(Inode { ino, raw: self.live_view(ino)?.raw.to_vec() })
+    }
+
+    /// The same from the bytes held, no copy of them: what an open and a stat ask of every directory of a path.
+    pub(crate) fn live_view(&mut self, ino: u32) -> Result<Inode<&[u8]>> {
         if self.own_inode(ino) {
             return Err(Error::Corrupt("a name for the file system's own inode"));
         }
-        let i = self.read_inode(ino)?;
-        if i.mode() & S_IFMT == 0 || (i.links() == 0 && !self.open.contains_key(&ino)) {
+        let open = self.open.contains_key(&ino);
+        let i = Inode { ino, raw: self.inode_raw(ino)? };
+        if i.mode() & S_IFMT == 0 || (i.links() == 0 && !open) {
             return Err(Error::Corrupt("a name points at a free inode"));
         }
-        if i.flags() & (FL_INLINE_DATA | FL_EA_INODE) != 0 {
-            return Err(Error::Unsupported("inline data or an extended attribute inode"));
-        }
-        if i.size() > i64::MAX as u64 {
-            return Err(Error::Corrupt("a file larger than any can be"));
-        }
+        usable(&i)?;
         Ok(i)
     }
 
@@ -1336,12 +1414,27 @@ impl<D: BlockDevice> Fs<D> {
             return Ok(());
         }
         let r = self.commit();
+        self.or_stop(r)
+    }
+
+    /// What fdatasync(2) asks: every file's data on the disk, with what is needed to find it. When nothing but files' times
+    /// changed since the last commit, that is the device's own flush, and the times wait for the next one.
+    pub fn sync_data(&mut self) -> Result<()> {
+        if self.failed || !self.rw || self.cache.more || !self.pending_free.is_empty() {
+            return self.sync();
+        }
+        let r = self.dev.flush().map_err(|_| Error::Io);
+        self.or_stop(r)
+    }
+
+    fn or_stop(&mut self, r: Result<()>) -> Result<()> {
         if r.is_err() {
             // The disk's state is unknown: stop writing; the journal sets it right at the next mount.
             self.rw = false;
             self.failed = true;
             self.ro_reason = Some("a commit failed");
             self.cache.clear();
+            self.table_of = None;
             self.dirs.clear();
         }
         r
@@ -1476,37 +1569,61 @@ impl<D: BlockDevice> Fs<D> {
 
     /// An inode's attributes.
     pub fn stat(&mut self, ino: u32) -> Result<Stat> {
-        let i = self.live_inode(ino)?;
-        let kind = FileType::from_mode(i.mode());
-        Ok(Stat {
-            ino,
-            kind,
-            mode: i.mode(),
-            uid: i.uid(),
-            gid: i.gid(),
-            size: i.size(),
-            links: i.links(),
-            sectors: i.sectors(self.sb.bs),
-            atime: i.atime(),
-            mtime: i.mtime(),
-            ctime: i.ctime(),
-            crtime: i.crtime(),
-            rdev: if matches!(kind, FileType::CharDevice | FileType::BlockDevice) { i.rdev() } else { (0, 0) },
-            generation: i.generation(),
-        })
+        let bs = self.sb.bs;
+        Ok(stat_from(&self.live_view(ino)?, bs))
+    }
+
+    /// The same for a number kept from before, with the generation it had then: `None` when that inode is gone, whoever has its
+    /// place now ([`Fs::generation`] and [`Fs::stat`] in one look).
+    pub fn stat_of(&mut self, ino: u32, generation: u32) -> Result<Option<Stat>> {
+        self.stat_and(ino, generation, None)
+    }
+
+    /// The same, its bytes copied into `raw` in the one look.
+    fn stat_and(&mut self, ino: u32, generation: u32, raw: Option<&mut Vec<u8>>) -> Result<Option<Stat>> {
+        if ino == 0 || ino > self.sb.inodes || self.own_inode(ino) {
+            return Ok(None);
+        }
+        let (bs, open) = (self.sb.bs, self.open.contains_key(&ino));
+        let i = Inode { ino, raw: self.inode_raw(ino)? };
+        if i.mode() & S_IFMT == 0 || (i.links() == 0 && !open) || i.generation() != generation {
+            return Ok(None);
+        }
+        usable(&i)?;
+        if let Some(raw) = raw {
+            raw.clear();
+            raw.extend_from_slice(i.raw);
+        }
+        Ok(Some(stat_from(&i, bs)))
     }
 
     /// Reads from a regular file at `off`; gives how many bytes were read (0 at or past the end).
     /// Holes and unwritten extents read as zeros.
     pub fn read(&mut self, ino: u32, off: u64, buf: &mut [u8]) -> Result<usize> {
         let i = self.live_inode(ino)?;
+        self.read_file(&i, off, buf)
+    }
+
+    /// [`Fs::read`] of the file `ino` was when its `generation` was that, with what it is, in one look at its inode; `None`
+    /// when it is another's by now, or nobody's ([`Fs::stat_of`]).
+    pub fn read_of(&mut self, ino: u32, generation: u32, off: u64, buf: &mut [u8]) -> Result<Option<(usize, Stat)>> {
+        let mut i = Inode { ino, raw: core::mem::take(&mut self.hand) };
+        let r = match self.stat_and(ino, generation, Some(&mut i.raw)) {
+            Ok(Some(s)) => self.read_file(&i, off, buf).map(|n| Some((n, s))),
+            r => r.map(|_| None),
+        };
+        self.hand = i.raw;
+        r
+    }
+
+    fn read_file(&mut self, i: &Inode, off: u64, buf: &mut [u8]) -> Result<usize> {
         if i.is_dir() {
             return Err(Error::IsDir);
         }
         if !i.is_reg() {
             return Err(Error::Invalid);
         }
-        self.read_inode_data(&i, off, buf)
+        self.read_inode_data(i, off, buf)
     }
 
     pub(crate) fn read_inode_data(&mut self, i: &Inode, off: u64, buf: &mut [u8]) -> Result<usize> {
@@ -1613,6 +1730,37 @@ pub(crate) fn find_zero(b: &[u8], from: usize, len: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// An inode this crate can go by: its data where every other's is, its size one a file can have.
+fn usable<B: AsRef<[u8]>>(i: &Inode<B>) -> Result<()> {
+    if i.flags() & (FL_INLINE_DATA | FL_EA_INODE) != 0 {
+        return Err(Error::Unsupported("inline data or an extended attribute inode"));
+    }
+    if i.size() > i64::MAX as u64 {
+        return Err(Error::Corrupt("a file larger than any can be"));
+    }
+    Ok(())
+}
+
+fn stat_from<B: AsRef<[u8]>>(i: &Inode<B>, bs: u32) -> Stat {
+    let kind = FileType::from_mode(i.mode());
+    Stat {
+        ino: i.ino,
+        kind,
+        mode: i.mode(),
+        uid: i.uid(),
+        gid: i.gid(),
+        size: i.size(),
+        links: i.links(),
+        sectors: i.sectors(bs),
+        atime: i.atime(),
+        mtime: i.mtime(),
+        ctime: i.ctime(),
+        crtime: i.crtime(),
+        rdev: if matches!(kind, FileType::CharDevice | FileType::BlockDevice) { i.rdev() } else { (0, 0) },
+        generation: i.generation(),
+    }
 }
 
 #[cfg(test)]

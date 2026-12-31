@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod firewall;
+pub mod kernel;
 pub mod releases;
 #[cfg(unix)]
 pub mod service;
@@ -406,6 +407,13 @@ pub fn install(data: &[u8], said: &dyn Fn(Doing)) -> Result<(Update, String, pha
     said(Doing::Applying);
     apply(&u, Path::new("/"), state, None)?;
     firewall::renew(state);
+    // The programs are in place whatever comes of the kernel: the one that runs goes on with them.
+    #[cfg(unix)]
+    match kernel::take_waiting(state) {
+        Ok(Some(p)) => eprintln!("phai-update: the new kernel ({}) is tried at the next start", p.letter() as char),
+        Ok(None) => {}
+        Err(e) => eprintln!("phai-update: the new kernel is not put in: {e}"),
+    }
     Ok((u, now, before))
 }
 
@@ -498,7 +506,8 @@ fn finish(root: &Path, state: &Path, stop_after: Option<usize>) -> Result<(), Er
             return Ok(());
         }
         let from = staged.join(rel);
-        let to = root.join(rel);
+        // the kernel is not renamed into a place: it waits here, whole, and is put on the boot partition after (kernel.rs)
+        let to = if rel == Path::new(kernel::IN_UPDATE) { state.join(kernel::WAITING) } else { root.join(rel) };
         if let Some(d) = to.parent() {
             std::fs::create_dir_all(d).map_err(io(d))?;
         }

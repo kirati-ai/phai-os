@@ -12,6 +12,7 @@
 //! top when the control has no table. Never a capture, boost, beep or loopback control (a microphone
 //! turned up by itself, or feedback). The volume people move is PipeWire's (the menu bar's, wpctl).
 
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The control element's name and kind, as the kernel gives them.
@@ -195,6 +196,7 @@ pub mod abi {
 }
 
 /// The cards were set since this program started (each sign-in sets them).
+#[cfg(unix)]
 static SET: AtomicBool = AtomicBool::new(false);
 
 /// [`init_cards`] unless they were set already: for a sound from the login page before anybody signed in, when the kernel's

@@ -1,0 +1,194 @@
+ls -lt	ours: times compared to the nanosecond, BusyBox to the second
+ls dangling	ours: a link that leads nowhere is listed; BusyBox lists nothing and ends with 1
+ls newline name	POSIX: to a pipe a name goes out as its bytes are; BusyBox writes ? for the newline, and a script gets a name that is not there
+cat -n nonl	ours: the bytes are left as they are; BusyBox puts a newline where a file ends without one
+head mixed	ours: BusyBox writes an empty line for a file it could not open
+wc thai	POSIX: words are what white space divides; BusyBox counts no word of Thai letters
+wc dir	ours: BusyBox writes a line of zeros for a folder, beside the error
+touch -d date2	ours: what a date leaves out is 0; BusyBox takes the seconds from the clock
+touch -d date only	ours: a day alone is its midnight; BusyBox takes the hour from the clock
+ln -f self	POSIX: the source is never removed; BusyBox deletes the file and then fails (data lost)
+chown -RH	POSIX: with -H only a link named is followed; BusyBox changes what links inside the tree lead to
+cp over	POSIX: what is there is written over and keeps its other names; BusyBox puts a new file in place of the one name
+cp over keeps mode	POSIX: a file there keeps its rights; BusyBox gives it the source's
+cp suid	POSIX: set-user-id only with -p; BusyBox makes a program that runs as root without being asked
+cp to link	POSIX: written through a link; BusyBox replaces the link by a file
+cp to dangling	POSIX: written through a link
+cp to hard link	POSIX: the file is written, whichever of its names
+cp self by link	POSIX: source and target the same file is an error; BusyBox replaces the link by a copy
+cp into itself	ours: refused before anything is made; BusyBox copies once, then ends with 1 too
+cp into itself 2	ours: refused before anything is made; BusyBox copies once, then ends with 1 too
+cp -f ro	POSIX: what can be written is written, rights kept; -f removes only what cannot be opened
+cp -i yes	POSIX: what is there is written over, its other names with it
+cp -u newer	POSIX: what is there is written over, its other names with it
+cp to null	POSIX: a device is written to; BusyBox puts a plain file in place of /dev/null (seen: the whole machine without it)
+cp as another refused	POSIX: a file one may write is written though its folder is another's; BusyBox fails
+mv disk dir over empty	POSIX: an empty folder is taken the place of, as rename does; BusyBox fails between disks
+rm -rf link slash	ours: a link with a slash after it is refused; BusyBox removes all that is in the folder it leads to
+rm -ri some	ours: a folder something was kept in is not asked about; BusyBox asks and then fails
+rm slash on file	POSIX: a/ is not a file; BusyBox removes a
+ls -t	ours: times compared to the nanosecond, BusyBox to the second
+ls -tr	ours: times compared to the nanosecond, BusyBox to the second
+echo -E	ours: the last of -e and -E holds; BusyBox takes no notice of -E
+printf half num	POSIX: what of it is a number is written, and it ends with 1; BusyBox writes 0
+printf no num	POSIX: an operand that is not there is 0, and no error
+printf over	POSIX: the nearest number there is, and it ends with 1; BusyBox writes 0
+test nt missing	POSIX: a file there is newer than one that is not
+test paren	POSIX: (a = b -o c = c) -a x is true; BusyBox cannot read it
+seq zero	ours: a step of 0 is an error; BusyBox counts for ever
+cut -c thai	POSIX: -c counts characters; BusyBox counts bytes and cuts a Thai letter in two
+cut bad list	POSIX: fields are counted from 1, 0 is an error; BusyBox writes the whole line
+cut delim two	POSIX: the separator is one character; BusyBox takes the first and says nothing
+tr -t	ours: -t too
+tr repeat	POSIX: [x*] fills the second string; BusyBox does not know it
+tr repeat n	POSIX: [a*2] is a twice; BusyBox does not know it
+tr bad range	ours: a range the wrong way round is an error
+tr one arg	POSIX: two strings are needed
+sort -n	POSIX: a number is digits and a point; BusyBox reads 0x1f as 31
+sort -rn	POSIX: a number is digits and a point; BusyBox reads 0x1f as 31
+sort -nu	POSIX: a number is digits and a point; BusyBox reads 0x1f as 31
+sort -fu	ours: of lines alike the first is kept; which, POSIX leaves open
+paste	POSIX: a file that has ended still has its place in the line
+paste -d	POSIX: a file that has ended still has its place in the line
+paste -d many	POSIX: a file that has ended still has its place in the line, and every line its end
+paste stdin	POSIX: every line has its end; BusyBox leaves the last without
+grep dir	POSIX: a folder cannot be read as text, an error is more than 1; BusyBox says nothing and ends with 1
+grep -w retry	POSIX: foobar is not the word foo; BusyBox wrote what was not matched
+grep -r	ours: -r passes links met in a folder by, -R follows them
+grep -rh	ours: -r passes links met in a folder by, -R follows them
+grep -r here	ours: without a file -r reads this folder; BusyBox reads its input
+grep -rl	ours: a pipe or a device in a folder is passed by; BusyBox waits on it for ever
+grep brace lit	ours: a { that begins no {n,m} is a plain {
+sed nth	POSIX: the second l and those after it; BusyBox changes the first of a line with one
+sed step	ours: first~step too
+sed zero	ours: 0,/re/ may end on line 1 itself
+sed q	ours: q with a code too
+sed Q	ours: Q too
+sed w stdout	ours: w /dev/stdout goes in the order of the rest; BusyBox's lines are lost
+sed l	POSIX: l writes the line so that all of it can be seen; BusyBox's wrote nothing
+sed -i link	ours: the file a link leads to is changed, and the link stays
+sed bad ref	POSIX: \1 without a group is an error; BusyBox drops it
+sed unclosed	POSIX: a { needs its }
+sed case	ours: \u \l \U \L \E too
+sed -s	ours: -s too
+sed z cmd	ours: z too
+sed space cmd	POSIX: blanks may stand around the , of two addresses
+sed M	ours: M too
+sed -i q	ours: what q wrote is the whole file (as GNU's); BusyBox keeps the rest
+awk arith	POSIX: ^ goes to the right, 2^3^2 is 512
+awk logic	POSIX: (3 in a) and !b may stand together; BusyBox cannot read it
+awk substr edge	POSIX: places before 1 count and are empty, a half is rounded; BusyBox takes more
+awk gsub anchor	POSIX: an empty match right after another is no new one
+awk printf	POSIX: a * width; BusyBox does not know it
+awk printf big	POSIX: numbers past 32 bits are whole; BusyBox writes -2147483648
+awk printf c	ours: a number above 255 is a character of Unicode; BusyBox takes its last 8 bits
+awk getline cmd	POSIX: cmd | getline counts NR; BusyBox does not
+awk rs empty	POSIX: the newline that ends the last line of a paragraph separates no field
+awk missing file	ours: said, the rest is read, code 2; BusyBox stops there
+awk regex bracket	ours: a / in [ ] is itself; BusyBox ends the pattern there
+awk number str	POSIX: 017 is 17; BusyBox reads it as octal
+awk thai	POSIX: length, substr and index count characters; BusyBox counts bytes
+awk rand	POSIX: the first srand() answers 0
+awk div zero	ours: an error of the program is code 2; BusyBox 1
+awk bad field	ours: an error of the program is code 2; BusyBox 1
+awk bad syntax	ours: an error of the program is code 2; BusyBox 1
+awk bad func	ours: an error of the program is code 2; BusyBox 1
+awk none	ours: a usage error is code 2; BusyBox 1
+awk bad opt	ours: a usage error is code 2; BusyBox 1
+awk inc field	POSIX: $1++ + ++$1 can be read; BusyBox cannot
+find -type two	ours: -type f,l too
+find -exec fails	ours: a command that is not there is code 1; BusyBox says it and ends with 0
+find -size	POSIX: sizes are rounded up to the unit, 31 bytes are 1k; BusyBox wants 1,024 exactly
+find -user	ours: a usage error is code 2; BusyBox 1
+find -samefile	ours: -samefile too
+find -delete full	ours: what could not be removed is code 1; BusyBox 0
+find bad	ours: a usage error is code 2; BusyBox 1
+find bad arg	ours: a usage error is code 2; BusyBox 1
+find bad type	ours: a usage error is code 2; BusyBox 1
+find bad paren	ours: a usage error is code 2; BusyBox 1
+find bad exec	ours: a usage error is code 2; BusyBox 1
+find -mount	ours: -mount too
+xargs -L	POSIX: -L is by lines; BusyBox does not know it
+xargs bad opt	ours: a usage error is code 2; BusyBox 1
+id as	ours: somebody's own group stands first, for the process itself as for a name
+pwd link	POSIX: pwd is pwd -L: PWD as it stands, when it is this folder
+readlink many	ours: several links at once
+readlink -e	ours: -e, all of it must be there
+readlink -m	ours: -m, nothing need be there
+readlink -f //	ours: // at the front is one /
+stat -c bad	ours: a letter not known stays as it was written
+stat zone	ours: EST5EDT without its days has the United States' of today (summer time over in November)
+date zone	ours: EST5EDT without its days has the United States' of today (summer time over in November)
+date form k	ours: %k %l %P are written (BusyBox on musl ends the line there)
+date over	ours: 30 February is told as no date, not moved to March
+date -D %s	ours: -D takes %s
+tty -s	ours: -s says nothing
+kill -l 200	ours: 200 is no signal: told, and 1
+kill rt 40	ours: a signal in real time by its name, RTMIN+5
+pidof path	ours: a path finds what was started by it
+pgrep -x re	ours: -x with a pattern: the whole name fits it
+pgrep -l	ours: -l the name the kernel knows it by
+pgrep -a	ours: -a the whole line it was started with
+pgrep bad re	ours: a pattern that is wrong ends with 2, as in grep
+pkill -e	ours: the name the kernel knows it by
+ps -o named	ours: a header of one's own does not cut the names to its width
+ps long name	ours: the whole name the kernel gives
+ps -ef	POSIX: -f is a full listing: whose, its parent, since when, its terminal
+nohup --	POSIX: -- ends the options
+time bad	POSIX: a command that is not there is 127 (BusyBox stops with a broken memory access)
+timeout over	POSIX: 124 when the time is over
+timeout children	POSIX: 124 when the time is over, and what the command started is told to end too
+timeout bad time	POSIX: 125 when timeout itself is asked wrong
+pkill -9	ours: -f the whole line it was started with (BusyBox finds nothing and the case waits until it is stopped)
+ps bad opt	ours: a usage error is code 2; BusyBox shows them all
+renice prio only	ours: nobody named is a usage error, code 2
+du -L	POSIX: -H follows what is given, not the links inside
+install -p	ours: rights that are none are told (BusyBox gives the file 7777)
+install many	ours: several files into a folder that is not there is an error (BusyBox writes them one over another)
+install -s	ours: without strip it is an error, and nothing is put there
+cmp -l	POSIX: "%d %o %o", no padding
+cmp big	POSIX: "%d %o %o", no padding
+dd ucase	POSIX: conv=ucase and lcase
+dd x	POSIX: 2x3 is 2 times 3
+mount list	ours: -t shows those of a kind
+mount bind ro	ours: read-only when it was asked for (BusyBox leaves it open to writing and says nothing)
+mount bind keeps	ours: read-only when it was asked for, nosuid and nodev kept
+mount any name	ours: a tmpfs may have any name, a file's too
+mount dir	ours: a folder is mounted on another only with --bind
+mount nofail	ours: x- options are not told to the kernel, nofail says nothing
+mount fstab name	ours: by its name again after it was off
+mountpoint	ours: -n the name of what is mounted
+mountpoint bind	ours: a folder bound there is a mount point
+sysctl none	ours: a usage error is code 2
+sysctl -p	ours: a file that is not there is 1
+run-parts fail	ours: a folder that is not there is 1
+sums -c	ours: a line without a sum is told as such
+sums -c odd	ours: a line without a sum is told as such
+sums crlf	ours: a list with Windows' line ends is read
+sums newline	ours: a name with a line end is written \n, so that it cannot stand for a line of its own
+od -t two	ours: the columns of several kinds stand under one another
+od float	ours: as short as says it whole
+od bad	ours: a usage error is code 2; BusyBox 1
+od bad A	ours: a usage error is code 2; BusyBox 1
+diff normal	POSIX: the default output is the default format, not -u
+diff ed style	POSIX: the default output is the default format, not -u
+diff -q	ours: -s tells of a file's other name too
+diff dirs	POSIX: "Only in %s: %s" with the folder it is in
+diff kinds	POSIX: "File %s is a %s while file %s is a %s"
+diff links	ours: --no-dereference compares what links say
+mount flags	ours: umount takes the name it was mounted from
+sysctl -e -p	ours: without -e a key that is not there is 1
+tar c none	ours: a usage error is code 2; BusyBox 1
+tar t bad	ours: a block of zeros is an archive's end: an empty one, 0
+tar x some	ours: a name that a pattern met is not told as missing
+tar O	ours: with -O the names go to stderr, never among what is in the files
+tar strip	ours: a name of which nothing is left is not said
+tar two	ours: a usage error is code 2; BusyBox 1
+tar cut	ours: half a file is taken away, and a list cut short is 1
+tar dev	ours: a device's numbers in its size's place
+tar hostile	ours: never through a link the archive made that leads out (BusyBox makes a folder there and tells nothing)
+tar unknown	ours: a usage error is code 2; BusyBox 1 and an empty file
+gzip	ours: owner, rights and times are kept, as compress has it in POSIX; the size of the same data differs a little
+gzip bad	ours: a folder is refused before anything is written; a .gz is left as it is
+gzip link	ours: times are kept; the size of the same data differs a little
+timeout 0	POSIX: 0 is without a limit

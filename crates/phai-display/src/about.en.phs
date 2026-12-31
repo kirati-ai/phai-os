@@ -9,22 +9,24 @@ name.Text = Phai OS
 gift.Text = A gift: free to use, works without the internet
 # ระบบปฏิบัติการ
 k0.Text = Operating system
+# เคอร์เนล
+k1.Text = Kernel
 # ชื่อเครื่อง
-k1.Text = Device name
+k2.Text = Device name
 # รุ่นเครื่อง
-k2.Text = Model
+k3.Text = Model
 # หน่วยประมวลผล
-k3.Text = Processor
+k4.Text = Processor
 # หน่วยความจำ
-k4.Text = Memory
+k5.Text = Memory
 # การ์ดจอ
-k5.Text = Graphics
+k6.Text = Graphics
 # จอ
-k6.Text = Screen
+k7.Text = Screen
 # ดิสก์
-k7.Text = Disk
+k8.Text = Disk
 # เปิดเครื่องมาแล้ว
-k8.Text = Up for
+k9.Text = Up for
 # บันทึกเป็นภาพ
 picture.Text = Save picture
 # คัดลอกข้อมูล

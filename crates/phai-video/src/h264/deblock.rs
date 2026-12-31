@@ -19,6 +19,7 @@ use super::pic::Picture;
 use super::slicedec::qpc_of;
 use super::tables::{ALPHA, BETA, TC0};
 use super::DbkSlice;
+use crate::simd::{self, H264Edge};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -165,7 +166,7 @@ impl Win<'_, '_> {
 /// The sets of samples along one edge (up to 16), each with its bS (0: left alone), alpha, beta
 /// and tC0.
 #[derive(Clone, Copy, Default)]
-struct Lanes {
+pub(crate) struct Lanes {
     bs: [u8; 16],
     alpha: [i32; 16],
     beta: [i32; 16],
@@ -174,7 +175,7 @@ struct Lanes {
 
 impl Lanes {
     #[inline(always)]
-    fn set(&mut self, i: usize, bs: u8, alpha: i32, beta: i32, tc0: i32) {
+    pub(crate) fn set(&mut self, i: usize, bs: u8, alpha: i32, beta: i32, tc0: i32) {
         self.bs[i] = bs;
         self.alpha[i] = alpha;
         self.beta[i] = beta;
@@ -188,7 +189,7 @@ impl Lanes {
 
 /// Filters the sets of samples of an edge (8.7.2.3, 8.7.2.4): v[0..8] are p3, p2, p1, p0, q0,
 /// q1, q2, q3 of each lane; the samples filtered are changed in place.
-fn filter_lanes(v: &mut [[i32; 16]; 8], n: usize, l: &Lanes, chroma: bool, max: i32) {
+pub(crate) fn filter_lanes(v: &mut [[i32; 16]; 8], n: usize, l: &Lanes, chroma: bool, max: i32) {
     for i in 0..n {
         let bs = l.bs[i];
         if bs == 0 {
@@ -313,9 +314,9 @@ fn edge_h(w: &mut Win, x: usize, yq: usize, dy: usize, n: usize, l: &Lanes, chro
 type Tiles<'a> = Vec<Mutex<Vec<&'a mut [u16]>>>;
 
 #[allow(clippy::too_many_arguments)]
-fn tiles(plane: &mut [u16], stride: usize, rows_mul: usize, parity: usize, tw: usize, th: usize, wt: usize, ht: usize) -> Tiles<'_> {
+fn tiles(plane: &mut [Box<[u16]>], stride: usize, rows_mul: usize, parity: usize, tw: usize, th: usize, wt: usize, ht: usize) -> Tiles<'_> {
     let mut t: Vec<Vec<&mut [u16]>> = (0..wt * ht).map(|_| Vec::with_capacity(th)).collect();
-    for (i, line) in plane.chunks_mut(stride).enumerate() {
+    for (i, line) in plane.iter_mut().flat_map(|b| b.chunks_mut(stride)).enumerate() {
         if i % rows_mul != parity {
             continue;
         }
@@ -392,7 +393,7 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
     // a plane's stride and its tiles' size
     let size = |k: usize| if k == 0 { (pw, 16, uh) } else { (pcw, cw, uch) };
     let [l, cb, cr] = &mut pic.planes;
-    let mut src: Vec<&mut Vec<u16>> = vec![l, cb, cr];
+    let mut src: Vec<&mut Vec<Box<[u16]>>> = vec![l, cb, cr];
     src.truncate(if chroma { 3 } else { 1 });
     if threads == 1 {
         // each plane one tile, in macroblock order
@@ -513,16 +514,22 @@ pub fn deblock_units(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], sps
     if chroma && (pic.cw != wt * cw || ht * uch > pic.ch) {
         return;
     }
+    if d.quick() && pic.shift == [4, 3, 3] {
+        for my in u0..u1 {
+            d.quick_row(pic, my);
+        }
+        return;
+    }
     // the rows of the units and of the unit above (its last rows are filtered with the top edge)
     let first = u0.saturating_sub(1);
     let (pw, pcw) = (pic.w, pic.cw);
-    let [l, cb, cr] = &mut pic.planes;
-    let mut parts: Vec<(&mut [u16], usize, usize)> = vec![(&mut l[first * uh * pw..u1 * uh * pw], pw, uh)];
-    if chroma {
-        parts.push((&mut cb[first * uch * pcw..u1 * uch * pcw], pcw, uch));
-        parts.push((&mut cr[first * uch * pcw..u1 * uch * pcw], pcw, uch));
+    let shift = pic.shift;
+    let mut lines: Vec<Vec<&mut [u16]>> = Vec::with_capacity(3);
+    for (k, pl) in pic.planes.iter_mut().enumerate().take(if chroma { 3 } else { 1 }) {
+        let (stride, th) = if k == 0 { (pw, uh) } else { (pcw, uch) };
+        let Some(bands) = pl.get_mut((first * th) >> shift[k]..(u1 * th).div_ceil(1 << shift[k])) else { return };
+        lines.push(bands.iter_mut().flat_map(|b| b.chunks_mut(stride)).collect());
     }
-    let mut lines: Vec<Vec<&mut [u16]>> = parts.into_iter().map(|(p, stride, _)| p.chunks_mut(stride).collect()).collect();
     let mut wins: Vec<Win> = lines
         .iter_mut()
         .enumerate()
@@ -537,7 +544,192 @@ pub fn deblock_units(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], sps
     }
 }
 
+/// The bS of the four sets of samples along an edge (8.7.2.1).
+type Bs = [u8; 4];
+
+/// The edge filtered with qPav `qp` (8.7.2.2), if it is filtered at all.
+fn edge_of(bs: Bs, qp: i32, sl: &DbkSlice, chroma: bool) -> Option<H264Edge> {
+    if bs == [0; 4] {
+        return None;
+    }
+    let ia = (qp + sl.alpha_offset).clamp(0, 51) as usize;
+    let (alpha, beta) = (ALPHA[ia] as i16, BETA[(qp + sl.beta_offset).clamp(0, 51) as usize] as i16);
+    if alpha == 0 || beta == 0 {
+        return None;
+    }
+    let strong = bs[0] == 4;
+    let mut tc0 = [-1i16; 16];
+    if !strong {
+        let n = if chroma { 2 } else { 4 };
+        for (t, &b) in tc0.chunks_exact_mut(n).zip(&bs) {
+            if b > 0 {
+                t.fill(TC0[ia][b as usize - 1] as i16);
+            }
+        }
+    }
+    Some(H264Edge { alpha, beta, tc0, strong })
+}
+
+/// Whether two 4x4 blocks (raster) of inter macroblocks of a frame are of different motion (8.7.2.1's bS of 1: other
+/// pictures referred to, another number of vectors, or vectors a whole sample apart).
+fn other_motion(mp: &MbInfo, bp: usize, mq: &MbInfo, bq: usize) -> bool {
+    let b8 = |b: usize| (b >> 3) * 2 + ((b >> 1) & 1);
+    let (p8, q8) = (b8(bp), b8(bq));
+    let id = |m: &MbInfo, l: usize, b8: usize| if m.ref_idx[l][b8] >= 0 { Some(m.ref_pic[l][b8]) } else { None };
+    let (p0, p1) = (id(mp, 0, p8), id(mp, 1, p8));
+    let (q0, q1) = (id(mq, 0, q8), id(mq, 1, q8));
+    let far = |lp: usize, lq: usize| {
+        let (a, b) = (mp.mv[lp][bp], mq.mv[lq][bq]);
+        (a.x as i32 - b.x as i32).abs() >= 4 || (a.y as i32 - b.y as i32).abs() >= 4
+    };
+    // a list not used is neither read nor different; vectors are compared where both blocks use theirs
+    let straight = p0 == q0 && p1 == q1;
+    let crossed = p0 == q1 && p1 == q0;
+    let same = |x: usize| {
+        // list 0 of p against list x of q, list 1 against the other
+        !((p0.is_some() && far(0, x)) || (p1.is_some() && far(1, 1 - x)))
+    };
+    !((straight && same(0)) || (crossed && same(1)))
+}
+
 impl D<'_> {
+    /// Whether the picture is of the kind nearly every film is: a frame of frame macroblocks, 4:2:0, 8 bits.
+    fn quick(&self) -> bool {
+        !self.mbaff && !self.field_pic && self.cat == 1 && self.depth_y == 8 && self.depth_c == 8
+    }
+
+    /// The bS of the edges inside a macroblock: the upright ones, then the level ones, by edge (the first of each is
+    /// not set).
+    fn bs_inside(m: &MbInfo) -> [[Bs; 4]; 2] {
+        if m.intra {
+            return [[[3; 4]; 4]; 2];
+        }
+        let mut bs = [[[0u8; 4]; 4]; 2];
+        let nz = m.nzmask;
+        if m.whole && nz == 0 {
+            return bs;
+        }
+        for (way, step) in [(0, 1), (1, 4)] {
+            let coded = nz | (nz << step);
+            for e in 1..4 {
+                // an 8x8 transform's block has no edge inside; its chroma has only the middle one
+                if m.t8x8 && e != 2 {
+                    continue;
+                }
+                for k in 0..4 {
+                    let q = if way == 0 { k * 4 + e } else { e * 4 + k };
+                    bs[way][e][k] = if coded & (1 << q) != 0 {
+                        2
+                    } else {
+                        (!m.whole && other_motion(m, q - step, m, q)) as u8
+                    };
+                }
+            }
+        }
+        bs
+    }
+
+    /// The bS of the edge between macroblock `m` and `n`, to its left (`way` 0) or above it.
+    fn bs_between(n: &MbInfo, m: &MbInfo, way: usize) -> Bs {
+        if n.intra || m.intra {
+            return [4; 4];
+        }
+        let one = n.whole && m.whole;
+        let mut motion = [None; 4];
+        std::array::from_fn(|k| {
+            let (p, q) = if way == 0 { (k * 4 + 3, k * 4) } else { (12 + k, k) };
+            if n.nzmask & (1 << p) != 0 || m.nzmask & (1 << q) != 0 {
+                return 2;
+            }
+            let i = if one { 0 } else { k };
+            *motion[i].get_or_insert_with(|| other_motion(n, p, m, q)) as u8
+        })
+    }
+
+    /// Deblocks macroblock row `my` of a picture `quick` is true of: as `macroblock` does, an edge at a time.
+    fn quick_row(&self, pic: &mut Picture, my: usize) {
+        let (stride, cstride) = (pic.w, pic.cw);
+        let [l, cb, cr] = &mut pic.planes;
+        // the band of the row and the one above
+        fn two(p: &mut [Box<[u16]>], my: usize) -> (&mut [u16], &mut [u16]) {
+            let (a, b) = p.split_at_mut(my);
+            (a.last_mut().map_or(&mut [], |a| &mut a[..]), &mut b[0])
+        }
+        let (above, own) = two(l, my);
+        let mut chroma = [two(cb, my), two(cr, my)];
+        let qps = |a: usize| -> [i32; 3] { std::array::from_fn(|c| self.qp(a, c)) };
+        for mbx in 0..self.w {
+            let addr = my * self.w + mbx;
+            let m = &self.mbs[addr];
+            if m.slice == 0 {
+                continue;
+            }
+            let sl = &self.slices[m.slice as usize - 1];
+            if sl.disable_idc == 1 {
+                continue;
+            }
+            // 8.7: the edges with the macroblocks to the left and above, unless they are lost or, with
+            // disable_deblocking_filter_idc 2, another slice's
+            let near = |a: usize| Some(&self.mbs[a]).filter(|n| n.slice != 0 && (sl.disable_idc != 2 || n.slice == m.slice));
+            let left = if mbx > 0 { near(addr - 1) } else { None };
+            let top = if my > 0 { near(addr - self.w) } else { None };
+            let qp = qps(addr);
+            let mean = |a: usize| -> [i32; 3] {
+                let n = qps(a);
+                std::array::from_fn(|c| (n[c] + qp[c] + 1) >> 1)
+            };
+            let [mut up, mut level] = Self::bs_inside(m);
+            let (mut qp_up, mut qp_level) = (qp, qp);
+            up[0] = left.map_or([0; 4], |n| {
+                qp_up = mean(addr - 1);
+                Self::bs_between(n, m, 0)
+            });
+            level[0] = top.map_or([0; 4], |n| {
+                qp_level = mean(addr - self.w);
+                Self::bs_between(n, m, 1)
+            });
+            if up == [[0; 4]; 4] && level == [[0; 4]; 4] {
+                continue;
+            }
+            let (x0, cx0) = (mbx * 16, mbx * 8);
+            for (e, &bs) in up.iter().enumerate() {
+                if m.t8x8 && e % 2 == 1 {
+                    continue;
+                }
+                if let Some(g) = edge_of(bs, if e == 0 { qp_up[0] } else { qp[0] }, sl, false) {
+                    simd::h264_edge_v(&mut own[x0 + e * 4 - 4..], stride, &g);
+                }
+            }
+            for (e, &bs) in level.iter().enumerate() {
+                if m.t8x8 && e % 2 == 1 {
+                    continue;
+                }
+                let Some(g) = edge_of(bs, if e == 0 { qp_level[0] } else { qp[0] }, sl, false) else { continue };
+                if e == 0 {
+                    simd::h264_edge_h(&mut above[12 * stride + x0..], &mut own[x0..], stride, &g);
+                } else {
+                    let (p, q) = own.split_at_mut(e * 4 * stride);
+                    simd::h264_edge_h(&mut p[(e * 4 - 4) * stride + x0..], &mut q[x0..], stride, &g);
+                }
+            }
+            // chroma: its edges 0 and 4 with the bS of luma's 0 and 8
+            for (c, (above, own)) in chroma.iter_mut().enumerate() {
+                for e in 0..2 {
+                    if let Some(g) = edge_of(up[e * 2], if e == 0 { qp_up[1 + c] } else { qp[1 + c] }, sl, true) {
+                        simd::h264_chroma_edge_v(&mut own[cx0 + e * 4 - 2..], cstride, &g);
+                    }
+                }
+                if let Some(g) = edge_of(level[0], qp_level[1 + c], sl, true) {
+                    simd::h264_chroma_edge_h(&mut above[6 * cstride + cx0..], &mut own[cx0..], cstride, &g);
+                }
+                if let Some(g) = edge_of(level[2], qp[1 + c], sl, true) {
+                    let (p, q) = own.split_at_mut(4 * cstride);
+                    simd::h264_chroma_edge_h(&mut p[2 * cstride + cx0..], &mut q[cx0..], cstride, &g);
+                }
+            }
+        }
+    }
+
     /// Filters the edges of one macroblock (8.7): the left one and the inner vertical ones,
     /// then the upper one and the inner horizontal ones; luma, then chroma.
     fn macroblock(&self, wins: &mut [Win], addr: usize) {

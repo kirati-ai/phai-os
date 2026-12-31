@@ -7,6 +7,8 @@
 
 pub mod account;
 pub mod acl;
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub mod at;
 pub mod clean;
 pub mod home;
 pub mod ifaces;
@@ -15,9 +17,12 @@ pub mod listen;
 pub mod login;
 pub mod medium;
 pub mod notify;
+pub mod own;
 pub mod packages;
 pub mod peer;
 pub mod perf;
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub mod procs;
 pub mod random;
 pub mod share;
 pub mod words;

@@ -83,13 +83,10 @@ wait_green 300
 # the installer's window opens a moment after the desktop
 sleep 12
 shot 1-opened
-echo ">>> Agree (Space), next (Enter), the person, install (Enter)"
-key 39 b9
-shot 2-agreed
+echo ">>> The language, the network (its cable is in), the person, the disk, install: Enter each time"
 key 1c 9c
-# เครื่องนี้ (the language, the machine's name, the time zone, the Thai keys): kept as they are
-sleep 1
-shot 2-machine
+sleep 2
+shot 2-network
 key 1c 9c
 sleep 1
 # ไผ่ทดสอบ on the Kedmanee keys (w z j m f l v [), Grave to switch to Thai and back
@@ -104,6 +101,12 @@ type "phai-test"
 key 0f 8f
 type "phai-test"
 shot 2-person
+# the machine's name is filled in; then the disk's page, its button, install
+key 1c 9c
+key 1c 9c
+sleep 1
+key 1c 9c
+shot 3-disk
 key 1c 9c
 at 130
 shot 3-installing

@@ -54,6 +54,15 @@ class = "password"
 bounds = [24, 104, 392, 34]
 anchor = "left top right"
 
+# in the password's place once it was right, for a person with a second key
+[[control]]
+kind = "edit"
+id = "code"
+text = "เลข 6 หลัก"
+bounds = [24, 104, 392, 34]
+anchor = "left top right"
+visible = false
+
 [[control]]
 kind = "label"
 id = "note"

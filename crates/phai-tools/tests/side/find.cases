@@ -1,0 +1,73 @@
+# find xargs
+find	/t/find . | /bb/sort
+find none	cd dir; /t/find | /bb/sort
+find dir	/t/find dir | /bb/sort; /t/find dir/ | /bb/sort; /t/find dir a.txt | /bb/sort
+find file	/t/find a.txt
+find missing	/t/find nope; echo $?; /t/find nope a.txt; echo $?
+find -name	/t/find . -name '*.txt' | /bb/sort; /t/find . -name '?.txt' | /bb/sort; /t/find . -name '[ab].*' | /bb/sort
+find -name dir	/t/find dir -name dir; /t/find . -name . ; /t/find dir/ -name dir
+find -iname	/t/find . -iname 'A*' | /bb/sort
+find -type	for t in f d l p c b s; do echo $t; /t/find . -type $t | /bb/sort; done
+find -type two	/t/find . -type f,l | /bb/sort
+find -path	/t/find . -path './dir/*' | /bb/sort; /t/find dir -path 'dir/s*' | /bb/sort
+find -maxdepth	/t/find . -maxdepth 1 | /bb/sort; /t/find dir -maxdepth 0; /t/find dir -mindepth 1 | /bb/sort; /t/find dir -mindepth 2 -maxdepth 2 | /bb/sort
+find -not	/t/find dir ! -name '*.c' | /bb/sort; /t/find dir -not -type d | /bb/sort
+find -o	/t/find . -name a.txt -o -name b.txt | /bb/sort; /t/find . '(' -name a.txt -o -name dir ')' -print | /bb/sort; /t/find . -name a.txt -o -name dir -print | /bb/sort
+find -a	/t/find . -type f -a -name 'b*' | /bb/sort
+find -prune	/t/find . -name dir -prune -o -name '*.txt' -print | /bb/sort; /t/find . -path ./dir -prune -o -print | /bb/sort
+find -print0	/t/find dir -name '*.c' -print0 | /bb/tr '\0' '\n' | /bb/sort
+find -exec	/t/find dir -type f -exec echo x {} y ';' | /bb/sort; /t/find a.txt -exec echo 'a{}b' ';'
+find -exec +	/t/find dir -type f -exec echo x {} + | /bb/tr ' ' '\n' | /bb/sort
+find -exec test	/t/find . -maxdepth 1 -type f -exec /bb/grep -q alpha {} ';' -print | /bb/sort
+find -exec fails	/t/find a.txt -exec false ';'; echo $?; /t/find a.txt -exec false {} +; echo $?; /t/find a.txt -exec nocommand ';'; echo $?
+find -empty	/t/find . -empty | /bb/sort
+find -size	/t/find . -type f -size 0 | /bb/sort; /t/find . -type f -size +0 -size -2 | /bb/sort; /t/find . -type f -size -20c | /bb/sort; /t/find . -type f -size 1k | /bb/sort
+find -mtime	/t/find . -maxdepth 1 -type f -mtime +100 | /bb/sort; /t/find . -maxdepth 1 -type f -mtime -1 | /bb/sort; /bb/touch now; /t/find now -mtime 0; /t/find now -mtime -1; /t/find now -mtime +0
+find -mmin	/bb/touch now; /t/find now -mmin -5; /t/find now -mmin +5; /t/find a.txt -mmin +5
+find -newer	/t/find . -maxdepth 1 -newer a.txt -type f | /bb/sort
+find -perm	/t/find . -perm 755 -type f | /bb/sort; /t/find . -type f -perm -111 | /bb/sort; /t/find . -type f -perm /111 | /bb/sort; /t/find . -perm -4000 | /bb/sort; /t/find . -type f -perm u=rwx,go=rx | /bb/sort
+find -user	/t/find . -maxdepth 1 -user root -name a.txt; /t/find . -user somchai | /bb/sort; /t/find . -group 0 -name a.txt; /t/find a.txt -user nosuch; echo $?
+find -links	/t/find . -links 2 -type f | /bb/sort; /t/find . -links +1 -type f | /bb/sort
+find -samefile	/t/find . -samefile a.txt | /bb/sort
+find -depth	/t/find dir/sub -depth; /t/find dir/sub
+find -delete	/t/find dir -name '*.c' -delete; /t/find dir -type d -empty -delete
+find -delete all	/t/find dir -delete
+find -delete dot	cd dir; /t/find . -delete; echo $?
+find -delete full	/t/find . -maxdepth 1 -name dir -delete; echo $?
+find -L	/t/find -L . -type f | /bb/sort; /t/find -L symdir | /bb/sort
+find -H	/t/find -H symdir | /bb/sort; /t/find symdir; /t/find symdir/ | /bb/sort
+find -xdev	/t/find /dev/null -xdev; /t/find dir -xdev -type f | /bb/sort
+find -regex	/t/find . -regex '.*/[ab]\.txt' | /bb/sort; /t/find . -regex 'a.txt'
+find -quit	/t/find . -name a.txt -print -quit
+find -inum	i=$(/bb/ls -di a.txt | /bb/awk '{print $1}'); /t/find . -inum $i | /bb/sort
+find names	/t/find . -name 'sp ace'; /t/find . -name '-*'; /t/find . -name 'st\*r'
+find bad	/t/find . -nope; echo $?
+find bad arg	/t/find . -name; echo $?
+find bad type	/t/find . -type q; echo $?
+find bad paren	/t/find . '(' -name a; echo $?
+find bad exec	/t/find . -exec echo; echo $?
+find -executable	/t/find . -type f -executable | /bb/sort
+find -mount	/t/find dir -mount -name x.txt
+find not link	/t/find . -type l -name 'dang*'
+xargs	echo a b c | /t/xargs; echo a b c | /t/xargs echo x
+xargs -n	echo a b c d e | /t/xargs -n 2; echo a b | /t/xargs -n1 echo x
+xargs quotes	printf '%s\n' "'a b' \"c d\" e\\ f" | /t/xargs -n1
+xargs nl	printf 'a\nb  c\n\n\nd\n' | /t/xargs -n1
+xargs -0	printf 'a b\0c\n\0' | /t/xargs -0 -n1 echo x
+xargs -I	printf 'a b\n  c\n\nd' | /t/xargs -I {} echo '[{}]' '{}{}'
+xargs empty	/t/xargs echo x < empty.txt; /t/xargs -r echo x < empty.txt; echo $?
+xargs code	echo a | /t/xargs false; echo $?; echo a | /t/xargs /bb/sh -c 'exit 3'; echo $?; echo a | /t/xargs nocommand; echo $?; echo a b | /t/xargs -n1 /bb/sh -c 'echo $0; exit 255'; echo $?
+xargs code goes on	echo a b | /t/xargs -n1 /bb/sh -c 'echo $0; exit 1'; echo $?
+xargs -t	echo a b | /t/xargs -t echo 2>&1
+xargs -L	printf 'a b\nc\nd\n' | /t/xargs -L 2 echo x
+xargs -s	echo aaaa bbbb cccc | /t/xargs -s 16 echo
+xargs -E	printf 'a\nb\nEND\nc\n' | /t/xargs -E END echo
+xargs -P	/bb/seq 20 | /t/xargs -P 4 -n1 echo | /bb/sort -n | /bb/tr '\n' ' '
+xargs -a	/t/xargs -a a.txt echo
+xargs many	/bb/seq 100000 | /t/xargs echo | /bb/wc -w
+xargs find	/t/find . -type f -print0 | /t/xargs -0 -n 100 /bb/ls -d | /bb/sort
+xargs quote bad	printf "a 'b\n" | /t/xargs echo; echo $?
+xargs stdin	echo a | /t/xargs /bb/sh -c 'cat; echo $0'
+xargs bad opt	echo a | /t/xargs -Z; echo $?
+xargs opts after	echo a | /t/xargs echo -n x
+xargs rm	echo a.txt b.txt | /t/xargs /bb/rm

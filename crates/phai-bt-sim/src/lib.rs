@@ -21,6 +21,7 @@ pub mod run;
 pub mod script;
 pub mod sdp;
 pub mod smp;
+pub mod speaker;
 
 #[cfg(test)]
 mod tests;

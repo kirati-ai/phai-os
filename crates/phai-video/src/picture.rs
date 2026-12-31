@@ -8,7 +8,7 @@
 //! - **Matrices** from their specifications: BT.601 (Kr 0.299, Kb 0.114; also SMPTE 170M),
 //!   BT.709 (0.2126, 0.0722), BT.2020 non-constant luminance (0.2627, 0.0593; the VP9 spec 7.2.2
 //!   says to assume NCL), SMPTE 240M (0.212, 0.087), and G'B'R' (VP9's CS_RGB: the planes are G,
-//!   B, R). An unknown matrix is BT.709 for a frame 720 lines or taller, BT.601 below.
+//!   B, R). An unknown matrix is BT.709 for a frame wider than 1279 or taller than 576, else BT.601 ([`hd`]).
 //! - **Range**: limited (Y 16-235, C 16-240, times 2^(depth-8), as VP9 7.2.2 and BT.709/2020
 //!   say) or full (0 to 2^depth-1, chroma centred on 2^(depth-1); H.273's full-range form).
 //! - **Depth to 8 bits**: every depth is carried as a 14-bit fraction of its full scale through
@@ -38,12 +38,14 @@
 //!   the note on subsampling: "co-located with luma samples if there is no explicit signaling");
 //!   MPEG-2/H.264's default is co-sited across and half way down (`Siting::MPEG2`); Matroska's
 //!   ChromaSitingHorz/Vert can say (`Siting::from_matroska`). Edges repeat the last sample.
-//! - **Speed**: integer and fixed-point inner loops (weights of 14 bits) on the SDR path; the HDR
+//! - **Speed**: integer and fixed-point inner loops (weights of 14 bits) on the SDR path, the bilinear blends and the
+//!   matrix with AVX2 where the CPU has it (simd.rs, the same pixels); the HDR
 //!   path reads three tables (ST 2084 to linear, the tone ratio, sRGB out; built once and kept)
 //!   and does a 3x3 in f32. Rows are split into bands over `threads` scoped threads.
 //! - Never a panic: planes too short for their sizes and strides give a black picture; an
 //!   output buffer too short is drawn as far as whole rows fit; any size from 1x1 up.
 
+use crate::simd::{self, Pixel};
 use std::sync::{Arc, Mutex};
 
 /// The weights' scale: 1.0 is 1 << 14.
@@ -54,7 +56,7 @@ const MAX14: u32 = ONE - 1;
 /// How Y'CbCr is made from R'G'B' (H.273's MatrixCoefficients, VP9's color_space).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Matrix {
-    /// Not said: BT.709 for frames 720 lines or taller, BT.601 below.
+    /// Not said: by the size ([`hd`]).
     #[default]
     Unknown,
     /// BT.601 (and SMPTE 170M, the same numbers).
@@ -258,14 +260,90 @@ impl Planes<'_> {
             && fits(self.v.len(), cw, ch, self.c_stride)
     }
 
-    /// The matrix used: an unknown one is BT.709 at 720 lines and over, BT.601 below.
+    /// The matrix used: an unknown one by the size ([`hd`]).
     pub fn matrix_used(&self) -> Matrix {
         match self.matrix {
-            Matrix::Unknown if self.h >= 720 => Matrix::Bt709,
+            Matrix::Unknown if hd(self.w, self.h) => Matrix::Bt709,
             Matrix::Unknown => Matrix::Bt601,
             m => m,
         }
     }
+}
+
+/// Whether a film that does not say its matrix is BT.709: larger than television was before HD (720 x 576). By the width too: a film
+/// cut to its wide shape (1280 x 536) is as HD as one of 1280 x 720.
+pub fn hd(w: usize, h: usize) -> bool {
+    w >= 1280 || h > 576
+}
+
+impl Planes<'_> {
+    /// Whether the screen's own circuits can show it as NV12: 8 bits, 4:2:0, the narrow range, no HDR, whole pairs, and of the matrix
+    /// its size says ([`hd`]), for a buffer cannot say another.
+    pub fn is_plain(&self) -> bool {
+        let of_its_size = self.matrix_used() == if hd(self.w, self.h) { Matrix::Bt709 } else { Matrix::Bt601 };
+        let whole = self.w >= 16 && self.h >= 16 && self.w.is_multiple_of(2) && self.h.is_multiple_of(2);
+        self.is_valid() && self.depth == 8 && self.sub_x && self.sub_y && !self.full_range && self.transfer == Transfer::Sdr && whole && of_its_size
+    }
+
+    /// As NV12, `w` bytes a row, the colours straight after the brightness; [`Planes::is_plain`] is asked first. `out` too short: false.
+    pub fn nv12(&self, out: &mut [u8]) -> bool {
+        let n = self.w * self.h;
+        if !self.is_plain() || out.len() < n + n / 2 {
+            return false;
+        }
+        let (light, colours) = out.split_at_mut(n);
+        for (o, r) in light.chunks_exact_mut(self.w).zip(self.y.chunks(self.y_stride)) {
+            for (d, s) in o.iter_mut().zip(r) {
+                *d = *s as u8;
+            }
+        }
+        for ((o, u), v) in colours.chunks_exact_mut(self.w).take(self.h / 2).zip(self.u.chunks(self.c_stride)).zip(self.v.chunks(self.c_stride)) {
+            for ((d, u), v) in o.as_chunks_mut::<2>().0.iter_mut().zip(u).zip(v) {
+                *d = [*u as u8, *v as u8];
+            }
+        }
+        true
+    }
+}
+
+/// An NV12 picture ([`Planes::nv12`]'s) drawn by the processor, as [`draw`] does. False: not as many bytes as its size says.
+pub fn draw_nv12(bytes: &[u8], size: (usize, usize), out: &mut [u32], out_w: usize, out_h: usize, threads: usize) -> bool {
+    with_nv12(bytes, size, |src| draw(src, out, out_w, out_h, out_w, threads))
+}
+
+/// The same as the bytes R, G, B, A ([`draw_rgba`]).
+pub fn draw_nv12_rgba(bytes: &[u8], size: (usize, usize), out: &mut [u8], out_w: usize, out_h: usize, threads: usize) -> bool {
+    with_nv12(bytes, size, |src| draw_rgba(src, out, out_w, out_h, out_w, threads))
+}
+
+fn with_nv12(bytes: &[u8], (w, h): (usize, usize), then: impl FnOnce(&Planes)) -> bool {
+    let n = w * h;
+    if n == 0 || !w.is_multiple_of(2) || !h.is_multiple_of(2) || bytes.len() < n + n / 2 {
+        return false;
+    }
+    let y: Vec<u16> = bytes[..n].iter().map(|b| u16::from(*b)).collect();
+    let (u, v): (Vec<u16>, Vec<u16>) = bytes[n..n + n / 2].as_chunks::<2>().0.iter().map(|c| (u16::from(c[0]), u16::from(c[1]))).unzip();
+    let src = Planes {
+        w,
+        h,
+        display_w: w,
+        display_h: h,
+        depth: 8,
+        sub_x: true,
+        sub_y: true,
+        matrix: Matrix::Unknown,
+        full_range: false,
+        transfer: Transfer::Sdr,
+        siting: Siting::default(),
+        peak_nits: 0,
+        y: &y,
+        u: &u,
+        v: &v,
+        y_stride: w,
+        c_stride: w / 2,
+    };
+    then(&src);
+    true
 }
 
 /// Where a picture of `src_w` x `src_h` (its display size) goes in a box of `box_w` x `box_h`:
@@ -299,6 +377,16 @@ pub fn fit(src_w: usize, src_h: usize, box_w: usize, box_h: usize) -> (usize, us
 /// `0xFFRRGGBB`, on up to `threads` threads. Rows that do not fit in `out` are left out; a
 /// `src` whose planes do not fit its sizes is drawn black.
 pub fn draw(src: &Planes, out: &mut [u32], out_w: usize, out_h: usize, out_stride: usize, threads: usize) {
+    draw_pixels(src, out, out_w, out_h, out_stride, threads);
+}
+
+/// The same pixels as [`draw`]'s, as the bytes R, G, B, A (255) one pixel after another: row `y` begins at byte
+/// `y * out_stride * 4` (`out_stride` counts pixels, as in `draw`).
+pub fn draw_rgba(src: &Planes, out: &mut [u8], out_w: usize, out_h: usize, out_stride: usize, threads: usize) {
+    draw_pixels(src, out.as_chunks_mut::<4>().0, out_w, out_h, out_stride, threads);
+}
+
+fn draw_pixels<P: Pixel>(src: &Planes, out: &mut [P], out_w: usize, out_h: usize, out_stride: usize, threads: usize) {
     if out_w == 0 || out_h == 0 || out_stride < out_w || out.len() < out_w {
         return;
     }
@@ -307,13 +395,15 @@ pub fn draw(src: &Planes, out: &mut [u32], out_w: usize, out_h: usize, out_strid
     if !src.is_valid() {
         for row in out.chunks_mut(out_stride) {
             let n = row.len().min(out_w);
-            row[..n].fill(0xFF00_0000);
+            row[..n].fill(P::rgb(0, 0, 0));
         }
         return;
     }
     let job = Job::new(src, out_w, out_h);
-    // a thread is worth starting for about 64 thousand pixels
-    let threads = threads.clamp(1, 64).min(rows).min((out_w * rows) / 65536 + 1);
+    // a thread is worth starting (some 0.1 ms on a small machine) for about 64 thousand pixels of HDR, or half a
+    // million of the rest
+    let worth = if job.lin.is_some() { 1 << 16 } else { 1 << 19 };
+    let threads = threads.clamp(1, 64).min(rows).min((out_w * rows) / worth + 1);
     if threads <= 1 {
         job.rows(0, rows, out, out_stride);
         return;
@@ -350,7 +440,8 @@ enum Axis {
     /// The same size, sample for sample.
     Copy,
     /// Two samples: `i0[o]` and `i1[o]`, the second weighted `w1[o]` of `ONE`.
-    Linear { i0: Vec<u32>, i1: Vec<u32>, w1: Vec<u16> },
+    /// `pairs`: the same in groups of four outputs, for the vector instructions (across only).
+    Linear { i0: Vec<u32>, i1: Vec<u32>, w1: Vec<u16>, pairs: Option<simd::Pairs> },
     /// Many: output `o` takes samples `idx[at[o]..at[o + 1]]` with weights `w` (summing to `ONE`).
     Area { at: Vec<u32>, idx: Vec<u32>, w: Vec<u16> },
 }
@@ -384,7 +475,9 @@ impl Axis {
                 i1.push((i + 1).min(n - 1) as u32);
                 w1.push(w as u16);
             }
-            return Axis::Linear { i0, i1, w1 };
+            // a row is scaled from its samples and the last one again
+            let pairs = simd::Pairs::new(&i0, &w1, n + 1);
+            return Axis::Linear { i0, i1, w1, pairs };
         }
         let (mut at_v, mut idx, mut wv) = (Vec::with_capacity(out_n + 1), Vec::new(), Vec::new());
         for o in 0..out_n {
@@ -426,6 +519,27 @@ impl Axis {
         at_v.push(idx.len() as u32);
         Axis::Area { at: at_v, idx, w: wv }
     }
+}
+
+/// What an axis is made from: `Axis::new`'s arguments, and whether the CPU's vector instructions are used.
+type AxisKey = (usize, usize, usize, bool, bool, bool);
+
+/// The axes of the last pictures, kept: a film's pictures all have the same.
+fn axis(luma_n: usize, n: usize, out_n: usize, sub: bool, half: bool) -> Arc<Axis> {
+    static CACHE: Mutex<Vec<(AxisKey, Arc<Axis>)>> = Mutex::new(Vec::new());
+    let key = (luma_n, n, out_n, sub, half, simd::cpu().avx2);
+    let find = |c: &[(AxisKey, Arc<Axis>)]| c.iter().find(|(k, _)| *k == key).map(|(_, a)| a.clone());
+    if let Some(a) = find(&CACHE.lock().unwrap_or_else(|p| p.into_inner())) {
+        return a;
+    }
+    let a = Arc::new(Axis::new(luma_n, n, out_n, sub, half));
+    let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    // two pictures' axes (a film and its small one, or a window as it is resized); the oldest goes
+    if c.len() >= 8 {
+        c.remove(0);
+    }
+    c.push((key, a.clone()));
+    a
 }
 
 /// One plane's way from its samples to the output's: its samples and both axes.
@@ -624,12 +738,12 @@ impl<'a> Job<'a> {
     fn new(src: &Planes<'a>, out_w: usize, out_h: usize) -> Job<'a> {
         let matrix = src.matrix_used();
         let (cw, ch) = src.chroma_size();
-        let lx = Arc::new(Axis::new(src.w, src.w, out_w, false, false));
-        let ly = Arc::new(Axis::new(src.h, src.h, out_h, false, false));
+        let lx = axis(src.w, src.w, out_w, false, false);
+        let ly = axis(src.h, src.h, out_h, false, false);
         let (cx, cy) = if src.sub_x || src.sub_y {
             (
-                if src.sub_x { Arc::new(Axis::new(src.w, cw, out_w, true, src.siting.half_x)) } else { lx.clone() },
-                if src.sub_y { Arc::new(Axis::new(src.h, ch, out_h, true, src.siting.half_y)) } else { ly.clone() },
+                if src.sub_x { axis(src.w, cw, out_w, true, src.siting.half_x) } else { lx.clone() },
+                if src.sub_y { axis(src.h, ch, out_h, true, src.siting.half_y) } else { ly.clone() },
             )
         } else {
             (lx.clone(), ly.clone())
@@ -655,7 +769,7 @@ impl<'a> Job<'a> {
     }
 
     /// Output rows `r0..r1` into `out` (row r0 first).
-    fn rows(&self, r0: usize, r1: usize, out: &mut [u32], stride: usize) {
+    fn rows<P: Pixel>(&self, r0: usize, r1: usize, out: &mut [P], stride: usize) {
         let ow = self.out_w;
         let mut work = self.planes.each_ref().map(|p| Work {
             acc: vec![0; if p.across_first { 0 } else { p.w }],
@@ -678,7 +792,7 @@ impl<'a> Job<'a> {
 
     /// Output row `oy` of a plane, as 14-bit values at the output's width.
     fn plane_row(&self, p: &Plane, oy: usize, wk: &mut Work, res: &mut [u16]) {
-        let (Axis::Linear { i0, i1, w1 }, true) = (&*p.y, p.across_first) else {
+        let (Axis::Linear { i0, i1, w1, .. }, true) = (&*p.y, p.across_first) else {
             vertical(p, oy, self.depth, &mut wk.acc, &mut wk.mid);
             return horizontal(&p.x, &wk.mid, res);
         };
@@ -689,10 +803,7 @@ impl<'a> Job<'a> {
         }
         let sb = self.across(p, b, a, wk);
         let (ra, rb) = (&wk.rows[sa].1, &wk.rows[sb].1);
-        let w0 = ONE - w;
-        for ((o, &x), &y) in res.iter_mut().zip(ra).zip(rb) {
-            *o = ((w0 * x as u32 + w * y as u32 + ONE / 2) >> 14) as u16;
-        }
+        simd::blend_rows(res, ra, rb, w, 14);
     }
 
     /// Makes sure plane row `r` is among the two rows scaled across (keeping row `keep`);
@@ -710,19 +821,20 @@ impl<'a> Job<'a> {
         s
     }
 
-    fn combine(&self, oy: usize, [ys, us, vs]: &[Vec<u16>; 3], row: &mut [u32]) {
+    fn combine<P: Pixel>(&self, oy: usize, [ys, us, vs]: &[Vec<u16>; 3], row: &mut [P]) {
         let m = &self.m;
         let n = row.len();
         let (ys, us, vs) = (&ys[..n], &us[..n], &vs[..n]);
         // the dither of each of four columns folded into the constants: (v + c + d << 14) >> 18
         let d = BAYER[oy & 3];
         let cd: [[i32; 3]; 4] = std::array::from_fn(|j| self.c.map(|c| c + (d[j] << 14)));
-        let px = |y: u16, u: u16, v: u16, c: &[i32; 3]| -> u32 {
+        let px = |y: u16, u: u16, v: u16, c: &[i32; 3]| -> P {
             let (y, u, v) = (y as i32, u as i32, v as i32);
             let ch = |k: usize| ((m[k][0] * y + m[k][1] * u + m[k][2] * v + c[k]) >> 18).clamp(0, 255) as u32;
-            0xFF00_0000 | ch(0) << 16 | ch(1) << 8 | ch(2)
+            P::rgb(ch(0), ch(1), ch(2))
         };
-        for (((o, y), u), v) in row.as_chunks_mut::<4>().0.iter_mut().zip(ys.as_chunks::<4>().0).zip(us.as_chunks::<4>().0).zip(vs.as_chunks::<4>().0) {
+        let done = simd::matrix_row(row, [ys, us, vs], m, &cd);
+        for (((o, y), u), v) in row[done..].as_chunks_mut::<4>().0.iter_mut().zip(ys[done..].as_chunks::<4>().0).zip(us[done..].as_chunks::<4>().0).zip(vs[done..].as_chunks::<4>().0) {
             for j in 0..4 {
                 o[j] = px(y[j], u[j], v[j], &cd[j]);
             }
@@ -732,18 +844,18 @@ impl<'a> Job<'a> {
         }
     }
 
-    fn combine_linear(&self, l: &Lin, oy: usize, res: &[Vec<u16>; 3], row: &mut [u32]) {
+    fn combine_linear<P: Pixel>(&self, l: &Lin, oy: usize, res: &[Vec<u16>; 3], row: &mut [P]) {
         match (l.ratio.is_some(), l.gamut.is_some()) {
-            (true, true) => self.linear_row::<true, true>(l, oy, res, row),
-            (true, false) => self.linear_row::<true, false>(l, oy, res, row),
-            (false, true) => self.linear_row::<false, true>(l, oy, res, row),
-            (false, false) => self.linear_row::<false, false>(l, oy, res, row),
+            (true, true) => self.linear_row::<true, true, P>(l, oy, res, row),
+            (true, false) => self.linear_row::<true, false, P>(l, oy, res, row),
+            (false, true) => self.linear_row::<false, true, P>(l, oy, res, row),
+            (false, false) => self.linear_row::<false, false, P>(l, oy, res, row),
         }
     }
 
     /// The HDR / wide-gamut path for one row: 14-bit codes, linear light (tone mapped when
     /// TONE), BT.709's primaries (when GAMUT), sRGB's curve, the dither.
-    fn linear_row<const TONE: bool, const GAMUT: bool>(&self, l: &Lin, oy: usize, [ys, us, vs]: &[Vec<u16>; 3], row: &mut [u32]) {
+    fn linear_row<const TONE: bool, const GAMUT: bool, P: Pixel>(&self, l: &Lin, oy: usize, [ys, us, vs]: &[Vec<u16>; 3], row: &mut [P]) {
         let d = BAYER[oy & 3];
         let (m, c) = (&self.m, &self.c);
         let eotf = &l.eotf[..=LIN_MAX];
@@ -765,7 +877,7 @@ impl<'a> Job<'a> {
             let dd = d[x & 3];
             // in 0..=4095 for anything (a NaN gives 0)
             let ch = |v: f32| ((oetf[(v.clamp(0.0, 1.0).sqrt() * LIN_MAX as f32 + 0.5) as usize & LIN_MAX] as i32 + dd) >> 4).min(255) as u32;
-            *o = 0xFF00_0000 | ch(r) << 16 | ch(g) << 8 | ch(b);
+            *o = P::rgb(ch(r), ch(g), ch(b));
         }
     }
 }
@@ -822,10 +934,12 @@ fn vertical_row(p: &Plane, oy: usize, depth: u32, acc: &mut [u32], mid: &mut [u1
     let rnd = 1u32 << (depth - 1);
     match &*p.y {
         Axis::Copy => one_row(row(oy), depth, mid),
-        Axis::Linear { i0, i1, w1 } => {
+        Axis::Linear { i0, i1, w1, .. } => {
             let w = w1[oy] as u32;
             if w == 0 {
                 one_row(row(i0[oy] as usize), depth, mid);
+            } else if depth <= 14 {
+                simd::blend_rows(mid, row(i0[oy] as usize), row(i1[oy] as usize), w, depth);
             } else {
                 let w0 = ONE - w;
                 for ((m, &a), &b) in mid.iter_mut().zip(row(i0[oy] as usize)).zip(row(i1[oy] as usize)) {
@@ -862,10 +976,11 @@ fn one_row(src: &[u16], depth: u32, mid: &mut [u16]) {
 fn horizontal(axis: &Axis, mid: &[u16], out: &mut [u16]) {
     match axis {
         Axis::Copy => out.copy_from_slice(&mid[..out.len()]),
-        Axis::Linear { i0, w1, .. } => {
+        Axis::Linear { i0, w1, pairs, .. } => {
+            let done = pairs.as_ref().map_or(0, |p| p.scale(mid, out));
             // the second sample is always the next one: at the edge its weight is 0 and the
             // next is the last sample again
-            for ((o, &a), &w) in out.iter_mut().zip(i0).zip(w1) {
+            for ((o, &a), &w) in out.iter_mut().zip(i0).zip(w1).skip(done) {
                 let a = a as usize;
                 let pair = &mid[a..a + 2];
                 let w = w as u32;

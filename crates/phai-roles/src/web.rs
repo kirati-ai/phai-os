@@ -663,6 +663,10 @@ impl Program for Web {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::web_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

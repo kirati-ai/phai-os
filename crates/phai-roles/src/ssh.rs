@@ -314,6 +314,10 @@ impl Program for Ssh {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::ssh_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

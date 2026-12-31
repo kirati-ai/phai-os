@@ -8,6 +8,7 @@ format = 1
 name = "Props"
 title = "คุณสมบัติ"
 size = [440, 520]
+border = "fixed_dialog"
 platform = "phai"
 
 [[control]]

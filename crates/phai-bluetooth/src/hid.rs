@@ -356,6 +356,9 @@ struct Dev {
     cache: HidCache,
     uhids: Vec<UhidDev>,
     battery: Option<u8>,
+    /// A classic device whose class nobody told (its link was up before it was looked for): asked by SDP whether it is an
+    /// input device, and dropped when it is not. Some(true): it has been asked.
+    guess: Option<bool>,
 }
 
 impl Dev {
@@ -522,6 +525,9 @@ impl Hid {
     }
 
     fn put(&mut self, d: Dev) {
+        if d.guess == Some(true) && matches!(d.state, State::Idle) {
+            return;
+        }
         self.devs.insert((d.index, d.addr), d);
     }
 
@@ -536,7 +542,7 @@ impl Hid {
                 if was.is_none() {
                     let paired: Vec<Address> = core.devices(*i).iter().filter(|d| d.paired).map(|d| d.address).collect();
                     for addr in paired {
-                        self.register(*i, addr, core);
+                        self.register(*i, addr, core, false);
                     }
                 }
                 if a.powered() && was != Some(true) {
@@ -554,7 +560,7 @@ impl Hid {
                 self.adapters.remove(i);
             }
             CoreEvent::Paired(i, a) => {
-                if !self.register(*i, *a, core) {
+                if !self.register(*i, *a, core, true) {
                     return;
                 }
                 if let Some(mut d) = self.take((*i, *a)) {
@@ -616,13 +622,15 @@ impl Hid {
     }
 
     /// A paired device taken in when it is an input device; true when it is (or was already).
-    fn register(&mut self, index: u16, a: Address, core: &Core) -> bool {
+    /// `ask`: one just paired, of a class not known, is taken in to be asked.
+    fn register(&mut self, index: u16, a: Address, core: &Core, ask: bool) -> bool {
         if self.devs.contains_key(&(index, a)) {
             return true;
         }
         let (Some(dev), Some(ad)) = (core.device(index, a), core.adapter(index)) else { return false };
         let cache = self.load_cache(ad.address, a);
-        if cache.is_none() && !is_input(dev) {
+        let known = cache.is_some() || is_input(dev);
+        if !known && !(ask && dev.address_type() == AddressType::BrEdr && dev.class.unwrap_or(0) == 0) {
             return false;
         }
         if self.devs.len() >= MAX_DEVICES {
@@ -648,9 +656,12 @@ impl Hid {
             cache,
             uhids: vec![],
             battery: None,
+            guess: (!known).then_some(false),
         };
-        self.mgmt.push(Mgmt::AddDevice(index, a, transport, if d.classic() { 1 } else { 2 }));
-        if fresh {
+        if known {
+            self.mgmt.push(Mgmt::AddDevice(index, a, transport, if d.classic() { 1 } else { 2 }));
+        }
+        if fresh && known {
             self.save_cache(&d);
         }
         self.put(d);
@@ -668,6 +679,7 @@ impl Hid {
                     Some(_) => self.open(&d, LinkKind::Control).map_or(State::Idle, |link| State::Control { link, until: now + CONNECT_TIMEOUT }),
                     None => self.start_sdp(&d, None, now),
                 };
+                d.guess = d.guess.map(|_| true);
             } else if core.device(key.0, key.1).is_some_and(|x| x.connected) {
                 if let Some(link) = self.open(&d, LinkKind::Att) {
                     d.state = State::Le { link, hogp: None, until: now + LE_SETUP_TIMEOUT };
@@ -749,6 +761,8 @@ impl Hid {
             } else if lasted >= STABLE_SESSION {
                 d.failures = 0;
             }
+        } else if d.guess.is_some() {
+            // no input device, or not to be asked: nothing a person waits for failed
         } else if unreachable {
             self.event(HidEvent::Failed(d.index, d.addr, format!("not reached: {why}")));
             if d.host_reconnects() && !d.lost {
@@ -878,6 +892,9 @@ impl Hid {
             (Ok(Step::Done(recs)), SdpStage::Hid) => match sdp::hid_record(&recs) {
                 Ok(r) => {
                     *record = Some(r);
+                    if d.guess.take().is_some() {
+                        self.mgmt.push(Mgmt::AddDevice(d.index, d.addr, d.transport, 1));
+                    }
                     *stage = SdpStage::Pnp;
                     let tid = self.tid();
                     *query = Query::new(tid, sdp::PNP_INFORMATION, sdp::PNP_ATTRS);

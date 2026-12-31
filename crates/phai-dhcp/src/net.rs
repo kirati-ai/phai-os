@@ -1,5 +1,6 @@
 //! Linux: the socket on port 68, rtnetlink, what /sys says about an interface, /etc/resolv.conf.
 
+use crate::client::{resolv, RESOLV_OURS};
 use crate::{netlink, Lease, CLIENT_PORT, SERVER_PORT};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -161,54 +162,123 @@ pub fn carrier(iface: &str) -> bool {
     sys(iface, "carrier").map(|s| s == "1").unwrap_or(false)
 }
 
-/// A route's metric for this interface: 200 + its index, as ifupdown's numbers were; Wi-Fi's from
-/// 100,000 up, so a cable is always used first when both are there, plugged in later or not (an index only
-/// grows as cards come and go, so the gap is wide).
-pub fn metric(index: u32, wireless: bool) -> u32 {
-    (if wireless { 100_000u32 } else { 200 }).saturating_add(index)
+/// Where a card's routes begin to count: 200, as ifupdown's numbers were; Wi-Fi's 100,000, so a cable is always used
+/// first when both are there, plugged in later or not; a network on a USB cable (`usb0`: a phone that shares its
+/// internet) 200,000. It costs the person's mobile data, and a stick that only says it is one must not
+/// become the way out of a machine that has another.
+pub fn rank(iface: &str) -> u32 {
+    if on_usb(iface) {
+        200_000
+    } else if std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists() {
+        100_000
+    } else {
+        200
+    }
 }
 
-/// The interface is a radio: the kernel gives it a `wireless` folder.
-pub fn wireless(iface: &str) -> bool {
-    std::path::Path::new(&format!("/sys/class/net/{iface}/wireless")).exists()
+pub fn on_usb(iface: &str) -> bool {
+    iface.strip_prefix("usb").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A route's metric: the rank and the kernel's number (it only grows as cards come and go, so the gaps are wide).
+pub fn metric(index: u32, rank: u32) -> u32 {
+    rank.saturating_add(index)
 }
 
 /// Puts a lease on the interface: the address (with its lifetime), then the routes.
-pub fn configure(nl: &mut Netlink, index: u32, wireless: bool, l: &Lease, valid: u32) -> io::Result<()> {
+pub fn configure(nl: &mut Netlink, index: u32, rank: u32, l: &Lease, valid: u32) -> io::Result<()> {
     nl.ask(|s| netlink::add_addr(s, index, l.addr, l.prefix, l.broadcast(), valid))?;
     let net = |a: Ipv4Addr| u32::from(a) >> (32 - l.prefix.clamp(1, 32) as u32);
     for r in &l.routes {
         // A router outside the subnet (a /32 lease, RFC 3442 shows these) needs a route to itself first.
         if !r.2.is_unspecified() && net(r.2) != net(l.addr) {
-            nl.ask(|s| netlink::route(s, true, index, (r.2, 32, Ipv4Addr::UNSPECIFIED), l.addr, metric(index, wireless)))?;
+            nl.ask(|s| netlink::route(s, true, index, (r.2, 32, Ipv4Addr::UNSPECIFIED), l.addr, metric(index, rank)))?;
         }
-        nl.ask(|s| netlink::route(s, true, index, *r, l.addr, metric(index, wireless)))?;
+        nl.ask(|s| netlink::route(s, true, index, *r, l.addr, metric(index, rank)))?;
     }
     Ok(())
 }
 
 /// Takes a lease off; what is already gone is not an error.
-pub fn deconfigure(nl: &mut Netlink, index: u32, wireless: bool, l: &Lease) {
+pub fn deconfigure(nl: &mut Netlink, index: u32, rank: u32, l: &Lease) {
     for r in &l.routes {
-        let _ = nl.ask(|s| netlink::route(s, false, index, *r, l.addr, metric(index, wireless)));
+        let _ = nl.ask(|s| netlink::route(s, false, index, *r, l.addr, metric(index, rank)));
     }
     let _ = nl.ask(|s| netlink::del_addr(s, index, l.addr, l.prefix));
 }
 
-/// /etc/resolv.conf from the lease (resolv.conf(5)), written whole and moved into place.
+/// /etc/resolv.conf (resolv.conf(5)) from the leases of the cards that are there, written whole and moved
+/// into place. `iface` and its lease: the one just set.
+///
+/// More than one card has a lease on a machine with a cable, Wi-Fi and a phone on USB. The name servers of the
+/// card whose way out is used come first (its route's metric), the others' after them: names are asked where the
+/// rest goes, and one card pulled out leaves the others' ([`forget_resolv`]).
 pub fn write_resolv(iface: &str, l: &Lease) -> io::Result<()> {
     if l.dns.is_empty() {
         return Ok(());
     }
-    let mut s = format!("# Written by phai-dhcp from {iface}'s lease\n");
-    if let Some(d) = &l.domain {
-        s.push_str(&format!("search {d}\n"));
+    let mut all = leases();
+    all.retain(|(_, i, _)| i != iface);
+    all.push((metric(index(iface)?, rank(iface)), iface.to_string(), l.clone()));
+    put_resolv(all)
+}
+
+/// A card has no lease any more: a resolv.conf of ours is written again without it. One somebody else wrote stays.
+pub fn forget_resolv(iface: &str) -> io::Result<()> {
+    if !std::fs::read_to_string("/etc/resolv.conf")?.starts_with(RESOLV_OURS) {
+        return Ok(());
     }
-    for d in l.dns.iter().take(3) {
-        s.push_str(&format!("nameserver {d}\n"));
+    let mut all = leases();
+    all.retain(|(_, i, _)| i != iface);
+    // with none left the file stays: its servers answer nobody now, and an empty one would mean 127.0.0.1
+    if all.is_empty() { Ok(()) } else { put_resolv(all) }
+}
+
+fn put_resolv(mut all: Vec<(u32, String, Lease)>) -> io::Result<()> {
+    all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    let Some(s) = resolv(&all.iter().map(|(_, i, l)| (i.as_str(), l)).collect::<Vec<_>>()) else { return Ok(()) };
+    // a name of this process's own: two clients may write at once
+    let new = format!("/etc/resolv.conf.phai-dhcp.{}", std::process::id());
+    std::fs::write(&new, s)?;
+    std::fs::rename(&new, "/etc/resolv.conf")
+}
+
+/// The leases of the cards that are there and have a client running, each with its route's metric, and the cards
+/// with a fixed address and name servers of their own.
+fn leases() -> Vec<(u32, String, Lease)> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir("/run").into_iter().flatten().flatten().take(4096) {
+        let name = e.file_name();
+        let Some(i) = name.to_str().and_then(|n| n.strip_prefix("phai-dhcp.")).and_then(|n| n.strip_suffix(".lease")) else { continue };
+        let Ok(n) = index(i) else { continue };
+        let Some(l) = std::fs::read_to_string(e.path()).ok().and_then(|t| Lease::from_text(&t, 0.0, 0.0)) else { continue };
+        v.push((metric(n, rank(i)), i.to_string(), l));
     }
-    std::fs::write("/etc/resolv.conf.phai-dhcp", s)?;
-    std::fs::rename("/etc/resolv.conf.phai-dhcp", "/etc/resolv.conf")
+    let file = std::fs::read_to_string("/etc/network/interfaces").unwrap_or_default();
+    for s in phai_sys::ifaces::read(&file).into_iter().take(256) {
+        let (Some(l), Ok(n)) = (s.way.as_ref().and_then(Lease::fixed), index(&s.card)) else { continue };
+        if l.dns.is_empty() {
+            continue;
+        }
+        v.retain(|(_, i, _)| *i != s.card);
+        // first when it is the way out (ifupdown's route has metric 0); after the others' when it has no way out
+        // or nothing at its other end now
+        let far = if l.routes.is_empty() || !carrier(&s.card) { 1_000_000 } else { 0 };
+        let near = if rank(&s.card) == 200 { 0 } else { metric(n, rank(&s.card)) };
+        v.push((near.saturating_add(far), s.card, l));
+    }
+    v
+}
+
+/// The fixed setting of `iface` in /etc/network/interfaces, None when it has none.
+pub fn fixed(iface: &str) -> Option<Lease> {
+    let file = std::fs::read_to_string("/etc/network/interfaces").ok()?;
+    phai_sys::ifaces::read(&file).into_iter().find(|s| s.card == iface).and_then(|s| s.way.as_ref().and_then(Lease::fixed))
+}
+
+/// /etc/resolv.conf from every card as it is set now: after a card was set to a fixed address or taken off one.
+pub fn resolv_again() -> io::Result<()> {
+    put_resolv(leases())
 }
 
 extern "C" {

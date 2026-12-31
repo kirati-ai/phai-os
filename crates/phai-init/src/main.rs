@@ -12,7 +12,7 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if std::process::id() == 1 {
+    if phai_init::sys::first() {
         phai_init::sys::main();
     }
     let r = match (a.first().map(String::as_str), a.get(1)) {

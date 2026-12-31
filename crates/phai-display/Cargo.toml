@@ -15,7 +15,13 @@ phai-image = { path = "../../../phai-studio/crates/phai-image" }
 phai-input = { path = "../phai-input" }
 phai-wayland = { path = "../phai-wayland" }
 phai-drm = { path = "../phai-drm" }
+# a film's picture drawn by the processor when the card's plane cannot show it (main_film.rs)
+phai-video = { path = "../phai-video" }
 phai-crypto = { path = "../phai-crypto" }
+# the second key: the installer's pages and the server's sign-in
+phai-second = { path = "../phai-second" }
+# แก้นาฬิกา in the installer
+phai-ntp = { path = "../phai-ntp" }
 phai-install = { path = "../phai-install" }
 phai-sys = { path = "../phai-sys" }
 phai-init = { path = "../phai-init" }
@@ -29,6 +35,7 @@ phai-qr = { path = "../phai-qr" }
 phai-directory = { path = "../phai-directory" }
 # Wi-Fi through iwd (แผงควบคุม > เครือข่าย)
 phai-wifi = { path = "../phai-wifi" }
+phai-dbus = { path = "../phai-dbus" }
 # printers through IPP (แผงควบคุม > เครื่องพิมพ์): the list, their state, ink, jobs, a test page
 phai-print = { path = "../phai-print" }
 # Bluetooth through phai-bluetooth's owner and its control socket (แผงควบคุม > บลูทูธ)

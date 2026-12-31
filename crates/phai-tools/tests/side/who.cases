@@ -1,0 +1,72 @@
+uname	/t/uname; /t/uname -a; /t/uname -r; /t/uname -m; /t/uname -srm; /t/uname -n; /t/uname -v; /t/uname -p; /t/uname -o; /t/uname -i; /t/uname -ms
+uname more	/t/uname x
+uname bad	/t/uname -z
+arch	/t/arch
+hostname	/t/hostname; /t/hostname -s; h=$(/bb/hostname); /t/hostname a.b.c; echo $?; /t/hostname; /t/hostname -s; echo '# x' > h; echo 'from-file' >> h; /t/hostname -F h; /bb/hostname; /bb/hostname $h; rm h
+hostname none	/t/hostname -F nofile; echo $?
+id	/t/id; /t/id somchai; /t/id -u; /t/id -un; /t/id -g somchai; /t/id -G somchai; /t/id -Gn somchai; /t/id -ur; /t/id -un somchai; /t/id -gn somchai
+id nobody	/t/id nosuch; echo $?
+id as	/bb/su -s /bin/sh somchai -c '/t/id; /t/id -G; /t/whoami; /t/groups'
+id -r	/t/id -r
+whoami	/t/whoami; /t/groups; /t/groups somchai
+pwd	cd dir; /t/pwd; /t/pwd -P; /t/pwd -L
+pwd link	cd symdir; /t/pwd; /t/pwd -P; PWD=/nope /t/pwd; PWD=/w/T/dir/../dir /t/pwd
+pwd gone	mkdir g; cd g; /bb/rmdir ../g; /t/pwd -P 2>/dev/null; echo $?
+env	/t/env -i A=1 B=2 /t/env; /t/env -i A=1 /t/env -u A; /t/env A=5 /bb/sh -c 'echo $A'; /t/env -i A=1 /t/printenv; /t/env X=1 /t/printenv X; /t/env -i A=1 A=2 /t/env; /t/env - Q=1
+env null	/t/env -0 -i A=1 B=2
+env code	/t/env nocmd; echo $?; /t/env ./a.txt; echo $?; /t/env /bb/sh -c 'exit 3'; echo $?; /t/env -i PATH=/bb true; echo $?
+env as is	A=1 B=2 /t/env -u B | grep '^[AB]='; /t/env -u A -u B | grep -c '^[AB]='; /t/env A= | grep '^A'
+env opts after	/t/env echo -n -i x; /t/env -- echo y
+env thai	/t/env -i ก=ข
+env bad	/t/env -Z
+printenv	/t/printenv NOPE; echo $?; X='a b' /t/printenv X; X=1 Y=2 /t/printenv X Y
+readlink	/t/readlink sym; /t/readlink a.txt; echo $?; /t/readlink dangling; /t/readlink nope; echo $?; /t/readlink -v a.txt; echo $?
+readlink -f	/t/readlink -f sym; /t/readlink -f nope/x; echo $?; /t/readlink -f nope; echo $?; /t/readlink -f nope/; echo $?; /t/readlink -f dangling; echo $?; /t/readlink -f symdir/up; /t/readlink -f symdir/../a.txt; /t/readlink -f .; /t/readlink -f /; /t/readlink -f /w///T/./dir/; /t/readlink -f dir/sub/deep/../../x.txt
+readlink -f file	/t/readlink -f a.txt/; echo $?; /t/readlink -f a.txt/x; echo $?
+readlink -f //	/t/readlink -f //w/T
+readlink -n	/t/readlink -n sym; echo; /t/readlink -nf sym; echo
+readlink loop	ln -s l1 l2; ln -s l2 l1; /t/readlink -f l1; echo $?; /t/readlink l1
+readlink chain	ln -s a.txt c0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ln -s c$((i-1)) c$i; done; /t/readlink -f c15
+readlink many	/t/readlink sym symdir
+readlink none	/t/readlink
+readlink empty	/t/readlink ''; echo $?; /t/readlink -f ''; echo $?
+readlink -e	/t/readlink -e nope; echo $?; /t/readlink -e sym
+readlink -m	/t/readlink -m a/b/../c
+realpath	/t/realpath sym; /t/realpath dir/../a.txt; /t/realpath a.txt b.txt; /t/realpath symdir dir/up /; /t/realpath .
+realpath none	/t/realpath nope/x; echo $?; /t/realpath a.txt nope/x b.txt; echo $?
+realpath new	/t/realpath nope; echo $?
+realpath nothing	/t/realpath
+mktemp	x=$(/t/mktemp x.XXXXXX); echo ${x%??????}; ls -l $x | cut -c1-10; /bb/rm $x; x=$(/t/mktemp); echo ${x%??????}; ls -l $x | cut -c1-10; rm $x; x=$(/t/mktemp -d); echo ${x%??????}; ls -ld $x | cut -c1-10; rmdir $x
+mktemp dir	x=$(/t/mktemp -p dir a.XXXXXX); echo ${x%??????}; rm $x; x=$(/t/mktemp -t q.XXXXXX); echo ${x%??????}; rm $x; x=$(/t/mktemp -u q.XXXXXX); echo ${x%??????}; ls $x; x=$(TMPDIR=/w/T/dir /t/mktemp); echo ${x%??????}; rm $x
+mktemp bad	/t/mktemp xxx; echo $?; /t/mktemp -q nodir/x.XXXXXX; echo $?; /t/mktemp nodir/x.XXXXXX; echo $?
+mktemp two	[ $(/t/mktemp -u) != $(/t/mktemp -u) ] && echo differ
+stat	/t/stat a.txt | sed 's/Inode: [0-9]* */Inode: N /; /^Change/d; /^Access: 2/d'; /t/stat sym dir | sed 's/Inode: [0-9]* */Inode: N /; /^Change/d; /^Access: 2/d; s/^Modify: .*/M/'; /t/stat /dev/null | sed '/^[ACM].*20/d'
+stat none	/t/stat nope; echo $?; /t/stat nope a.txt | wc -l
+stat -c	/t/stat -c '%a %A %b %B %d %D %f %F %g %G %h %n %N %o %s %t %T %u %U %y %Y %%' a.txt b.txt suid; /t/stat -c %N sym; /t/stat -Lc '%F %N' sym; /t/stat -c '%F' fifo dir empty.txt /dev/null dangling; /t/stat -c '%t,%T' /dev/null
+stat -c bad	/t/stat -c '%q' a.txt
+stat -c i	[ $(/t/stat -c %i a.txt) = $(/bb/stat -c %i hard) ] && echo same; [ "$(/t/stat -c '%x %X %z %Z' a.txt)" = "$(/bb/stat -c '%x %X %z %Z' a.txt)" ] && echo times
+stat -c wide	/t/stat -c '[%8s] [%-8s] [%08s] [%-12U] [%5a]' a.txt
+stat -t	/t/stat -t a.txt | cut -d' ' -f1-7,9-11; /t/stat -t a.txt | wc -w
+stat link	/t/stat -L sym -c '%n %s'; /t/stat -L dangling; echo $?
+stat zone	TZ=ICT-7 /t/stat -c %y a.txt; TZ=EST5EDT /t/stat -c %y a.txt
+stat -f	/t/stat -f -c '%b %c %l %n %s %S %t %T' /tmp; /t/stat -f -c %T / /proc /dev /sys; /t/stat -f /tmp | sed 's/Free: [0-9]* */Free: N /; s/Available: [0-9]*/Available: N/'
+stat empty	/t/stat
+stat bad	/t/stat -Q a.txt
+date	/t/date -u -d @0; /t/date -d @86400 +%F; /t/date -u +%s -d '2020-01-02 03:04:05'; TZ=ICT-7 /t/date -d @0; /t/date -r a.txt -u; /t/date -R -u -d @0; /t/date -I -u -d @0; /t/date -Iseconds -u -d @0
+date form	/t/date -u -d @1700000000 '+%a %A %b %B %c|%C|%d|%D|%e|%F|%g|%G|%h|%H|%I|%j|%m|%M|%n|%p|%r|%R|%s|%S|%t|%T|%u|%U|%V|%w|%W|%x|%X|%y|%Y|%z|%Z|%%'
+date form k	/t/date -u -d @1700000000 '+%k|%l|%P'
+date -I	/t/date -Is -u -d @0; /t/date -Iminutes -u -d @0; /t/date -Ihours -u -d @0; /t/date -Idate -u -d @0; TZ=ICT-7 /t/date -Iseconds -d @0; TZ=NST3:30 /t/date -Is -d @0
+date read	for d in '2020-01-02' '2020-01-02 03:04' '01020304' '010203042020' '010203042020.05' '202001020304' '202001020304.05' '03:04:05' '3:04' '2020.01.02-03:04' '01.02-03:04'; do /t/date -u -d "$d" '+%m-%d %H:%M'; done
+date bad	/t/date -d 'bogus'; echo $?; /t/date -u -d '2020-13-30'; echo $?; /t/date -r nope; echo $?
+date over	/t/date -u -d '2020-02-30'
+date -D	/t/date -u -D '%d/%m/%Y' -d '05/06/2021' +%F; /t/date -u -D '%Y%m%d %H' -d '20210605 07' '+%F %H:%M'; /t/date -u -D '%d %b %Y %H:%M:%S' -d '05 Jun 2021 07:08:09'
+date -D %s	/t/date -u -D '%s' -d 1600000000
+date zone	TZ=EST5EDT /t/date -d @1700000000; TZ=EST5EDT /t/date -d @1690000000; TZ=EST5EDT /t/date -d '2023-07-01 12:00' +%s; TZ=Asia/Bangkok /t/date -d @0 +%z
+date set	n=$(/bb/date +%s); /t/date -s '2027-01-02 03:04:05' > /dev/null; /bb/date +%F; /t/date 010203042028.05 > /dev/null; /bb/date '+%F %H:%M'; /t/date -s @1900000000; /bb/date -s @$n > /dev/null
+date two	/t/date +%F +%T
+date thai	/t/date -u -d @0 '+วันที่ %d'
+date now	a=$(/bb/date +%s); b=$(/t/date +%s); [ $((b-a)) -le 1 ] && echo ok
+which	PATH=/bb; /t/which ls; /t/which nosuch; echo $?; /t/which -a sh; /t/which /bb/ls; /t/which ls cat; PATH=/bb /t/which sed; /t/which ./run.sh; /t/which ./a.txt; echo $?; /t/which ls nosuch; echo $?
+which here	PATH=: /t/which run.sh; PATH=.:/bb /t/which run.sh
+nproc	/t/nproc; /t/tty </dev/null; echo $?
+tty -s	/t/tty -s </dev/null; echo $?

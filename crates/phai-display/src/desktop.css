@@ -53,7 +53,7 @@ panel.card {
     border-color: var(--rim);
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
 }
-/* a small card (Snap's menu under a window's green light, snap.phf): the same, its corners smaller */
+/* a small card: the same, its corners smaller */
 panel.card.sm { border-radius: 12px; }
 
 /* a card inside a window (จัดการเซิร์ฟเวอร์): it lies on the window's glass, so no shadow round it (the
@@ -169,6 +169,8 @@ checkbox.warning { color: var(--warning-text); accent-color: var(--warning-text)
    checks the label of the field focused); a plain dim label checked stays quick settings' brighter line */
 label.dim.secondary:checked { color: var(--text); font-weight: 700; }
 picture.danger { color: var(--danger-text); }
+/* the installer's step it is on, of four: a pill lit as a switch that is on (setup_*.phf) */
+panel.group.step { background: var(--accent-glass); border-color: var(--accent); border-radius: 12px; }
 /* ไผ่มีอะไรให้'s two cards (showcase.phf): a faint emerald wash, a light rim */
 panel.group.soft { background: var(--faint); border-color: var(--accent-glass-edge); border-radius: 12px; }
 /* every window's frame (phai_surface::window): Look 2's corners and rim, its title dim behind and bright

@@ -4,6 +4,12 @@
 /// The uid of the program at the other end of `s`.
 #[cfg(target_os = "linux")]
 pub fn uid(s: &std::os::unix::net::UnixStream) -> Option<u32> {
+    who(s).map(|w| w.1)
+}
+
+/// The pid and the uid of the program at the other end of `s`, as they were when it connected.
+#[cfg(target_os = "linux")]
+pub fn who(s: &std::os::unix::net::UnixStream) -> Option<(u32, u32)> {
     use std::os::fd::AsRawFd;
     extern "C" {
         fn getsockopt(fd: i32, level: i32, name: i32, value: *mut u8, len: *mut u32) -> i32;
@@ -16,7 +22,7 @@ pub fn uid(s: &std::os::unix::net::UnixStream) -> Option<u32> {
     let mut len = 12u32;
     // SAFETY: the kernel writes at most `len` (12) bytes into `c`, which has 12, and its length into `len`.
     let r = unsafe { getsockopt(s.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, c.as_mut_ptr(), &mut len) };
-    (r == 0 && len == 12).then(|| u32::from_ne_bytes([c[4], c[5], c[6], c[7]]))
+    (r == 0 && len == 12).then(|| (u32::from_ne_bytes([c[0], c[1], c[2], c[3]]), u32::from_ne_bytes([c[4], c[5], c[6], c[7]])))
 }
 
 /// Whether `uid` may look after the machine: root, or a person of the group wheel (by /etc/passwd's and

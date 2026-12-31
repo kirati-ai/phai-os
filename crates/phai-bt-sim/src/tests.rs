@@ -844,3 +844,85 @@ fn scenarios_are_read_with_their_variables_and_the_built_in_ones_all_read() {
         assert!(text.lines().next().unwrap().starts_with("# "), "{name} begins by saying what it is");
     }
 }
+
+// ------------------------------------------------------------------ the speaker
+
+#[test]
+fn a_speaker_that_calls_opens_its_own_channels_and_hears_a_tone() {
+    use crate::controller::Kind;
+    use phai_a2dp::a2dp::{SbcCaps, Source};
+    let a = Bdaddr::parse("02:50:48:41:49:53").unwrap();
+    let mut c = Controller::new(Bdaddr::parse("02:50:48:41:49:00").unwrap(), 7);
+    c.remotes.push(Remote::speaker(a, "Speaker"));
+    c.remotes[0].link_key = Some(([9; 16], 4));
+    assert!(c.call(Kind::Speaker, 1).is_err(), "nobody listens");
+    c.feed(&Packet::Command { opcode: 0x0c1a, params: vec![2] }.encode(), 1);
+    c.call(Kind::Speaker, 1).unwrap();
+    // what the host says, and every packet to it of one kind
+    fn all(c: &mut Controller, t: &mut u64) -> Vec<Packet> {
+        *t += 500;
+        c.tick(*t);
+        std::iter::from_fn(|| c.pop_due(*t)).map(|p| hci::parse(&p).unwrap()).collect()
+    }
+    let mut t = 1;
+    let events = |v: &[Packet]| v.iter().filter_map(|p| if let Packet::Event { code, .. } = p { Some(*code) } else { None }).collect::<Vec<u8>>();
+    assert!(events(&all(&mut c, &mut t)).contains(&hci::ev::CONN_REQUEST));
+    let mut p = a.0.to_vec();
+    p.push(0);
+    c.feed(&Packet::Command { opcode: 0x0409, params: p }.encode(), t);
+    assert!(events(&all(&mut c, &mut t)).ends_with(&[hci::ev::CONN_COMPLETE, hci::ev::LINK_KEY_REQ]));
+    let mut p = a.0.to_vec();
+    p.extend_from_slice(&[9; 16]);
+    c.feed(&Packet::Command { opcode: 0x040b, params: p }.encode(), t);
+    let v = all(&mut c, &mut t);
+    assert!(events(&v).contains(&hci::ev::ENCRYPT_CHANGE));
+    // its Connection Request: signalling channel, code 2, PSM 0x19, its channel 0x40
+    let acl = |v: &[Packet]| v.iter().filter_map(|p| if let Packet::Acl { data, .. } = p { Some(data.clone()) } else { None }).collect::<Vec<_>>();
+    assert_eq!(acl(&v), [hex("08 00 01 00 02 01 04 00 19 00 40 00")]);
+    let send = |c: &mut Controller, t: u64, cid: u16, b: &[u8]| hci::acl_frames(1, cid, b).into_iter().for_each(|f| c.feed(&f, t));
+    // pending, then taken with the host's channel 0x50; then both configured
+    send(&mut c, t, 1, &hex("03 01 08 00 00 00 40 00 01 00 02 00"));
+    send(&mut c, t, 1, &hex("03 01 08 00 50 00 40 00 00 00 00 00"));
+    // its Configuration Request says it takes 895 bytes
+    assert_eq!(acl(&all(&mut c, &mut t)), [hex("0c 00 01 00 04 02 08 00 50 00 00 00 01 02 7f 03")]);
+    send(&mut c, t, 1, &hex("05 02 06 00 40 00 00 00 00 00"));
+    send(&mut c, t, 1, &hex("04 07 04 00 40 00 00 00"));
+    let v = acl(&all(&mut c, &mut t));
+    // AVDTP Discover (6.: single packet, command; signal 1) on the host's channel
+    assert_eq!(v.last().unwrap()[..], [2, 0, 0x50, 0, v.last().unwrap()[4], 1]);
+    // one free audio source, end point 1; it can do SBC; both answers by hand
+    for (sig, answer) in [(1, "04 00"), (2, "01 00 07 06 00 00 3f 15 02 33"), (3, "")] {
+        let l = v.last().unwrap()[4] & 0xf0;
+        let mut b = vec![(l & 0xf0).wrapping_add((sig - 1) << 4) | 2, sig];
+        b.extend(hex(answer));
+        send(&mut c, t, 0x40, &b);
+        let next = acl(&all(&mut c, &mut t));
+        assert_eq!((next[0][5], next[0][6]), (match sig { 1 => 2, 2 => 3, _ => 6 }, 1 << 2), "{next:02x?}");
+    }
+    let l = v.last().unwrap()[4].wrapping_add(3 << 4);
+    send(&mut c, t, 0x40, &[l | 2, 6]);
+    // the second channel
+    assert_eq!(acl(&all(&mut c, &mut t))[0][4..], hex("02 03 04 00 19 00 41 00"));
+    send(&mut c, t, 1, &hex("03 03 08 00 51 00 41 00 00 00 00 00"));
+    send(&mut c, t, 1, &hex("05 04 06 00 41 00 00 00 00 00"));
+    send(&mut c, t, 1, &hex("04 08 04 00 41 00 00 00"));
+    assert!(c.speaker_ready());
+    // sound before Start is a fault, and after it is heard
+    let caps = SbcCaps::from_bytes(&[0x11, 0x15, 2, 51]).unwrap().one().unwrap();
+    let mut s = Source::new(caps, 895, 1).unwrap();
+    let mut n = 0;
+    let mut packet = || {
+        let pcm: Vec<i16> = (0..s.frames_per_packet() * 128).flat_map(|i| [((n + i) as f64 / 48_000.0 * 1000.0 * std::f64::consts::TAU).sin() * 16_000.0; 2]).map(|v| v as i16).collect();
+        n += pcm.len() / 2;
+        s.build_packet(&pcm)
+    };
+    send(&mut c, t, 0x41, &packet());
+    send(&mut c, t, 0x40, &[0x00, 7, 5 << 2]);
+    assert!(c.speaker.streaming());
+    c.speaker.clear();
+    for _ in 0..80 {
+        send(&mut c, t, 0x41, &packet());
+    }
+    let h = c.speaker.heard().unwrap();
+    assert!(h.seconds > 0.9 && h.gaps == 0 && h.hz.iter().all(|x| (x - 1000.0).abs() < 2.0), "{h:?}");
+}

@@ -31,8 +31,10 @@ fn site(files: Vec<(String, Vec<u8>)>, whole: bool, cuts: usize) -> (Site, Arc<M
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
     std::thread::spawn(move || {
-        let mut cuts = cuts;
-        for s in l.incoming().flatten() {
+        let (cuts, files) = (std::sync::atomic::AtomicUsize::new(cuts), files);
+        let (cuts, files, log) = (&cuts, &files, &log);
+        // a line each: one asking may hold two
+        std::thread::scope(|all| for s in l.incoming().flatten() { all.spawn(move || {
             let mut r = std::io::BufReader::new(s);
             loop {
                 use std::io::BufRead;
@@ -56,19 +58,22 @@ fn site(files: Vec<(String, Vec<u8>)>, whole: bool, cuts: usize) -> (Site, Arc<M
                     let _ = w.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnone");
                     continue;
                 };
+                if let Some(to) = f.strip_prefix(b"SENT ") {
+                    let _ = w.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n", String::from_utf8_lossy(to).replace("SELF", &format!("127.0.0.1:{port}"))).as_bytes());
+                    continue;
+                }
                 let (head, body) = match range.filter(|_| !whole) {
                     Some((a, b)) => (format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}\r\n", f.len()), &f[a..=b]),
                     None => ("HTTP/1.1 200 OK\r\n".to_string(), &f[..]),
                 };
                 let _ = w.write_all(format!("{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes());
-                if range.is_some() && cuts > 0 {
-                    cuts -= 1;
+                if range.is_some() && cuts.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1)).is_ok() {
                     let _ = w.write_all(&body[..body.len() / 2]);
                     break;
                 }
                 let _ = w.write_all(body);
             }
-        }
+        }); });
     });
     (Site::parse(&format!("http://127.0.0.1:{port}/updates/stable")).unwrap(), asked)
 }
@@ -177,4 +182,45 @@ fn a_server_with_no_ranges_and_bytes_that_are_wrong() {
     // nobody there
     let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert!(matches!(Site::parse(&format!("http://127.0.0.1:{gone}/")).unwrap().releases(&keys()), Err(Trouble::Offline(_))));
+}
+
+#[test]
+fn a_file_given_out_by_others() {
+    let (body, d, never) = ((0..3u32 << 20).map(|i| (i % 251) as u8).collect::<Vec<u8>>(), folder("others"), AtomicBool::new(false));
+    std::fs::create_dir_all(&d).unwrap();
+    let sum = phai_crypto::Sha256::digest(&body);
+    let sends = |to: &str| format!("SENT {to}").into_bytes();
+    let of = |v: Vec<(&str, Vec<u8>)>| v.into_iter().map(|(p, b)| (p.to_string(), b)).collect::<Vec<_>>();
+    // the same machine at another path, after one more hop and over a line that drops; one that goes round for ever; one with other bytes
+    let (main, asked) = site(of(vec![
+        ("/updates/stable/a%2Bb", sends("http://SELF/n/a%2Bb")), ("/n/a%2Bb", sends("http://SELF/m/a%2Bb")), ("/m/a%2Bb", body.clone()),
+        ("/updates/stable/round", sends("http://SELF/updates/stable/round")), ("/updates/stable/bad", sends("http://SELF/m/bad")), ("/m/bad", vec![7; body.len()]),
+    ]), false, 1);
+    let bring = |way: &mut Way, file: &str| main.bring(way, &Wanted { file, size: body.len() as u64, sum: &sum }, &d.join("got"), &|_, _| {}, &never);
+    // not asked to follow: the file is not there
+    assert!(matches!(bring(&mut Way::default(), "a%2Bb"), Err(Trouble::Nothing(_))));
+    let mut way = Way::sent_on();
+    assert_eq!(bring(&mut way, "a%2Bb"), Ok(()));
+    assert_eq!(std::fs::read(d.join("got")).unwrap(), body);
+    // each part after the first asks where the file is, not where it was sent from
+    assert_eq!(asked.lock().unwrap().len(), 1 + 3 + 3 + 1, "{:?}", asked.lock().unwrap());
+    std::fs::remove_file(d.join("got")).unwrap();
+    assert!(matches!(bring(&mut way, "round"), Err(Trouble::Nothing(_))));
+    assert!(matches!(bring(&mut way, "bad"), Err(Trouble::Forged(_))));
+    assert!(!d.join("got").exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn where_a_site_may_send() {
+    let (tls, plain) = (Site::parse("https://a.example.org/x/").unwrap(), Site::parse("http://a.example.org/x/").unwrap());
+    let (s, f) = tls.sent("https://mirror.example.net:8443/leap/libstdc%2B%2B6-13.4%2Bgit1.rpm").unwrap();
+    assert_eq!((s.tls, &s.host[..], s.port, &s.path[..], &f[..]), (true, "mirror.example.net", 8443, "/leap/", "libstdc%2B%2B6-13.4%2Bgit1.rpm"));
+    assert!(plain.sent("http://mirror.example.net/f").is_some() && tls.sent("https://a.example.org/f?x=1").is_some());
+    for no in [
+        "http://mirror.example.net/f", "/f", "//mirror.example.net/f", "ftp://mirror.example.net/f", "https://192.168.1.1/f", "https://127.0.0.1/f", "https://localhost/f", "https://router/f", "https://printer.local/f",
+        "https://nas.lan/f", "https://[::1]/f", "https://0x7f.1/f", "https://0x7f.0x1/f", "https://a@mirror.example.net/f", "https://mirror.example.net/../f", "https://mirror.example.net/", "https://mirror.example.net/a b", "https://mirror.example.net/a\r\nX: 1", "https:///f", "",
+    ] {
+        assert!(tls.sent(no).is_none(), "{no}");
+    }
 }

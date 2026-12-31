@@ -1,0 +1,118 @@
+# The installer's time zones: opened by เปลี่ยน on page 1, searched by typing a country or a city, never stepped through
+# one by one (the owner, 2026-12-29). setup.rs fills it.
+format = 1
+
+[form]
+name = "SetupZone"
+title = "ติดตั้งระบบปฏิบัติการไผ่"
+size = [640, 450]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [20, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+class = "center"
+font_size = 10
+bold = true
+bounds = [20, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+class = "center dim"
+font_size = 10
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center dim"
+font_size = 10
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "เลือกเวลาของที่ไหน"
+font_size = 15
+bold = true
+bounds = [24, 48, 510, 30]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "พิมพ์ชื่อเมืองหรือประเทศ"
+class = "dim"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "note"
+text = ""
+class = "warning"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "find"
+text = "เช่น ญี่ปุ่น โตเกียว หรือ Tokyo"
+bounds = [24, 112, 592, 36]
+anchor = "left top"
+
+[[control]]
+kind = "list"
+id = "zones"
+text = "ไม่พบชื่อนี้ ลองพิมพ์ชื่อเมืองหลวง"
+bounds = [24, 158, 592, 224]
+anchor = "all"
+
+[[control]]
+kind = "button"
+id = "back"
+text = "ย้อนกลับ"
+bounds = [20, 396, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "use_zone"
+text = "ใช้เวลานี้"
+class = "primary"
+bounds = [440, 396, 180, 34]
+anchor = "right bottom"

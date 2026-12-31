@@ -8,6 +8,7 @@ format = 1
 name = "Ssh"
 title = "รีโมทคำสั่งไผ่ · Phai SSH"
 size = [640, 600]
+opens = "own"
 platform = "phai"
 
 [[control]]

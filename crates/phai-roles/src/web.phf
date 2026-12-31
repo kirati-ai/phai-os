@@ -7,6 +7,7 @@ format = 1
 name = "Web"
 title = "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web"
 size = [720, 686]
+opens = "own"
 platform = "phai"
 
 [[control]]

@@ -88,6 +88,8 @@ impl Chan {
 pub struct Signaling {
     pub chans: Vec<Chan>,
     next_id: u8,
+    /// The longest packet this side takes, said when it is not 672.
+    pub mtu: Option<u16>,
     /// The PSMs this device answers.
     pub psms: Vec<u16>,
 }
@@ -109,7 +111,28 @@ pub const MAX_CHANS: usize = 16;
 
 impl Signaling {
     pub fn new(psms: &[u16]) -> Signaling {
-        Signaling { chans: Vec::new(), next_id: 1, psms: psms.to_vec() }
+        Signaling { chans: Vec::new(), next_id: 1, mtu: None, psms: psms.to_vec() }
+    }
+
+    /// This side's configuration for the host's channel `remote`: Basic mode, and its MTU if it has one of its own (5.1).
+    fn configure(&mut self, remote: u16) -> Sig {
+        let id = self.id();
+        let mut data = remote.to_le_bytes().to_vec();
+        data.extend_from_slice(&0u16.to_le_bytes());
+        if let Some(m) = self.mtu {
+            data.extend_from_slice(&[0x01, 2]);
+            data.extend_from_slice(&m.to_le_bytes());
+        }
+        Sig { code: CONF_REQ, id, data }
+    }
+
+    /// This side opens a channel to the host's `psm` (Connection Request, 4.2).
+    pub fn connect(&mut self, psm: u16) -> Sig {
+        let (id, local) = (self.id(), self.free_cid());
+        self.chans.push(Chan { psm, local, remote: 0, conf_in: false, conf_out: false });
+        let mut data = psm.to_le_bytes().to_vec();
+        data.extend_from_slice(&local.to_le_bytes());
+        Sig { code: CONN_REQ, id, data }
     }
 
     fn id(&mut self) -> u8 {
@@ -190,11 +213,8 @@ impl Signaling {
                 data.extend_from_slice(&0u16.to_le_bytes());
                 out.replies.push(Sig { code: CONN_RSP, id: s.id, data });
                 if result == RESULT_SUCCESS {
-                    // this side's configuration: nothing to change (MTU 672, Basic mode)
-                    let id = self.id();
-                    let mut data = scid.to_le_bytes().to_vec();
-                    data.extend_from_slice(&0u16.to_le_bytes());
-                    out.replies.push(Sig { code: CONF_REQ, id, data });
+                    let conf = self.configure(scid);
+                    out.replies.push(conf);
                 }
             }
             CONF_REQ => {
@@ -248,8 +268,25 @@ impl Signaling {
                 }
             }
             ECHO_REQ => out.replies.push(Sig { code: ECHO_RSP, id: s.id, data: d.clone() }),
+            CONN_RSP => {
+                let (Some(dcid), Some(scid), Some(result)) = (le16(d, 0), le16(d, 2), le16(d, 4)) else { return };
+                let Some(i) = self.chans.iter().position(|c| c.local == scid && c.remote == 0) else { return };
+                match result {
+                    RESULT_SUCCESS => {
+                        self.chans[i].remote = dcid;
+                        let conf = self.configure(dcid);
+                        out.replies.push(conf);
+                    }
+                    // pending: the host is still asking for its security
+                    0x0001 => {}
+                    _ => {
+                        let c = self.chans.remove(i);
+                        out.closed.push((c.psm, c.local));
+                    }
+                }
+            }
             // answers to requests this side never sends, and rejects of them: nothing to do
-            COMMAND_REJECT | CONN_RSP | ECHO_RSP | INFO_RSP => {}
+            COMMAND_REJECT | ECHO_RSP | INFO_RSP => {}
             _ => out.replies.push(Self::reject(s.id)),
         }
     }

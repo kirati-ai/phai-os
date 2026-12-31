@@ -311,6 +311,25 @@ pub fn shm_buffer_fits(pool: usize, offset: i32, width: i32, height: i32, stride
     Ok(())
 }
 
+/// As [`shm_buffer_fits`] for NV12 (`wl_shm.format.nv12`): the brightness, a byte a pixel, and straight after it the colours, a pair of
+/// bytes for each four pixels, their rows as long.
+pub fn nv12_buffer_fits(pool: usize, offset: i32, width: i32, height: i32, stride: i32) -> Result<(), &'static str> {
+    if width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 {
+        return Err("a film's picture of no size, or an odd one");
+    }
+    if width > MAX_SIDE || height > MAX_SIDE || width as usize * height as usize > MAX_PIXELS {
+        return Err("a buffer larger than the compositor takes");
+    }
+    if offset < 0 || stride < width {
+        return Err("a stride shorter than its row, or an offset before the pool");
+    }
+    let rows = height as u64 + height as u64 / 2;
+    if offset as u64 + stride as u64 * (rows - 1) + width as u64 > pool as u64 {
+        return Err("a buffer outside its pool");
+    }
+    Ok(())
+}
+
 /// Whether a picture of `w` x `h` (a viewport's destination) is within the limits.
 pub fn picture_fits(w: usize, h: usize) -> bool {
     w <= MAX_SIDE as usize && h <= MAX_SIDE as usize && w.saturating_mul(h) <= MAX_PIXELS
@@ -319,6 +338,18 @@ pub fn picture_fits(w: usize, h: usize) -> bool {
 #[cfg(test)]
 mod limits_tests {
     use super::*;
+
+    #[test]
+    fn a_film_s_buffer_fits_its_pool() {
+        let fits = |pool, o, w, h, s| nv12_buffer_fits(pool, o, w, h, s).is_ok();
+        let whole = 1920 * 1080 * 3 / 2;
+        assert!(fits(whole, 0, 1920, 1080, 1920) && !fits(whole - 1, 0, 1920, 1080, 1920) && !fits(whole, 1, 1920, 1080, 1920));
+        // the last row needs its own bytes alone
+        assert!(fits(64 * 2 + 16, 0, 16, 2, 64) && !fits(64 * 2 + 15, 0, 16, 2, 64));
+        for (o, w, h, s) in [(0, 0, 2, 2), (0, 2, 0, 2), (0, -2, 2, 2), (0, 3, 2, 4), (0, 2, 3, 2), (0, 4, 2, 2), (-1, 2, 2, 2), (0, i32::MAX - 1, 2, i32::MAX), (0, 16, 2, i32::MAX), (i32::MAX, 2, 2, 2)] {
+            assert!(!fits(1 << 20, o, w, h, s), "{o} {w} {h} {s}");
+        }
+    }
 
     /// HIGH-05: a buffer is inside its pool and no larger than the limits; every edge tried.
     #[test]

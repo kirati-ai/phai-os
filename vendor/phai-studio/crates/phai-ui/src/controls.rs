@@ -436,7 +436,7 @@ extern "system" fn tabs_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if i == t.selected {
                         let inset = px(h, 12);
                         let line = RECT { left: a + inset, right: b - inset, top: r.bottom - px(h, 3), bottom: r.bottom };
-                        win::round_rect(dc, line, st.accent_or(Color::rgb(0x12, 0x85, 0x5f)), st.accent_or(Color::rgb(0x12, 0x85, 0x5f)), px(h, 3));
+                        win::round_rect(dc, line, st.accent_or(Color::rgb(0xc2, 0x41, 0x0c)), st.accent_or(Color::rgb(0xc2, 0x41, 0x0c)), px(h, 3));
                     } else if t.hot == Some(i) {
                         let inset = px(h, 16);
                         let line = RECT { left: a + inset, right: b - inset, top: r.bottom - px(h, 2), bottom: r.bottom };

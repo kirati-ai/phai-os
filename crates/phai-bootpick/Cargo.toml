@@ -1,0 +1,8 @@
+[package]
+name = "phai-bootpick"
+description = "Which of the kernels on the boot partition starts: the good one, or a new one tried once and gone back from by itself; no_std, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"

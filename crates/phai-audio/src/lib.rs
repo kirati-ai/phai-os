@@ -250,6 +250,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aac;
+pub mod ac3;
 #[cfg(test)]
 mod aac_tests;
 mod aac_tables;

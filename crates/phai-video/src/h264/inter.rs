@@ -8,6 +8,7 @@ use super::pic::{ref_id, Coding, MbMotion, Mv, SharedPic};
 use super::slice;
 use super::slicedec::{mb_part, sub_part_blocks, Ctx, MbParse, B8_RASTER};
 use super::Error;
+use crate::simd::{self, H264Pred, H264Weight};
 
 fn bad(w: &'static str) -> Error {
     Error::Bad(w)
@@ -91,32 +92,34 @@ fn weigh(p0: i32, p1: i32, used: u8, wp: Option<Wp>, max: i32) -> i32 {
     }
 }
 
-/// Writes a row of a prediction: from list 0, list 1 or both (`used`), with weights or the
-/// default average (8.4.2.3), into the picture.
-#[inline(always)]
-fn put_row(d: &mut [u16], p0: &[i32], p1: &[i32], used: u8, wp: Option<Wp>, max: i32) {
-    let n = d.len();
-    let (p0, p1) = (&p0[..n], &p1[..n]);
-    match (wp, used) {
-        (None, 1) => {
-            for i in 0..n {
-                d[i] = p0[i] as u16;
-            }
-        }
-        (None, 2) => {
-            for i in 0..n {
-                d[i] = p1[i] as u16;
-            }
-        }
-        (None, _) => {
-            for i in 0..n {
-                d[i] = ((p0[i] + p1[i] + 1) >> 1) as u16;
-            }
-        }
-        _ => {
-            for i in 0..n {
-                d[i] = weigh(p0[i], p1[i], used, wp, max) as u16;
-            }
+/// Writes a w x h prediction from list 0, list 1 or both (`used`), with weights or the default average (8.4.2.3),
+/// into the picture's samples `d`, rows `stride` apart.
+#[allow(clippy::too_many_arguments)]
+fn put_block(d: &mut [u16], stride: usize, w: usize, h: usize, p: [&H264Pred; 2], used: u8, wp: Option<Wp>, max: i32) {
+    if max == 255 {
+        let (a, b) = match used {
+            1 => (p[0], None),
+            2 => (p[1], None),
+            _ => (p[0], Some(p[1])),
+        };
+        // the weights as one formula, none when they change nothing
+        let wt = wp.and_then(|k| {
+            let l = k.log_wd;
+            let t = if b.is_some() {
+                H264Weight { w0: k.w[0] as i16, w1: k.w[1] as i16, round: 1 << l, shift: l + 1, off: ((k.o[0] + k.o[1] + 1) >> 1) as i16 }
+            } else {
+                let i = used as usize - 1;
+                H264Weight { w0: k.w[i] as i16, w1: 0, round: (1 << l) >> 1, shift: l, off: k.o[i] as i16 }
+            };
+            let one = 1 << l;
+            let nothing = t.off == 0 && t.w0 as i32 == one && (b.is_none() || t.w1 as i32 == one);
+            (!nothing).then_some(t)
+        });
+        return simd::h264_put8(d, stride, w, h, a, b, wt);
+    }
+    for (y, row) in d.chunks_mut(stride).enumerate().take(h) {
+        for (x, d) in row[..w].iter_mut().enumerate() {
+            *d = weigh(p[0][y * 16 + x] as i32, p[1][y * 16 + x] as i32, used, wp, max) as u16;
         }
     }
 }
@@ -130,15 +133,47 @@ struct RefPlane<'p> {
     h: i32,
     row0: usize,
     rstep: usize,
-    /// 8-bit samples (the filters of simd.rs).
-    depth8: bool,
 }
 
-impl RefPlane<'_> {
+impl<'p> RefPlane<'p> {
+    /// Rows `need` of the window whose first sample is (x0, y0), `n` samples each, positions clipped to the picture
+    /// (8-239, 8-240); each waits until the reference's row is decoded. They are the reference's own samples, or
+    /// `edge` where the window reaches past its sides.
     #[inline(always)]
-    fn row(&self, y: i32) -> &[u16] {
-        let y = y.clamp(0, self.h - 1) as usize;
-        self.p.row(self.c, self.row0 + y * self.rstep)
+    fn window<'r, const R: usize>(&self, x0: i32, y0: i32, n: usize, need: std::ops::Range<usize>, edge: &'r mut Option<[[u16; 24]; R]>) -> [&'r [u16]; R]
+    where
+        'p: 'r,
+    {
+        let mut rows: [&[u16]; R] = [&[]; R];
+        let (p, c, sh) = (self.p, self.c, self.p.shift(self.c));
+        let stride = self.p.stride(c);
+        let mut band: (usize, &'p [u16]) = (usize::MAX, &[]);
+        let mut row = |i: usize| -> &'p [u16] {
+            let y = self.row0 + (y0 + i as i32).clamp(0, self.h - 1) as usize * self.rstep;
+            if y >> sh != band.0 {
+                band = (y >> sh, p.band(c, y >> sh));
+            }
+            &band.1[(y & ((1 << sh) - 1)) * stride..][..stride]
+        };
+        if x0 >= 0 && x0 + n as i32 <= self.w {
+            for i in need {
+                rows[i] = &row(i)[x0 as usize..x0 as usize + n];
+            }
+            return rows;
+        }
+        let edge = edge.insert([[0; 24]; R]);
+        for (i, e) in edge.iter_mut().enumerate() {
+            if need.contains(&i) {
+                let s = row(i);
+                for (k, d) in e[..n].iter_mut().enumerate() {
+                    *d = s[(x0 + k as i32).clamp(0, self.w - 1) as usize];
+                }
+            }
+        }
+        for (r, e) in rows.iter_mut().zip(edge.iter()) {
+            *r = &e[..n];
+        }
+        rows
     }
 }
 
@@ -172,48 +207,36 @@ fn avg_row(d: &mut [i32], a: &[i32], b: &[i32]) {
 }
 
 /// 8.4.2.2.1 for a block of w x h samples at the full-sample position (xi, yi) with the
-/// quarter-sample fraction (fx, fy), into `out` (w wide). Each step works on whole rows.
+/// quarter-sample fraction (fx, fy), into `out`. Each step works on whole rows.
 #[allow(clippy::too_many_arguments)]
-fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut [i32]) {
-    if max == 255 && (w == 4 || w == 8 || w == 16) && h <= 16 {
-        // 8-bit samples: the window copied as it is, the filters by simd.rs
-        let mut win: crate::simd::H264Win = [0; crate::simd::H264_LWS * 21];
-        let ww = w + 5;
-        let x0 = xi - 2;
-        let inside = x0 >= 0 && x0 + ww as i32 <= r.w;
-        for j in 0..h + 5 {
-            let row = r.row(yi - 2 + j as i32);
-            let dst = &mut win[j * crate::simd::H264_LWS..j * crate::simd::H264_LWS + ww];
-            if inside {
-                dst.copy_from_slice(&row[x0 as usize..x0 as usize + ww]);
-            } else {
-                for (k, d) in dst.iter_mut().enumerate() {
-                    *d = row[(x0 + k as i32).clamp(0, r.w - 1) as usize];
-                }
-            }
-        }
-        crate::simd::h264_luma8(&win, w, h, fx, fy, out);
-        return;
+fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut H264Pred) {
+    let mut edge = None;
+    if max == 255 {
+        let rows: [&[u16]; 21] = r.window(xi - 2, yi - 2, w.max(8) + 5, simd::h264_luma_rows(h, fy), &mut edge);
+        return simd::h264_luma8(&rows, w, h, fx, fy, out);
     }
-    // the samples around the block, positions clipped to the picture (8-239, 8-240): row j of
-    // the window is the picture's row yi - 2 + j, column k its column xi - 2 + k
+    // the samples around the block: row j of the window is the picture's row yi - 2 + j, column k its column
+    // xi - 2 + k
     let ww = w + 5;
     let mut win = [0i32; 21 * 21];
-    let x0 = xi - 2;
-    let inside = x0 >= 0 && x0 + ww as i32 <= r.w;
-    for j in 0..h + 5 {
-        let row = r.row(yi - 2 + j as i32);
-        let dst = &mut win[j * ww..j * ww + ww];
-        if inside {
-            for (d, s) in dst.iter_mut().zip(&row[x0 as usize..x0 as usize + ww]) {
-                *d = *s as i32;
-            }
-        } else {
-            for (k, d) in dst.iter_mut().enumerate() {
-                *d = row[(x0 + k as i32).clamp(0, r.w - 1) as usize] as i32;
-            }
+    let rows: [&[u16]; 21] = r.window(xi - 2, yi - 2, ww, 0..h + 5, &mut edge);
+    for (d, s) in win.chunks_exact_mut(ww).zip(&rows[..h + 5]) {
+        for (d, &s) in d.iter_mut().zip(*s) {
+            *d = s as i32;
         }
     }
+    let mut wide = [0i32; 256];
+    luma_deep(&win, fx, fy, w, h, max, &mut wide);
+    for (o, s) in out.chunks_exact_mut(16).zip(wide.chunks_exact(w)).take(h) {
+        for (o, &s) in o.iter_mut().zip(s) {
+            *o = s as u16;
+        }
+    }
+}
+
+/// The interpolation of samples of more than 8 bits, from the window of w + 5 by h + 5 samples.
+fn luma_deep(win: &[i32; 21 * 21], fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut [i32]) {
+    let ww = w + 5;
     // G at (x + dx, y + dy), row y
     let g = |dx: usize, dy: usize, y: usize| &win[(y + 2 + dy) * ww + 2 + dx..(y + 2 + dy) * ww + 2 + dx + w];
     if fx == 0 && fy == 0 {
@@ -290,54 +313,20 @@ fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usi
 }
 
 /// 8.4.2.2.2 for a block of w x h chroma samples at (xi, yi) with the eighth-sample fraction
-/// (fx, fy), into `out` (w wide).
+/// (fx, fy), into `out`.
 #[allow(clippy::too_many_arguments)]
-fn chroma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, out: &mut [i32]) {
-    if r.depth8 && (w == 2 || w == 4 || w == 8) && h <= 16 {
-        // 8-bit samples: the window copied as it is, the filter by simd.rs
-        use crate::simd::H264_CWS;
-        let mut win: crate::simd::H264CWin = [0; H264_CWS * 17];
-        let ww = w + 1;
-        let inside = xi >= 0 && xi + ww as i32 <= r.w;
-        for j in 0..h + 1 {
-            let row = r.row(yi + j as i32);
-            let dst = &mut win[j * H264_CWS..j * H264_CWS + ww];
-            if inside {
-                dst.copy_from_slice(&row[xi as usize..xi as usize + ww]);
-            } else {
-                for (k, d) in dst.iter_mut().enumerate() {
-                    *d = row[(xi + k as i32).clamp(0, r.w - 1) as usize];
-                }
-            }
-        }
-        crate::simd::h264_chroma8(&win, w, h, fx, fy, out);
-        return;
-    }
-    let mut win = [0i32; 17 * 17];
-    let ww = w + 1;
-    let inside = xi >= 0 && xi + ww as i32 <= r.w;
-    for j in 0..h + 1 {
-        let row = r.row(yi + j as i32);
-        let dst = &mut win[j * ww..j * ww + ww];
-        if inside {
-            for (d, s) in dst.iter_mut().zip(&row[xi as usize..xi as usize + ww]) {
-                *d = *s as i32;
-            }
-        } else {
-            for (k, d) in dst.iter_mut().enumerate() {
-                *d = row[(xi + k as i32).clamp(0, r.w - 1) as usize] as i32;
-            }
-        }
+fn chroma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut H264Pred) {
+    let mut edge = None;
+    let rows: [&[u16]; 17] = r.window(xi, yi, 9, 0..h + 1, &mut edge);
+    if max == 255 {
+        return simd::h264_chroma8(&rows, w, h, fx, fy, out);
     }
     // 8-266
-    let (a, bb, c, d) = ((8 - fx) * (8 - fy), fx * (8 - fy), (8 - fx) * fy, fx * fy);
-    for y in 0..h {
-        let t = &win[y * ww..y * ww + ww];
-        let u = &win[(y + 1) * ww..(y + 1) * ww + ww];
-        let (t0, t1, u0, u1) = (&t[..w], &t[1..w + 1], &u[..w], &u[1..w + 1]);
-        let o = &mut out[y * w..y * w + w];
+    let (a, b, c, d) = ((8 - fx) * (8 - fy), fx * (8 - fy), (8 - fx) * fy, fx * fy);
+    for (y, o) in out.chunks_exact_mut(16).enumerate().take(h) {
+        let (t, u) = (rows[y], rows[y + 1]);
         for x in 0..w {
-            o[x] = (a * t0[x] + bb * t1[x] + c * u0[x] + d * u1[x] + 32) >> 6;
+            o[x] = ((a * t[x] as i32 + b * t[x + 1] as i32 + c * u[x] as i32 + d * u[x + 1] as i32 + 32) >> 6) as u16;
         }
     }
 }
@@ -442,10 +431,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         if self.slice_type == slice::B {
             self.cur.kind = mb::BSKIP;
             self.cur.direct = 15;
-            let sp = self.spatial()?;
-            for i in 0..4 {
-                self.direct8(i, sp)?;
-            }
+            self.direct16()?;
         } else {
             self.cur.kind = mb::PSKIP;
             let nbs = self.neighbours(0, 0, 0, 16);
@@ -454,6 +440,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             self.cur.ref_idx[0] = [0; 4];
             self.set_mv(0, 0, 4, 4, mv);
             self.mark(0, 4, 4);
+            self.cur.whole = true;
             self.predict(0, 0, 16, 16, [0, -1], [mv, [0, 0]])?;
         }
         self.finish_refs();
@@ -465,12 +452,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         self.mvdone = 0;
         let ty = p.ty;
         match ty.kind {
-            mb::BDIRECT => {
-                let sp = self.spatial()?;
-                for i in 0..4 {
-                    self.direct8(i, sp)?;
-                }
-            }
+            mb::BDIRECT => self.direct16()?,
             mb::P8X8 | mb::B8X8 => {
                 let b_slice = self.slice_type == slice::B;
                 let subs: [(u8, u8, u8, u8); 4] = {
@@ -508,6 +490,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
             }
             _ => {
+                self.cur.whole = ty.num_parts() == 1;
                 for i in 0..ty.num_parts() {
                     let (blk, bw, bh) = mb_part(ty.part, i);
                     let (x, y) = ((blk % 4) * 4, (blk / 4) * 4);
@@ -728,38 +711,83 @@ impl<'a, 'b> Ctx<'a, 'b> {
         Ok(Some(Spatial { refs, mv, zero }))
     }
 
+    /// Direct prediction of a whole macroblock (8.4.1.2), its samples predicted in one go when all of it moves alike
+    /// (a still or evenly moving picture: most of what is skipped).
+    fn direct16(&mut self) -> Result<(), Error> {
+        let sp = self.spatial()?;
+        if !self.sps.direct_8x8_inference {
+            for i in 0..4 {
+                self.direct8(i, sp)?;
+            }
+            return Ok(());
+        }
+        let mut all = [([0; 2], [[0; 2]; 2]); 4];
+        for (i, m) in all.iter_mut().enumerate() {
+            *m = self.direct_motion(i, 0, sp)?;
+            self.keep_direct(i, 0, m);
+        }
+        if all.iter().all(|m| *m == all[0]) {
+            self.cur.whole = true;
+            self.predict(0, 0, 16, 16, all[0].0, all[0].1)?;
+        } else {
+            for (i, (refs, mvs)) in all.into_iter().enumerate() {
+                self.predict((i % 2) * 8, (i / 2) * 8, 8, 8, refs, mvs)?;
+            }
+        }
+        self.mark(0, 4, 4);
+        Ok(())
+    }
+
+    /// The 4x4 block (raster) and size in 4x4 blocks of part `k` of the 8x8 block `i` in direct prediction: all of
+    /// it with direct_8x8_inference_flag.
+    fn direct_part(&self, i: usize, k: usize) -> (usize, usize) {
+        if self.sps.direct_8x8_inference {
+            (B8_RASTER[i], 2)
+        } else {
+            (B8_RASTER[i] + [0, 1, 4, 5][k], 1)
+        }
+    }
+
+    /// Direct prediction's reference indices and vectors of part `k` of the 8x8 block `i` (8.4.1.2).
+    fn direct_motion(&self, i: usize, k: usize, sp: Option<Spatial>) -> Result<([i32; 2], [[i32; 2]; 2]), Error> {
+        let (blk, _) = self.direct_part(i, k);
+        // the co-located block: the outer corner with direct_8x8_inference_flag
+        let (xc, yc) = if self.sps.direct_8x8_inference { ([0, 12, 0, 12][i], [0, 0, 12, 12][i]) } else { ((blk % 4) * 4, (blk / 4) * 4) };
+        let Some(sp) = sp else { return self.temporal(&self.colocated(xc, yc)?) };
+        let l1 = self.lists[1].first().ok_or(bad("h264: reference list 1 is empty"))?;
+        // colZeroFlag makes the vector of a list 0 whose index is 0: asked for only when that changes something
+        let asks = |l: usize| !sp.zero && sp.refs[l] == 0 && sp.mv[l] != [0, 0];
+        let col_zero = !l1.long && (asks(0) || asks(1)) && {
+            let col = self.colocated(xc, yc)?;
+            col.r == 0 && (-1..=1).contains(&col.mv[0]) && (-1..=1).contains(&col.mv[1])
+        };
+        let mut mvs = [[0; 2]; 2];
+        for l in 0..2 {
+            if !(sp.zero || sp.refs[l] < 0 || (sp.refs[l] == 0 && col_zero)) {
+                mvs[l] = sp.mv[l];
+            }
+        }
+        Ok((sp.refs, mvs))
+    }
+
+    /// Keeps a direct part's motion.
+    fn keep_direct(&mut self, i: usize, k: usize, (refs, mvs): &([i32; 2], [[i32; 2]; 2])) {
+        let (blk, bw) = self.direct_part(i, k);
+        for l in 0..2 {
+            self.set_mv(l, blk, bw, bw, mvs[l]);
+            self.cur.ref_idx[l][i] = refs[l] as i8;
+        }
+    }
+
     /// Direct prediction of the 8x8 block `i` (8.4.1.2): its motion, kept, and its samples.
     fn direct8(&mut self, i: usize, sp: Option<Spatial>) -> Result<(), Error> {
-        let b8 = B8_RASTER[i];
-        let inference = self.sps.direct_8x8_inference;
-        let n = if inference { 1 } else { 4 };
-        for k in 0..n {
-            let (blk, bw) = if inference { (b8, 2) } else { (b8 + [0, 1, 4, 5][k], 1) };
-            let (x, y) = ((blk % 4) * 4, (blk / 4) * 4);
-            // the co-located block: the outer corner with direct_8x8_inference_flag
-            let (xc, yc) = if inference { ([0, 12, 0, 12][i], [0, 0, 12, 12][i]) } else { (x, y) };
-            let col = self.colocated(xc, yc)?;
-            let (refs, mvs) = match sp {
-                Some(sp) => {
-                    let l1_short = self.lists[1].first().is_some_and(|e| !e.long);
-                    let col_zero = l1_short && col.r == 0 && (-1..=1).contains(&col.mv[0]) && (-1..=1).contains(&col.mv[1]);
-                    let mut mvs = [[0; 2]; 2];
-                    for l in 0..2 {
-                        if !(sp.zero || sp.refs[l] < 0 || (sp.refs[l] == 0 && col_zero)) {
-                            mvs[l] = sp.mv[l];
-                        }
-                    }
-                    (sp.refs, mvs)
-                }
-                None => self.temporal(&col)?,
-            };
-            for l in 0..2 {
-                self.set_mv(l, blk, bw, bw, mvs[l]);
-                self.cur.ref_idx[l][i] = refs[l] as i8;
-            }
-            self.predict(x, y, bw * 4, bw * 4, refs, mvs)?;
+        for k in 0..if self.sps.direct_8x8_inference { 1 } else { 4 } {
+            let m = self.direct_motion(i, k, sp)?;
+            self.keep_direct(i, k, &m);
+            let (blk, bw) = self.direct_part(i, k);
+            self.predict((blk % 4) * 4, (blk / 4) * 4, bw * 4, bw * 4, m.0, m.1)?;
         }
-        self.mark(b8, 2, 2);
+        self.mark(B8_RASTER[i], 2, 2);
         Ok(())
     }
 
@@ -854,11 +882,8 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The inter prediction samples of a w x h block at (bx, by) of the current macroblock
     /// (8.4.2), written into the picture.
-    #[allow(clippy::needless_range_loop)]
     pub fn predict(&mut self, bx: usize, by: usize, w: usize, h: usize, refs: [i32; 2], mvs: [[i32; 2]; 2]) -> Result<(), Error> {
         super::prof::stage!(4);
-        let mut pl = [[0i32; 256]; 2];
-        let mut pc = [[[0i32; 128]; 2]; 2];
         let chroma = self.cat == 1 || self.cat == 2;
         let (sw, sh) = if self.cat == 2 { (2, 1) } else { (2, 2) };
         let (wc, hc) = (w / sw, h / sh);
@@ -877,8 +902,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
             used |= 1 << l;
             let (p, row0, rstep) = self.ref_plane_of(l, refs[l])?;
             let mv = mvs[l];
-            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep, depth8: self.depth_y == 8 };
-            luma_block(&rp, xal + (mv[0] >> 2), yal + (mv[1] >> 2), mv[0] & 3, mv[1] & 3, w, h, max_y, &mut pl[l]);
+            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep };
+            let [py, pc @ ..] = &mut self.pred[l];
+            luma_block(&rp, xal + (mv[0] >> 2), yal + (mv[1] >> 2), mv[0] & 3, mv[1] & 3, w, h, max_y, py);
             if chroma {
                 // the chroma vector (8.4.1.4, Table 8-10)
                 let mut my = mv[1];
@@ -893,9 +919,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 let xi = xal / sw as i32 + (mv[0] >> 3);
                 let fx = mv[0] & 7;
                 let (yi, fy) = if self.cat == 1 { (yal / 2 + (my >> 3), my & 7) } else { (yal + (my >> 2), (my & 3) << 1) };
-                for c in 0..2 {
-                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep, depth8: self.depth_c == 8 };
-                    chroma_block(&rp, xi, yi, fx, fy, wc, hc, &mut pc[l][c]);
+                for (c, out) in pc.iter_mut().enumerate() {
+                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep };
+                    chroma_block(&rp, xi, yi, fx, fy, wc, hc, max_c, out);
                 }
             }
         }
@@ -903,18 +929,11 @@ impl<'a, 'b> Ctx<'a, 'b> {
             return Err(bad("h264: a partition predicted from no list"));
         }
         let wp = self.weights(refs)?;
-        for y in 0..h {
-            let i = self.pos(0, bx as i32, (by + y) as i32);
-            put_row(&mut self.pic.planes[0][i..i + w], &pl[0][y * w..], &pl[1][y * w..], used, wp.map(|t| t[0]), max_y);
-        }
-        if chroma {
-            let (cbx, cby) = (bx / sw, by / sh);
-            for c in 0..2 {
-                for y in 0..hc {
-                    let i = self.pos(1 + c, cbx as i32, (cby + y) as i32);
-                    put_row(&mut self.pic.planes[1 + c][i..i + wc], &pc[0][c][y * wc..], &pc[1][c][y * wc..], used, wp.map(|t| t[1 + c]), max_c);
-                }
-            }
+        for c in 0..if chroma { 3 } else { 1 } {
+            let (x, y, w, h, max) = if c == 0 { (bx, by, w, h, max_y) } else { (bx / sw, by / sh, wc, hc, max_c) };
+            let (px, py) = self.place(c, x as i32, y as i32);
+            let (band, o, stride) = self.pic.band_of(c, py);
+            put_block(&mut band[o + px..], stride * self.step, w, h, [&self.pred[0][c], &self.pred[1][c]], used, wp.map(|t| t[c]), max);
         }
         Ok(())
     }

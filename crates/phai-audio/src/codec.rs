@@ -14,8 +14,10 @@
 //!   object type 0x40 and 0x66-0x68, MP3 by 0x69 and 0x6B), `Opus` (its `dOps`, 14496-12's Opus
 //!   mapping: OpusHead's numbers big-endian), `fLaC` (its `dfLa`), `.mp3`.
 //!
-//! What is not read yet (AC-3, E-AC-3, DTS, TrueHD, ALAC, PCM of unknown depth) is
-//! [`Error::Unsupported`] with its name, so a film still plays its picture.
+//! What is not read yet (E-AC-3, DTS, TrueHD, ALAC, PCM of unknown depth) is
+//! [`Error::Unsupported`] with its name, so a film still plays its picture. AC-3 (ETSI TS 102 366)
+//! is decoded by [`crate::ac3`], downmixing multi-channel streams to stereo with the stream's own
+//! `cmixlev`/`surmixlev` levels.
 //!
 //! What a packet gives: samples, channels interleaved, -1 to 1, at [`Packets::rate`] with
 //! [`Packets::channels`] (which a stream may change: an AAC stream's first frame says). A damaged
@@ -24,7 +26,7 @@
 
 use crate::mp2::Layer12;
 use crate::mp3::Layer3;
-use crate::{aac, flac, mp4, mpeg, ogg_opus, opus, vorbis, Error};
+use crate::{aac, ac3, flac, mp4, mpeg, ogg_opus, opus, vorbis, Error};
 
 /// The largest packet decoded (a damaged length is not followed).
 pub const MOST_PACKET: usize = 1 << 22;
@@ -35,6 +37,7 @@ enum What {
     Vorbis(Box<vorbis::Reader>),
     Mpeg(Box<Layer3>, Box<Layer12>),
     Flac(Box<flac::Reader>, u32),
+    Ac3(Box<ac3::Decoder>),
 }
 
 /// A sound track's decoder.
@@ -72,13 +75,14 @@ pub fn open(codec: &str, private: &[u8], rate: u32, channels: u32) -> Result<Pac
             match e.object_type {
                 0x69 | 0x6B => Ok(mpeg_new(rate, channels)),
                 0x40 | 0x66..=0x68 => aac_from(&e.config, codec, rate, channels),
-                0xA5 | 0xA6 => Err(Error::Unsupported("AC-3")),
+                0xA5 => Ok(Packets { what: What::Ac3(Box::new(ac3::Decoder::new(true))), rate: rate.max(48_000), channels: 2, skip: 0, pre_skip: 0, name: "AC-3" }),
+                0xA6 => Err(Error::Unsupported("E-AC-3")),
                 0xA9..=0xAD => Err(Error::Unsupported("DTS")),
                 _ => Err(Error::Unsupported("MP4: a sound object type not read here")),
             }
         }
         _ if c.starts_with("A_AAC") => aac_from(private, c, rate, channels),
-        "A_AC3" | "ac-3" => Err(Error::Unsupported("AC-3")),
+        "A_AC3" | "ac-3" => Ok(Packets { what: What::Ac3(Box::new(ac3::Decoder::new(true))), rate: if rate > 0 { rate } else { 48_000 }, channels: 2, skip: 0, pre_skip: 0, name: "AC-3" }),
         "A_EAC3" | "ec-3" => Err(Error::Unsupported("E-AC-3")),
         _ if c.starts_with("A_DTS") => Err(Error::Unsupported("DTS")),
         "A_TRUEHD" | "mlpa" => Err(Error::Unsupported("Dolby TrueHD")),
@@ -236,6 +240,12 @@ impl Packets {
                 }
                 out
             }
+            What::Ac3(d) => {
+                let out = d.decode_frame(p).unwrap_or_default();
+                self.rate = d.rate;
+                self.channels = d.channels;
+                out
+            }
         };
         // the decoder's warming up, thrown away
         if self.skip > 0 && self.channels > 0 {
@@ -260,6 +270,7 @@ impl Packets {
                 l3.reset();
                 l12.reset();
             }
+            What::Ac3(d) => d.reset(),
         }
         self.skip = self.pre_skip.min(3840);
     }
@@ -271,9 +282,10 @@ mod tests {
 
     #[test]
     fn names_not_read_are_unsupported_not_damaged() {
-        for c in ["A_AC3", "A_EAC3", "A_DTS", "A_DTS/EXPRESS", "A_TRUEHD", "alac", "A_PCM/INT/LIT", "A_SOMETHING"] {
+        for c in ["A_EAC3", "A_DTS", "A_DTS/EXPRESS", "A_TRUEHD", "alac", "A_PCM/INT/LIT", "A_SOMETHING"] {
             assert!(matches!(open(c, &[], 48000, 2), Err(Error::Unsupported(_))), "{c}");
         }
+        assert_eq!(open("A_AC3", &[], 48000, 6).unwrap().name, "AC-3");
     }
 
     #[test]

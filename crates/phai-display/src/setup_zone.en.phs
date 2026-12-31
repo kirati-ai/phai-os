@@ -1,0 +1,25 @@
+# SetupZone (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งระบบปฏิบัติการไผ่
+form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# เลือกเวลาของที่ไหน
+title.Text = Choose your time zone
+# พิมพ์ชื่อเมืองหรือประเทศ
+line.Text = Type a city or a country
+# เช่น ญี่ปุ่น โตเกียว หรือ Tokyo
+find.Text = e.g. Japan or Tokyo
+# ไม่พบชื่อนี้ ลองพิมพ์ชื่อเมืองหลวง
+zones.Text = No such name: try the capital city
+# ย้อนกลับ
+back.Text = Back
+# ใช้เวลานี้
+use_zone.Text = Use this time

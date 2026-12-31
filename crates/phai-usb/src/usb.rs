@@ -342,6 +342,10 @@ impl Program for Usb {
     fn form(&self) -> &Form<'static> {
         &FORM
     }
+
+    fn one_size(&self) -> bool {
+        crate::usb_ui::ONE_SIZE
+    }
     fn title(&self) -> Option<String> {
         Some(say(FORM.title))
     }

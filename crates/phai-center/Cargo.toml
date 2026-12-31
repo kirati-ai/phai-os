@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
 phai-update = { path = "../phai-update" }
+phai-sys = { path = "../phai-sys" }
 phai-image = { path = "../../../phai-studio/crates/phai-image" }
 # each program's own icon in โปรแกรมในเครื่อง (the family's SVGs, assets/apps)
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }

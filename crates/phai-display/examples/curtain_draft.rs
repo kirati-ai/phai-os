@@ -76,10 +76,9 @@ fn main() {
                 secure: None,
                 toast: None,
                 ghosts: vec![],
-                quick: None,
+                quick: None, bell: None, unread: false,
                 switcher: None,
                 snap_target: None,
-                snap_menu: None,
                 phai_menu: None,
             };
             draw(c, &mut look, &scene);

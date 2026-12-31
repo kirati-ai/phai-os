@@ -1,0 +1,66 @@
+md5sum	/t/md5sum a.txt b.txt; /t/md5sum < a.txt; /t/md5sum 'sp ace' -- -dash; /t/md5sum -; /t/md5sum -b a.txt; /t/md5sum -t a.txt; /t/md5sum big.txt empty.txt bin.dat
+sha1sum	/t/sha1sum a.txt big.txt empty.txt; /t/sha1sum < bin.dat
+sha256sum	/t/sha256sum a.txt big.txt empty.txt; /t/sha256sum < bin.dat
+sha512sum	/t/sha512sum a.txt big.txt empty.txt; /t/sha512sum < bin.dat
+sums big	/bb/seq 400000 > x; for s in md5 sha1 sha256 sha512; do /t/${s}sum x; done; rm x
+sums none	/t/md5sum a.txt nope b.txt; echo $?; /t/md5sum dir; echo $?; /t/sha256sum nope; echo $?
+sums -c	/t/md5sum a.txt b.txt > s; /t/md5sum -c s; echo $?; sed -i s/^./x/ s; /t/md5sum -c s; echo $?; for s in sha1 sha256 sha512; do /t/${s}sum a.txt | /t/${s}sum -c; done
+sums -c star	echo "0563bdc5da68918bf25a523131697645 *a.txt" | /t/md5sum -c; echo "0563BDC5DA68918BF25A523131697645  a.txt" | /t/md5sum -c
+sums -c wrong	echo "1563bdc5da68918bf25a523131697645  a.txt" | /t/md5sum -c; echo $?; echo "0563bdc5da68918bf25a523131697645  gone" | /t/md5sum -c; echo $?
+sums -cs	echo "0563bdc5da68918bf25a523131697645  a.txt" | /t/md5sum -c -s; echo $?; echo "1563bdc5da68918bf25a523131697645  a.txt" | /t/md5sum -cs; echo $?
+sums -c odd	echo "bad line" | /t/md5sum -c; echo $?; /t/md5sum -c empty.txt; echo $?
+sums -c nofile	/t/md5sum -c nope; echo $?
+sums -s alone	/t/md5sum -s a.txt
+sums crlf	printf '0563bdc5da68918bf25a523131697645  a.txt\r\n' | /t/md5sum -c
+sums newline	n=$(printf 'x\ny'); echo q > "$n"; /t/md5sum "$n"
+cksum	/t/cksum a.txt b.txt; /t/cksum < a.txt; /t/cksum empty.txt big.txt bin.dat; /t/cksum nope; echo $?
+base64	/t/base64 a.txt; /t/base64 < bin.dat; /t/base64 empty.txt; /t/base64 thai.txt; printf a | /t/base64; printf ab | /t/base64; printf abc | /t/base64
+base64 -w	/t/base64 -w 10 a.txt; /t/base64 -w 0 thai.txt; echo; /bb/head -c 57 big.txt | /t/base64; /bb/head -c 114 big.txt | /t/base64; /bb/head -c 58 big.txt | /t/base64
+base64 -d	/bb/base64 a.txt | /t/base64 -d; /bb/base64 big.txt | /t/base64 -d | /bb/cmp - big.txt; echo YWJj | /t/base64 -d; echo; printf 'YWI=' | /t/base64 -d; echo; printf 'YQ==\n' | /t/base64 -d; printf 'YW\nJj' | /t/base64 -d
+base64 bad	printf 'YW!j' | /t/base64 -d; echo $?; printf 'YWJ' | /t/base64 -d; echo $?
+base64 none	/t/base64 nope; echo $?
+od	/t/od a.txt; /t/od bin.dat; /t/od empty.txt; printf a | /t/od
+od -c	/t/od -c bin.dat; /t/od -c thai.txt | head -3; printf '\0\a\b\f\n\r\t\v\\ ~\177\200' | /t/od -c
+od -b -x -d	/t/od -b a.txt; /t/od -x a.txt; /t/od -d a.txt; /t/od -o a.txt; /t/od -s bin.dat
+od -t	/t/od -An -tx1 a.txt; /t/od -An -tu1 a.txt; /t/od -An -td1 bin.dat; /t/od -t x2 a.txt; /t/od -t x4 a.txt; /t/od -t x8 a.txt; /t/od -An -to1 bin.dat; /t/od -t u2 a.txt; /t/od -t u4 a.txt; /t/od -t u8 a.txt
+od -t d	/t/od -t d2 a.txt; /t/od -t d4 a.txt; /t/od -t d8 a.txt; /t/od -t d a.txt; /t/od -t x a.txt; /t/od -t xC a.txt; /t/od -t xS a.txt
+od -t a	printf '\0\1\2\3\4\5\6\7\10\11\12\13\14\15\16\17\20\21\22\23\24\25\26\27\30\31\32\33\34\35\36\37 a\177' | /t/od -t a
+od -t two	/t/od -t x1 -t c a.txt; /t/od -t x1c a.txt; /t/od -t x1 -t o2 a.txt; /t/od -t x4 -t c a.txt; /t/od -c -t u1 a.txt
+od -A	/t/od -Ax -tx1 big.txt | head -3; /t/od -Ad -tx1 a.txt; /t/od -An -c a.txt; /t/od -A o -c a.txt | tail -1; /t/od -Ax -c a.txt | tail -1
+od -j -N	/t/od -An -tu1 -j4 -N1 a.txt; /t/od -j 3 -c a.txt; /t/od -N 5 -c a.txt; /t/od -j 1k -N 20 -c big.txt; /t/od -j 0x10 -tx1 a.txt; /t/od -j 010 -tx1 a.txt; /t/od -N 0 a.txt; /t/od -j 31 a.txt
+od -j over	/t/od -j 100 a.txt; echo $?
+od -j files	/t/od -c -j 33 a.txt b.txt | head -2; /t/od -c a.txt nonl.txt
+od same	/bb/dd if=/dev/zero bs=100 count=1 2>/dev/null | /t/od -c; /bb/dd if=/dev/zero bs=100 count=1 2>/dev/null | /t/od -v -tx1; /bb/dd if=/dev/zero bs=64 count=1 2>/dev/null | /t/od -x
+od none	/t/od nope; echo $?; /t/od nope a.txt | head -1
+od random	/t/od -An -N4 -tu4 /dev/urandom | wc -w; /t/od -vAn -N8 -tx8 /dev/zero
+od float	printf '\0\0\200\077\0\0\0\300' | /t/od -t f4; printf '\0\0\0\0\0\0\370\077' | /t/od -t f8
+od bad	/t/od -t z a.txt; echo $?
+od bad A	/t/od -A q a.txt; echo $?
+od -w	/t/od -w8 -c a.txt
+diff	/t/diff -u a.txt b.txt; echo $?; /t/diff -u a.txt hard; echo $?; /t/diff a.txt a.txt; echo $?
+diff normal	/t/diff a.txt b.txt; echo $?
+diff -u small	/bb/seq 1 30 > x; /bb/sed '5d;15s/$/x/;25a new' x > y; /t/diff -u x y; /t/diff -U 0 x y; /t/diff -U1 x y; /t/diff -U 100 x y | head -3
+diff -u near	/bb/seq 1 20 > x; /bb/sed '5s/$/x/;11s/$/x/' x > y; /t/diff -u x y; /bb/sed '5s/$/x/;12s/$/x/' x > y; /t/diff -u x y; /bb/sed '5s/$/x/;13s/$/x/' x > y; /t/diff -u x y
+diff nonl	printf 'a\nb' > x; printf 'a\nb\n' > y; /t/diff -u x y; /t/diff -u y x; printf 'a\nc' > z; /t/diff -u x z
+diff empty	/t/diff -u empty.txt a.txt; /t/diff -u a.txt empty.txt; /t/diff empty.txt empty.txt; echo $?
+diff -q	/t/diff -q a.txt b.txt; echo $?; /t/diff -q a.txt hard; echo $?; /t/diff -s a.txt hard; /t/diff -qr dir dir; echo $?
+diff bin	/t/diff bin.dat a.txt; echo $?; /t/diff -u -a bin.dat a.txt | head -4; echo $?
+diff -i -w	printf 'Ab  c\nd\n' > x; printf 'ab c \nd\n' > y; /t/diff -i x y > /dev/null; echo $?; /t/diff -w x y >/dev/null; echo $?; /t/diff -iw x y; echo $?; /t/diff -ib x y; echo $?; printf 'a b\n' > x; printf 'ab\n' > y; /t/diff -b x y >/dev/null; echo $?; /t/diff -w x y; echo $?
+diff -B	printf 'a\n\nb\n' > x; printf 'a\nb\n\n\n' > y; /t/diff -B x y; echo $?; printf 'a\n\nc\n' > y; /t/diff -uB x y | tail -n +3; echo $?
+diff -L	/t/diff -u -L one -L two a.txt b.txt | head -2; /t/diff -u -L one a.txt b.txt | head -2
+diff stdin	/t/diff -u - b.txt < a.txt | head -3; /t/diff -u a.txt - < a.txt; echo $?
+diff dirs	/bb/cp -a dir e; echo x >> e/x.txt; rm e/main.c; echo n > e/new; rm e/sub/n.txt; /t/diff -ru dir e; echo $?; /t/diff -rq dir e; echo $?
+diff dirs flat	/bb/cp -a dir e; echo x >> e/sub/n.txt; echo x >> e/x.txt; /t/diff -u dir e; echo $?
+diff -N	/bb/cp -a dir e; rm e/main.c; echo n > e/new; /t/diff -ruN dir e; echo $?; /t/diff -uN a.txt nope; echo $?
+diff kinds	mkdir e f; mkdir e/x; echo a > f/x; /t/diff -r e f; echo $?
+diff file dir	/bb/cp a.txt dir/a.txt; echo z >> dir/a.txt; /t/diff -u a.txt dir; /t/diff -u dir a.txt
+diff none	/t/diff a.txt nope; echo $?; /t/diff nope a.txt; echo $?
+diff nothing	/t/diff a.txt
+diff links	mkdir e f; ln -s ../a.txt e/l; ln -s ../b.txt f/l; /t/diff -r --no-dereference e f; echo $?; ln -sf ../a.txt f/l; /t/diff -r e f; echo $?
+diff -S	/bb/cp -a dir e; echo x >> e/conf.ini; echo x >> e/x.txt; /t/diff -rq -S main.c dir e
+diff -t -T	printf 'a\tb\n' > x; printf 'a\tc\n' > y; /t/diff -ut x y | tail -n +3; /t/diff -uT x y | tail -n +3
+diff thai	/bb/sed 's/ไผ่/ไม้ไผ่/' thai.txt > x; /t/diff -u thai.txt x
+diff patch	/bb/seq 1 3000 | /bb/awk 'BEGIN{srand(3)} rand()<.1{next} rand()<.1{print "n" NR} rand()<.05{print "x"} {print}' > y; /t/diff -u big.txt y > d; /bb/cp big.txt w; /bb/patch w < d >/dev/null; /bb/cmp w y && echo same; rm w d
+diff patch words	/bb/awk 'BEGIN{srand(5); for(i=0;i<4000;i++) print int(rand()*30)}' > x; /bb/awk 'BEGIN{srand(6); for(i=0;i<4000;i++) print int(rand()*30)}' > y; /t/diff -u x y > d; /bb/cp x w; /bb/patch w < d > /dev/null; /bb/cmp w y && echo same; rm w d
+diff ed style	/bb/seq 1 10 > x; /bb/sed '3d;7a z' x > y; /t/diff x y; printf 'a\nb' > x; printf 'a\nb\n' > y; /t/diff x y
+diff gone	/t/diff fifo fifo2; echo $?

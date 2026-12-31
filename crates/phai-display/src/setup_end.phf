@@ -10,7 +10,7 @@ format = 1
 [form]
 name = "SetupEnd"
 title = "ติดตั้งระบบปฏิบัติการไผ่"
-size = [560, 360]
+size = [640, 450]
 platform = "phai"
 theme = "desktop.css"
 
@@ -19,7 +19,7 @@ kind = "picture"
 id = "ok"
 class = "success"
 image = "ok"
-bounds = [22, 20, 24, 24]
+bounds = [22, 29, 24, 24]
 anchor = "left top"
 
 [[control]]
@@ -27,50 +27,7 @@ kind = "picture"
 id = "error"
 class = "danger"
 image = "error"
-bounds = [22, 20, 24, 24]
-anchor = "left top"
-
-[[control]]
-kind = "picture"
-id = "ask"
-class = "warning"
-image = "restart"
-bounds = [22, 20, 24, 24]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "cancel_title"
-text = "ยกเลิกการติดตั้งไหม"
-font_size = 15
-bold = true
-bounds = [56, 18, 480, 28]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "cancel_line"
-text = "ยังไม่มีอะไรเขียนลงดิสก์"
-class = "dim"
-font_size = 10
-bounds = [56, 48, 480, 20]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "cancel_restart"
-text = "เครื่องจะเริ่มใหม่"
-font_size = 11
-bounds = [28, 92, 504, 24]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "cancel_later"
-text = "ถ้าจะเลือกภาษาใหม่หรือติดตั้งภายหลัง เปิดเครื่องจากแผ่นนี้อีกครั้ง"
-class = "dim"
-font_size = 10
-bounds = [28, 122, 504, 20]
+bounds = [22, 29, 24, 24]
 anchor = "left top"
 
 [[control]]
@@ -79,7 +36,7 @@ id = "done"
 text = "ติดตั้งเสร็จแล้ว"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [56, 26, 470, 30]
 anchor = "left top"
 
 [[control]]
@@ -88,7 +45,7 @@ id = "already"
 text = "{edition}ติดตั้งไว้แล้วในเครื่องนี้"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [56, 26, 470, 30]
 anchor = "left top"
 
 [[control]]
@@ -97,7 +54,7 @@ id = "failed"
 text = "ติดตั้งไม่สำเร็จ"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [56, 26, 470, 30]
 anchor = "left top"
 
 [[control]]
@@ -106,16 +63,16 @@ id = "already_on"
 text = "อยู่บนดิสก์ {disk}"
 class = "dim"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [56, 58, 470, 20]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "failed_line"
-text = "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะกลับไปหน้าเลือกดิสก์"
+text = "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ใส่รหัสผ่านใหม่แล้วไปต่อ"
 class = "dim"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [56, 58, 470, 20]
 anchor = "left top"
 
 [[control]]
@@ -123,7 +80,7 @@ kind = "label"
 id = "take_out"
 text = "เอาแผ่นออก แล้วเริ่มเครื่องใหม่"
 font_size = 11
-bounds = [28, 92, 504, 24]
+bounds = [28, 126, 584, 24]
 anchor = "left top"
 
 [[control]]
@@ -132,7 +89,7 @@ id = "then"
 text = "เครื่องจะเปิดเข้า{edition}จากดิสก์ได้เลย"
 class = "dim"
 font_size = 10
-bounds = [28, 122, 504, 20]
+bounds = [28, 156, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -140,7 +97,7 @@ kind = "label"
 id = "press_restart"
 text = "เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่ เครื่องจะเปิดจากดิสก์"
 font_size = 11
-bounds = [28, 102, 504, 24]
+bounds = [28, 136, 584, 24]
 anchor = "left top"
 
 [[control]]
@@ -149,7 +106,24 @@ id = "over"
 text = "ถ้าตั้งใจติดตั้งใหม่ทับของเดิม กด ติดตั้งใหม่ทับ (ข้อมูลบนดิสก์จะหายหมด)"
 class = "warning"
 font_size = 10
-bounds = [28, 134, 504, 20]
+bounds = [28, 168, 584, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "keep_line"
+text = "ถ้าจะเปลี่ยนแค่ตัวระบบ กด ลงใหม่ เก็บไฟล์เดิม"
+font_size = 11
+bounds = [28, 204, 584, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "keep_note"
+text = "ไฟล์ บัญชี และรหัสผ่านอยู่ครบ โปรแกรมที่ติดตั้งเพิ่มเองต้องติดตั้งใหม่"
+class = "dim"
+font_size = 10
+bounds = [28, 230, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -158,7 +132,7 @@ id = "error0"
 text = "phai-install: mkfs.ext4 ended with exit status: 1"
 class = "danger"
 font_size = 9
-bounds = [28, 96, 504, 20]
+bounds = [28, 130, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -167,7 +141,7 @@ id = "error1"
 text = ""
 class = "danger"
 font_size = 9
-bounds = [28, 116, 504, 20]
+bounds = [28, 150, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -176,7 +150,7 @@ id = "error2"
 text = ""
 class = "danger"
 font_size = 9
-bounds = [28, 136, 504, 20]
+bounds = [28, 170, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -185,7 +159,7 @@ id = "error3"
 text = ""
 class = "danger"
 font_size = 9
-bounds = [28, 156, 504, 20]
+bounds = [28, 190, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -194,14 +168,21 @@ id = "error4"
 text = ""
 class = "danger"
 font_size = 9
-bounds = [28, 176, 504, 20]
+bounds = [28, 210, 584, 20]
 anchor = "left top"
 
 [[control]]
 kind = "button"
 id = "reinstall"
 text = "ติดตั้งใหม่ทับ"
-bounds = [20, 306, 150, 34]
+bounds = [20, 396, 150, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "keep"
+text = "ลงใหม่ เก็บไฟล์เดิม"
+bounds = [182, 396, 202, 34]
 anchor = "left bottom"
 
 [[control]]
@@ -209,20 +190,22 @@ kind = "button"
 id = "restart"
 text = "เริ่มเครื่องใหม่"
 class = "primary"
-bounds = [396, 306, 144, 34]
+bounds = [476, 396, 144, 34]
 anchor = "right bottom"
-
-[[control]]
-kind = "button"
-id = "stay"
-text = "ติดตั้งต่อ"
-bounds = [20, 306, 150, 34]
-anchor = "left bottom"
 
 [[control]]
 kind = "button"
 id = "again"
 text = "ลองอีกครั้ง"
 class = "primary"
-bounds = [396, 306, 144, 34]
+bounds = [476, 396, 144, 34]
 anchor = "right bottom"
+
+# the logo in the corner, as on every page of the installer (the owner, 2026-12-29)
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"

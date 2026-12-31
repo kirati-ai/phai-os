@@ -38,6 +38,7 @@ mod tests;
 
 pub use crate::Error;
 
+use crate::samples::Samples;
 use decode::{FrameBuf, FrameDecoder, MiInfo, Out, PrevMv, Tile, STOPPED};
 use header::{Header, LoopFilter, Persistent, RefInfo, Segmentation, KEY_FRAME, SWITCHABLE, TX_MODE_SELECT};
 use probs::{Counts, FrameContext};
@@ -69,7 +70,7 @@ pub struct Frame {
     pub color_space: u8,
     pub full_range: bool,
     /// Y, U, V (or G, B, R for sRGB).
-    pub planes: [Vec<u16>; 3],
+    pub planes: [Samples; 3],
 }
 
 impl Frame {
@@ -612,7 +613,7 @@ fn make_frame(b: &FrameBuf, m: SlotMeta, threads: usize) -> Result<Frame, Error>
         subsampling_y: b.ss_y,
         color_space: m.color_space,
         full_range: m.full_range,
-        planes,
+        planes: planes.map(Samples::from),
     })
 }
 

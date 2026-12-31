@@ -1722,7 +1722,7 @@ pub fn draw_item(l: LPARAM) -> bool {
                     if mixed {
                         // Neither: a square of the accent in the box.
                         let inset = size * 3 / 10;
-                        round_rect(dc, RECT { left: bx.left + inset, top: bx.top + inset, right: bx.right - inset, bottom: bx.bottom - inset }, s.accent_or(Color::rgb(0x12, 0x85, 0x5f)), s.accent_or(Color::rgb(0x12, 0x85, 0x5f)), px(h, 2));
+                        round_rect(dc, RECT { left: bx.left + inset, top: bx.top + inset, right: bx.right - inset, bottom: bx.bottom - inset }, s.accent_or(Color::rgb(0xc2, 0x41, 0x0c)), s.accent_or(Color::rgb(0xc2, 0x41, 0x0c)), px(h, 2));
                     } else if checked {
                         // The tick: two strokes, as Windows 11 draws it.
                         let pen = Gdi::CreatePen(Gdi::PS_SOLID, px(h, 2).max(1), cr(s.accent_or(Color::rgb(255, 255, 255))));
@@ -3326,13 +3326,13 @@ pub fn theme_native(h: HWND) {
                 set(0 /* MCSC_BACKGROUND */, bg);
                 set(4 /* MCSC_MONTHBK */, bg);
                 set(1 /* MCSC_TEXT */, s.color_or(window_text_for(h)));
-                set(2 /* MCSC_TITLEBK */, s.accent_or(Color::rgb(0x12, 0x85, 0x5f)));
+                set(2 /* MCSC_TITLEBK */, s.accent_or(Color::rgb(0xc2, 0x41, 0x0c)));
                 set(3 /* MCSC_TITLETEXT */, Color::rgb(255, 255, 255));
                 let _ = cc::SetWindowTheme(h, if dark { windows::core::w!("DarkMode_CFD") } else { PCWSTR::null() }, PCWSTR::null());
             }
             Some(Kind::Calendar) => {
                 let s = style_of(h, Kind::Calendar, State::default());
-                crate::extra::calendar_colors(h, s.background_or(window_background_for(h)), s.color_or(window_text_for(h)), s.accent_or(Color::rgb(0x12, 0x85, 0x5f)), dark);
+                crate::extra::calendar_colors(h, s.background_or(window_background_for(h)), s.color_or(window_text_for(h)), s.accent_or(Color::rgb(0xc2, 0x41, 0x0c)), dark);
             }
             Some(Kind::Progress) | Some(Kind::Slider) => {
                 let _ = Gdi::InvalidateRect(Some(h), None, false);
@@ -3555,7 +3555,7 @@ fn range_paint(h: HWND, slider: bool) {
         let bmp = Gdi::CreateCompatibleBitmap(dc, rc.right.max(1), rc.bottom.max(1));
         let old = Gdi::SelectObject(mem, bmp.into());
         paint_behind(h, mem, &rc);
-        let accent = s.accent_or(theme_of(h).var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f)));
+        let accent = s.accent_or(theme_of(h).var_color("--accent").unwrap_or(Color::rgb(0xc2, 0x41, 0x0c)));
         let track = s.background_or(Color::rgb(0xe5, 0xe5, 0xe5));
         let span = (max - min).max(1) as i64;
         let frac = |w: i32| ((value - min) as i64 * w as i64 / span) as i32;
@@ -4441,7 +4441,7 @@ pub fn toolbar_custom_draw(l: LPARAM) -> LRESULT {
                 if cd.nmcd.uItemState.0 & cc::CDIS_CHECKED.0 != 0 {
                     let chosen = theme::style("button", State { pressed: true, ..Default::default() });
                     let r = cd.nmcd.rc;
-                    round_rect(cd.nmcd.hdc, r, chosen.background_or(Color::rgb(208, 231, 223)), chosen.border_or(Color::rgb(18, 133, 95)), px(cd.nmcd.hdr.hwndFrom, 8));
+                    round_rect(cd.nmcd.hdc, r, chosen.background_or(Color::rgb(243, 217, 206)), chosen.border_or(Color::rgb(194, 65, 12)), px(cd.nmcd.hdr.hwndFrom, 8));
                     cd.nmcd.uItemState = cc::NMCUSTOMDRAW_DRAW_STATE_FLAGS(cd.nmcd.uItemState.0 & !cc::CDIS_CHECKED.0);
                     return LRESULT(cc::CDRF_DODEFAULT as isize | TBCDRF_NOEDGES | 0x0040_0000 /* TBCDRF_NOBACKGROUND */ | own_colours);
                 }

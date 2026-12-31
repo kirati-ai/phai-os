@@ -8,7 +8,7 @@
 //! DDS (BC1-BC3) and JPEG XR (ITU-T T.832; docs/jpeg-xr.md in Phai Studio), with the EXIF
 //! orientation read (meta.rs) and the colours turned to sRGB by the picture's ICC profile
 //! (icc.rs, ICC.1:2022); and PNG written
-//! (png::encode). Each is checked against what the reference programs (libpng, libjpeg, libwebp,
+//! (png::encode), and JPEG (jpeg_write::encode). Each is checked against what the reference programs (libpng, libjpeg, libwebp,
 //! libtiff and Pillow's readers, and Windows' own WIC for the kinds PictureBox opened) decode the
 //! same files to (tests/data/README.md).
 //!
@@ -32,6 +32,7 @@ mod hdr;
 pub mod icc;
 pub mod ico;
 pub mod jpeg;
+pub mod jpeg_write;
 pub mod jxr;
 mod ljpeg;
 pub mod meta;

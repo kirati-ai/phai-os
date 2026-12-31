@@ -1,0 +1,99 @@
+# sed
+sed s	/t/sed s/a/X/ a.txt
+sed g	/t/sed s/a/X/g a.txt
+sed nth	/t/sed s/a/X/2 a.txt; /t/sed s/l/X/2g a.txt
+sed p	/t/sed -n s/a/X/p a.txt
+sed amp	/t/sed 's/al/[&]/;s/b/\&/' a.txt
+sed groups	/t/sed 's/\(.\)\(.\)/\2\1/' a.txt
+sed -E	/t/sed -E 's/(.)(.)/\2\1/;s/l+/L/' a.txt; /t/sed -r 's/(a|e)/<\1>/g' a.txt
+sed I	/t/sed 's/ALPHA/x/I' a.txt; /t/sed 's/ALPHA/x/i' a.txt
+sed delim	echo /usr/bin | /t/sed 's,/usr,/opt,;s|/|:|g'
+sed esc delim	echo a/b | /t/sed 's/\//-/'; echo 'a|b' | /t/sed 's|a\|b|X|'
+sed class delim	echo a/b | /t/sed 's/[/]/-/'
+sed nl	/t/sed 's/a/\n/' a.txt; echo a b | /t/sed 's/ /\
+/'
+sed tab	printf 'a\tb\n' | /t/sed 's/\t/T/'; echo ab | /t/sed 's/a/a\t/'
+sed empty match	echo abc | /t/sed 's/x*/-/g'; echo baaac | /t/sed 's/a*/x/g'
+sed anchors	echo aaa | /t/sed 's/^a/b/g;s/a$/c/'
+sed d	/t/sed 2d a.txt; /t/sed '$d' a.txt; /t/sed '/a$/d' a.txt
+sed -n p	/t/sed -n 2p a.txt; /t/sed -n '$p' a.txt; /t/sed -n 2,3p a.txt
+sed range re	/t/sed -n '/beta/,/delta/p' a.txt; /t/sed -n '/beta/,$p' a.txt
+sed range back	/t/sed -n '3,1p' a.txt; /t/sed -n '/gamma/,1p' a.txt
+sed range re again	/t/sed -n '/a/,/a/p' a.txt
+sed plus	/t/sed -n '2,+1p' a.txt; /t/sed -n '/beta/,+1p' a.txt
+sed step	/t/sed -n '1~2p' a.txt; /t/sed -n '2~2p' a.txt
+sed zero	/t/sed -n '0,/a/p' a.txt; /t/sed -n '1,/a/p' a.txt
+sed not	/t/sed -n '2!p' a.txt; /t/sed '/a/!d' b.txt
+sed a i c	/t/sed '2a\
+new' a.txt; /t/sed '2i\
+new' a.txt; /t/sed '2c\
+new' a.txt
+sed a one line	/t/sed '2a new' a.txt; /t/sed '1i\  new' a.txt; /t/sed '$c end' a.txt
+sed a many	/t/sed '1a\
+one\
+two' a.txt
+sed c range	/t/sed '2,3c\
+x' a.txt
+sed a -e	/t/sed -e '1a\' -e 'x' a.txt
+sed q	/t/sed 2q a.txt; /t/sed -n '2{p;q}' a.txt; /t/sed 'q5' a.txt; echo $?
+sed Q	/t/sed 2Q a.txt
+sed eq	/t/sed = a.txt; /t/sed -n '$=' a.txt
+sed y	/t/sed y/abc/xyz/ a.txt
+sed n	/t/sed -n 'n;p' a.txt; /t/sed 'n;d' a.txt
+sed N	/t/sed 'N;s/\n/+/' a.txt; /t/sed '$!N;s/\n/+/' a.txt
+sed D P	/t/sed '$!N;P;D' a.txt
+sed uniq	/t/sed '$!N;/^\(.*\)\n\1$/!P;D' dup.txt
+sed hold	/t/sed -n '1!G;h;$p' a.txt; /t/sed G a.txt; /t/sed 'x;p;x' b.txt
+sed H	/t/sed -n 'H;${x;s/\n/,/g;p}' a.txt
+sed branch	/t/sed ':a;N;$!ba;s/\n/ /g' a.txt; /t/sed -e :a -e '$!N;s/\n/ /;ta' a.txt
+sed t	echo aaa | /t/sed ':x;s/a/b/;tx'; /t/sed 's/a/A/;t;s/$/!/' a.txt
+sed T	/t/sed 's/z/Z/;T;s/$/!/' a.txt
+sed braces	/t/sed '/a/{s/a/A/;s/l/L/}' a.txt; /t/sed '2{
+s/b/B/
+}' a.txt
+sed nested	/t/sed -n '1,3{/a/{/t/p}}' a.txt
+sed comments	/t/sed '# all
+s/a/b/ # one
+' a.txt
+sed w	/t/sed -n '/a/w out.txt' a.txt; cat out.txt; /t/sed 's/a/b/w out2' a.txt; cat out2
+sed w stdout	/t/sed -n 's/a/b/w /dev/stdout' a.txt
+sed r	/t/sed '1r b.txt' a.txt; /t/sed '1r nope' a.txt
+sed l	printf 'a\tb\\\001\n' | /t/sed -n l
+sed -i	/t/sed -i s/a/X/g a.txt b.txt; cat a.txt b.txt
+sed -i suffix	/t/sed -i.bak s/a/X/g a.txt; cat a.txt a.txt.bak
+sed -i mode	/t/sed -i s/x/y/ run.sh
+sed -i d	/t/sed -i '/a/d' a.txt; cat a.txt
+sed -i missing	/t/sed -i s/a/b/ nope; echo $?
+sed -i link	/t/sed -i s/a/b/ sym
+sed -i lines	/t/sed -i '1d' a.txt b.txt; cat a.txt b.txt
+sed -i q	/t/sed -i 2q a.txt; cat a.txt
+sed -f	printf 's/a/X/\n2d\n' > sc; /t/sed -f sc a.txt
+sed -e -e	/t/sed -e s/a/b/ -e s/b/c/ a.txt
+sed two files	/t/sed -n '$p' a.txt b.txt; /t/sed -n 1p a.txt b.txt
+sed missing	/t/sed s/a/b/ nope a.txt; echo $?
+sed noeol	/t/sed s/x/y/ nonl.txt; /t/sed '' nonl.txt a.txt; printf a | /t/sed p
+sed noeol a	printf 'a' | /t/sed 'a x'
+sed empty re	/t/sed -n '/alpha/s//X/p' a.txt
+sed bad cmd	/t/sed k a.txt; echo $?
+sed bad s	/t/sed s/a a.txt; echo $?
+sed bad ref	/t/sed 's/a/\1/' a.txt; echo $?
+sed bad label	/t/sed 'b x' a.txt; echo $?
+sed unclosed	/t/sed '{p' a.txt; echo $?
+sed none	/t/sed
+sed key value	printf 'A=1\nB="x y"\n' | /t/sed -n 's/^B="\(.*\)"$/\1/p'
+sed trim	/t/sed 's/^[[:space:]]*//;s/[[:space:]]*$//' ws.txt
+sed quote	echo "it's" | /t/sed "s/'/'\\\\''/g"
+sed star start	echo '*a' | /t/sed 's/*/x/'
+sed plus bre	echo aab | /t/sed 's/a\+/x/;s/b\?$/y/'
+sed interval	echo aaab | /t/sed 's/a\{2\}/x/'; echo aaab | /t/sed -E 's/a{2,}/x/'
+sed thai	/t/sed 's/ที่/X/g' thai.txt; echo กขค | /t/sed 's/./-/g'
+sed case	echo hello | /t/sed 's/.*/\u&/'
+sed -s	/t/sed -s -n '$p' a.txt b.txt
+sed z cmd	/t/sed 2z a.txt
+sed -n hash	/t/sed '#n
+2p' a.txt
+sed semi	/t/sed ';;s/a/b/;;' a.txt
+sed space cmd	/t/sed ' 2 , 3 s/a/b/ ; 1 d' a.txt
+sed bracket amp	echo '[x]' | /t/sed 's/[][]/-/g'
+sed w multi	/t/sed -n -e '/a/w o1' -e '/b/w o1' a.txt; cat o1
+sed M	printf 'a\nb\n' | /t/sed 'N;s/^b/X/M'

@@ -3,10 +3,10 @@
 //! picture before deblocking.
 
 use super::bits::BitReader;
-use super::cabac::Cabac;
+use super::cabac::{Cabac, Levels};
 use super::cavlc;
 use super::dpb::RefPic;
-use super::intra::{self, Edge};
+use super::intra::{self, Edge, Line};
 use super::mb::{self, MbInfo, MbType, BLK_RASTER};
 use super::params::{Pps, SliceGroups, Sps};
 use super::pic::{MbMotion, Picture};
@@ -37,6 +37,9 @@ pub struct SliceInput<'a> {
 pub trait MbDone {
     fn mb_done(&mut self, pic: &mut Picture, mbs: &[MbInfo], addr: usize);
 }
+
+/// No macroblock (`Ctx::near`).
+pub const NONE: usize = usize::MAX;
 
 fn bad(w: &'static str) -> Error {
     Error::Bad(w)
@@ -95,6 +98,10 @@ pub struct Ctx<'a, 'b> {
     pub mbx: usize,
     pub mby: usize,
     pub bottom: bool,
+    /// Outside MBAFF: the macroblocks to the left, above, above to the right and above to the left (6.4.9), those of
+    /// this slice already decoded, else `NONE`; and whether intra prediction may read them (8.3.1.2).
+    pub near: [usize; 4],
+    pub near_intra: [bool; 4],
     pub field: bool,
     pub x0: usize,
     pub y0: usize,
@@ -112,6 +119,12 @@ pub struct Ctx<'a, 'b> {
     pub cc: [[i32; 128]; 2],
     pub dcc: [[i32; 8]; 2],
     pub level_limit: i32,
+    /// the levels of the block read last
+    pub lv: Levels,
+    /// how many of each 8x8 block's levels (with the 8x8 transform) are not 0
+    n8: [u8; 4],
+    /// the samples predicted from each list, by plane
+    pub pred: Box<[[crate::simd::H264Pred; 3]; 2]>,
     pub groups: Option<&'a [u8]>,
     pub done: Option<&'a mut dyn MbDone>,
 }
@@ -171,6 +184,8 @@ pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
         mbx: 0,
         mby: 0,
         bottom: false,
+        near: [NONE; 4],
+        near_intra: [false; 4],
         field: field_pic,
         x0: 0,
         y0: 0,
@@ -185,6 +200,9 @@ pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
         dcl: [0; 16],
         cc: [[0; 128]; 2],
         dcc: [[0; 8]; 2],
+        pred: Box::new([[[0; 256]; 3]; 2]),
+        lv: Levels::default(),
+        n8: [0; 4],
         level_limit: 1 << (8 + depth_y.max(depth_c)),
         groups: s.groups,
         done: s.done.take(),
@@ -318,6 +336,21 @@ pub fn slice_group_map(sps: &Sps, g: &SliceGroups, change_cycle: u32, structure:
     }
 }
 
+/// Adds a 4x4 block's `n` coefficients that are not 0, transformed, to the samples at `d`, and clears them.
+#[inline]
+fn res4(d: &mut [u16], stride: usize, c: &mut [i32; 16], n: u8, max: u16) {
+    if n == 0 {
+        return;
+    }
+    if n == 1 && c[0] != 0 {
+        transform::add_dc(d, stride, 4, c[0], max as i32);
+        c[0] = 0;
+        return;
+    }
+    crate::simd::h264_idct4_add(d, stride, c, max);
+    *c = [0; 16];
+}
+
 impl<'a, 'b> Ctx<'a, 'b> {
     fn pic_mbs(&self) -> usize {
         self.wmbs * self.hmbs
@@ -335,6 +368,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
                 i
             }
+        }
+    }
+
+    /// A macroblock already decoded in this picture comes again: a broken stream (its rows may be given already).
+    fn fresh(&self, addr: usize) -> Result<(), Error> {
+        match self.mbs.get(addr) {
+            Some(m) if m.slice == 0 => Ok(()),
+            _ => Err(bad("h264: a macroblock twice in a picture")),
         }
     }
 
@@ -380,6 +421,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                     if addr >= total {
                         return Err(bad("h264: mb_skip_run beyond the picture"));
                     }
+                    self.fresh(addr)?;
                     self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
                     self.skip_mb()?;
                     self.end_mb();
@@ -393,6 +435,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             if addr >= total {
                 return Err(bad("h264: macroblocks beyond the picture"));
             }
+            self.fresh(addr)?;
             if self.mbaff {
                 if addr.is_multiple_of(2) {
                     pair_field = self.r.flag();
@@ -430,6 +473,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             if addr >= total {
                 return Err(bad("h264: macroblocks beyond the picture"));
             }
+            self.fresh(addr)?;
             if self.mbaff && addr.is_multiple_of(2) {
                 // until it is decoded, the pair's flag is inferred for the contexts (7.3.4)
                 pair_field = self.infer_field(addr);
@@ -454,7 +498,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
             }
             if skip {
-                self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
+                if self.mbaff {
+                    self.start_mb(addr, pair_field);
+                }
                 self.skip_mb()?;
                 self.end_mb();
             } else {
@@ -463,7 +509,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
                         self.start_mb(addr, pair_field);
                         pair_field = self.cabac_field_flag()?;
                     }
-                self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
+                if self.mbaff || !inter {
+                    self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
+                }
                 self.macroblock()?;
                 self.end_mb();
             }
@@ -564,6 +612,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 self.cy0 = self.mby * self.chh;
                 self.step = 1;
             }
+            let (w, left, up) = (self.wmbs, self.mbx > 0, self.mby > 0);
+            let there = [(left, 1), (up, w), (up && self.mbx + 1 < w, w - 1), (up && left, w + 1)];
+            self.near = there.map(|(there, back)| if there && self.mbs[addr - back].slice == self.slice_num { addr - back } else { NONE });
         }
         self.done4 = 0;
         self.mvdone = 0;
@@ -624,13 +675,16 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         let w = self.wmbs as i32;
         if !self.mbaff {
-            let x = self.mbx as i32 * mw + xn;
-            let y = self.mby as i32 * mh + yn;
-            if x < 0 || y < 0 || x >= w * mw {
-                return None;
-            }
-            let a = (y / mh * w + x / mw) as usize;
-            return self.avail(a).then_some((a, x % mw, y % mh));
+            let (k, xw, yw) = match (xn < 0, yn < 0) {
+                (true, false) => (0, xn + mw, yn),
+                (true, true) => (3, xn + mw, yn + mh),
+                (false, true) if xn < mw => (1, xn, yn + mh),
+                (false, true) => (2, xn - mw, yn + mh),
+                // to the right: not decoded yet
+                _ => return None,
+            };
+            let a = self.near[k];
+            return (a != NONE).then_some((a, xw, yw));
         }
         let x = self.mbx as i32 * mw + xn;
         let b = self.bottom as i32;
@@ -789,17 +843,22 @@ impl<'a, 'b> Ctx<'a, 'b> {
         Ok(v as u8)
     }
 
-    /// One residual block's levels into `list` (coefficient order); gives TotalCoeff (the
-    /// number of non-zero levels). `cat` is ctxBlockCat (Table 9-42) for CABAC with `blk` its
-    /// block; `nc` is nC for CAVLC.
-    #[allow(clippy::too_many_arguments)]
-    fn read_block(&mut self, list: &mut [i32], start: usize, end: usize, max: usize, cat: u8, blk: usize, nc: i32) -> Result<u8, Error> {
-        list[..max].fill(0);
+    /// One residual block's levels into `lv`; gives TotalCoeff (the number of levels that are not 0). `end` is the
+    /// block's last coefficient, `cat` ctxBlockCat (Table 9-42) for CABAC with `blk` its block; `nc` is nC for CAVLC.
+    fn read_block(&mut self, end: usize, cat: u8, blk: usize, nc: i32) -> Result<u8, Error> {
         if self.cabac.is_some() {
-            self.cabac_residual(list, start, end, max, cat, blk)
-        } else {
-            cavlc::residual_block(&mut self.r, nc, start, end, max, list, self.level_limit)
+            self.cabac_residual(end, cat, blk)?;
+            return Ok(self.lv.n as u8);
         }
+        let mut list = [0i32; 16];
+        let total = cavlc::residual_block(&mut self.r, nc, 0, end, end + 1, &mut list, self.level_limit)?;
+        self.lv.n = 0;
+        for (k, &v) in list.iter().enumerate().filter(|(_, v)| **v != 0) {
+            self.lv.at[self.lv.n] = k as u8;
+            self.lv.v[self.lv.n] = v;
+            self.lv.n += 1;
+        }
+        Ok(total)
     }
 
     // ----- the macroblock layer (7.3.5) -----
@@ -961,76 +1020,77 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
     }
 
-    /// The residual levels (7.3.5.3) into `cl`, `dcl`, `cc` and `dcc` in raster positions.
+    /// The residual (7.3.5.3): the DC levels into `dcl` and `dcc`, the others scaled (8.5.12.1, 8.5.13.1) into `cl`
+    /// and `cc`, all in raster positions.
     fn residual(&mut self, p: &MbParse) -> Result<(), Error> {
         let scan4: &[u8; 16] = if self.field { &FIELD4 } else { &ZIGZAG4 };
         let scan8: &[u8; 64] = if self.field { &FIELD8 } else { &ZIGZAG8 };
         let i16 = p.ty.kind == mb::I16;
         let cbp = self.cur.cbp;
         let cabac = self.cabac.is_some();
-        let mut list = [0i32; 64];
+        let (qy, qc) = self.qps();
+        let intra = self.cur.intra;
+        self.n8 = [0; 4];
         if i16 {
-            let nc = self.nc_luma(0);
-            let n = self.read_block(&mut list, 0, 15, 16, 0, 0, nc)?;
+            let nc = if cabac { 0 } else { self.nc_luma(0) };
+            let n = self.read_block(15, 0, 0, nc)?;
             self.dcl = [0; 16];
             if n > 0 {
                 self.cur.cbf |= 1 << 32;
-                for k in 0..16 {
-                    self.dcl[scan4[k] as usize] = list[k];
+                for (&k, &v) in self.lv.at.iter().zip(&self.lv.v).take(self.lv.n) {
+                    self.dcl[scan4[k as usize & 15] as usize & 15] = v;
                 }
             }
         }
+        let list = if intra { 0 } else { 3 };
+        let m = (qy % 6) as usize;
         for i8 in 0..4 {
+            if cbp & (1 << i8) == 0 {
+                // not coded: nz and cbf are 0 from the start of the macroblock
+                continue;
+            }
             if !p.t8x8 || !cabac {
                 for i4 in 0..4 {
                     let r = BLK_RASTER[i8 * 4 + i4];
-                    let mut n = 0;
-                    if cbp & (1 << i8) != 0 {
-                        let nc = self.nc_luma(r);
-                        if i16 {
-                            n = self.read_block(&mut list, 0, 14, 15, 1, r, nc)?;
-                            if n > 0 {
-                                let blk = &mut self.cl[r * 16..r * 16 + 16];
-                                for k in 0..15 {
-                                    blk[scan4[k + 1] as usize] = list[k];
-                                }
-                            }
-                        } else {
-                            n = self.read_block(&mut list, 0, 15, 16, 2, r, nc)?;
-                            if n > 0 {
-                                if p.t8x8 {
-                                    let blk = &mut self.cl[i8 * 64..i8 * 64 + 64];
-                                    for k in 0..16 {
-                                        blk[scan8[4 * k + i4] as usize] = list[k];
-                                    }
-                                } else {
-                                    let blk = &mut self.cl[r * 16..r * 16 + 16];
-                                    for k in 0..16 {
-                                        blk[scan4[k] as usize] = list[k];
-                                    }
-                                }
-                            }
+                    let nc = if cabac { 0 } else { self.nc_luma(r) };
+                    let n = if i16 { self.read_block(14, 1, r, nc)? } else { self.read_block(15, 2, r, nc)? };
+                    self.cur.nz[r] = n;
+                    if n == 0 {
+                        continue;
+                    }
+                    self.cur.cbf |= 1 << r;
+                    let lv = self.lv.at.iter().zip(&self.lv.v).take(self.lv.n);
+                    if p.t8x8 {
+                        // CAVLC gives an 8x8 block's levels in four turns
+                        self.n8[i8] += n;
+                        let ls = &self.scales.s8[!intra as usize][m];
+                        let blk = &mut self.cl[i8 * 64..i8 * 64 + 64];
+                        for (&k, &v) in lv {
+                            let at = scan8[(4 * k as usize + i4) & 63] as usize;
+                            blk[at] = transform::scaled(v, ls[at], qy, true);
+                        }
+                    } else {
+                        let ls = &self.scales.s4[list][m];
+                        let blk = &mut self.cl[r * 16..r * 16 + 16];
+                        for (&k, &v) in lv {
+                            let at = scan4[(k as usize + i16 as usize) & 15] as usize;
+                            blk[at] = transform::scaled(v, ls[at], qy, false);
                         }
                     }
-                    self.cur.nz[r] = n;
-                    if n > 0 {
-                        self.cur.cbf |= 1 << r;
-                    }
                 }
-            } else if cbp & (1 << i8) != 0 {
+            } else {
                 let r0 = B8_RASTER[i8];
-                let n = self.read_block(&mut list, 0, 63, 64, 5, r0, 0)?;
-                if n > 0 {
-                    let blk = &mut self.cl[i8 * 64..i8 * 64 + 64];
-                    for k in 0..64 {
-                        blk[scan8[k] as usize] = list[k];
-                    }
+                let n = self.read_block(63, 5, r0, 0)?;
+                self.n8[i8] = n;
+                let ls = &self.scales.s8[!intra as usize][m];
+                let blk = &mut self.cl[i8 * 64..i8 * 64 + 64];
+                for (&k, &v) in self.lv.at.iter().zip(&self.lv.v).take(self.lv.n) {
+                    let at = scan8[k as usize & 63] as usize & 63;
+                    blk[at] = transform::scaled(v, ls[at], qy, true);
                 }
                 for r in [r0, r0 + 1, r0 + 4, r0 + 5] {
                     self.cur.nz[r] = n;
-                    if n > 0 {
-                        self.cur.cbf |= 1 << r;
-                    }
+                    self.cur.cbf |= 1 << r;
                 }
             }
         }
@@ -1041,36 +1101,35 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 self.dcc[c] = [0; 8];
                 if ccbp & 3 != 0 {
                     let nc = if self.cat == 1 { -1 } else { -2 };
-                    let n = self.read_block(&mut list, 0, nb - 1, nb, 3, c, nc)?;
+                    let n = self.read_block(nb - 1, 3, c, nc)?;
                     if n > 0 {
                         self.cur.cbf |= 1 << (33 + c);
-                        if self.cat == 1 {
-                            self.dcc[c][..4].copy_from_slice(&list[..4]);
-                        } else {
-                            // 8-305: c is 4 rows of 2
-                            const MAP: [usize; 8] = [0, 2, 1, 4, 6, 3, 5, 7];
-                            for k in 0..8 {
-                                self.dcc[c][MAP[k]] = list[k];
-                            }
+                        // 8-305: in 4:2:2, c is 4 rows of 2
+                        const MAP: [usize; 8] = [0, 2, 1, 4, 6, 3, 5, 7];
+                        for (&k, &v) in self.lv.at.iter().zip(&self.lv.v).take(self.lv.n) {
+                            let k = k as usize & 7;
+                            self.dcc[c][if self.cat == 1 { k } else { MAP[k] }] = v;
                         }
                     }
                 }
             }
+            if ccbp & 2 == 0 {
+                return Ok(());
+            }
             for c in 0..2 {
+                let ls = self.scales.s4[1 + c + list][(qc[c] % 6) as usize];
                 for b in 0..nb {
-                    let mut n = 0;
-                    if ccbp & 2 != 0 {
-                        let nc = self.nc_chroma(c, b);
-                        n = self.read_block(&mut list, 0, 14, 15, 4, c * 8 + b, nc)?;
-                        if n > 0 {
-                            let blk = &mut self.cc[c][b * 16..b * 16 + 16];
-                            for k in 0..15 {
-                                blk[scan4[k + 1] as usize] = list[k];
-                            }
-                            self.cur.cbf |= 1 << (16 + c * 8 + b);
-                        }
-                    }
+                    let nc = if cabac { 0 } else { self.nc_chroma(c, b) };
+                    let n = self.read_block(14, 4, c * 8 + b, nc)?;
                     self.cur.nz[16 + c * 16 + b] = n;
+                    if n > 0 {
+                        let blk = &mut self.cc[c][b * 16..b * 16 + 16];
+                        for (&k, &v) in self.lv.at.iter().zip(&self.lv.v).take(self.lv.n) {
+                            let at = scan4[(k as usize + 1) & 15] as usize;
+                            blk[at] = transform::scaled(v, ls[at], qc[c], false);
+                        }
+                        self.cur.cbf |= 1 << (16 + c * 8 + b);
+                    }
                 }
             }
         }
@@ -1117,35 +1176,53 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The frame position of a sample at (x, y) of the current macroblock in a plane.
     #[inline(always)]
-    pub(super) fn pos(&self, plane: usize, x: i32, y: i32) -> usize {
+    pub(super) fn place(&self, plane: usize, x: i32, y: i32) -> (usize, usize) {
         if plane == 0 {
-            ((self.y0 as i32 + y * self.step as i32) as usize) * self.pic.w + (self.x0 as i32 + x) as usize
+            ((self.x0 as i32 + x) as usize, (self.y0 as i32 + y * self.step as i32) as usize)
         } else {
-            ((self.cy0 as i32 + y * self.step as i32) as usize) * self.pic.cw + (self.cx0 as i32 + x) as usize
+            ((self.cx0 as i32 + x) as usize, (self.cy0 as i32 + y * self.step as i32) as usize)
         }
+    }
+
+    /// The samples of the current macroblock in a plane from (x, y) on: the slice begins there, its rows as far
+    /// apart as the number says (a macroblock's rows are all in one band of the picture).
+    #[inline(always)]
+    pub fn dst(&mut self, plane: usize, x: usize, y: usize) -> (&mut [u16], usize) {
+        let (px, py) = self.place(plane, x as i32, y as i32);
+        let step = self.step;
+        let (band, o, stride) = self.pic.band_of(plane, py);
+        (&mut band[o + px..], stride * step)
     }
 
     #[inline(always)]
     pub fn put(&mut self, plane: usize, x: usize, y: usize, v: i32) {
-        let i = self.pos(plane, x as i32, y as i32);
-        self.pic.planes[plane][i] = v as u16;
+        self.dst(plane, x, y).0[0] = v as u16;
+    }
+
+    /// Writes a predicted block (raster, w wide) at (x, y).
+    fn put_block(&mut self, plane: usize, x: usize, y: usize, w: usize, pred: &[i32]) {
+        let (d, stride) = self.dst(plane, x, y);
+        for (row, p) in d.chunks_mut(stride).zip(pred.chunks_exact(w)) {
+            for (d, &p) in row[..w].iter_mut().zip(p) {
+                *d = p as u16;
+            }
+        }
     }
 
     #[inline(always)]
     fn get(&self, plane: usize, x: i32, y: i32) -> i32 {
-        self.pic.planes[plane][self.pos(plane, x, y)] as i32
+        let (px, py) = self.place(plane, x, y);
+        self.pic.sample(plane, px, py) as i32
     }
 
-    /// Adds a residual block (w x h, raster) to the samples at (x, y), clipped (8-308 etc.).
-    pub fn add_res(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, res: &[i32]) {
-        let max = (1 << if plane == 0 { self.depth_y } else { self.depth_c }) - 1;
-        for j in 0..h {
-            let i = self.pos(plane, x as i32, (y + j) as i32);
-            let row = &mut self.pic.planes[plane][i..i + w];
-            for k in 0..w {
-                row[k] = (row[k] as i32 + res[j * w + k]).clamp(0, max) as u16;
-            }
-        }
+    /// Adds a 4x4 luma block's coefficients, transformed, to its samples (8.5.12.2, 8-308), and clears them. `n`: how
+    /// many are not 0.
+    fn add4(&mut self, r: usize, n: u8) {
+        let max = (1 << self.depth_y) - 1;
+        let (px, py) = self.place(0, (r % 4) as i32 * 4, (r / 4) as i32 * 4);
+        let (band, o, stride) = self.pic.band_of(0, py);
+        let Some(c) = self.cl.as_chunks_mut::<16>().0.get_mut(r) else { return };
+        res4(&mut band[o + px..], stride * self.step, c, n, max);
     }
 
     /// Whether a neighbouring location may be used for intra prediction (8.3.1.2 and the like).
@@ -1160,6 +1237,41 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
             }
         }
+    }
+
+    /// Intra_4x4 or Intra_8x8 prediction of the N x N luma block at (bx, by) the quick way: when the samples to its
+    /// left, above it and at its corner are all there (nearly every block); false when not.
+    fn pred_line<const N: usize>(&mut self, mode: u8, bx: usize, by: usize) -> bool {
+        if self.mbaff {
+            return false;
+        }
+        let [a, b, c, d] = self.near_intra;
+        let corner = if bx > 0 { by > 0 || b } else if by > 0 { a } else { d };
+        if !((bx > 0 || a) && (by > 0 || b) && corner) {
+            return false;
+        }
+        let right = if by == 0 {
+            if bx + N < 16 { b } else { c }
+        } else {
+            // inside the macroblock: when that block comes before this one
+            bx + N < 16 && self.done4 & (1 << ((by / 4 - 1) * 4 + (bx + N) / 4)) != 0
+        };
+        let (px, py) = self.place(0, bx as i32, by as i32);
+        let (step, w, sh) = (self.step, self.pic.w, self.pic.shift[0]);
+        let mut line = Line::<N>::new();
+        {
+            let y = py - step;
+            let row = &self.pic.planes[0][y >> sh][(y & ((1 << sh) - 1)) * w + px - 1..];
+            line.above(&row[..N + 1 + if right { N } else { 0 }]);
+        }
+        let (band, o, _) = self.pic.band_of(0, py);
+        let d = &mut band[o + px - 1..];
+        line.left(d.iter().step_by(w * step));
+        if N == 8 {
+            line.filter();
+        }
+        line.predict(mode, &mut d[1..], w * step);
+        true
     }
 
     /// The neighbouring samples of an n x n luma block at (bx, by) of the macroblock; `tr`: the
@@ -1274,6 +1386,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let (qy, _) = self.qps();
         let depth = self.depth_y;
         let mut pred = [0i32; 256];
+        if !self.mbaff {
+            self.near_intra = self.near.map(|a| a != NONE && !(self.pps.constrained_intra_pred && !self.mbs[a].intra));
+        }
         match p.ty.kind {
             mb::I4 if !p.t8x8 => {
                 for blk in 0..16 {
@@ -1281,21 +1396,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
                     let (bx, by) = ((r % 4) as i32 * 4, (r / 4) as i32 * 4);
                     let mode = self.pred_mode(bx, by, p.rem[blk]);
                     self.cur.ipred[r] = mode;
-                    let e = self.luma_edge(bx, by, 4, true);
-                    intra::pred_nxn(4, mode, &e, depth, &mut pred[..16]);
-                    for y in 0..4 {
-                        for x in 0..4 {
-                            self.put(0, bx as usize + x, by as usize + y, pred[y * 4 + x]);
-                        }
+                    if !self.pred_line::<4>(mode, bx as usize, by as usize) {
+                        let e = self.luma_edge(bx, by, 4, true);
+                        intra::pred_nxn(4, mode, &e, depth, &mut pred[..16]);
+                        self.put_block(0, bx as usize, by as usize, 4, &pred[..16]);
                     }
-                    if self.cur.nz[r] != 0 {
-                        let mut c = [0i32; 16];
-                        c.copy_from_slice(&self.cl[r * 16..r * 16 + 16]);
-                        self.cl[r * 16..r * 16 + 16].fill(0);
-                        transform::scale4(&mut c, &self.scales.s4[0][(qy % 6) as usize], qy, false);
-                        transform::idct4(&mut c);
-                        self.add_res(0, bx as usize, by as usize, 4, 4, &c);
-                    }
+                    self.add4(r, self.cur.nz[r]);
                     self.done4 |= 1 << r;
                 }
             }
@@ -1307,16 +1413,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
                     for q in [r, r + 1, r + 4, r + 5] {
                         self.cur.ipred[q] = mode;
                     }
-                    let mut e = self.luma_edge(bx, by, 8, true);
-                    intra::filter8(&mut e);
-                    intra::pred_nxn(8, mode, &e, depth, &mut pred[..64]);
-                    for y in 0..8 {
-                        for x in 0..8 {
-                            self.put(0, bx as usize + x, by as usize + y, pred[y * 8 + x]);
-                        }
+                    if !self.pred_line::<8>(mode, bx as usize, by as usize) {
+                        let mut e = self.luma_edge(bx, by, 8, true);
+                        intra::filter8(&mut e);
+                        intra::pred_nxn(8, mode, &e, depth, &mut pred[..64]);
+                        self.put_block(0, bx as usize, by as usize, 8, &pred[..64]);
                     }
                     if self.cur.cbp & (1 << k) != 0 {
-                        self.res8(k, qy, 0, bx as usize, by as usize);
+                        self.res8(k, bx as usize, by as usize);
                     }
                     self.done4 |= (1 << r) | (1 << (r + 1)) | (1 << (r + 4)) | (1 << (r + 5));
                 }
@@ -1328,11 +1432,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                     return Err(bad("h264: Intra_16x16 mode without its neighbours"));
                 }
                 intra::pred16(mode, &e, depth, &mut pred);
-                for y in 0..16 {
-                    for x in 0..16 {
-                        self.put(0, x, y, pred[y * 16 + x]);
-                    }
-                }
+                self.put_block(0, 0, 0, 16, &pred);
                 self.res16(qy);
             }
         }
@@ -1346,28 +1446,31 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
                 let n = self.cw * self.chh;
                 intra::pred_chroma(mode, &e, self.cw, self.chh, self.depth_c, &mut pred[..n]);
-                for y in 0..self.chh {
-                    for x in 0..self.cw {
-                        self.put(1 + c, x, y, pred[y * self.cw + x]);
-                    }
-                }
+                self.put_block(1 + c, 0, 0, self.cw, &pred[..n]);
             }
             self.res_chroma(true);
         }
         Ok(())
     }
 
-    /// An 8x8 luma residual block (8.5.13) added at (x, y); `list` 0 intra, 1 inter.
-    fn res8(&mut self, k: usize, qy: i32, list: usize, x: usize, y: usize) {
-        let mut c = [0i32; 64];
-        c.copy_from_slice(&self.cl[k * 64..k * 64 + 64]);
-        self.cl[k * 64..k * 64 + 64].fill(0);
-        if c.iter().all(|&v| v == 0) {
+    /// An 8x8 luma residual block (8.5.13) added at (x, y), its coefficients cleared.
+    fn res8(&mut self, k: usize, x: usize, y: usize) {
+        let n = self.n8[k];
+        if n == 0 {
             return;
         }
-        transform::scale8(&mut c, &self.scales.s8[list][(qy % 6) as usize], qy);
-        transform::idct8(&mut c);
-        self.add_res(0, x, y, 8, 8, &c);
+        let max = (1u16 << self.depth_y) - 1;
+        let (px, py) = self.place(0, x as i32, y as i32);
+        let (band, o, stride) = self.pic.band_of(0, py);
+        let (d, stride) = (&mut band[o + px..], stride * self.step);
+        let Some(c) = self.cl.as_chunks_mut::<64>().0.get_mut(k) else { return };
+        if n == 1 && c[0] != 0 {
+            transform::add_dc(d, stride, 8, c[0], max as i32);
+            c[0] = 0;
+            return;
+        }
+        crate::simd::h264_idct8_add(d, stride, c, max);
+        *c = [0; 64];
     }
 
     /// The Intra_16x16 luma residual (8.5.2).
@@ -1379,16 +1482,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
             self.dcl = dc;
         }
         for r in 0..16 {
-            let mut c = [0i32; 16];
-            c.copy_from_slice(&self.cl[r * 16..r * 16 + 16]);
-            self.cl[r * 16..r * 16 + 16].fill(0);
-            c[0] = if has_dc { self.dcl[r] } else { 0 };
-            if c.iter().all(|&v| v == 0) {
-                continue;
-            }
-            transform::scale4(&mut c, &self.scales.s4[0][(qy % 6) as usize], qy, true);
-            transform::idct4(&mut c);
-            self.add_res(0, (r % 4) * 4, (r / 4) * 4, 4, 4, &c);
+            let dc = if has_dc { self.dcl[r] } else { 0 };
+            self.cl[r * 16] = dc;
+            self.add4(r, self.cur.nz[r] + (dc != 0) as u8);
         }
         self.dcl = [0; 16];
     }
@@ -1413,16 +1509,15 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
             }
             for b in 0..nb {
-                let mut blk = [0i32; 16];
-                blk.copy_from_slice(&self.cc[c][b * 16..b * 16 + 16]);
-                self.cc[c][b * 16..b * 16 + 16].fill(0);
-                blk[0] = dc[b];
-                if blk.iter().all(|&v| v == 0) {
+                let n = self.cur.nz[16 + c * 16 + b] + (dc[b] != 0) as u8;
+                if n == 0 {
                     continue;
                 }
-                transform::scale4(&mut blk, &self.scales.s4[list][(qp % 6) as usize], qp, true);
-                transform::idct4(&mut blk);
-                self.add_res(1 + c, (b % 2) * 4, (b / 2) * 4, 4, 4, &blk);
+                let (px, py) = self.place(1 + c, (b % 2) as i32 * 4, (b / 2) as i32 * 4);
+                let (band, o, stride) = self.pic.band_of(1 + c, py);
+                let Some(blk) = self.cc[c].as_chunks_mut::<16>().0.get_mut(b) else { continue };
+                blk[0] = dc[b];
+                res4(&mut band[o + px..], stride * self.step, blk, n, (1 << self.depth_c) - 1);
             }
             self.dcc[c] = [0; 8];
         }
@@ -1430,26 +1525,17 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The luma and chroma residual of an inter macroblock (8.5.1, 8.5.3, 8.5.4).
     pub fn residual_inter(&mut self) {
-        let (qy, _) = self.qps();
         if self.cur.cbp & 15 != 0 {
             if self.cur.t8x8 {
                 for k in 0..4 {
                     if self.cur.cbp & (1 << k) != 0 {
                         let r = B8_RASTER[k];
-                        self.res8(k, qy, 1, (r % 4) * 4, (r / 4) * 4);
+                        self.res8(k, (r % 4) * 4, (r / 4) * 4);
                     }
                 }
             } else {
                 for r in 0..16 {
-                    if self.cur.nz[r] == 0 {
-                        continue;
-                    }
-                    let mut c = [0i32; 16];
-                    c.copy_from_slice(&self.cl[r * 16..r * 16 + 16]);
-                    self.cl[r * 16..r * 16 + 16].fill(0);
-                    transform::scale4(&mut c, &self.scales.s4[3][(qy % 6) as usize], qy, false);
-                    transform::idct4(&mut c);
-                    self.add_res(0, (r % 4) * 4, (r / 4) * 4, 4, 4, &c);
+                    self.add4(r, self.cur.nz[r]);
                 }
             }
         }

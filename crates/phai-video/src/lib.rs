@@ -79,6 +79,7 @@ pub mod ivf;
 pub mod mkv;
 pub mod mp4;
 pub mod picture;
+pub mod samples;
 pub(crate) mod simd;
 pub mod subtitle;
 pub mod vp9;

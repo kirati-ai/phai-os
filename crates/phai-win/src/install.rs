@@ -107,6 +107,10 @@ impl Program for Install {
         &FORM
     }
 
+    fn one_size(&self) -> bool {
+        crate::install_ui::ONE_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

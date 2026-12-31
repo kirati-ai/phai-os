@@ -8,7 +8,7 @@
 use crate::bytes::{g16, g32, p16, p32};
 use crate::device::BlockDevice;
 use crate::fs::Fs;
-use crate::inode::{I_EXTRA_ISIZE, Inode, S_IFMT};
+use crate::inode::{I_EXTRA_ISIZE, I_GENERATION, I_LINKS, I_MODE, Inode, S_IFMT};
 use crate::layout::{S_FEATURE_COMPAT, feat};
 use crate::{Error, Result};
 use alloc::vec::Vec;
@@ -165,22 +165,24 @@ fn write(b: &mut [u8], first: usize, list: &[Attr]) -> u32 {
 }
 
 /// Where the table in the inode begins (its magic), when it has room for one.
-fn body(i: &Inode) -> Option<usize> {
-    let extra = if i.raw.len() > 128 { g16(&i.raw, I_EXTRA_ISIZE) as usize } else { 0 };
+fn body<B: AsRef<[u8]>>(i: &Inode<B>) -> Option<usize> {
+    let raw = i.raw.as_ref();
+    let extra = if raw.len() > 128 { g16(raw, I_EXTRA_ISIZE) as usize } else { 0 };
     let at = 128 + extra;
-    (extra != 0 && extra % 4 == 0 && at + 8 <= i.raw.len()).then_some(at)
+    (extra != 0 && extra % 4 == 0 && at + 8 <= raw.len()).then_some(at)
 }
 
 /// The bytes after the magic, from which its values' places count; None when there is no table.
-fn body_table(i: &Inode) -> Option<&[u8]> {
+fn body_table<B: AsRef<[u8]>>(i: &Inode<B>) -> Option<&[u8]> {
     let at = body(i)?;
-    (g32(&i.raw, at) == MAGIC).then(|| &i.raw[at + 4..])
+    let raw = i.raw.as_ref();
+    (g32(raw, at) == MAGIC).then(|| &raw[at + 4..])
 }
 
 impl<D: BlockDevice> Fs<D> {
     /// The value of the extended attribute `name` of name index `index`; None when the inode has none.
     pub fn xattr(&mut self, ino: u32, index: u8, name: &[u8]) -> Result<Option<Vec<u8>>> {
-        let i = self.live_inode(ino)?;
+        let i = self.live_view(ino)?;
         if let Some(b) = body_table(&i)
             && let Some(v) = find(b, 0, index, name)?
         {
@@ -357,9 +359,11 @@ impl<D: BlockDevice> Fs<D> {
         if ino == 0 || ino > self.sb.inodes || self.own_inode(ino) {
             return Ok(None);
         }
-        let i = self.read_inode(ino)?;
-        let free = i.mode() & S_IFMT == 0 || (i.links() == 0 && !self.open.contains_key(&ino));
-        Ok((!free).then(|| i.generation()))
+        // Asked before each thing a file's number is used for: from the bytes held, no copy of them.
+        let raw = self.inode_raw(ino)?;
+        let (mode, links, generation) = (g16(raw, I_MODE), g16(raw, I_LINKS), g32(raw, I_GENERATION));
+        let free = mode & S_IFMT == 0 || (links == 0 && !self.open.contains_key(&ino));
+        Ok((!free).then_some(generation))
     }
 }
 

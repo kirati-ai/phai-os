@@ -112,6 +112,10 @@ impl Program for Calc {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::calc_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

@@ -128,6 +128,8 @@ pub enum Opener {
     Music,
     /// A Windows program (phai-win).
     Windows,
+    /// ป่าไผ่ (phai-universal): a program of another family, looked at and installed.
+    Families,
     /// ฟอนต์ (phai-font-manager): looked at and installed.
     Font,
     /// Nothing known yet.
@@ -149,6 +151,7 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
         // `phai-win open FILE`: the Thai window (phai-win without `open` only prints its usage)
         Opener::Windows => &[("phai-win", &["open"])],
         Opener::Font => &[("phai-font-manager", &[])],
+        Opener::Families => &[("phai-universal", &[])],
         Opener::Folder | Opener::None => &[],
     }
 }
@@ -166,6 +169,7 @@ pub fn opener_name(o: Opener) -> &'static str {
         Opener::Media => "วิดีโอไผ่ · Phai Video",
         Opener::Windows => "โปรแกรม Windows ไผ่ · Phai Windows Apps",
         Opener::Font => "ฟอนต์ · Fonts",
+        Opener::Families => "ป่าไผ่ · Phai Universal",
         Opener::Folder | Opener::None => "",
     }
 }
@@ -221,6 +225,9 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "file-zip", Opener::None),
         "exe" | "msi" => k("โปรแกรม Windows", "file-exe", Opener::Windows),
+        "deb" => k("โปรแกรมของค่าย Debian", "file-exe", Opener::Families),
+        "rpm" => k("โปรแกรมของค่าย openSUSE", "file-exe", Opener::Families),
+        "appimage" => k("โปรแกรมของ Linux (AppImage)", "file-exe", Opener::Families),
         "ttf" | "otf" | "ttc" | "otc" => k("ฟอนต์", "file-font", Opener::Font),
         "iso" | "img" => k("แผ่นดิสก์", "file-disc", Opener::None),
         "phu" => k("อัปเดตของไผ่", "file-zip", Opener::None),
@@ -1452,6 +1459,9 @@ mod tests {
         assert_eq!(kind_of("IMG_0002.HEIC", false).opener, Opener::View);
         assert_eq!(kind_of("งบ 2570.xlsx", false).opener, Opener::Calc);
         assert_eq!(kind_of("setup.exe", false).opener, Opener::Windows);
+        assert_eq!(kind_of("Gimp_3.0_amd64.DEB", false).opener, Opener::Families);
+        assert_eq!(kind_of("gimp-3.0-1.x86_64.rpm", false).opener, Opener::Families);
+        assert_eq!(kind_of("Nvim-x86_64.AppImage", false).opener, Opener::Families);
         // Phai's own program first, a temporary one when it is missing, none: its name told
         let have = |list: &'static [&'static str]| move |c: &str| list.contains(&c);
         assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice", "phai-docs"])).map(|o| o.0), Some("phai-docs"));

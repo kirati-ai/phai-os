@@ -116,16 +116,29 @@ fn audit(place: &Place, now: u64, by: &str, what: &str) {
     }
 }
 
+/// Alone at this machine's list of users until it is let go (phai_sys::account::alone); a test's own `etc` is nobody else's. Never held
+/// while a role's user is made: that takes it itself.
+pub(crate) fn alone(etc: &Path) -> Option<std::fs::File> {
+    #[cfg(unix)]
+    if etc == Path::new("/etc") {
+        return phai_sys::account::alone();
+    }
+    let _ = etc;
+    None
+}
+
 /// Puts the directory's lines into Linux's files, and makes a new share's folder.
 fn sync(place: &Place, d: &Directory, c: &Change, now: u64) -> Result<(), String> {
     let Some(etc) = &place.etc else { return Ok(()) };
     let read = |n: &str| std::fs::read_to_string(etc.join(n)).map_err(|e| format!("{}/{n}: {e}", etc.display()));
+    let users = alone(etc);
     let (passwd, group, shadow) = (read("passwd")?, read("group")?, read("shadow").unwrap_or_default());
     let w = |n: &str, t: String, mode| write_over(&etc.join(n), &t, mode).map_err(|e| format!("{}/{n}: {e}", etc.display()));
     // shadow before passwd: it needs the old passwd to know which of its lines were ours
     w("shadow", linux::shadow(&shadow, &passwd, d, now), 0o640)?;
     w("group", linux::group(&group, d), 0o644)?;
     w("passwd", linux::passwd(&passwd, d), 0o644)?;
+    drop(users);
     let _ = c;
     acls(d, now)
 }
@@ -240,10 +253,10 @@ pub fn command_at(req: &Request, place: &Place, now: u64) -> Result<Value, Fault
             if let Some(Err(e)) = kept {
                 eprintln!("phaid: smb-users: {e}");
             }
-            // the person gone: their second step at the admin pages too (two_step.rs)
+            // the person gone: their phone's code and recovery codes too (phai-second)
             if let (Some("remove-person"), Some(etc)) = (v.get("op").and_then(Value::as_str), place.etc.as_deref()) {
-                if let Err(e) = crate::two_step::forget(etc, login) {
-                    eprintln!("phaid: the second step of {login}: {e}");
+                if let Err(e) = phai_second::Place::at(etc.join("phai")).forget(login) {
+                    eprintln!("phaid: the second key of {login}: {e}");
                 }
             }
             Ok(done)

@@ -1,0 +1,89 @@
+# Wi-Fi chosen on the login page and the lock screen (the owner, 2026-12-28: "น่าจะมีปุ่มเลือก wifi ด้วย"): a form for
+# Phai OS, designed in Phai Studio. A frosted card above the Wi-Fi key at the page's bottom right corner: the networks found, the
+# password for the one chosen (hidden when it needs none), what is happening in words, เชื่อมต่อ and ปิด. login_wifi.rs fills it and
+# says what a press chose; Studio writes login_wifi_ui.rs. Nothing here shows a password kept before, nor forgets a network.
+format = 1
+
+[form]
+name = "LoginWifi"
+title = "เลือก Wi-Fi"
+size = [360, 392]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card glass"
+bounds = [0, 0, 360, 392]
+anchor = "all"
+
+[[control]]
+kind = "picture"
+id = "icon"
+image = "wifi"
+bounds = [18, 16, 22, 22]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "เลือก Wi-Fi"
+font_size = 12
+bold = true
+bounds = [48, 14, 250, 26]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "scan"
+image = "restart"
+class = "soft"
+bounds = [310, 12, 32, 32]
+anchor = "right top"
+
+[[control]]
+kind = "list"
+id = "nets"
+text = "ไม่พบเครือข่าย Wi-Fi"
+bounds = [16, 54, 328, 196]
+anchor = "all"
+
+[[control]]
+kind = "edit"
+id = "pass"
+text = "รหัสผ่าน Wi-Fi"
+class = "password"
+bounds = [16, 262, 328, 34]
+anchor = "left right bottom"
+
+[[control]]
+kind = "label"
+id = "note"
+class = "dim"
+font_size = 10
+bounds = [16, 304, 328, 24]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "join"
+text = "เชื่อมต่อ"
+class = "primary"
+bounds = [16, 340, 200, 36]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "power"
+text = "เปิด Wi-Fi"
+class = "primary"
+bounds = [16, 340, 200, 36]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "ปิด"
+bounds = [228, 340, 116, 36]
+anchor = "right bottom"

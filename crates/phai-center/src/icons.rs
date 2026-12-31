@@ -6,7 +6,7 @@
 use std::path::Path;
 
 /// The family's colour icons the list uses, by name (assets/apps).
-const SVGS: [(&str, &str); 30] = [
+const SVGS: [(&str, &str); 31] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("text", include_str!("../../../assets/apps/text.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
@@ -16,6 +16,7 @@ const SVGS: [(&str, &str); 30] = [
     ("fonts", include_str!("../../../assets/apps/fonts.svg")),
     ("guide", include_str!("../../../assets/apps/guide-logo.svg")),
     ("center", include_str!("../../../assets/apps/center.svg")),
+    ("universal", include_str!("../../../assets/apps/universal.svg")),
     ("users", include_str!("../../../assets/apps/users-logo.svg")),
     ("keys", include_str!("../../../assets/apps/keys.svg")),
     ("window", include_str!("../../../assets/apps/window.svg")),
@@ -40,7 +41,7 @@ const SVGS: [(&str, &str); 30] = [
 ];
 
 /// Each program's icon of the one set (the dock's and the program panel's where they have one).
-pub const OF: [(&str, &str); 45] = [
+pub const OF: [(&str, &str); 46] = [
     ("phai-display", "window"),
     ("phai-files", "files"),
     ("phai-notes", "text"),
@@ -51,6 +52,7 @@ pub const OF: [(&str, &str); 45] = [
     ("phai-font-manager", "fonts"),
     ("phai-help", "guide"),
     ("phai-center", "center"),
+    ("phai-universal", "universal"),
     ("phai-users", "users"),
     ("phai-keys", "keys"),
     ("phai-studio", "window"),

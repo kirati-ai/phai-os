@@ -905,7 +905,7 @@ impl Wm {
                     self.adopt(conn, window, true);
                 }
             }
-            XEvent::ConfigureNotify { window, x, y, w: cw_, h, .. } => {
+            XEvent::ConfigureNotify { window, x, y, w: cw_, h, override_redirect, .. } => {
                 if sent {
                     return;
                 }
@@ -917,6 +917,12 @@ impl Wm {
                 let Some(w) = self.windows.get_mut(&window) else { return };
                 let changed = (w.x, w.y, w.w, w.h) != (x, y, cw_, h);
                 (w.x, w.y, w.w, w.h) = (x, y, cw_, h);
+                // a menu that became one after it was made (Tk's) moves itself before it is mapped: said now, or
+                // where it went would be lost
+                if !w.managed && w.or != override_redirect {
+                    w.or = override_redirect;
+                    out.push(WmEvent::OverrideRedirect { window, on: override_redirect });
+                }
                 if w.or && changed {
                     out.push(WmEvent::Configure { window, x, y, w: cw_, h });
                 }
@@ -969,11 +975,13 @@ impl Wm {
         match self.windows.get_mut(&window) {
             Some(w) if w.managed && w.mapped => {
                 // ICCCM 4.1.5: the size as asked, the position ours, and a synthetic
-                // ConfigureNotify so the client knows where it is.
-                if m & config::WIDTH != 0 {
+                // ConfigureNotify so the client knows where it is. One that fills the screen keeps its
+                // size, and is told so the same way.
+                let held = w.fullscreen || w.maximized;
+                if m & config::WIDTH != 0 && !held {
                     w.w = rw;
                 }
-                if m & config::HEIGHT != 0 {
+                if m & config::HEIGHT != 0 && !held {
                     w.h = rh;
                 }
                 let (x, y, cw_, ch) = (w.x, w.y, w.w, w.h);
@@ -982,7 +990,9 @@ impl Wm {
                     &[(config::X, x as i32 as u32), (config::Y, y as i32 as u32), (config::WIDTH, u32::from(cw_)), (config::HEIGHT, u32::from(ch)), (config::BORDER_WIDTH, 0)],
                 );
                 conn.send_event(false, window, mask::STRUCTURE_NOTIFY, &crate::proto::configure_notify(window, x, y, cw_, ch, 0));
-                out.push(WmEvent::Configure { window, x, y, w: cw_, h: ch });
+                if !held {
+                    out.push(WmEvent::Configure { window, x, y, w: cw_, h: ch });
+                }
             }
             known => {
                 // Override-redirect, unmapped or not yet known: as asked.

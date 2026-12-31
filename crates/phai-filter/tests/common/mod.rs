@@ -67,6 +67,8 @@ pub fn ip(src: Ip, dst: Ip, proto: u8, hop: u8, mut body: Vec<u8>, ck: Option<us
     if let Some(at) = ck {
         let with_pseudo = proto != ICMP;
         let c = if with_pseudo { checksum(&[&pseudo(body.len()), &body]) } else { checksum(&[&body]) };
+        // RFC 768: a UDP sum of zero is written as all ones; zero says there is none.
+        let c = if proto == UDP && c == 0 { 0xffff } else { c };
         body[at..at + 2].copy_from_slice(&c.to_be_bytes());
     }
     let mut out = Vec::new();

@@ -492,6 +492,10 @@ impl Program for Props {
     fn form(&self) -> &Form<'static> {
         &FORM
     }
+
+    fn one_size(&self) -> bool {
+        crate::props_ui::ONE_SIZE
+    }
     fn live(&self) -> &Live {
         &self.live
     }

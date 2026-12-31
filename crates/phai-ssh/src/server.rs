@@ -87,17 +87,51 @@ struct TxState {
     dir: Direction,
     /// Between our KEXINIT and NEWKEYS only key exchange messages may go (RFC 4253 7.1).
     in_kex: bool,
+    /// Answers of the reading thread kept until the new keys are in use ([`Tx::reply`]), and their bytes.
+    held: Vec<Vec<u8>>,
+    held_bytes: usize,
     closed: bool,
+}
+
+/// The most answers kept while keys change. What a client may still send then is what was on its way (its window), and its
+/// answers are a few bytes each: more is a client that never ends the change.
+const MAX_HELD: usize = 1024;
+const MAX_HELD_BYTES: usize = 256 << 10;
+
+/// The messages that may go while keys change (RFC 4253 7.1).
+fn of_kex(payload: &[u8]) -> bool {
+    matches!(payload.first().copied().unwrap_or(0), 1..=4 | 20..=49)
 }
 
 impl Tx {
     fn send(&self, payload: &[u8]) -> io::Result<()> {
-        let kind = payload.first().copied().unwrap_or(0);
-        let kex_msg = matches!(kind, 1..=4 | 20..=49);
         let mut s = self.state.lock().unwrap();
-        while s.in_kex && !kex_msg && !s.closed {
+        while s.in_kex && !of_kex(payload) && !s.closed {
             s = self.cond.wait(s).unwrap();
         }
+        self.put(&mut s, payload)
+    }
+
+    /// [`Tx::send`] for the thread that reads: it never waits for the new keys, since it is the one that reads them. What may not
+    /// go yet is kept, and goes first of all under the new keys. (It waited until 2026-12-27: whatever was sent to this
+    /// server past [`transport::REKEY_BYTES`] stood still for ever, at the first window given back during the change.)
+    fn reply(&self, payload: &[u8]) -> io::Result<()> {
+        let mut s = self.state.lock().unwrap();
+        if !s.in_kex || of_kex(payload) || s.closed {
+            return self.put(&mut s, payload);
+        }
+        if s.held.len() >= MAX_HELD || s.held_bytes + payload.len() > MAX_HELD_BYTES {
+            s.closed = true;
+            let _ = s.stream.shutdown(std::net::Shutdown::Both);
+            self.cond.notify_all();
+            return Err(io::Error::other("too much asked while keys change"));
+        }
+        s.held_bytes += payload.len();
+        s.held.push(payload.to_vec());
+        Ok(())
+    }
+
+    fn put(&self, s: &mut TxState, payload: &[u8]) -> io::Result<()> {
         if s.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
@@ -125,9 +159,18 @@ impl Tx {
         Ok(())
     }
 
-    fn set_kex(&self, on: bool) {
-        self.state.lock().unwrap().in_kex = on;
+    fn kex_began(&self) {
+        self.state.lock().unwrap().in_kex = true;
+    }
+
+    /// The new keys are in use both ways: what was kept goes, in its order, before what others wait to send.
+    fn kex_over(&self) -> io::Result<()> {
+        let mut s = self.state.lock().unwrap();
+        s.in_kex = false;
+        s.held_bytes = 0;
+        let sent = std::mem::take(&mut s.held).iter().try_for_each(|p| self.put(&mut s, p));
         self.cond.notify_all();
+        sent
     }
 
     fn close(&self) {
@@ -152,8 +195,8 @@ struct Channel {
     /// What the client still takes (RFC 4254 5.2).
     window: Mutex<u64>,
     window_cond: Condvar,
-    /// The process's input: the pty's master or a pipe.
-    stdin: Mutex<Option<std::fs::File>>,
+    /// The way to the process's input: the pty's master or a pipe, or a way through's socket.
+    stdin: Mutex<Option<Arc<Feed>>>,
     pty: Mutex<Option<Pty>>,
     env: Mutex<Vec<(String, String)>>,
     pid: Mutex<Option<i32>>,
@@ -165,6 +208,106 @@ struct Channel {
     /// A way through (direct-tcpip): the socket to the host and port, to shut when the client
     /// says EOF or goes.
     tcp: Mutex<Option<TcpStream>>,
+}
+
+impl Channel {
+    /// `n` bytes of the client's went to where they go: once half its window is used up, the message that gives it back.
+    fn given_back(&self, n: usize) -> Option<Vec<u8>> {
+        let mut c = self.consumed.lock().unwrap();
+        *c += n as u32;
+        if *c < WINDOW / 2 {
+            return None;
+        }
+        let mut w = Writer::new(CHANNEL_WINDOW_ADJUST);
+        w.u32(self.remote).u32(std::mem::take(&mut *c));
+        Some(w.0)
+    }
+}
+
+/// What the client sent for a program's input, written by a thread of its own: a program slow to read holds up its own channel
+/// alone, never the thread that reads the connection. (That thread wrote it itself until 2026-12-27: a program that waits to
+/// write before it reads on, as `cat` does, stood still for ever with it when keys changed.) The client's window bounds it.
+struct Feed {
+    state: Mutex<Fed>,
+    cond: Condvar,
+}
+
+#[derive(Default)]
+struct Fed {
+    queue: std::collections::VecDeque<Vec<u8>>,
+    /// Bytes taken in and not yet written.
+    bytes: usize,
+    /// No more comes: what is here is written, then the input ends.
+    ended: bool,
+    /// The channel is gone: what is here is dropped.
+    stopped: bool,
+}
+
+impl Feed {
+    fn start(tx: Arc<Tx>, ch: &Arc<Channel>, mut to: std::fs::File) -> Arc<Feed> {
+        let feed = Arc::new(Feed { state: Mutex::new(Fed::default()), cond: Condvar::new() });
+        let (f, ch) = (feed.clone(), ch.clone());
+        std::thread::spawn(move || {
+            while let Some(data) = f.next() {
+                // An input that is closed takes nothing more: the bytes are passed over, as before, and the window goes on.
+                let _ = to.write_all(&data);
+                f.state.lock().unwrap().bytes -= data.len();
+                if let Some(m) = ch.given_back(data.len()).filter(|_| !*ch.closed.lock().unwrap()) {
+                    if tx.send(&m).is_err() {
+                        break;
+                    }
+                }
+            }
+            drop(to);
+            if let Some(t) = ch.tcp.lock().unwrap().as_ref() {
+                let _ = t.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        feed
+    }
+
+    /// The next to write; None at the end.
+    fn next(&self) -> Option<Vec<u8>> {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if s.stopped {
+                return None;
+            }
+            if let Some(d) = s.queue.pop_front() {
+                return Some(d);
+            }
+            if s.ended {
+                return None;
+            }
+            s = self.cond.wait(s).unwrap();
+        }
+    }
+
+    /// False when the client went past its window (RFC 4254 5.2).
+    fn push(&self, data: &[u8]) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.bytes + data.len() > WINDOW as usize {
+            return false;
+        }
+        if !data.is_empty() && !s.ended && !s.stopped {
+            s.bytes += data.len();
+            s.queue.push_back(data.to_vec());
+            self.cond.notify_one();
+        }
+        true
+    }
+
+    fn end(&self) {
+        self.state.lock().unwrap().ended = true;
+        self.cond.notify_one();
+    }
+
+    fn stop(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.stopped = true;
+        s.queue.clear();
+        self.cond.notify_one();
+    }
 }
 
 struct Pty {
@@ -257,7 +400,7 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
     let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
     let _ = stream.set_nodelay(true);
     let Ok(wstream) = stream.try_clone() else { return };
-    let tx = Arc::new(Tx { state: Mutex::new(TxState { stream: wstream, dir: Direction::new(), in_kex: false, closed: false }), cond: Condvar::new() });
+    let tx = Arc::new(Tx { state: Mutex::new(TxState { stream: wstream, dir: Direction::new(), in_kex: false, held: Vec::new(), held_bytes: 0, closed: false }), cond: Condvar::new() });
     let mut c = Conn {
         tx,
         rx: Direction::new(),
@@ -314,6 +457,9 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
 fn hang_up(ch: &Channel) {
     *ch.closed.lock().unwrap() = true;
     ch.window_cond.notify_all();
+    if let Some(f) = ch.stdin.lock().unwrap().take() {
+        f.stop();
+    }
     if let Some(t) = ch.tcp.lock().unwrap().take() {
         let _ = t.shutdown(std::net::Shutdown::Both);
     }
@@ -409,8 +555,8 @@ impl Conn {
     fn send_kexinit(&mut self) -> io::Result<()> {
         let cookie: [u8; 16] = random(16).try_into().unwrap();
         self.i_s = KexInit::ours(&cookie, true);
-        self.tx.set_kex(true);
-        self.tx.send(&self.i_s.clone())
+        self.tx.kex_began();
+        self.tx.reply(&self.i_s.clone())
     }
 
     fn handle(&mut self, p: &[u8], seq: u32) -> io::Result<()> {
@@ -440,7 +586,7 @@ impl Conn {
                 self.userauth_service = true;
                 let mut w = Writer::new(transport::MSG_SERVICE_ACCEPT);
                 w.text(&svc);
-                self.tx.send(&w.0)
+                self.tx.reply(&w.0)
             }
             USERAUTH_REQUEST => self.on_userauth(p),
             USERAUTH_INFO_RESPONSE if self.user.is_none() && self.asking.is_some() => self.on_door(),
@@ -452,7 +598,7 @@ impl Conn {
                 let mut r = Reader::new(&p[1..]);
                 let _name = r.text();
                 if r.boolean().unwrap_or(false) {
-                    self.tx.send(&[REQUEST_FAILURE])?;
+                    self.tx.reply(&[REQUEST_FAILURE])?;
                 }
                 Ok(())
             }
@@ -474,10 +620,10 @@ impl Conn {
                 if let Some(ch) = self.channels.get(&id) {
                     // the process sees end of input (with a pty, the terminal stays: as sshd)
                     if ch.pty.lock().unwrap().is_none() {
-                        ch.stdin.lock().unwrap().take();
-                    }
-                    if let Some(t) = ch.tcp.lock().unwrap().as_ref() {
-                        let _ = t.shutdown(std::net::Shutdown::Write);
+                        // (a way through's socket is shut for writing once it has all)
+                        if let Some(f) = ch.stdin.lock().unwrap().as_ref() {
+                            f.end();
+                        }
                     }
                 }
                 Ok(())
@@ -490,7 +636,7 @@ impl Conn {
                     if !already {
                         let mut w = Writer::new(CHANNEL_CLOSE);
                         w.u32(ch.remote);
-                        let _ = self.tx.send(&w.0);
+                        let _ = self.tx.reply(&w.0);
                     }
                 }
                 Ok(())
@@ -499,7 +645,7 @@ impl Conn {
             _ => {
                 let mut w = Writer::new(transport::MSG_UNIMPLEMENTED);
                 w.u32(seq);
-                self.tx.send(&w.0)
+                self.tx.reply(&w.0)
             }
         }
     }
@@ -555,7 +701,7 @@ impl Conn {
         let sid = *self.session_id.get_or_insert(h);
         let mut w = Writer::new(transport::MSG_KEX_ECDH_REPLY);
         w.string(&k_s).string(&q_s).string(&self.cfg.host.sign(&h));
-        self.tx.send(&w.0)?;
+        self.tx.reply(&w.0)?;
         let (klen_cs, ivlen_cs) = Cipher::sizes(&a.cipher_cs);
         let (klen_sc, ivlen_sc) = Cipher::sizes(&a.cipher_sc);
         let iv_cs = transport::derive(&shared, &h, b'A', &sid, ivlen_cs.max(1));
@@ -576,12 +722,12 @@ impl Conn {
         }
         let first = !self.first_kex_done;
         self.first_kex_done = true;
-        self.tx.set_kex(false);
+        self.tx.kex_over()?;
         if first && a.ext_info {
             // RFC 8308 3.1: which signature algorithms we take for publickey
             let mut w = Writer::new(transport::MSG_EXT_INFO);
             w.u32(1).text("server-sig-algs").text("ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,rsa-sha2-256,rsa-sha2-512");
-            self.tx.send(&w.0)?;
+            self.tx.reply(&w.0)?;
         }
         Ok(())
     }
@@ -589,7 +735,7 @@ impl Conn {
     fn fail_auth(&mut self, methods: &[&str]) -> io::Result<()> {
         let mut w = Writer::new(USERAUTH_FAILURE);
         w.name_list(methods).boolean(false);
-        self.tx.send(&w.0)
+        self.tx.reply(&w.0)
     }
 
     fn on_userauth(&mut self, p: &[u8]) -> io::Result<()> {
@@ -671,7 +817,7 @@ impl Conn {
                 if !has_sig {
                     let mut w = Writer::new(USERAUTH_PK_OK);
                     w.text(&alg).string(&blob);
-                    return self.tx.send(&w.0);
+                    return self.tx.reply(&w.0);
                 }
                 let sig = r.string().map_err(e)?;
                 let msg = auth::signed_data(&self.session_id.unwrap(), &name, &service, &alg, &blob);
@@ -765,7 +911,7 @@ impl Conn {
         loop {
             if told.elapsed() >= STILL_HERE {
                 told = std::time::Instant::now();
-                self.tx.send(&[transport::MSG_IGNORE, 0, 0, 0, 0])?;
+                self.tx.reply(&[transport::MSG_IGNORE, 0, 0, 0, 0])?;
             }
             let now = self.cfg.door.now();
             let said = self.cfg.door.door().answer(id, now);
@@ -836,7 +982,7 @@ impl Conn {
         if let Some(t) = self.ticket.as_mut() {
             self.cfg.guard.logged_in(t);
         }
-        self.tx.send(&[USERAUTH_SUCCESS])
+        self.tx.reply(&[USERAUTH_SUCCESS])
     }
 
     fn count_failure(&mut self, name: &str, method: &str, max_tries: u32) -> io::Result<()> {
@@ -915,12 +1061,12 @@ impl Conn {
         self.channels.insert(id, ch.clone());
         let mut w = Writer::new(CHANNEL_OPEN_CONFIRMATION);
         w.u32(remote).u32(id).u32(WINDOW).u32(MAX_PACKET_OUT);
-        self.tx.send(&w.0)?;
+        self.tx.reply(&w.0)?;
         if let Some(t) = tcp {
             // the client's data into the socket (as a session's into its process), the socket's
             // out within the client's window; when the far end closes: EOF and CLOSE
             let (reader, writer, keep) = (t.try_clone()?, t.try_clone()?, t);
-            *ch.stdin.lock().unwrap() = Some(std::fs::File::from(std::os::fd::OwnedFd::from(writer)));
+            *ch.stdin.lock().unwrap() = Some(Feed::start(self.tx.clone(), &ch, std::fs::File::from(std::os::fd::OwnedFd::from(writer))));
             *ch.tcp.lock().unwrap() = Some(keep);
             let p = pump(self.tx.clone(), ch.clone(), std::fs::File::from(std::os::fd::OwnedFd::from(reader)), None);
             let tx = self.tx.clone();
@@ -1012,7 +1158,7 @@ impl Conn {
         if want {
             let mut w = Writer::new(if ok { CHANNEL_SUCCESS } else { CHANNEL_FAILURE });
             w.u32(ch.remote);
-            self.tx.send(&w.0)?;
+            self.tx.reply(&w.0)?;
         }
         Ok(())
     }
@@ -1022,19 +1168,16 @@ impl Conn {
         let id = r.u32().map_err(|_| bad("data"))?;
         let data = r.string().map_err(|_| bad("data"))?;
         let Some(ch) = self.channels.get(&id).cloned() else { return Ok(()) };
-        if let Some(f) = ch.stdin.lock().unwrap().as_mut() {
-            let _ = f.write_all(data);
+        let feed = ch.stdin.lock().unwrap().clone();
+        match feed {
+            Some(f) if f.push(data) => Ok(()),
+            Some(_) => {
+                self.tx.disconnect(2, "data past the channel's window");
+                Err(bad("data past the window"))
+            }
+            // nothing takes it yet
+            None => ch.given_back(data.len()).map_or(Ok(()), |m| self.tx.reply(&m)),
         }
-        let mut c = ch.consumed.lock().unwrap();
-        *c += data.len() as u32;
-        if *c >= WINDOW / 2 {
-            let mut w = Writer::new(CHANNEL_WINDOW_ADJUST);
-            w.u32(ch.remote).u32(*c);
-            *c = 0;
-            drop(c);
-            self.tx.send(&w.0)?;
-        }
-        Ok(())
     }
 
     fn start(&mut self, ch: &Arc<Channel>, what: Start) -> io::Result<()> {
@@ -1111,10 +1254,10 @@ impl Conn {
         let mut pumps = Vec::new();
         if use_pty {
             let master = pty.unwrap().2?;
-            *ch.stdin.lock().unwrap() = Some(master.try_clone()?);
+            *ch.stdin.lock().unwrap() = Some(Feed::start(self.tx.clone(), ch, master.try_clone()?));
             pumps.push(pump(self.tx.clone(), ch.clone(), master, None));
         } else {
-            *ch.stdin.lock().unwrap() = child.stdin.take().map(|s| std::fs::File::from(std::os::fd::OwnedFd::from(s)));
+            *ch.stdin.lock().unwrap() = child.stdin.take().map(|s| Feed::start(self.tx.clone(), ch, std::fs::File::from(std::os::fd::OwnedFd::from(s))));
             if let Some(o) = child.stdout.take() {
                 pumps.push(pump(self.tx.clone(), ch.clone(), std::fs::File::from(std::os::fd::OwnedFd::from(o)), None));
             }
@@ -1215,3 +1358,124 @@ fn pump(tx: Arc<Tx>, ch: Arc<Channel>, mut from: std::fs::File, ext: Option<u32>
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// A sending side and what arrives at the other end (no cipher: length, padding, payload).
+    fn pair() -> (Arc<Tx>, TcpStream) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        there.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let stream = l.accept().unwrap().0;
+        (Arc::new(Tx { state: Mutex::new(TxState { stream, dir: Direction::new(), in_kex: false, held: Vec::new(), held_bytes: 0, closed: false }), cond: Condvar::new() }), there)
+    }
+
+    fn payload(s: &mut TcpStream) -> Vec<u8> {
+        let mut n = [0u8; 4];
+        s.read_exact(&mut n).unwrap();
+        let mut b = vec![0u8; u32::from_be_bytes(n) as usize];
+        s.read_exact(&mut b).unwrap();
+        b[1..b.len() - b[0] as usize].to_vec()
+    }
+
+    fn channel() -> Arc<Channel> {
+        Arc::new(Channel {
+            remote: 7,
+            max_packet: 32768,
+            window: Mutex::new(0),
+            window_cond: Condvar::new(),
+            stdin: Mutex::new(None),
+            pty: Mutex::new(None),
+            env: Mutex::new(Vec::new()),
+            pid: Mutex::new(None),
+            empty: Mutex::new(false),
+            consumed: Mutex::new(0),
+            closed: Mutex::new(false),
+            tcp: Mutex::new(None),
+        })
+    }
+
+    #[test]
+    fn the_reading_thread_never_waits_for_the_keys_it_must_read() {
+        let (tx, mut there) = pair();
+        tx.kex_began();
+        let from = Instant::now();
+        tx.reply(&[CHANNEL_SUCCESS, 1]).unwrap();
+        tx.reply(&[CHANNEL_SUCCESS, 2]).unwrap();
+        assert!(from.elapsed() < Duration::from_secs(1));
+        // Another thread's waits, and goes after them; the exchange's own message goes at once.
+        let t = tx.clone();
+        let other = std::thread::spawn(move || t.send(&[CHANNEL_DATA, 3]).unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!other.is_finished());
+        tx.reply(&[transport::MSG_KEX_ECDH_REPLY]).unwrap();
+        tx.kex_over().unwrap();
+        other.join().unwrap();
+        let got: Vec<_> = (0..4).map(|_| payload(&mut there)).collect();
+        assert_eq!(got, [vec![transport::MSG_KEX_ECDH_REPLY], vec![CHANNEL_SUCCESS, 1], vec![CHANNEL_SUCCESS, 2], vec![CHANNEL_DATA, 3]]);
+        // The next change begins with nothing kept.
+        tx.kex_began();
+        let s = tx.state.lock().unwrap();
+        assert_eq!((s.held.len(), s.held_bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_client_that_never_ends_the_change_is_shut_out() {
+        let (tx, _there) = pair();
+        tx.kex_began();
+        for _ in 0..MAX_HELD {
+            tx.reply(&[CHANNEL_SUCCESS]).unwrap();
+        }
+        assert!(tx.reply(&[CHANNEL_SUCCESS]).is_err() && tx.state.lock().unwrap().closed);
+        let (tx, _there) = pair();
+        tx.kex_began();
+        assert!(tx.reply(&vec![CHANNEL_SUCCESS; MAX_HELD_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn a_slow_program_holds_up_nothing_but_its_own_input() {
+        use std::os::unix::net::UnixStream;
+        let (tx, mut there) = pair();
+        let ch = channel();
+        let (to, mut program) = UnixStream::pair().unwrap();
+        let feed = Feed::start(tx.clone(), &ch, std::fs::File::from(std::os::fd::OwnedFd::from(to)));
+        *ch.stdin.lock().unwrap() = Some(feed.clone());
+        // The whole window, while the program reads nothing and the keys change.
+        tx.kex_began();
+        let from = Instant::now();
+        let piece: Vec<u8> = (0..32768u32).map(|i| (i % 251) as u8).collect();
+        for _ in 0..WINDOW as usize / piece.len() {
+            assert!(feed.push(&piece));
+        }
+        assert!(from.elapsed() < Duration::from_secs(2));
+        // What passes the window is refused (what the pipe took already makes room for as much, no more).
+        assert!(!feed.push(&vec![0; WINDOW as usize]));
+        feed.end();
+        tx.kex_over().unwrap();
+        let mut all = Vec::new();
+        program.read_to_end(&mut all).unwrap();
+        assert_eq!(all.len(), WINDOW as usize);
+        assert!(all.chunks(piece.len()).all(|c| c == piece));
+        // The window came back, whole.
+        let mut back = 0;
+        while back < WINDOW {
+            let m = payload(&mut there);
+            assert_eq!((m[0], u32::from_be_bytes(m[1..5].try_into().unwrap())), (CHANNEL_WINDOW_ADJUST, 7));
+            back += u32::from_be_bytes(m[5..9].try_into().unwrap());
+        }
+        assert_eq!(back, WINDOW);
+    }
+
+    #[test]
+    fn a_channel_gone_lets_its_input_go() {
+        use std::os::unix::net::UnixStream;
+        let (tx, _there) = pair();
+        let ch = channel();
+        let (to, mut program) = UnixStream::pair().unwrap();
+        *ch.stdin.lock().unwrap() = Some(Feed::start(tx, &ch, std::fs::File::from(std::os::fd::OwnedFd::from(to))));
+        hang_up(&ch);
+        assert_eq!(program.read(&mut [0; 8]).unwrap(), 0, "the program sees the end");
+    }
+}

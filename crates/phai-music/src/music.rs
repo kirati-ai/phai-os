@@ -250,6 +250,8 @@ pub struct Music {
     typed_at: Option<Instant>,
     sort: (SortBy, bool),
     pub queue: Queue,
+    /// On the person's bus: the keyboard's keys for songs come by it, whatever window is in front.
+    keys: phai_dbus::media::Player,
     player: Option<Player>,
     out: Arc<AtomicU8>,
     playing: Option<Playing>,
@@ -301,6 +303,7 @@ impl Music {
             query: Vec::new(),
             typed_at: None,
             queue: Queue::new(seed()),
+            keys: phai_dbus::media::Player::start("phaimusic", "เพลงไผ่ · Phai Music"),
             player: None,
             out: Arc::new(AtomicU8::new(0)),
             playing: None,
@@ -2352,6 +2355,7 @@ impl Program for Music {
 
     fn tick(&mut self) -> bool {
         let mut changed = self.take_found();
+        changed |= self.media_keys();
         if self.art.take() {
             self.put_covers();
             self.bar_art();
@@ -2423,6 +2427,30 @@ impl Program for Music {
 }
 
 impl Music {
+    /// How it plays told to whoever asks on the bus, and what a key asked of it done.
+    fn media_keys(&mut self) -> bool {
+        use phai_dbus::media::{Press, State, Status};
+        let mut any = false;
+        while let Some(p) = self.keys.asked() {
+            any = true;
+            match p {
+                Press::PlayPause | Press::Play | Press::Pause => self.play_pause(),
+                Press::Stop => self.stop(),
+                Press::Next => Music::next(self, false),
+                Press::Previous => Music::prev(self),
+            }
+        }
+        let started = self.playing.as_ref().is_some_and(|p| p.started);
+        let status = match (&self.playing, started && !self.paused) {
+            (None, _) => Status::Stopped,
+            (_, true) => Status::Playing,
+            _ => Status::Paused,
+        };
+        let word = |id: &str| self.live.text.get(id).cloned().unwrap_or_default();
+        self.keys.tell(State { status, title: word("np_title"), artist: word("np_artist"), next: self.queue.len() > 1, previous: !self.queue.is_empty() });
+        any
+    }
+
     /// A slider moved (`done`: let go).
     fn slid(&mut self, id: &str, v: f32, done: bool) {
         match id {

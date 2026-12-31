@@ -14,6 +14,7 @@
 //! off)? The others still go up, and the [`Report`] says what stands, so the caller decides
 //! (Phai Browser runs, and says so in its settings page; a test fails).
 
+pub mod room;
 pub mod rules;
 pub mod seccomp;
 #[cfg(target_os = "linux")]
@@ -27,6 +28,7 @@ pub mod container;
 #[cfg(windows)]
 pub mod tries;
 
+pub use room::{Room, Shown};
 pub use rules::{allowed, Access, Rule};
 
 /// What a walled process may do.
@@ -177,6 +179,35 @@ fn set_no_new_privs() -> Result<(), String> {
         return Err(format!("no_new_privs: {}", std::io::Error::last_os_error()));
     }
     Ok(())
+}
+
+/// What this process starts, and what that starts in its turn, stays its own to wait for when the one between ends (prctl(2) PR_SET_CHILD_SUBREAPER):
+/// a program that goes on behind its first process is not taken for ended. `others` says whether any is left.
+#[cfg(target_os = "linux")]
+pub fn adopt() {
+    extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+    }
+    // SAFETY: a plain system call on this process; where it is refused, only the first process is waited for
+    unsafe { prctl(36, 1 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong) };
+}
+
+/// Takes in those of this process's children that have ended, and says whether one still runs. Not while a `Child` is yet to be waited for.
+#[cfg(target_os = "linux")]
+pub fn others() -> bool {
+    extern "C" {
+        fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    }
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid(2) writes one int; WNOHANG (1), it does not wait
+        match unsafe { waitpid(-1, &mut status, 1) } {
+            0 => return true,
+            n if n > 0 => {}
+            _ if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return false,
+        }
+    }
 }
 
 #[cfg(test)]

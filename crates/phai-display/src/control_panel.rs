@@ -47,12 +47,10 @@ pub enum Cp {
     Keys,
     /// ฟอนต์ (phai-font-manager): the machine's fonts.
     Fonts,
-    /// ศูนย์โปรแกรม: to install programs, Windows ones and updates.
-    Install,
-    Uninstall,
-    Rename,
+    /// เครือข่ายไผ่ (phai-roles net): each card from DHCP or at a fixed address.
+    Network,
     WineWayland,
-    /// ซ่อน Dock เมื่อหน้าต่างเต็มจอ switched.
+    /// ซ่อนแถบบนและ Dock เมื่อหน้าต่างเต็มจอ switched.
     DockHide,
     UpdateLook,
     /// The software centre at its update page.
@@ -138,7 +136,7 @@ pub const PAGES: [(&str, &str, &str); 21] = [
     ("r_display", "จอ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi รีเฟรช refresh hz display"),
     ("p_network", "เครือข่ายและอินเทอร์เน็ต", "เครือข่าย อินเทอร์เน็ต ไอพี ip wifi สาย network"),
     ("p_look", "ปรับแต่ง", "หน้าตา ธีม theme พื้นหลัง wallpaper ภาพ รูป สี สีหลัก accent มืด สว่าง dark light โหมด กระจก โปร่งใส ป่าไผ่ หน้าต่าง จาง ไหล dock ฟอนต์ font แบบอักษร ตัวหนังสือ"),
-    ("r_apps", "โปรแกรมที่ติดตั้ง", "โปรแกรม ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป app"),
+    ("r_apps", "โปรแกรมที่ติดตั้ง", "โปรแกรม ติดตั้ง ถอน ลบ แอป app"),
     ("r_users", "ผู้ใช้", "ผู้ใช้ บัญชี รหัสผ่าน คน user"),
     ("p_time", "เวลาและภาษา", "วัน เวลา แป้นพิมพ์ เกษมณี ปัตตะโชติ ภาษา ไทย"),
     ("r_windows", "โปรแกรม Windows", "wine exe วินโดวส์ สะพานไผ่"),
@@ -196,10 +194,10 @@ const ON_PAGE: [&[&str]; 21] = [
     &["machine_card", "machine_wall", "machine_name", "machine_model", "machine_rename", "machine_note", "c_net", "h_net", "c_upd", "h_upd", "lbl_often", "c_often0", "c_often1", "c_often2", "c_often3", "go_programs", "go_display", "go_users", "go_power", "h_themes", "h_t0", "h_t1", "h_t2", "h_t3", "h_t4", "h_t5", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_dock", "g_dock", "t_dock", "lbl_dock_hide", "dock_hide"],
-    &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
+    &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "open_net", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
     // ปรับแต่ง: its three parts' controls are personalize.rs's (MAIN, BACKGROUND, COLOURS)
     &[],
-    &["apps", "install_new", "uninstall", "new_name", "rename"],
+    &["apps_find", "apps"],
     &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users", "open_keys"],
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
     &["g_win", "t_w", "lbl_wine", "wine_wayland", "line3", "open_center"],
@@ -482,8 +480,8 @@ pub struct View {
     pub rates: Vec<u32>,
     pub hz: u32,
     pub hz_chosen: Option<u32>,
-    /// The programs: an id (a command or a Windows program's id), the name, a second line, an icon.
-    pub programs: Vec<(String, String, String, String)>,
+    /// The programs on this machine.
+    pub programs: Vec<ProgramRow>,
     /// Wi-Fi: None when the machine has no Wi-Fi device (its controls hidden), else whether it is on.
     pub wifi_on: Option<bool>,
     /// The networks in range: an id (iwd's path), the name, a second line, an icon.
@@ -1332,11 +1330,21 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
             l.off.insert(id.into());
         }
     }
-    // the programs and the Wi-Fi networks, the chosen one kept by its id
-    for (id, rows) in [("apps", &v.programs), ("wifi", &v.wifi)] {
+    // the programs that ค้นหาโปรแกรม's words find (Thai or English, best first; all while it is empty) and the Wi-Fi networks,
+    // the chosen one kept by its id
+    let asked = l.edits.get("apps_find").map(|e| e.text.trim().to_string()).unwrap_or_default();
+    // a program by its own picture, as in the dock (one whose picture cannot be read: a plain window); a network by its line icon
+    let program = |p: &ProgramRow| {
+        let row = Row::new(&p.id, &p.name).more(&p.more).program_icon(if p.icon.is_empty() { "window" } else { &p.icon });
+        let row = if p.size.is_empty() { row } else { row.cells([p.size.as_str()]) };
+        if p.removable { row.menu([crate::removing::WORDS]) } else { row }
+    };
+    let programs: Vec<Row> = programs_found(&v.programs, &asked).into_iter().map(program).collect();
+    let wifi: Vec<Row> = v.wifi.iter().map(|(id, name, more, icon)| Row::new(id, name).more(more).icon(icon)).collect();
+    for (id, rows) in [("apps", programs), ("wifi", wifi)] {
         let was = l.chosen(id).map(|r| r.id.clone());
         let list = l.lists.entry(id.into()).or_default();
-        list.rows = rows.iter().map(|(id, name, more, icon)| Row::new(id, name).more(more).icon(icon)).collect();
+        list.rows = rows;
         list.chosen = was.and_then(|w| list.rows.iter().position(|r| r.id == w));
     }
     // ออฟฟิศ: joining while in none, leaving while in one; only the machine's owners do either
@@ -1443,6 +1451,29 @@ pub fn office_error(e: &str) -> String {
         return "ตัวดูแลระบบของเครื่อง (phaid) ไม่ตอบ ลองใหม่อีกครั้ง".into();
     }
     format!("ทำไม่สำเร็จ: {}", phai_sys::words::said(e))
+}
+
+/// A program on โปรแกรมที่ติดตั้ง: its id (a command, or a Windows program's id), its name, the line under it, its size at the
+/// row's right (the owner, 2026-12-29: "file size เอาไว้ขวาสุด"; empty when not known) and its picture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramRow {
+    pub id: String,
+    pub name: String,
+    pub more: String,
+    pub size: String,
+    pub icon: String,
+    /// It has ถอนโปรแกรม, by its "…" and by the right button (a program of the system has none).
+    pub removable: bool,
+}
+
+/// The programs ค้นหาโปรแกรม finds, as the program panel's search finds them: by either name, or by the command.
+fn programs_found<'a>(programs: &'a [ProgramRow], asked: &str) -> Vec<&'a ProgramRow> {
+    if asked.is_empty() {
+        return programs.iter().collect();
+    }
+    let names: std::collections::HashMap<&str, [&str; 2]> = crate::shell::apps().iter().map(|a| (a.cmd, [a.th, a.en])).collect();
+    let words = programs.iter().map(|p| [p.name.as_str(), p.id.as_str()].into_iter().chain(names.get(p.id.as_str()).copied().into_iter().flatten()));
+    phai_surface::find::find(asked, words).into_iter().map(|i| &programs[i]).collect()
 }
 
 /// The page a search finds: the first whose name or words hold what was typed.
@@ -1703,20 +1734,14 @@ impl ControlPanelEvents for Asked {
     fn windows_anim(&mut self, _: &Control) {
         self.0 = Some(Cp::WinAnim);
     }
-    fn install_new(&mut self, _: &Control) {
-        self.0 = Some(Cp::Install);
-    }
-    fn uninstall(&mut self, _: &Control) {
-        self.0 = Some(Cp::Uninstall);
-    }
-    fn rename(&mut self, _: &Control) {
-        self.0 = Some(Cp::Rename);
-    }
     fn open_users(&mut self, _: &Control) {
         self.0 = Some(Cp::Users);
     }
     fn open_keys(&mut self, _: &Control) {
         self.0 = Some(Cp::Keys);
+    }
+    fn open_net(&mut self, _: &Control) {
+        self.0 = Some(Cp::Network);
     }
     fn open_fonts(&mut self, _: &Control) {
         self.0 = Some(Cp::Fonts);
@@ -1979,7 +2004,7 @@ mod tests {
         let modes = vec![(2880, 1800), (1920, 1200), (1280, 800)];
         refresh(&mut l, &View { page: 1, size: (2880, 1800), auto: true, modes: modes.clone(), scale: 200, ..View::default() });
         assert!(!l.hidden.contains("screen") && l.hidden.contains("apps") && l.hidden.contains("win_anim"));
-        // ซ่อน Dock เมื่อหน้าต่างเต็มจอ: a switch on หน้าจอ, as the setting is, under the text group
+        // ซ่อนแถบบนและ Dock เมื่อหน้าต่างเต็มจอ: a switch on หน้าจอ, as the setting is, under the text group
         assert!(!l.hidden.contains("dock_hide") && !l.checked.contains("dock_hide"));
         let r = Rect::new(0, 0, FORM.size[0] as i32, FORM.size[1] as i32);
         assert!(FORM.rect(r, "g_dock").unwrap().y >= FORM.rect(r, "g_text").unwrap().bottom() + 8);
@@ -2014,11 +2039,24 @@ mod tests {
         assert_eq!(l.combos["refresh"].items[0], "ตามจอ", "chosen: ตามจอ without a rate");
         assert_eq!(l.chosen_index("refresh"), Some(2));
         // a button of another page is hidden, and so not clicked
-        let b = FORM.rect(r, "uninstall").unwrap();
+        let b = FORM.rect(r, "wifi_scan").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), None);
-        let v = View { page: 4, programs: vec![("calc".into(), "เครื่องคิดเลข".into(), "โปรแกรมของไผ่".into(), "calc".into())], ..View::default() };
+        let v = View { page: 4, programs: vec![ProgramRow { id: "calc".into(), name: "เครื่องคิดเลข".into(), more: "โปรแกรมของไผ่".into(), size: "6.4 MB".into(), icon: "calc".into(), removable: true }], ..View::default() };
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));
+        assert!(l.lists["apps"].rows[0].program, "its own picture, as in the dock");
+        assert_eq!(l.lists["apps"].rows[0].cells, ["6.4 MB"], "its size at the right");
+        assert_eq!(l.lists["apps"].rows[0].menu, ["ถอนโปรแกรม"], "its one thing to do");
+        // ค้นหาโปรแกรม: by the Thai name, by the English one, by neither; empty again: all of them
+        let p = |id: &str, name: &str, icon: &str| ProgramRow { id: id.into(), name: name.into(), icon: icon.into(), ..Default::default() };
+        let v = View { page: 4, programs: vec![p("phai-view", "ดูรูปไผ่", "photos"), p("phai-music", "เพลงไผ่", "music"), p("app firefox", "Firefox ESR", "")], ..View::default() };
+        for (asked, ids) in [("เพลง", vec!["phai-music"]), ("photos", vec!["phai-view"]), ("FIRE", vec!["app firefox"]), ("ไม่มีแน่", vec![]), ("  ", vec!["phai-view", "phai-music", "app firefox"])] {
+            l.edits.entry("apps_find".into()).or_default().text = asked.into();
+            refresh(&mut l, &v);
+            assert_eq!(l.lists["apps"].rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ids, "{asked}");
+        }
+        assert_eq!(l.lists["apps"].rows[2].icon, "window", "no picture of its own that can be read");
+        l.edits.clear();
         assert_eq!(search("แรม", false), Some(SYSTEM), "the row that opens เกี่ยวกับเครื่องนี้");
         assert_eq!((search("เกษมณี", false), search("ถอน", false), search("จอ", false), search("", false)), (Some(6), Some(4), Some(1), None));
     }
@@ -2334,6 +2372,9 @@ mod tests {
         assert_eq!(l.text.get("wifi_power").map(String::as_str), Some("เปิด Wi-Fi"));
         refresh(&mut l, &View { page: 2, wifi_on: None, ..View::default() });
         assert!(l.hidden.contains("wifi_power") && l.hidden.contains("wifi"));
+        // the cards' addresses are set with or without Wi-Fi
+        let b = FORM.rect(r, "open_net").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Network));
     }
 
     /// ออฟฟิศ: in no office, the Servers found, the address, the PIN and เข้าร่วม (a lone Server

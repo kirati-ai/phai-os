@@ -648,7 +648,9 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
         // the caret while it has the keyboard
         let y = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
         if e.text.is_empty() && !hint.is_empty() {
-            p.text(hint, size, inner.x, y, t.dim, false);
+            // no longer than the box: a hint ran out of its edge, over what is beside it (2026-12-29)
+            let hint = crate::fit(p, hint, size, false, inner.w as f32);
+            p.text(&hint, size, inner.x, y, t.dim, false);
         }
         let from = if focused { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
         let to = line_to(p, &e.text, from, size, inner.w as f32);
@@ -678,7 +680,10 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
     let cl = caret_line(&lines, e.caret);
     let top = view_top(p, e, size, inner, line_h);
     if e.text.is_empty() && !hint.is_empty() {
-        p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, t.dim, false);
+        let lines = wrap(p, hint, size, inner.w as f32);
+        for (i, &(a, b)) in lines.iter().enumerate().take(rows) {
+            p.text(hint[a..b].trim_end(), size, inner.x, inner.y + i as i32 * line_h + (line_h as f32 * 0.7) as i32, t.dim, false);
+        }
     }
     // a text area that does not wrap: scrolled sideways to keep the caret in view, each line from that place
     let shift = sideways(p, e, &lines, size, inner.w as f32);
@@ -1107,6 +1112,41 @@ mod tests {
         let m = masked(&mut Lines::default(), &c);
         assert_eq!(m.text.chars().count(), 4);
         assert_eq!(m.composing, Some((DOT.len_utf8(), 3 * DOT.len_utf8())));
+    }
+
+    /// A hint longer than its box: cut with an ellipsis on one line, on lines of its own in a text area, as many as there is room for.
+    #[test]
+    fn a_hint_stays_inside_its_box() {
+        #[derive(Default)]
+        struct Said(Vec<(String, i32, i32)>);
+        impl Painter for Said {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.0.push((s.to_string(), x, y));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let t = crate::Theme::LIGHT;
+        let hint = "one two three four five six seven eight nine ten";
+        for (single, h) in [(true, 30), (false, 90), (false, 400)] {
+            let r = Rect::new(5, 5, 200, h);
+            let mut p = Said::default();
+            draw_in(&mut p, &Edit::new(""), r, 14, single, false, 0.0, hint, &t);
+            let said: Vec<_> = p.0.iter().filter(|s| !s.0.is_empty()).collect();
+            assert!(said.iter().all(|(s, x, y)| x + s.chars().count() as i32 * 10 <= r.x + r.w && *y <= r.y + r.h), "{said:?}");
+            assert_eq!(said.len() > 1, !single);
+            assert_eq!(said.iter().any(|s| s.0.contains("ten")), h == 400, "{said:?}");
+        }
+        // one that fits is said as it is
+        let mut p = Said::default();
+        draw_in(&mut p, &Edit::new(""), Rect::new(0, 0, 200, 30), 14, true, false, 0.0, "short", &t);
+        assert!(p.0.iter().any(|s| s.0 == "short"));
     }
 
     /// A program's marks lit behind the words where they stand, on each line they fall on (one across

@@ -1,0 +1,219 @@
+# ป่าไผ่ (phai-universal): programs of other families found, installed, opened, brought up to date and taken off (the owner, 2026-12-30:
+# "ฉันอยากให้มี program ที่เป็นของ phai เองที่ดูแลเรื่องนี้โดยเฉพาะ"). A form for Phai OS, designed in Phai Studio; Studio writes universal_ui.rs.
+format = 1
+
+[form]
+name = "Universal"
+title = "ป่าไผ่ · Phai Universal"
+size = [780, 600]
+opens = "own"
+platform = "phai"
+
+[[control]]
+kind = "button"
+id = "find"
+text = "หาโปรแกรม"
+class = "nav"
+image = "search"
+bounds = [10, 16, 180, 38]
+anchor = "left top"
+on_click = "page"
+
+[[control]]
+kind = "button"
+id = "here"
+text = "ติดตั้งแล้ว"
+class = "nav"
+image = "ok"
+bounds = [10, 60, 180, 38]
+anchor = "left top"
+on_click = "page"
+
+[[control]]
+kind = "button"
+id = "updates"
+text = "อัปเดต"
+class = "nav"
+image = "update"
+bounds = [10, 104, 180, 38]
+anchor = "left top"
+on_click = "page"
+
+[[control]]
+kind = "label"
+id = "of"
+text = "ค่ายที่เลือก"
+class = "dim"
+font_size = 8
+bounds = [14, 452, 176, 20]
+anchor = "left bottom"
+
+[[control]]
+kind = "combo"
+id = "family"
+bounds = [10, 474, 180, 34]
+anchor = "left bottom"
+on_change = "family"
+
+[[control]]
+kind = "label"
+id = "when"
+class = "dim wrap"
+font_size = 8
+bounds = [14, 516, 176, 24]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "refresh"
+text = "โหลดรายชื่อใหม่"
+image = "restart"
+bounds = [10, 548, 180, 36]
+anchor = "left bottom"
+on_click = "refresh"
+
+[[control]]
+kind = "panel"
+id = "divider"
+class = "line"
+bounds = [200, 10, 1, 580]
+anchor = "left top bottom"
+
+[[control]]
+kind = "edit"
+id = "words"
+text = "หาจากชื่อ หรืองานที่จะทำ"
+bounds = [216, 16, 336, 34]
+anchor = "left top right"
+
+[[control]]
+kind = "combo"
+id = "kind"
+bounds = [562, 16, 202, 34]
+anchor = "top right"
+on_change = "kind"
+
+[[control]]
+kind = "label"
+id = "title"
+class = "heading"
+bounds = [216, 17, 548, 34]
+anchor = "left top right"
+
+[[control]]
+kind = "list"
+id = "found"
+text = "ไม่พบโปรแกรมที่ตรงกับคำนี้"
+bounds = [216, 62, 548, 336]
+anchor = "all"
+
+[[control]]
+kind = "list"
+id = "mine"
+text = "ยังไม่ได้ติดตั้งโปรแกรมของค่ายอื่น"
+bounds = [216, 62, 548, 336]
+anchor = "all"
+
+[[control]]
+kind = "list"
+id = "new"
+text = "ทุกโปรแกรมเป็นรุ่นล่าสุดแล้ว"
+bounds = [216, 62, 548, 336]
+anchor = "all"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "group"
+bounds = [216, 410, 548, 174]
+anchor = "left bottom right"
+
+[[control]]
+kind = "label"
+id = "name"
+font_size = 12
+bold = true
+bounds = [232, 420, 516, 26]
+anchor = "left bottom right"
+
+[[control]]
+kind = "label"
+id = "facts"
+class = "dim"
+bounds = [232, 446, 516, 22]
+anchor = "left bottom right"
+
+[[control]]
+kind = "label"
+id = "about"
+class = "wrap"
+bounds = [232, 466, 516, 48]
+anchor = "left bottom right"
+
+[[control]]
+kind = "checkbox"
+id = "network"
+text = "ให้โปรแกรมนี้ใช้อินเทอร์เน็ต"
+bounds = [232, 514, 516, 26]
+anchor = "left bottom right"
+on_click = "network"
+
+[[control]]
+kind = "button"
+id = "open"
+text = "เปิด"
+class = "primary"
+image = "play"
+bounds = [232, 544, 110, 34]
+anchor = "left bottom"
+on_click = "open"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "ถอนออก"
+image = "delete"
+bounds = [352, 544, 120, 34]
+anchor = "left bottom"
+on_click = "remove"
+
+[[control]]
+kind = "button"
+id = "install"
+text = "ติดตั้ง"
+class = "primary"
+image = "install"
+bounds = [232, 544, 130, 34]
+anchor = "left bottom"
+on_click = "install"
+
+[[control]]
+kind = "button"
+id = "update_all"
+text = "อัปเดตทั้งหมด"
+class = "primary"
+image = "update"
+bounds = [232, 544, 160, 34]
+anchor = "left bottom"
+on_click = "update_all"
+
+[[control]]
+kind = "label"
+id = "doing"
+bounds = [232, 516, 516, 22]
+anchor = "left bottom right"
+
+[[control]]
+kind = "progress"
+id = "bar"
+bounds = [232, 556, 396, 12]
+anchor = "left bottom right"
+
+[[control]]
+kind = "button"
+id = "stop"
+text = "หยุด"
+image = "close"
+bounds = [642, 544, 106, 34]
+anchor = "right bottom"
+on_click = "stop"

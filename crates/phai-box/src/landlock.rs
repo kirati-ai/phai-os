@@ -12,15 +12,27 @@
 //! and `abi` says which.
 
 use crate::rules::{Access, Rule};
-use std::os::raw::{c_int, c_long};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
+use std::ffi::CString;
+use std::os::raw::{c_char, c_int, c_long};
+use std::os::unix::io::{AsRawFd, FromRawFd};
 
 // every argument of syscall(2) is passed as a long: musl reads them so
 extern "C" {
     fn syscall(n: c_long, ...) -> c_long;
     fn prctl(option: c_int, ...) -> c_int;
     fn close(fd: c_int) -> c_int;
+    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+}
+
+/// `path` by its name alone: nothing of it is opened, no device's or terminal's own open is run. Not by std: on musl its `custom_flags` takes
+/// O_PATH away without a word (O_PATH is among musl's O_ACCMODE), and a terminal was opened in earnest until 2026-12-30.
+fn by_name(path: &str) -> Option<std::fs::File> {
+    let path = CString::new(path).ok()?;
+    // SAFETY: a NUL-ended path; the descriptor, when there is one, is this File's alone
+    unsafe {
+        let fd = open(path.as_ptr(), O_PATH | O_CLOEXEC);
+        (fd >= 0).then(|| std::fs::File::from_raw_fd(fd))
+    }
 }
 
 // the same numbers on x86_64 and aarch64 (the kernel's generic table)
@@ -31,6 +43,7 @@ const CREATE_RULESET_VERSION: u32 = 1;
 const RULE_PATH_BENEATH: c_int = 1;
 const PR_SET_NO_NEW_PRIVS: c_int = 38;
 const O_PATH: c_int = 0o10000000;
+const O_CLOEXEC: c_int = 0o2000000;
 
 // LANDLOCK_ACCESS_FS_*: what a rule can allow
 const EXECUTE: u64 = 1 << 0;
@@ -96,6 +109,7 @@ fn rights(a: Access, handled: u64) -> u64 {
     let r = match a {
         Access::Read => READ_FILE | READ_DIR,
         Access::ReadRun => READ_FILE | READ_DIR | EXECUTE,
+        Access::Write => !(EXECUTE | MAKE_CHAR | MAKE_BLOCK),
         Access::All => u64::MAX,
     };
     r & handled
@@ -152,10 +166,10 @@ impl Wall {
         }
         let wall = Wall { fd, abi };
         for r in rules {
-            // opened once (O_PATH opens nothing but the name; std adds O_CLOEXEC), and what it
+            // opened once, by its name alone, and what it
             // is asked of that very descriptor: a path swapped between a look and the open
             // cannot give a file a folder's rights (PHAI-BOX-01)
-            let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(O_PATH).open(&r.path) else { continue };
+            let Some(file) = by_name(&r.path) else { continue };
             let Ok(meta) = file.metadata() else { continue };
             let mut allowed = rights(r.access, h);
             if !meta.is_dir() {
@@ -203,5 +217,29 @@ impl Wall {
                 Ok(())
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A FIFO nobody writes makes an open in earnest wait for ever; its name is there at once, and nothing is read by it.
+    #[test]
+    fn a_place_is_named_not_opened() {
+        extern "C" {
+            fn mkfifo(path: *const c_char, mode: u32) -> c_int;
+        }
+        let p = std::env::temp_dir().join(format!("phai-box-fifo-{}", std::process::id()));
+        let c = CString::new(p.to_str().unwrap()).unwrap();
+        // SAFETY: a NUL-ended path
+        assert_eq!(unsafe { mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tell, told) = std::sync::mpsc::channel();
+        let at = p.to_str().unwrap().to_owned();
+        std::thread::spawn(move || tell.send(by_name(&at)));
+        let named = told.recv_timeout(std::time::Duration::from_secs(5));
+        std::fs::remove_file(&p).unwrap();
+        let mut file = named.expect("opened in earnest: it waits for a writer").expect("not found");
+        assert_eq!(std::io::Read::read(&mut file, &mut [0; 1]).unwrap_err().raw_os_error(), Some(9), "EBADF: only a name");
     }
 }

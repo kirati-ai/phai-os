@@ -6,6 +6,9 @@ apk mpv
 apk thunar
 # apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
 
+# programs of other families (Debian's first), each in a room of its own; a person's, so not on a Server (2026-12-30)
+/usr/local/bin/phai-universal
+
 # graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound
 firmware linux-firmware-i915
 firmware linux-firmware-xe

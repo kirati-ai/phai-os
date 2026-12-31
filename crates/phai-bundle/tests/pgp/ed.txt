@@ -1,0 +1,17 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: Trial
+Suite: stable  
+- -dash first
+- - dash and space
+
+ตัวไทย	
+end
+-----BEGIN PGP SIGNATURE-----
+
+iIQEARYKACwWIQQRfUeoqwJyLvKIbI7YRC7Tc54DrwUCazUU+g4cYkBleGFtcGxl
+Lm9yZwAKCRDYRC7Tc54DrwsBAP9Qu+zy3UM9WMO618t7DtfyKJfnktKhXVkNixrI
+v76LNgEA2PhHap17e1cVcrBT1Ff2huSsMs9Kp+KakND8kmrKWgI=
+=goln
+-----END PGP SIGNATURE-----

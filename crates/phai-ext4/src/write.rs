@@ -241,6 +241,8 @@ impl<D: BlockDevice> Fs<D> {
             return Err(Error::TooBig);
         }
         self.none_past(ino, end)?;
+        let more = self.cache.more;
+        let mut only_times = true;
         let mut done = 0usize;
         let mut most = WRITE_PART;
         while done < data.len() || (data.is_empty() && done == 0) {
@@ -248,7 +250,10 @@ impl<D: BlockDevice> Fs<D> {
             let part = &data[done..done + n];
             let at = off + done as u64;
             match self.op(|fs| fs.write_part(ino, at, part)) {
-                Ok(()) => done += n,
+                Ok(times) => {
+                    done += n;
+                    only_times &= times;
+                }
                 // Half as much, down to what stays in one block: each size fails once at most.
                 Err(Error::NoSpace) if n as u64 > bs => {
                     most = n.div_ceil(2);
@@ -260,6 +265,10 @@ impl<D: BlockDevice> Fs<D> {
             if data.is_empty() {
                 break;
             }
+        }
+        // Nothing but the file's times: fdatasync(2) finds its data by what is on the disk already.
+        if only_times {
+            self.cache.more = more;
         }
         Ok(done)
     }
@@ -283,7 +292,10 @@ impl<D: BlockDevice> Fs<D> {
         Ok(())
     }
 
-    fn write_part(&mut self, ino: u32, off: u64, data: &[u8]) -> Result<()> {
+    /// Whether only the file's times changed beside its data: no block of it is new, or written for the first time, and its
+    /// size is what it was.
+    fn write_part(&mut self, ino: u32, off: u64, data: &[u8]) -> Result<bool> {
+        let mut only_times = true;
         let mut i = self.live_inode(ino)?;
         if i.is_dir() {
             return Err(Error::IsDir);
@@ -306,6 +318,7 @@ impl<D: BlockDevice> Fs<D> {
                     let k = core::cmp::min(data.len() - done, span);
                     let nblk = ((bo + k) as u64).div_ceil(bs) as u32;
                     if unwritten {
+                        only_times = false;
                         // Zero the blocks first, then write, then call them written.
                         let zero = alloc::vec![0u8; bs as usize];
                         for x in 0..nblk as u64 {
@@ -319,6 +332,7 @@ impl<D: BlockDevice> Fs<D> {
                     done += k;
                 }
                 Map::Hole { len } => {
+                    only_times = false;
                     let want_bytes = (bo + data.len() - done) as u64;
                     let want = core::cmp::min(want_bytes.div_ceil(bs), len).min(1 << 15) as u32;
                     let goal = self.goal_for(&i, l)?;
@@ -337,12 +351,14 @@ impl<D: BlockDevice> Fs<D> {
         }
         let end = off + data.len() as u64;
         if end > i.size() {
+            only_times = false;
             i.set_size(end);
         }
         let now = self.now;
         i.set_mtime(now);
         i.set_ctime(now);
-        self.write_inode(&mut i)
+        self.write_inode(&mut i)?;
+        Ok(only_times)
     }
 
     /// Before a file grows from its size to `new_size`: the rest of its last block, which the old size
@@ -791,7 +807,7 @@ impl<D: BlockDevice> Fs<D> {
     /// The VFS opened inode `ino`. While it stays open, an unlink of its last name keeps it, nameless
     /// and on the orphan list, until [`Fs::close_ref`] drops the last open.
     pub fn open_ref(&mut self, ino: u32) -> Result<()> {
-        self.live_inode(ino)?;
+        self.live_view(ino)?;
         *self.open.entry(ino).or_insert(0) += 1;
         Ok(())
     }
@@ -804,7 +820,8 @@ impl<D: BlockDevice> Fs<D> {
             return Ok(());
         }
         self.open.remove(&ino);
-        let i = self.read_inode(ino)?;
+        // Looked at where it is held: the usual close has nothing more to do.
+        let i = Inode { ino, raw: self.inode_raw(ino)? };
         if i.links() != 0 || i.mode() & S_IFMT == 0 || !self.rw {
             return Ok(());
         }
@@ -962,11 +979,16 @@ impl<D: BlockDevice> Fs<D> {
 
     /// Changes permissions, owners or times.
     pub fn setattr(&mut self, ino: u32, a: SetAttr) -> Result<()> {
+        let more = self.cache.more;
         self.op(|fs| {
             let mut i = fs.live_inode(ino)?;
             fs.set_fields(&mut i, &a);
             fs.write_inode(&mut i)
-        })
+        })?;
+        if a.perm.is_none() && a.uid.is_none() && a.gid.is_none() {
+            self.cache.more = more;
+        }
+        Ok(())
     }
 
     /// Sets the extended attribute (`index`, `name`), or with None takes it away, and changes `a` with it, both or neither;

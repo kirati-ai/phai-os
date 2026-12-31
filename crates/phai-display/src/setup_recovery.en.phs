@@ -1,0 +1,31 @@
+# SetupRecovery (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งระบบปฏิบัติการไผ่
+form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# รหัสกู้คืน 10 ชุด
+title.Text = 10 recovery codes
+# จดลงกระดาษเดี๋ยวนี้ หน้านี้แสดงครั้งเดียว
+must_line.Text = Write these on paper now. They are shown only once
+# มือถือหายต้องใช้รหัสนี้ ไม่มีทั้งสองอย่าง ต้องลงเครื่องใหม่
+must_note.Text = A lost phone needs one of these. With neither, install again
+# ใช้ได้ชุดละครั้ง เก็บไว้คนละที่กับเครื่อง
+once.Text = Each works once. Keep them away from this computer
+# พิมพ์ชุดที่ {n} จากกระดาษที่จดไว้
+ask.Text = Type code {n} from your paper
+# ให้แน่ใจว่าจดถูกแล้ว ถ้ายังไม่ได้จด กดย้อนกลับไปดูได้
+ask_note.Text = To be sure it was written right. Press Back to see them again
+# เช่น K7QM-4XNP
+typed.Text = e.g. K7QM-4XNP
+# ย้อนกลับ
+back.Text = Back
+# จดครบแล้ว\nยืนยัน
+next.Text = All written\nConfirm

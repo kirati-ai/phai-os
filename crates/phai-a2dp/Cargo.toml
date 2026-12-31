@@ -1,0 +1,10 @@
+[package]
+name = "phai-a2dp"
+description = "Sound over Bluetooth (A2DP): the SBC coder, media packets and AVDTP's signalling, from the Bluetooth SIG's specifications; pure bytes, no unsafe, no other crate"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

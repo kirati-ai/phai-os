@@ -34,6 +34,7 @@ extern crate alloc;
 
 pub mod conntrack;
 pub mod door;
+pub mod nat;
 pub mod reject;
 pub mod rules;
 
@@ -133,6 +134,7 @@ pub struct Filter {
     c: Counters,
     tokens: u32,
     tokens_at: u64,
+    masks: nat::Masks,
 }
 
 impl Filter {
@@ -150,6 +152,7 @@ impl Filter {
             c,
             tokens: cfg.answers_per_second,
             tokens_at: 0,
+            masks: nat::Masks::default(),
         }
     }
 
@@ -256,6 +259,8 @@ impl Filter {
             Action::Accept => self.c.accepted += 1,
             Action::Drop => self.c.dropped += 1,
             Action::Reject => self.c.rejected += 1,
+            // No rule of this way says so (`Rule::check`).
+            Action::Masquerade => {}
         }
         action
     }
@@ -268,6 +273,16 @@ impl Filter {
             return None;
         }
         let p = Packet::parse(Dir::In, [0; 16], bytes).ok()?;
+        if !self.may_answer(now) {
+            return None;
+        }
+        let out = reject::answer(&p, bytes)?;
+        self.tokens -= 1;
+        Some(out)
+    }
+
+    /// Whether one answer more may be sent now.
+    pub(crate) fn may_answer(&mut self, now: u64) -> bool {
         let rate = self.cfg.answers_per_second;
         let gained = (now.saturating_sub(self.tokens_at)).saturating_mul(rate as u64) / 1000;
         if gained > 0 {
@@ -276,15 +291,13 @@ impl Filter {
         }
         if self.tokens == 0 {
             self.c.answers_limited += 1;
-            return None;
         }
-        let out = reject::answer(&p, bytes)?;
-        self.tokens -= 1;
-        Some(out)
+        self.tokens != 0
     }
 
     /// Clears connections whose time is up, at most `budget` of them. Returns how many went.
     pub fn poll(&mut self, now: u64, budget: usize) -> usize {
+        self.masks.sweep(&self.table, budget);
         self.table.expire(now, budget)
     }
 

@@ -5,8 +5,21 @@
 /// The zone file of the machine.
 pub const LOCALTIME: &str = "/etc/localtime";
 
+/// A zone at a moment: seconds east of UTC, whether it is daylight time, and its name then (`+07`, `BST`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Zone {
+    pub offset: i32,
+    pub daylight: bool,
+    pub name: String,
+}
+
 /// Seconds east of UTC at `unix` by this TZif file; None if it is not TZif.
 pub fn offset_at(tzif: &[u8], unix: i64) -> Option<i32> {
+    zone_at(tzif, unix).map(|z| z.offset)
+}
+
+/// The zone at `unix` by this TZif file; None if it is not TZif.
+pub fn zone_at(tzif: &[u8], unix: i64) -> Option<Zone> {
     if tzif.get(..4)? != b"TZif" {
         return None;
     }
@@ -28,7 +41,12 @@ pub fn offset_at(tzif: &[u8], unix: i64) -> Option<i32> {
     let idx = tzif.get(at..at + c.timecnt)?;
     at += c.timecnt;
     let types = tzif.get(at..at + c.typecnt * 6)?;
-    let utoff = |i: usize| -> Option<i32> { Some(i32::from_be_bytes(types.get(i * 6..i * 6 + 4)?.try_into().ok()?)) };
+    let names = tzif.get(at + c.typecnt * 6..at + c.typecnt * 6 + c.charcnt)?;
+    let utoff = |i: usize| -> Option<Zone> {
+        let t = types.get(i * 6..i * 6 + 6)?;
+        let name = names.get(t[5] as usize..)?.split(|b| *b == 0).next()?;
+        Some(Zone { offset: i32::from_be_bytes([t[0], t[1], t[2], t[3]]), daylight: t[4] != 0, name: String::from_utf8_lossy(name).into_owned() })
+    };
     let time = |i: usize| -> i64 {
         if wide {
             i64::from_be_bytes(times[i * 8..i * 8 + 8].try_into().unwrap())
@@ -59,7 +77,7 @@ pub fn offset_at(tzif: &[u8], unix: i64) -> Option<i32> {
         // past the last transition: the footer's rule, when there is one
         let footer = tzif.get(at + c.len_rest()..)?;
         if let Some(rule) = footer.strip_prefix(b"\n").and_then(|f| f.split(|b| *b == b'\n').next()) {
-            if let Some(o) = std::str::from_utf8(rule).ok().and_then(|r| posix_offset(r, unix)) {
+            if let Some(o) = std::str::from_utf8(rule).ok().and_then(|r| posix_zone(r, unix)) {
                 return Some(o);
             }
         }
@@ -105,16 +123,23 @@ fn counts(b: &[u8], at: usize) -> Option<((), Counts)> {
 /// Seconds east of UTC at `unix` by a POSIX TZ rule such as `GMT0BST,M3.5.0/1,M10.5.0`,
 /// `JST-9` or `<+07>-7`; None if it cannot be read.
 pub fn posix_offset(rule: &str, unix: i64) -> Option<i32> {
+    posix_zone(rule, unix).map(|z| z.offset)
+}
+
+/// The zone at `unix` by a POSIX TZ rule, its name with it.
+pub fn posix_zone(rule: &str, unix: i64) -> Option<Zone> {
     let mut p = Parser { s: rule.as_bytes(), at: 0 };
-    p.name()?;
+    let std_name = p.name()?;
     let std = -p.offset()?;
+    let zone = |offset: i32, daylight: bool, name: &str| Some(Zone { offset, daylight, name: name.to_string() });
     if p.done() {
-        return Some(std);
+        return zone(std, false, &std_name);
     }
-    p.name()?;
+    let dst_name = p.name()?;
     let dst = if p.peek() == Some(b',') || p.done() { std + 3600 } else { -p.offset()? };
     if p.done() {
-        return Some(std);
+        // a daylight name and no days for it: POSIX leaves them free, and everybody takes the United States' of today
+        return posix_zone(&format!("{rule},M3.2.0,M11.1.0"), unix);
     }
     p.eat(b',')?;
     let (start, start_at) = p.date()?;
@@ -125,7 +150,11 @@ pub fn posix_offset(rule: &str, unix: i64) -> Option<i32> {
     let on = |y: i64| -> Option<(i64, i64)> { Some((start.at(y)? + start_at - std as i64, end.at(y)? + end_at - dst as i64)) };
     let (a, b) = on(year)?;
     let in_dst = if a < b { unix >= a && unix < b } else { !(unix >= b && unix < a) };
-    Some(if in_dst { dst } else { std })
+    if in_dst {
+        zone(dst, true, &dst_name)
+    } else {
+        zone(std, false, &std_name)
+    }
 }
 
 /// A rule's day: Mm.w.d (month, week 1-5 where 5 is the last, weekday 0 Sunday), Jn (1-365, no
@@ -177,10 +206,12 @@ impl Parser<'_> {
     }
 
     /// A zone's abbreviation: letters, or anything in <...>.
-    fn name(&mut self) -> Option<()> {
+    fn name(&mut self) -> Option<String> {
+        let from = self.at;
         if self.peek()? == b'<' {
             let end = self.s[self.at..].iter().position(|c| *c == b'>')?;
             self.at += end + 1;
+            return Some(String::from_utf8_lossy(&self.s[from + 1..from + end]).into_owned());
         } else {
             let n = self.s[self.at..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
             if n < 3 {
@@ -188,7 +219,7 @@ impl Parser<'_> {
             }
             self.at += n;
         }
-        Some(())
+        Some(String::from_utf8_lossy(&self.s[from..self.at]).into_owned())
     }
 
     fn number(&mut self) -> Option<i64> {
@@ -333,12 +364,25 @@ mod tests {
         let syd = "AEST-10AEDT,M10.1.0,M4.1.0/3";
         assert_eq!(posix_offset(syd, 1735689600), Some(11 * 3600), "1 January 2025");
         assert_eq!(posix_offset(syd, 1751328000), Some(10 * 3600), "1 July 2025");
+        // no days said: the United States' of today
+        assert_eq!((posix_offset("EST5EDT", 1690000000), posix_offset("EST5EDT", 1700000000)), (Some(-4 * 3600), Some(-5 * 3600)));
         assert_eq!(posix_offset("JST-9", 0), Some(9 * 3600));
         assert_eq!(posix_offset("<+07>-7", 0), Some(7 * 3600));
         assert_eq!(posix_offset("<+0530>-5:30", 0), Some(5 * 3600 + 1800));
         for bad in ["", "X", "GMT", "GMT0BST,M13.1.0,M1.1.0", "ABC-999"] {
             assert_eq!(posix_offset(bad, 0), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_zone_has_its_name() {
+        let z = |t: i64| posix_zone("GMT0BST,M3.5.0/1,M10.5.0", t).unwrap();
+        assert_eq!((z(1711846799).name.as_str(), z(1711846799).daylight), ("GMT", false));
+        assert_eq!((z(1711846800).name.as_str(), z(1711846800).daylight), ("BST", true));
+        assert_eq!(posix_zone("<+07>-7", 0).unwrap(), Zone { offset: 25200, daylight: false, name: "+07".into() });
+        let ny = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tz/America_New_York")).unwrap();
+        assert_eq!(zone_at(&ny, 1_700_000_000).unwrap(), Zone { offset: -18000, daylight: false, name: "EST".into() });
+        assert_eq!(zone_at(&ny, 1_720_000_000).unwrap(), Zone { offset: -14400, daylight: true, name: "EDT".into() });
     }
 
     #[test]

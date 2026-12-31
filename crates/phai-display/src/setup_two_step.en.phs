@@ -1,0 +1,37 @@
+# SetupTwoStep (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งระบบปฏิบัติการไผ่
+form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# ยืนยันตัวตนด้วยมือถือ
+title.Text = Confirm it is you, with your phone
+# ต้องยืนยันด้วยรหัสจากมือถือเท่านั้น จึงจะใช้เครื่องนี้ได้\nควรยืนยันด้วยรหัสจากมือถือ เครื่องนี้จึงจะปลอดภัย
+must_line.Text = This computer can only be used with a code from your phone\nUse a code from your phone to keep this computer safe
+# รหัสผ่านอย่างเดียวเข้าไม่ได้ ขั้นนี้ข้ามไม่ได้\nใครรู้รหัสผ่านก็แก้เครื่องนี้ไม่ได้ ถ้าไม่มีมือถือของเจ้าของ
+must_note.Text = The password alone opens nothing. This step cannot be skipped\nA stolen password cannot change this computer without your phone
+# 1. ลงแอปนี้ในมือถือ (ฟรี)
+step_app.Text = 1. Install this app on your phone (free)
+# Google Authenticator หรือ Microsoft Authenticator
+apps.Text = Google Authenticator or Microsoft Authenticator
+# 2. ในแอปกด + แล้วสแกนรูปนี้
+step_scan.Text = 2. In the app press + and scan this
+# สแกนไม่ได้ ให้พิมพ์รหัสนี้ในแอป
+l_secret.Text = Cannot scan? Type this in the app
+# 3. พิมพ์เลข 6 หลักที่แอปแสดง
+step_code.Text = 3. Type the 6 digits the app shows
+# เลข 6 หลัก
+code.Text = 6 digits
+# ย้อนกลับ
+back.Text = Back
+# ไว้ทีหลัง
+skip.Text = Later
+# ยืนยัน\nแก้นาฬิกา
+next.Text = Confirm\nFix the clock

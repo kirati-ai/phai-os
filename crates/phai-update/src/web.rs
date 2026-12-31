@@ -78,6 +78,30 @@ impl Site {
         Some(Site { tls, host: host.into(), port, path: if path.is_empty() { "/".into() } else { format!("/{path}/") } })
     }
 
+    fn same(&self, o: &Site) -> bool {
+        (self.tls, &self.host, self.port) == (o.tls, &o.host, o.port)
+    }
+
+    /// Where `location` (RFC 9110, 10.2.2) sends for a file: only a whole address, never from TLS to a plain line, and to another machine only by a name of the internet
+    /// (a sender must not have this machine ask those beside it).
+    fn sent(&self, location: &str) -> Option<(Site, String)> {
+        let l = location.trim();
+        if l.len() > 4096 || !l.bytes().all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}#".contains(&b)) {
+            return None;
+        }
+        let (folder, file) = l.rsplit_once('/')?;
+        let (tls, rest) = folder.strip_prefix("https://").map(|r| (true, r)).or_else(|| folder.strip_prefix("http://").map(|r| (false, r)))?;
+        let (at, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if file.is_empty() || path.split('/').any(|p| p == "..") || path.contains('?') {
+            return None;
+        }
+        // its host and port, read as a site's own are
+        let s = Site::parse(&format!("{}://{at}/", if tls { "https" } else { "http" }))?;
+        let s = Site { path: if path.is_empty() { "/".into() } else { format!("/{path}/") }, ..s };
+        let named = s.host.rsplit_once('.').is_some_and(|(n, end)| !n.is_empty() && end.len() > 1 && (end.starts_with("xn--") || end.bytes().all(|b| b.is_ascii_alphabetic())) && !["local", "localhost", "internal", "lan", "home", "arpa"].contains(&&end.to_ascii_lowercase()[..]));
+        (s.same(self) || named && (tls || !self.tls)).then(|| (s, file.into()))
+    }
+
     /// The machine's: `url` in [`CONF`], else Phai's own.
     pub fn of_machine() -> Option<Site> {
         let conf = std::fs::read_to_string(CONF).unwrap_or_default();
@@ -127,36 +151,67 @@ impl Site {
     /// `r`'s file into `dir`, whole and checked; what is already there of it is gone on from. `said` hears the
     /// bytes there of how many; `stop` ends it (what came is kept for the next time).
     pub fn fetch(&self, r: &Release, dir: &Path, said: &dyn Fn(u64, u64), stop: &AtomicBool) -> Result<PathBuf, Trouble> {
-        let disk = |p: &Path| { let p = p.display().to_string(); move |e: std::io::Error| Trouble::Disk(format!("{p}: {e}")) };
         std::fs::create_dir_all(dir).map_err(disk(dir))?;
         let (whole, part) = (dir.join(&r.file), dir.join(format!("{}.part", r.file)));
-        if good(&whole, r) {
-            return Ok(whole);
-        }
         // older ones, and what is left of them, go: the folder holds one update
-        for e in std::fs::read_dir(dir).map_err(disk(dir))?.flatten() {
-            if e.path() != part && matches!(e.path().extension().and_then(|x| x.to_str()), Some("phu" | "part")) {
-                let _ = std::fs::remove_file(e.path());
+        if !good(&whole, r.size, &r.sha256) {
+            for e in std::fs::read_dir(dir).map_err(disk(dir))?.flatten() {
+                if e.path() != part && matches!(e.path().extension().and_then(|x| x.to_str()), Some("phu" | "part")) {
+                    let _ = std::fs::remove_file(e.path());
+                }
             }
         }
+        self.bring(&mut Way::default(), &Wanted { file: &r.file, size: r.size, sum: &r.sha256 }, &whole, said, stop)?;
+        Ok(whole)
+    }
+
+    /// A small file whose size nobody has said yet (a signed list): `most` bytes at most, believed only for its signature.
+    pub fn small(&self, way: &mut Way, file: &str, most: usize) -> Result<Vec<u8>, Trouble> {
+        let mut last = None;
+        for _ in 0..2 {
+            // a line kept open since the last file may have been closed over there
+            let mut c = match way.line.take() {
+                Some(c) if last.is_none() => c,
+                _ => self.open(most)?,
+            };
+            match self.get(&mut c, file, &[("Cache-Control", "no-cache")]) {
+                Ok(a) if a.status == 200 && a.body.len() <= most => {
+                    way.line = c.reusable().then_some(c);
+                    return Ok(a.body);
+                }
+                Ok(a) => return Err(Trouble::Nothing(format!("{} answers {} for {file}", self.host, a.status))),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or(Trouble::Stopped))
+    }
+
+    /// `w` into the file `whole`, checked; beside it `whole.part` while it comes, gone on from the next time. `way` is kept open for
+    /// the next file. `said` and `stop` as [`Site::fetch`]'s.
+    pub fn bring(&self, way: &mut Way, w: &Wanted, whole: &Path, said: &dyn Fn(u64, u64), stop: &AtomicBool) -> Result<(), Trouble> {
+        if good(whole, w.size, w.sum) {
+            return Ok(());
+        }
+        let part = PathBuf::from(format!("{}.part", whole.display()));
         let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part).map_err(disk(&part))?;
         let mut have = f.metadata().map_err(disk(&part))?.len();
-        if have > r.size {
+        if have > w.size {
             have = 0;
         }
-        let (mut conn, mut tries, mut again) = (None, 0, false);
+        let (mut tries, mut again) = (0, false);
+        // where the site sends for this file, when it does and may
+        let (mut to, mut hops): (Option<(Site, String)>, u32) = (None, 0);
         loop {
-            said(have, r.size);
-            if have == r.size {
+            said(have, w.size);
+            if have == w.size {
                 f.set_len(have).and_then(|_| f.sync_all()).map_err(disk(&part))?;
-                if good(&part, r) {
-                    std::fs::rename(&part, &whole).map_err(disk(&whole))?;
-                    return Ok(whole);
+                if good(&part, w.size, w.sum) {
+                    return std::fs::rename(&part, whole).map_err(disk(whole));
                 }
                 // an old part of another file, or bytes changed on the way: once more from the start
                 if again {
                     let _ = std::fs::remove_file(&part);
-                    return Err(Trouble::Forged(format!("{} is not the file that was signed", r.file)));
+                    return Err(Trouble::Forged(format!("{} is not the file that was signed", w.file)));
                 }
                 (again, have) = (true, 0);
                 continue;
@@ -164,52 +219,129 @@ impl Site {
             if stop.load(Ordering::Relaxed) {
                 return Err(Trouble::Stopped);
             }
-            let last = (have + PART).min(r.size) - 1;
-            let got = match conn.take() {
-                Some(c) => Ok(c),
-                None => self.open(r.size as usize),
-            }
-            .and_then(|mut c| self.get(&mut c, &r.file, &[("Range", &format!("bytes={have}-{last}"))]).map(|a| (c, a)));
+            let last = (have + PART).min(w.size) - 1;
+            let room = PART.max(w.size.min(MOST)) as usize;
+            let (site, file) = to.as_ref().map_or((self, w.file), |(s, f)| (s, &f[..]));
+            let line = if to.is_some() { way.sent.take().filter(|(s, _)| s.same(site)).map(|(_, c)| c) } else { way.line.take() };
+            let kept = line.is_some();
+            let got = line.map_or_else(|| site.open(room), Ok).and_then(|mut c| site.get(&mut c, file, &[("Range", &format!("bytes={have}-{last}"))]).map(|a| (c, a)));
             let (c, a) = match got {
                 Ok(x) => x,
+                // a line that was kept open, and closed over there since: a new one, at once
+                Err(_) if kept => continue,
                 Err(e) => {
                     tries += 1;
                     if tries >= TRIES {
                         return Err(e);
                     }
+                    // the place it was sent to does not answer: asked again where it was sent from
+                    (to, hops) = (None, 0);
                     std::thread::sleep(Duration::from_millis(500 << tries));
                     continue;
                 }
             };
+            if way.follow && matches!(a.status, 301 | 302 | 303 | 307 | 308) {
+                let next = header(&a, "location").and_then(|l| site.sent(l));
+                hops += 1;
+                let Some(next) = next.filter(|_| hops <= HOPS) else {
+                    return Err(Trouble::Nothing(format!("{} sends elsewhere for {file}, and not to a place to be asked", site.host)));
+                };
+                if to.is_none() {
+                    way.line = c.reusable().then_some(c);
+                }
+                to = Some(next);
+                continue;
+            }
+            // one of many places that has not the file (yet), where others have
+            if to.is_some() && !matches!(a.status, 200 | 206) {
+                tries += 1;
+                if tries >= TRIES {
+                    return Err(Trouble::Nothing(format!("{} answers {} for {file}, not the file", site.host, a.status)));
+                }
+                (to, hops) = (None, 0);
+                std::thread::sleep(Duration::from_millis(500 << tries));
+                continue;
+            }
             // RFC 9110 14: 206 is the part asked for; 200 the whole file from a server with no ranges
             let at = match a.status {
                 206 if range_start(&a) == Some(have) && a.body.len() as u64 <= last + 1 - have && !a.body.is_empty() => have,
-                200 if a.body.len() as u64 == r.size => 0,
-                404 | 410 => return Err(Trouble::Nothing(format!("{} has no {}", self.host, r.file))),
-                n => return Err(Trouble::Nothing(format!("{} answers {n} for {}, not the file", self.host, r.file))),
+                200 if a.body.len() as u64 == w.size => 0,
+                404 | 410 => return Err(Trouble::Nothing(format!("{} has no {}", self.host, w.file))),
+                n => return Err(Trouble::Nothing(format!("{} answers {n} for {}, not the file", self.host, w.file))),
             };
             f.seek(SeekFrom::Start(at)).and_then(|_| f.write_all(&a.body)).map_err(disk(&part))?;
             have = at + a.body.len() as u64;
             tries = 0;
-            conn = c.reusable().then_some(c);
+            match &to {
+                Some((s, _)) => way.sent = c.reusable().then(|| (s.clone(), c)),
+                None => way.line = c.reusable().then_some(c),
+            }
         }
     }
 }
 
+/// The most taken at once from a server that knows no parts.
+const MOST: u64 = 1 << 30;
+
+/// The most times one file is sent on for.
+const HOPS: u32 = 4;
+
+/// The lines to a site, kept open from one file to the next.
+#[derive(Default)]
+pub struct Way {
+    line: Option<Conn<Box<dyn Line>>>,
+    /// To the place it last sent on to.
+    sent: Option<(Site, Conn<Box<dyn Line>>)>,
+    follow: bool,
+}
+
+impl Way {
+    /// For a site that has its files given out by others (mirrors): what comes is believed for its signed sum alone, so who gives it does not matter.
+    pub fn sent_on() -> Way {
+        Way { follow: true, ..Way::default() }
+    }
+}
+
+/// A file asked for: its name under the site's path, and what a signed list says of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Wanted<'a> {
+    pub file: &'a str,
+    pub size: u64,
+    /// SHA-256 or SHA-512, by its length.
+    pub sum: &'a [u8],
+}
+
+fn disk(p: &Path) -> impl Fn(std::io::Error) -> Trouble {
+    let p = p.display().to_string();
+    move |e| Trouble::Disk(format!("{p}: {e}"))
+}
+
+fn header<'a>(a: &'a Response, name: &str) -> Option<&'a str> {
+    a.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| &v[..])
+}
+
 /// `Content-Range: bytes START-END/SIZE`'s start.
 fn range_start(a: &Response) -> Option<u64> {
-    let v = a.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-range"))?.1.trim();
+    let v = header(a, "content-range")?.trim();
     v.strip_prefix("bytes ")?.split_once('-')?.0.trim().parse().ok()
 }
 
-/// Whether the file at `p` is the release's, byte for byte.
-fn good(p: &Path, r: &Release) -> bool {
+/// Whether the file at `p` is the one asked for, byte for byte.
+pub fn good(p: &Path, size: u64, sum: &[u8]) -> bool {
     let Ok(mut f) = std::fs::File::open(p) else { return false };
-    if f.metadata().map(|m| m.len()).ok() != Some(r.size) {
+    if f.metadata().map(|m| m.len()).ok() != Some(size) {
         return false;
     }
-    let mut data = Vec::new();
-    f.read_to_end(&mut data).is_ok() && phai_crypto::Sha256::digest(&data) == r.sha256
+    let (mut short, mut long, mut b) = (phai_crypto::Sha256::new(), phai_crypto::sha512::Sha512::new(), vec![0; 1 << 16]);
+    loop {
+        match f.read(&mut b) {
+            Ok(0) => return match sum.len() { 32 => short.finish() == *sum, 64 => long.finish() == *sum, _ => false },
+            Ok(n) if sum.len() == 64 => long.update(&b[..n]),
+            Ok(n) => short.update(&b[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
 }
 
 /// A connection, plain or TLS.

@@ -166,6 +166,14 @@ fn the_watcher_with_cables() {
     // taken out, then in again: started at once
     assert_eq!(w.look(&wifi, &[], Some(&wifi), |_| true, 34), vec![]);
     assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 36), vec![Act::Dhcp("eth1".into())]);
+    // out and in again between two looks: the name stays, the kernel's number does not
+    let n = |k: u32| vec![("wlan0".to_string(), 3), ("eth1".to_string(), k)];
+    w.numbers(n(5));
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 38), vec![]);
+    w.numbers(n(6));
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 40), vec![Act::Dhcp("eth1".into())]);
+    w.numbers(n(6));
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 42), vec![], "the same card: only after 30 s");
     // no Wi-Fi at all (a desktop PC): cables alone, iwd never restarted for them
     let mut w = Watch::default();
     let two = s(&["eth0", "eth1"]);
@@ -173,4 +181,24 @@ fn the_watcher_with_cables() {
     for t in (2..120).step_by(2) {
         assert!(w.look(&[], &two, None, |_| true, t).is_empty(), "{t}");
     }
+}
+
+/// Everything this crate says of a network or a failure has its English.
+#[test]
+fn its_words_in_english() {
+    let thai = |t: &str| t.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+    for kind in ["open", "psk", "8021x", "wep", "new"] {
+        for (dbm, connected, known) in [(Some(-40), true, None), (Some(-65), false, Some("k".to_string())), (Some(-70), false, None), (Some(-90), false, None), (None, true, None)] {
+            let n = Net { kind: kind.into(), dbm, connected, known, ..Net::default() };
+            assert!(!thai(&english(&net_words(&n))), "{}", english(&net_words(&n)));
+        }
+    }
+    for last in ["Password", "Broken", "Failed", "NoAgent", "NotSupported", "Aborted", "Busy", "NotFound", "AlreadyConnected", "NotAvailable", "ServiceUnknown", "AccessDenied", "Other"] {
+        let e = Error::Remote { name: format!("net.connman.iwd.{last}"), message: String::new() };
+        assert!(!thai(&english(&error_words(&e))), "{last}");
+    }
+    for e in [Error::Io("not in time".into()), Error::Io("x".into())] {
+        assert!(!thai(&english(&error_words(&e))));
+    }
+    assert_eq!(english("บ้าน"), "บ้าน");
 }

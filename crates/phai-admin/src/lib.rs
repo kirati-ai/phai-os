@@ -28,6 +28,8 @@ mod install_ui;
 mod login;
 mod login_ui;
 mod two_step;
+mod spare;
+mod spare_ui;
 mod two_step_ui;
 mod power;
 mod power_ui;
@@ -221,6 +223,18 @@ pub trait Work: Send + Sync {
     /// Keeps `login`'s second step: its secret and the step used last; None clears it (set up again at the next
     /// sign-in: a new password with the PIN does this, for a lost phone).
     fn two_step_keep(&self, _login: &str, _kept: Option<(&[u8], u64)>) -> Result<(), String> {
+        Err("no accounts here".into())
+    }
+    /// `typed` as `login`'s code: the phone's, or a recovery code; either counts once and is kept as used first.
+    fn code(&self, _login: &str, _typed: &str, _now: u64) -> Result<phai_second::Was, String> {
+        Err("no accounts here".into())
+    }
+    /// How many recovery codes `login` has left; None: never given any.
+    fn spares_left(&self, _login: &str) -> Option<usize> {
+        None
+    }
+    /// Keeps `login`'s new recovery codes (their tags alone).
+    fn spares_keep(&self, _login: &str, _codes: &[String]) -> Result<(), String> {
         Err("no accounts here".into())
     }
     /// A new password for one of [`Work::admins`], set at the machine with the PIN.
@@ -443,13 +457,15 @@ enum Role {
     Code { login: String, tries: u8 },
     /// An admin whose password was right and who has no code yet: setting it up with `secret`.
     Enrol { login: String, secret: Vec<u8>, tries: u8 },
+    /// An admin whose code was right and who has no recovery codes: `codes` to write down, the `ask`th typed back.
+    Spare { login: String, codes: Vec<String>, ask: usize },
 }
 
 impl Role {
     /// The admin it is about, if any.
     fn login(&self) -> Option<&str> {
         match self {
-            Role::Admin(l) | Role::Code { login: l, .. } | Role::Enrol { login: l, .. } => Some(l),
+            Role::Admin(l) | Role::Code { login: l, .. } | Role::Enrol { login: l, .. } | Role::Spare { login: l, .. } => Some(l),
             Role::Pin => None,
         }
     }
@@ -457,6 +473,8 @@ impl Role {
 
 /// How long the step between a right password and a right code may take.
 pub const STEP_SECONDS: u64 = 300;
+/// How long writing the recovery codes down may take.
+pub const SPARE_SECONDS: u64 = 1800;
 /// Wrong codes before that step ends (the password is asked again).
 pub const CODE_TRIES: u8 = 5;
 
@@ -770,36 +788,69 @@ impl<W: Work> Admin<W> {
         if self.work.two_step(&login).is_some() {
             (self.begin_for(Role::Code { login, tries: 0 }, now, STEP_SECONDS), "/phai/login")
         } else {
-            let mut secret = self.work.random().to_vec();
-            secret.extend_from_slice(&self.work.random()[..4]);
-            (self.begin_for(Role::Enrol { login, secret, tries: 0 }, now, STEP_SECONDS), "/phai/two-step")
+            (self.enrol(login, now), "/phai/two-step")
         }
     }
 
+    /// A session of `login`, whose password was right, setting the phone up with a new secret (20 bytes from the kernel).
+    fn enrol(&self, login: String, now: u64) -> String {
+        let mut secret = self.work.random().to_vec();
+        secret.extend_from_slice(&self.work.random()[..4]);
+        self.begin_for(Role::Enrol { login, secret, tries: 0 }, now, STEP_SECONDS)
+    }
+
+    /// The code was right: every page, or first the recovery codes when `login` has none.
+    fn after_code(&self, login: String, now: u64) -> (String, &'static str) {
+        if self.work.spares_left(&login).is_some_and(|n| n > 0) {
+            return (self.begin(Role::Admin(login), now), "/phai/");
+        }
+        let rnd: Vec<u8> = (0..6).flat_map(|_| self.work.random()).collect();
+        let ask = usize::from(self.work.random()[8]) % phai_second::spare::MANY;
+        (self.begin_for(Role::Spare { login, codes: phai_second::spare::codes(&rnd), ask }, now, SPARE_SECONDS), "/phai/spare")
+    }
+
     /// A code typed in session `token` (`role`, Code or Enrol): one try at a time for the whole machine, each 1 s; a
-    /// right one counted once (kept as used) and the admin's session begun (its token); a wrong one counted, the
-    /// step ended at [`CODE_TRIES`] (Err's bool: ended).
-    fn try_code(&self, token: &str, role: Role, typed: &str, now: u64) -> Result<String, (bool, String)> {
+    /// right one counted once (kept as used) and the admin's session begun (its token, and where to go); a
+    /// recovery code leads to setting up the new phone; a wrong one counted, the step ended at [`CODE_TRIES`] (Err's
+    /// bool: ended).
+    fn try_code(&self, token: &str, role: Role, typed: &str, now: u64) -> Result<(String, &'static str), (bool, String)> {
         let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
         self.work.pause(Duration::from_secs(1));
-        let (login, secret, last, tries) = match &role {
+        // kept as used before anyone is let in: a code that cannot be kept could be used again
+        let (login, tries, was) = match &role {
             Role::Code { login, tries } => match self.work.two_step(login) {
-                Some((secret, last)) => (login.clone(), secret, last, *tries),
+                Some(_) => (login.clone(), *tries, self.work.code(login, typed, now)),
                 None => return Err((true, "ยังไม่ได้ตั้งรหัส 6 หลัก เข้าสู่ระบบใหม่อีกครั้ง".into())),
             },
-            Role::Enrol { login, secret, tries } => (login.clone(), secret.clone(), None, *tries),
+            Role::Enrol { login, secret, tries } => {
+                let was = match phai_crypto::otp::check(secret, typed, now, None) {
+                    Some(step) => self.work.two_step_keep(login, Some((secret, step))).map(|_| phai_second::Was::Phone),
+                    None => Ok(phai_second::Was::Wrong),
+                };
+                (login.clone(), *tries, was)
+            }
             _ => return Err((true, "ต้องเข้าสู่ระบบก่อน".into())),
         };
-        if let Some(step) = phai_crypto::otp::check(&secret, typed, now, last) {
-            // kept as used before anyone is let in: a code that cannot be kept could be used again
-            if let Err(e) = self.work.two_step_keep(&login, Some((&secret, step))) {
+        match was {
+            Err(e) => {
                 self.work.log(&format!("phaid: the second step of {login} could not be kept: {e}"));
                 return Err((false, "บันทึกรหัส 6 หลักไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into()));
             }
-            self.end(token);
-            let set_up = matches!(role, Role::Enrol { .. });
-            self.work.log(&format!("phaid: {login} signed in to the admin pages{}", if set_up { " (the second step set up)" } else { "" }));
-            return Ok(self.begin(Role::Admin(login), now));
+            Ok(phai_second::Was::Phone) => {
+                self.end(token);
+                let set_up = matches!(role, Role::Enrol { .. });
+                self.work.log(&format!("phaid: {login} signed in to the admin pages{}", if set_up { " (the second step set up)" } else { "" }));
+                return Ok(self.after_code(login, now));
+            }
+            // the phone is lost: the old one's codes are right until the new one is set up in its place
+            Ok(phai_second::Was::Spare(left)) => {
+                self.end(token);
+                self.work.log(&format!("phaid: {login} used a recovery code in place of the phone ({left} left); the new phone is set up"));
+                return Ok((self.enrol(login, now), "/phai/two-step"));
+            }
+            // the phone's codes rest a while: the step goes on, nothing counted
+            Ok(phai_second::Was::Wait(s)) => return Err((false, phai_second::wait_words(s))),
+            Ok(phai_second::Was::Wrong) => {}
         }
         let tries = tries.saturating_add(1);
         if tries >= CODE_TRIES {
@@ -813,6 +864,35 @@ impl<W: Work> Admin<W> {
             r => r,
         });
         Err((false, "รหัสไม่ถูกต้อง หรือหมดเวลาแล้ว ดูรหัสใหม่ในแอปแล้วลองอีกครั้ง".into()))
+    }
+
+    /// The PIN alone does not pass the second key (docs/phai-security-draft.md 10): who stands at the machine shows the phone's
+    /// code or a recovery code of `login` too. True: the phone is lost, to be set up again. A person with neither
+    /// set up yet, or whose phone was set up before there were recovery codes, has nothing on paper to show: the PIN
+    /// is enough, until their next sign-in gives them the codes.
+    fn by_paper(&self, login: &str, typed: &str, now: u64) -> Result<bool, String> {
+        let (phone, spares) = (self.work.two_step(login).is_some(), self.work.spares_left(login));
+        if !phone && spares.is_none() || typed.trim().is_empty() && spares.is_none() {
+            return Ok(true);
+        }
+        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+        self.work.pause(Duration::from_secs(1));
+        match self.work.code(login, typed, now) {
+            Ok(phai_second::Was::Phone) => Ok(false),
+            Ok(phai_second::Was::Spare(left)) => {
+                self.work.log(&format!("phaid: {login} used a recovery code at the machine ({left} left)"));
+                Ok(true)
+            }
+            Ok(phai_second::Was::Wait(s)) => Err(phai_second::wait_words(s)),
+            Ok(phai_second::Was::Wrong) => {
+                self.work.log(&format!("phaid: a new password for {login} refused: no right recovery code or phone's code with the PIN"));
+                Err("ต้องใส่รหัสกู้คืนที่จดไว้หนึ่งชุด หรือเลข 6 หลักจากมือถือของผู้ดูแลคนนี้".into())
+            }
+            Err(e) => {
+                self.work.log(&format!("phaid: the second key of {login} could not be kept: {e}"));
+                Err("บันทึกรหัสไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
+            }
+        }
     }
 
     fn end(&self, token: &str) {
@@ -1001,6 +1081,7 @@ impl<W: Work> Admin<W> {
         // the password was right, the code not yet (docs/decisions.md 2026-12-16)
         let coding = matches!(role, Some(Role::Code { .. }));
         let enrolling = matches!(role, Some(Role::Enrol { .. }));
+        let writing = matches!(role, Some(Role::Spare { .. }));
         let name = match &role {
             Some(Role::Admin(login)) => self.work.admins().into_iter().find(|(l, _)| l == login).map(|(l, d)| if d.is_empty() { l } else { d }).unwrap_or_default(),
             _ => String::new(),
@@ -1033,6 +1114,8 @@ impl<W: Work> Admin<W> {
                 "/phai/recover"
             } else if enrolling {
                 "/phai/two-step"
+            } else if writing {
+                "/phai/spare"
             } else {
                 "/phai/login"
             };
@@ -1091,6 +1174,8 @@ impl<W: Work> Admin<W> {
                     Response::see_other("/phai/recover")
                 } else if enrolling {
                     Response::see_other("/phai/two-step")
+                } else if writing {
+                    Response::see_other("/phai/spare")
                 } else if coding && !req.query.split('&').any(|p| p == "pin" || p == "again") {
                     html("เข้าสู่ระบบ", "/phai/login", login::body(self.work.ca().as_deref(), login::Way::Code, None, ""), None)
                 } else {
@@ -1117,11 +1202,12 @@ impl<W: Work> Admin<W> {
                     };
                 }
                 // the second step: the code of the phone, in the session the password began
-                if let (Some(typed), Some(r @ Role::Code { .. }), Some(token)) = (raw("code"), role.clone(), req.cookie(COOKIE)) {
+                let way = if raw("spare").is_some() { login::Way::Spare } else { login::Way::Code };
+                if let (Some(typed), Some(r @ Role::Code { .. }), Some(token)) = (raw("spare").or_else(|| raw("code")), role.clone(), req.cookie(COOKIE)) {
                     return match self.try_code(&token, r, &typed, now) {
-                        Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
+                        Ok((token, to)) => Response::see_other(to).with("Set-Cookie", &cookie(&token)),
                         Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Password, Some((false, &why)), ""), None)),
-                        Err((false, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Code, Some((false, &why)), ""), None)),
+                        Err((false, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), way, Some((false, &why)), ""), None)),
                     };
                 }
                 let login = raw("login").unwrap_or_default().trim().to_string();
@@ -1160,7 +1246,7 @@ impl<W: Work> Admin<W> {
                             _ => Vec::new(),
                         };
                         match self.try_code(&token, r, &typed, now) {
-                            Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
+                            Ok((token, to)) => Response::see_other(to).with("Set-Cookie", &cookie(&token)),
                             Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(self.work.ca().as_deref(), login::Way::Password, Some((false, &why)), ""), None)),
                             Err((false, why)) => Response::html(403, page("ตั้งรหัส 6 หลัก", "", &who, &two_step::body(&secret, "/phai/two-step.svg", Some(&why)), None)),
                         }
@@ -1168,6 +1254,28 @@ impl<W: Work> Admin<W> {
                     _ => Response::see_other("/phai/login"),
                 }
             }
+            // the recovery codes, for the session they were made for only, never kept by a cache
+            ("/phai/spare", true, _) => match &role {
+                Some(Role::Spare { codes, ask, .. }) => html("รหัสกู้คืน", "", spare::body(codes, *ask, None), None).with("Cache-Control", "no-store"),
+                _ => Response::see_other("/phai/login"),
+            },
+            ("/phai/spare", false, "POST") => match (role.clone(), req.cookie(COOKIE)) {
+                (Some(Role::Spare { login, codes, ask }), Some(token)) => {
+                    let typed = req.form().iter().find(|(n, _)| n == "typed").map(|(_, v)| v.clone()).unwrap_or_default();
+                    let wrong = |why: &str| Response::html(403, page("รหัสกู้คืน", "", &who, &spare::body(&codes, ask, Some(why)), None)).with("Cache-Control", "no-store");
+                    if phai_second::spare::plain(&typed).is_none() || phai_second::spare::plain(&typed) != codes.get(ask).and_then(|c| phai_second::spare::plain(c)) {
+                        return wrong(&format!("ไม่ตรงกับชุดที่ {} ดูในกระดาษแล้วพิมพ์อีกครั้ง", ask + 1));
+                    }
+                    if let Err(e) = self.work.spares_keep(&login, &codes) {
+                        self.work.log(&format!("phaid: the recovery codes of {login} could not be kept: {e}"));
+                        return wrong("บันทึกรหัสกู้คืนไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log");
+                    }
+                    self.end(&token);
+                    self.work.log(&format!("phaid: {login} wrote down {} recovery codes", codes.len()));
+                    Response::see_other("/phai/").with("Set-Cookie", &format!("{COOKIE}={}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict", self.begin(Role::Admin(login), now)))
+                }
+                _ => Response::see_other("/phai/login"),
+            },
             ("/phai/logout", false, "POST") => {
                 if let Some(t) = req.cookie(COOKIE) {
                     self.end(&t);
@@ -1191,9 +1299,11 @@ impl<W: Work> Admin<W> {
                 };
                 let done = match (problem, field("op").as_str()) {
                     (Some(p), _) => Err(p),
-                    (None, "reset") if admins.iter().any(|(l, _)| *l == login) => self.work.reset_password(&login, &password).map_err(|e| {
-                        self.work.log(&format!("phaid: a new password for {login} from the page: {e}"));
-                        e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "ตั้งรหัสผ่านไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
+                    (None, "reset") if admins.iter().any(|(l, _)| *l == login) => self.by_paper(&login, &field("spare"), now).and_then(|lost| {
+                        self.work.reset_password(&login, &password).map(|_| lost).map_err(|e| {
+                            self.work.log(&format!("phaid: a new password for {login} from the page: {e}"));
+                            e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "ตั้งรหัสผ่านไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
+                        })
                     }),
                     (None, "reset") => Err("เลือกผู้ดูแลก่อน".to_string()),
                     // the first admin only while there is none: an office person in admins
@@ -1207,7 +1317,7 @@ impl<W: Work> Admin<W> {
                                 let _ = self.work.directory_change(&undo.to_json(), &by);
                             })
                         });
-                        made.map(|_| ()).map_err(|e| {
+                        made.map(|_| true).map_err(|e| {
                             self.work.log(&format!("phaid: the first admin from the page: {e}"));
                             e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "สร้างผู้ดูแลไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
                         })
@@ -1215,12 +1325,14 @@ impl<W: Work> Admin<W> {
                     _ => Err("มีผู้ดูแลแล้ว เลือกผู้ดูแลแล้วตั้งรหัสผ่านใหม่".to_string()),
                 };
                 match done {
-                    Ok(()) => {
+                    Ok(lost) => {
                         // the PIN did its work: its session ends, the admin signs in with the new password
                         self.work.log(&format!("phaid: a new password for {login}, set with the PIN at the machine"));
                         // a lost phone: the code is set up again at the next sign-in
-                        if let Err(e) = self.work.two_step_keep(&login, None) {
-                            self.work.log(&format!("phaid: clearing the second step of {login}: {e}"));
+                        if lost {
+                            if let Err(e) = self.work.two_step_keep(&login, None) {
+                                self.work.log(&format!("phaid: clearing the second step of {login}: {e}"));
+                            }
                         }
                         if let Some(t) = req.cookie(COOKIE) {
                             self.end(&t);

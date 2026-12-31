@@ -84,6 +84,20 @@ impl Device {
         Ok(Device { file, path: path.into(), name, kind, pad })
     }
 
+    /// Where an absolute pointer is now (EVIOCGABS' value), as its axes say it. The kernel tells only of a change, so one that stands
+    /// still says nothing to whoever has just opened it. None: not such a device, or it has not been moved yet (both at their least).
+    pub fn at(&self) -> Option<(i32, i32)> {
+        let Kind::Absolute { x, y } = self.kind else { return None };
+        let now = |axis: u64| {
+            let mut info = [0u8; 24];
+            // SAFETY: EVIOCGABS writes a struct input_absinfo, 24 bytes, info's length.
+            let r = unsafe { ioctl(self.file.as_raw_fd(), eviocgabs(axis), info.as_mut_ptr()) };
+            (r >= 0).then(|| i32::from_ne_bytes([info[0], info[1], info[2], info[3]]))
+        };
+        let at = (now(ABS_X as u64)?, now(ABS_Y as u64)?);
+        (at != (x.0, y.0)).then_some(at)
+    }
+
     /// A lid's state now (EVIOCGSW): true closed. None: not a lid, or the kernel did not say.
     pub fn lid_closed(&self) -> Option<bool> {
         if self.kind != Kind::Lid {
@@ -102,12 +116,17 @@ impl Device {
 
     /// The events waiting (none when nothing is waiting). Err: the device is gone.
     pub fn events(&mut self) -> io::Result<Vec<Event>> {
+        Ok(self.timed()?.into_iter().map(|(_, e)| e).collect())
+    }
+
+    /// The same, each with its time: for [`in_order`], when there are several devices.
+    pub fn timed(&mut self) -> io::Result<Vec<(u64, Event)>> {
         let mut out = Vec::new();
         let mut buf = [0u8; 24 * 64];
         loop {
             match self.file.read(&mut buf) {
                 Ok(0) => return Err(io::Error::other("gone")),
-                Ok(n) => out.extend(parse(&buf[..n])),
+                Ok(n) => out.extend(parse_timed(&buf[..n])),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(out),
                 Err(e) => return Err(e),
             }

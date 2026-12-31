@@ -40,6 +40,8 @@ extern "C" {
     fn sync();
     fn mkfifo(path: *const u8, mode: u32) -> i32;
     fn getpid() -> i32;
+    fn getppid() -> i32;
+    fn prctl(option: i32, a: u64, b: u64, c: u64, d: u64) -> i32;
     fn execv(path: *const u8, argv: *const *const u8) -> i32;
     fn swapon(path: *const u8, flags: i32) -> i32;
 }
@@ -1251,12 +1253,24 @@ fn fall_back(why: &str) -> ! {
     }
 }
 
-/// PID 1.
+/// Whether this is the first program of the machine: PID 1; on Phai Kernel, where PID 1 is the kernel itself, the program it started
+/// (the only child of PID 1 at that moment, before any phai-init has made its pipe).
+pub fn first() -> bool {
+    // SAFETY: getpid(2) and getppid(2) take nothing.
+    let (me, up) = unsafe { (getpid(), getppid()) };
+    me == 1 || (up == 1 && phai_kernel() && !std::path::Path::new(&format!("{STATE}/ctl")).exists() && other_pids(0).is_empty())
+}
+
+fn phai_kernel() -> bool {
+    std::fs::read_to_string("/proc/version").is_ok_and(|v| v.contains("Phai Kernel"))
+}
+
+/// The machine's first program ([`first`]).
 pub fn main() -> ! {
-    // SAFETY: getpid(2).
-    if unsafe { getpid() } != 1 {
-        eprintln!("phai-init: PID 1 only (the kernel's init=); `phai-init status` asks the running one");
-        std::process::exit(2);
+    // Not PID 1: what loses its parent is still ours to reap, as PID 1's (prctl(2) PR_SET_CHILD_SUBREAPER).
+    // SAFETY: getpid(2); prctl(2) with numbers alone.
+    if unsafe { getpid() != 1 && prctl(36, 1, 0, 0, 0) != 0 } {
+        log("cannot take in what loses its parent");
     }
     let begun = Instant::now();
     // Signals PID 1 handles itself, read with sigtimedwait in the loop.
@@ -1457,6 +1471,11 @@ fn boot(&mut self) {
         log(&format!("{BOOT_TIMES}: {e}"));
     }
     for (tty, cmd) in inittab_respawns(&std::fs::read_to_string("/etc/inittab").unwrap_or_default()) {
+        // Phai Kernel has no text consoles: a getty there would only end and be started again for ever.
+        if phai_kernel() && !std::path::Path::new("/dev").join(&tty).exists() {
+            log(&format!("getty on {tty}: no such terminal here, left out"));
+            continue;
+        }
         self.svcs.push(Svc { name: format!("getty-{tty}"), kind: Kind::Getty(cmd), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
         let i = self.svcs.len() - 1;
         self.spawn(i);

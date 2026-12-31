@@ -61,6 +61,13 @@ pub fn hide_distance() -> i32 {
 pub const EDGE_BAND: i32 = 3;
 pub const EDGE_REST_MS: u64 = 300;
 
+/// Whether a tile pressed `ms` ago and moved by so much is carried, and no longer a click: a finger on a touchpad slips a little as it
+/// presses, and a click that slipped opened nothing.
+pub fn carried(dx: i32, dy: i32, ms: u64) -> bool {
+    let far = dx.unsigned_abs().max(dy.unsigned_abs());
+    far > if ms < 300 { 24 } else { 6 }
+}
+
 /// What a screen shows now, for its dock's hiding ([`AutoHide::step`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Seen {
@@ -131,8 +138,13 @@ impl AutoHide {
 
     /// How far down the dock is drawn, eased at both ends.
     pub fn offset(&self) -> i32 {
+        self.offset_of(hide_distance())
+    }
+
+    /// The same of something that is out of sight `far` pixels away (the top bar goes up with the dock: topbar.rs).
+    pub fn offset_of(&self, far: i32) -> i32 {
         let t = self.hidden.clamp(0.0, 1.0);
-        (hide_distance() as f32 * t * t * (3.0 - 2.0 * t)).round() as i32
+        (far as f32 * t * t * (3.0 - 2.0 * t)).round() as i32
     }
 }
 
@@ -334,6 +346,12 @@ mod hide_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_that_slips_is_still_a_click() {
+        assert!(!carried(0, 0, 5_000) && !carried(6, -6, 5_000) && !carried(20, -24, 200));
+        assert!(carried(7, 0, 300) && carried(0, -25, 0) && carried(i32::MIN, 0, 0));
+    }
 
     /// The dock from the form stands where shell.rs's own stood: in the middle, its top where a
     /// maximized window ends; the pinned programs first, then the other windows.

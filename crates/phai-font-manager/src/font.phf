@@ -6,6 +6,7 @@ format = 1
 name = "Font"
 title = "ฟอนต์"
 size = [600, 410]
+opens = "own"
 platform = "phai"
 
 [[control]]

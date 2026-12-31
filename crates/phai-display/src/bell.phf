@@ -1,0 +1,59 @@
+# ระฆังแจ้งเตือน (the owner, 2026-12-31: "เราต้องมี ระฆังแจ้งเตือนด้วย ไหม อาจจะแจ้งเตือนเช่น update อะไรแบบนี้", and of the
+# picture drawn first: "ใช้ได้ จัดเลย"): the panel under the bell on the top bar, a form for Phai OS designed in Phai Studio: its
+# head with ล้างทั้งหมด, and ห้ามรบกวน at its foot. Between them bell.rs lays a bell_row.phf for each notice and a bell_day.phf over
+# each day's; the card grows with them. Studio writes bell_ui.rs.
+format = 1
+
+[form]
+name = "Bell"
+title = "แจ้งเตือน"
+size = [392, 190]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card md"
+bounds = [0, 0, 392, 190]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "แจ้งเตือน"
+bold = true
+font_size = 11
+bounds = [16, 13, 200, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "clear"
+text = "ล้างทั้งหมด"
+bounds = [276, 9, 100, 28]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "none"
+text = "ยังไม่มีแจ้งเตือน"
+class = "dim center"
+font_size = 10
+bounds = [16, 82, 360, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "quiet_name"
+text = "ห้ามรบกวน"
+font_size = 10
+bounds = [16, 159, 240, 20]
+anchor = "left bottom"
+
+[[control]]
+kind = "checkbox"
+id = "quiet"
+class = "switch"
+bounds = [330, 156, 46, 26]
+anchor = "right bottom"

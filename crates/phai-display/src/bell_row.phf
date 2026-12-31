@@ -1,0 +1,66 @@
+# A notice in ระฆังแจ้งเตือน (bell.phf): its icon on a tile of its colour, what happened, a quieter line, the time, and up to two
+# buttons (a notice without them is 56 high). bell.rs fills it; Studio writes bell_row_ui.rs.
+format = 1
+
+[form]
+name = "BellRow"
+title = "แจ้งเตือนหนึ่งเรื่อง"
+size = [392, 94]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "over"
+class = "line"
+bounds = [16, 0, 360, 1]
+anchor = "left top right"
+
+[[control]]
+kind = "picture"
+id = "icon"
+image = "update"
+class = "tile tile-green"
+bounds = [16, 12, 30, 30]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "มีรุ่นใหม่ 1.0.1"
+font_size = 10
+bounds = [58, 9, 262, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "time"
+text = "13:40"
+class = "dim right"
+font_size = 9
+bounds = [326, 10, 50, 18]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "สตูดิโอไผ่มากับเครื่อง"
+class = "dim"
+font_size = 9
+bounds = [58, 30, 318, 18]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "go"
+text = "ดูว่ามีอะไรใหม่"
+class = "primary"
+bounds = [58, 56, 136, 30]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "later"
+text = "ไว้ทีหลัง"
+bounds = [202, 56, 96, 30]
+anchor = "left top"

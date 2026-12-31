@@ -4,13 +4,14 @@
 //!   phai-bt-sim run NAME|FILE|- [--verbose]   the scenario built in (keyboard, keyboard-passkey,
 //!                                             mouse), from a file, or from standard input
 //!   phai-bt-sim list                          the scenarios built in
+//!   phai-bt-sim tone HZ SECONDS               a tone played through the person's PipeWire (run as the person)
 //!   phai-bt-sim show NAME                     one of them, as text
 //!
 //! Needs root, `modprobe hci_vhci hidp uhid`, and phai-bluetooth beside it (or PHAI_BLUETOOTH).
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: phai-bt-sim run NAME|FILE|- [--verbose] | list | show NAME";
+const USAGE: &str = "usage: phai-bt-sim run NAME|FILE|- [--verbose] | list | show NAME | tone HZ SECONDS";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,8 +43,27 @@ fn go(args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         Some("run") => run(&args[1..]),
+        Some("tone") => {
+            let n = |i: usize| args.get(i).and_then(|a| a.parse::<f64>().ok()).filter(|v| (0.1..=20_000.0).contains(v)).ok_or(USAGE);
+            tone(n(1)?, n(2)?)
+        }
         _ => Err(USAGE.into()),
     }
+}
+
+/// A tone at half of full, both sides the same.
+fn tone(hz: f64, secs: f64) -> Result<(), String> {
+    use phai_sound::Sink;
+    let mut p = phai_sound::pulse::Pulse::open(48_000, "phai-bt-sim")?;
+    let rate = f64::from(p.rate());
+    let mut n = 0u64;
+    while (n as f64) < rate * secs {
+        let block: Vec<f32> = (0..480u64).flat_map(|i| [((n + i) as f64 / rate * hz * std::f64::consts::TAU).sin() as f32 * 0.5; 2]).collect();
+        n += 480;
+        p.write(&block)?;
+    }
+    p.finish(std::time::Duration::from_secs(3));
+    Ok(())
 }
 
 #[cfg(not(unix))]

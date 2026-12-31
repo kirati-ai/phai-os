@@ -5,9 +5,11 @@
 //! clients' bytes to [`Daemon::client_input`] / from [`Daemon::client`], and [`Daemon::pump`]
 //! after each wake. So every request, answer and event line is tested on any machine.
 
+use crate::audio::{self, Audio};
 use crate::control::{self, event_line, hid_event_line, quote, Client, Refused, Req};
 use crate::core::{Core, Error, Event, Options};
-use crate::hid::{Hid, Mgmt};
+use crate::hid::{Hid, HidEvent, Mgmt};
+use crate::kind::Group;
 use crate::mgmt::INDEX_NONE;
 use crate::rfkill::Blocked;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -18,6 +20,7 @@ pub const MAX_LOG: usize = 256;
 pub struct Daemon {
     pub core: Core,
     pub hid: Hid,
+    pub audio: Audio,
     clients: BTreeMap<u32, Client>,
     next_client: u32,
     /// Who asked for a scan, on which adapter: the scan runs while anyone still wants it, and
@@ -57,7 +60,7 @@ impl Daemon {
 
     pub fn new(opts: Options, now: u64) -> Daemon {
         let store = opts.store.clone();
-        Daemon { core: Core::new(opts, now), hid: Hid::new(store), clients: BTreeMap::new(), next_client: 1, scanners: BTreeSet::new(), log: VecDeque::new() }
+        Daemon { core: Core::new(opts, now), hid: Hid::new(store), audio: Audio::new(), clients: BTreeMap::new(), next_client: 1, scanners: BTreeSet::new(), log: VecDeque::new() }
     }
 
     fn say(&mut self, line: String) {
@@ -85,6 +88,7 @@ impl Daemon {
         let events = self.core.take_events();
         for e in &events {
             self.hid.on_core(e, &self.core, now);
+            self.audio.on_core(e, &self.core, now);
             let line = event_line(e);
             if !matches!(e, Event::DeviceFound(..) | Event::DeviceChanged(..) | Event::DeviceGone(..)) {
                 self.say(line.clone());
@@ -93,6 +97,15 @@ impl Daemon {
                 self.scanners.retain(|s| s.1 != *i);
             }
             self.broadcast(&line);
+            if let Event::Paired(i, a) = e {
+                if let Some(twin) = self.core.pair_twin(*i, *a, now) {
+                    self.say(format!("{a} says it is {twin} too: pairing that one for its sound"));
+                }
+                // the sound's own is paired: the other face would only be a second name in the list
+                for low in self.core.twins_of(*i, *a) {
+                    let _ = self.core.forget(*i, low, now);
+                }
+            }
         }
         self.hid.tick(&self.core, now);
         for m in self.hid.take_mgmt() {
@@ -104,7 +117,15 @@ impl Daemon {
                 self.say(format!("reconnect list: {e}"));
             }
         }
-        for e in self.hid.take_events() {
+        self.audio.tick(now);
+        let mut events = self.hid.take_events();
+        for e in self.audio.take_events() {
+            if let HidEvent::Ready(i, a) = e {
+                self.core.is_a_speaker(i, a);
+            }
+            events.push(e);
+        }
+        for e in events {
             let line = hid_event_line(&e);
             self.say(line.clone());
             self.broadcast(&line);
@@ -113,7 +134,7 @@ impl Daemon {
 
     /// When [`Daemon::pump`] must run next even if nothing comes.
     pub fn deadline(&self) -> Option<u64> {
-        [self.core.next_deadline(), self.hid.next_deadline()].into_iter().flatten().min()
+        [self.core.next_deadline(), self.hid.next_deadline(), self.audio.next_deadline()].into_iter().flatten().min()
     }
 
     // ---- clients ----
@@ -213,8 +234,9 @@ impl Daemon {
             }
             Req::Devices(a) => {
                 let i = self.index(a)?;
-                for d in self.core.devices(i) {
-                    let input = self.hid.state(i, d.address).map_or("-", |s| s.word());
+                let all = self.core.devices(i);
+                for d in all.iter().filter(|d| !audio::is_twin(d, &all)) {
+                    let input = self.hid.state(i, d.address).or_else(|| self.audio.state(i, d.address)).map_or("-", |s| s.word());
                     let battery = self.hid.battery(i, d.address).map_or("-".into(), |b| b.to_string());
                     out.push(format!(
                         "device hci{i} {} {} {} paired={} saved={} connected={} input={input} battery={battery} rssi={} {}",
@@ -260,7 +282,16 @@ impl Daemon {
             }
             Req::Connect(addr, a) => {
                 let i = self.index(a)?;
-                self.hid.connect(i, addr, &self.core, now).map_err(|e| Refused("not-input", e.to_string()))?;
+                // a headset may be both: its buttons an input device, its sound a speaker
+                match self.audio.connect(i, addr, &self.core, now) {
+                    Ok(()) => {
+                        let _ = self.hid.connect(i, addr, &self.core, now);
+                    }
+                    Err(e) => self.hid.connect(i, addr, &self.core, now).map_err(|_| match self.core.device(i, addr) {
+                        Some(d) if d.paired && d.kind.group() == Group::Audio => Refused("low-energy", "paired by Low Energy, which carries no music: forget it, and pair it again in pairing mode".into()),
+                        _ => Refused("not-input", e.to_string()),
+                    })?,
+                }
             }
             Req::Disconnect(addr, a) => {
                 let i = self.index(a)?;

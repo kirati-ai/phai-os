@@ -38,11 +38,10 @@ fn every_file_in_assets_is_a_phai_icon() {
         read(&text, Kind::Mark).unwrap_or_else(|p| panic!("files/{n}: {p:?}"));
         assert!(phai_display::app_icon(n.trim_end_matches(".svg"), 48).is_some(), "files/{n} is in phai-display's table");
     }
-    for f in ["bamboo.svg", "bamboo-16.svg", "favicon.svg"] {
-        let text = std::fs::read_to_string(root.join("mark").join(f)).unwrap();
-        read(&text, Kind::Mark).unwrap_or_else(|p| panic!("mark/{f}: {p:?}"));
-    }
     let text = std::fs::read_to_string(root.join("mark/phai-os-logo.svg")).unwrap();
     read(&text, Kind::Logo).unwrap_or_else(|p| panic!("mark/phai-os-logo.svg: {p:?}"));
-    assert!(phai_display::app_icon("mark", 48).is_some() && phai_display::app_icon("mark", 24).is_some(), "the mark in 3D and flat");
+    let text = std::fs::read_to_string(root.join("mark/phai-os-mark.svg")).unwrap();
+    read(&text, Kind::Mark).unwrap_or_else(|p| panic!("mark/phai-os-mark.svg: {p:?}"));
+    assert!(phai_display::app_icon("logo", 128).is_some(), "the logo with light and shade");
+    assert!(phai_display::app_icon("mark", 48).is_some() && phai_display::app_icon("mark", 24).is_some(), "the mark, large and small");
 }

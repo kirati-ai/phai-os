@@ -44,6 +44,8 @@ pub enum Press {
     Shutdown,
     /// Off the open power menu: it closes, and is only that.
     MenuOff,
+    /// The Wi-Fi key: its card opened (login_wifi.rs).
+    Wifi,
 }
 
 /// The power key's menu for the page `l` on a `w` x `h` screen (login.phf's menu `power`): above the
@@ -70,23 +72,66 @@ pub fn area(w: i32, h: i32) -> Rect {
 }
 
 /// What the curtain shows.
-const CURTAIN: [&str; 5] = ["time", "date", "os_th", "os_en", "os_ver"];
+const CURTAIN: [&str; 6] = ["logo_large", "time", "date", "os_kernel", "os_th", "os_ver"];
 
-/// The date in Thai, as written formally: วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569.
-fn date_line(when: &When) -> String {
-    format!("วัน{}ที่ {} {} พ.ศ. {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year_be())
+/// The date as written formally, in the language chosen: วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569, or Thursday 10 December 2026.
+fn date_line(when: &When, english: bool) -> String {
+    if english {
+        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        return format!("{} {} {} {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year);
+    }
+    thai_digits(&format!("วัน{}ที่ {} {} พ.ศ. {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year_be()))
+}
+
+/// The time by the page's language: ๐๗:๐๕:๓๕ on the Thai one (the owner, 2026-12-28: "ถ้าภาษาไทย เอาเป็นเลขไทย").
+fn time_line(when: &When, english: bool) -> String {
+    let t = format!("{:02}:{:02}:{:02}", when.hour, when.minute, when.second);
+    if english { t } else { thai_digits(&t) }
+}
+
+fn thai_digits(s: &str) -> String {
+    s.chars().map(|c| c.to_digit(10).and_then(|d| char::from_u32('๐' as u32 + d)).unwrap_or(c)).collect()
+}
+
+/// The edition and its version, in both languages so (the owner, 2026-12-28: "Phai Server xxxxxx แบบนี้"): Phai Server 1.0.0.
+fn version_line(server: bool) -> String {
+    format!("Phai {} {}", if server { "Server" } else { "Desktop" }, shell::version())
+}
+
+/// The name of the kernel the machine runs on, "" when it is not known; it does not change while we run.
+fn kernel() -> &'static str {
+    static NAME: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| kernel_name(&std::fs::read_to_string("/proc/version").unwrap_or_default()))
+}
+
+/// The kernel's name from `/proc/version`'s words. Phai Kernel says "Linux version" too, for the programs that look for it, so
+/// its own name is asked first. Alpine is a distribution's name, not a kernel's: its kernel is Linux.
+fn kernel_name(version: &str) -> &'static str {
+    if version.contains("Phai Kernel ") {
+        "Phai Kernel"
+    } else if version.starts_with("Linux version ") {
+        "Linux Kernel"
+    } else {
+        ""
+    }
 }
 
 /// A moment for what does not show the time (where a press lands).
 const ANY_TIME: When = When { hour: 0, minute: 0, second: 0, weekday: 0, day: 1, month: 0, year: 2026 };
 
-/// The box that takes what is typed now: the office login name, or the password.
+/// The box that takes what is typed now: the office login name or the phone's code (shown as typed), or the password.
 fn field_id(l: &shell::Login) -> &'static str {
-    if l.step == Step::Name {
+    if matches!(l.step, Step::Name | Step::Code) {
         "name"
     } else {
         "password"
     }
+}
+
+/// Where the second key's pages stand on the login page ([`shell::Login::phone`]): a window's inside, in the middle.
+pub fn phone_place(w: i32, h: i32) -> Rect {
+    Rect::new((w - shell::SETUP_W) / 2, ((h - shell::SETUP_H + shell::title_h()) / 2).max(shell::title_h()), shell::SETUP_W, shell::SETUP_H)
 }
 
 /// The form's state for the page `l` at `when`, the keyboard typing Thai (`thai`) or English.
@@ -96,21 +141,23 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     // the time large above, as a phone's lock screen; the date in Thai under it
     // (the owner, 2026-12-10: "เวลา HH:MM:SS และด้านล่าง ภาษาไทย วันที่ เดือน พศ. และ ระบบปฏิบัติการไผ่",
     // "มีภาษาอังกฤษ Phai Operating System ver xxxx")
-    live.text.insert("time".into(), format!("{:02}:{:02}:{:02}", when.hour, when.minute, when.second));
-    live.text.insert("date".into(), date_line(when));
-    // and which edition (the owner: "และบอกด้วยว่า ไผ่ server หรือ desktop")
-    let (th, en) = if shell::server() { ("เซิร์ฟเวอร์", "Server") } else { ("เดสก์ท็อป", "Desktop") };
-    live.text.insert("os_th".into(), format!("ระบบปฏิบัติการไผ่ · {th}"));
-    // the English name as large as the Thai, the edition and its version on a line of their own
-    live.text.insert("os_en".into(), "Phai Operating System".into());
-    live.text.insert("os_ver".into(), format!("{en} v. {}", shell::version_shown()));
+    let english = phai_surface::words::language() == "en";
+    live.text.insert("time".into(), time_line(when, english));
+    live.text.insert("date".into(), date_line(when, english));
+    // the system's name, its edition and version under it, in the one language chosen (the owner, 2026-12-28)
+    live.text.insert("os_th".into(), if english { "Phai Operating System" } else { "ระบบปฏิบัติการไผ่" }.into());
+    live.text.insert("os_ver".into(), version_line(shell::server()));
     live.text.insert("who".into(), l.who.clone());
     live.menu = l.power_menu.clone();
     live.text.insert("asks".into(), l.asks());
     // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
     let field = field_id(l);
     live.hidden.insert(if field == "name" { "password" } else { "name" }.into());
-    live.edits.insert(field.into(), Edit::new(if field == "name" { l.typed.as_str() } else { l.password.as_str() }));
+    live.edits.insert(field.into(), Edit::new(match l.step {
+        Step::Name => l.typed.as_str(),
+        Step::Code => l.code.as_str(),
+        _ => l.password.as_str(),
+    }));
     live.focus = Some(field.into());
     if l.show {
         live.shown.insert("password".into());
@@ -134,6 +181,8 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     }
     if !l.note.is_empty() {
         live.text.insert(line.into(), l.note.clone());
+    } else if l.step == Step::Code {
+        live.text.insert(line.into(), if english { "Press Enter to confirm · Esc to start again" } else { "กด Enter เพื่อยืนยัน · Esc เริ่มใหม่" }.into());
     } else if l.changing {
         live.text.insert("hint".into(), "กด Enter เพื่อไปต่อ · Esc ยกเลิก · ~ สลับไทย/อังกฤษ".into());
     }
@@ -147,6 +196,9 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     } else {
         live.hidden.insert("people".into());
     }
+    if !l.wifi_here {
+        live.hidden.insert("wifi".into());
+    }
     // the curtain: only the time, the date and the system's name over the grove, no caret,
     // nothing to type in; the card up: the system's name gives it its room
     // the power key at the corner, on both editions (the Server's was hidden until 2026-12-19: "หน้า login
@@ -157,10 +209,20 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
             live.hidden.insert(c.id.to_string());
         }
         live.focus = None;
+        // the kernel the machine really runs on (the owner, 2026-12-28: Phai Kernel or Linux Kernel)
+        match l.kernel.unwrap_or_else(kernel) {
+            "" => {
+                live.hidden.insert("os_kernel".into());
+            }
+            name => {
+                live.text.insert("os_kernel".into(), name.into());
+            }
+        }
     } else {
         live.hidden.insert("os_th".into());
-        live.hidden.insert("os_en".into());
+        live.hidden.insert("os_kernel".into());
         live.hidden.insert("os_ver".into());
+        live.hidden.insert("logo_large".into());
     }
     live
 }
@@ -174,6 +236,10 @@ fn place_in(w: i32, h: i32, live: &Live, id: &str) -> Option<phai_surface::Rect>
 /// On a screen too short for all that is shown (the time, the date, the card, the people under it):
 /// the time, then the date, left out rather than anything drawn cut off.
 fn fit(w: i32, h: i32, live: &mut Live) {
+    // the logo over the card only where the screen has room for it: it never moves the card
+    if place_in(w, h, live, "logo").is_some_and(|r| r.y < EDGE) {
+        live.hidden.insert("logo".into());
+    }
     for id in ["time", "date"] {
         let places = FORM.layout_live(shell::to_surface(area_live(w, h, live)), live);
         let shown = FORM.controls.iter().zip(&places).filter(|(c, _)| !live.hidden.contains::<str>(&c.id));
@@ -194,8 +260,12 @@ const EDGE: i32 = 16;
 fn area_live(w: i32, h: i32, live: &Live) -> Rect {
     let base = area(w, h);
     let places = FORM.layout_live(shell::to_surface(base), live);
-    let shown = FORM.controls.iter().zip(&places).filter(|(c, _)| !live.hidden.contains::<str>(&c.id)).map(|(_, r)| (r.y, r.y + r.h));
+    let shown = FORM.controls.iter().zip(&places).filter(|(c, _)| !live.hidden.contains::<str>(&c.id) && c.id != "logo").map(|(_, r)| (r.y, r.y + r.h));
     let (top, bottom) = shown.fold((i32::MAX, i32::MIN), |(t, b), (y0, y1)| (t.min(y0), b.max(y1)));
+    // under the curtain: what it shows, as a group, in the middle of the screen
+    if live.hidden.contains("card") && bottom - top + 2 * EDGE <= h {
+        return Rect::new(base.x, base.y + (h - bottom - top) / 2, base.w, base.h);
+    }
     // nothing cut off: in the middle, as designed
     if top == i32::MAX || (top >= 0 && bottom <= h) {
         return base;
@@ -223,6 +293,10 @@ pub fn draw(p: &mut dyn Painter, w: i32, h: i32, l: &shell::Login, when: &When, 
     chosen_in_view(w, h, &mut live);
     let at = shell::to_surface(area_live(w, h, &live));
     phai_surface::draw(p, &FORM, at, &live, None);
+    // the Wi-Fi card, over the page
+    if let Some(c) = &l.wifi {
+        c.draw(p, w, h, thai);
+    }
     // the power key's menu, over the page
     if live.menu.is_some() {
         phai_surface::draw_over(p, &FORM, at, &live, None);
@@ -252,7 +326,7 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
             }
         }
     }
-    if l.step != Step::Name && place_in(w, h, &live, "password").is_some_and(|r| phai_surface::eye_rect(r).contains(x, y)) {
+    if field_id(l) == "password" && place_in(w, h, &live, "password").is_some_and(|r| phai_surface::eye_rect(r).contains(x, y)) {
         return Some(Press::Eye);
     }
     if l.choosing() {
@@ -269,6 +343,9 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
     let on = |id: &str| !live.hidden.contains(id) && place_in(w, h, &live, id).is_some_and(|r| r.contains(x, y));
     if on("power") {
         return Some(Press::Power);
+    }
+    if on("wifi") {
+        return Some(Press::Wifi);
     }
     // the card, and the people under it while they are shown, are the page's; the rest is away
     if on("card") || (l.choosing() && on("people")) {
@@ -290,6 +367,16 @@ pub fn menu_point(w: i32, h: i32, l: &mut shell::Login, x: i32, y: i32) -> bool 
 /// The field being typed in, on a `w` x `h` screen (the pointer is a text cursor over it).
 pub fn field(w: i32, h: i32, l: &shell::Login) -> Rect {
     place(w, h, l, field_id(l)).unwrap_or(Rect::new(0, 0, 0, 0))
+}
+
+/// The large glass of the page, which shows the moving grove through it frame by frame: the card, and the networks' when they are shown.
+pub fn glass(w: i32, h: i32, l: &shell::Login) -> Vec<Rect> {
+    let mut all = Vec::with_capacity(2);
+    all.extend(place(w, h, l, "card"));
+    if l.wifi.is_some() {
+        all.push(crate::login_wifi::area(w, h));
+    }
+    all
 }
 
 /// A control's place on a `w` x `h` screen for the page `l` (the preview, the tests).
@@ -327,6 +414,7 @@ mod tests {
             let mut up = live(&l, &ANY_TIME, true);
             fit(w, h, &mut up);
             assert!(up.hidden.contains("time") || place(w, h, &l, "time").unwrap().y >= 0, "{w}x{h}");
+            assert!(up.hidden.contains("logo") || place(w, h, &l, "logo").unwrap().y >= 0, "{w}x{h}: no half logo");
             // the people under the card whole too
             let people = place(w, h, &l, "people").unwrap();
             assert!(people.y >= 0 && people.bottom() <= h, "{w}x{h}: {people:?}");
@@ -360,22 +448,29 @@ mod tests {
     fn the_curtain_shows_the_time_alone() {
         let mut l = three();
         l.curtain = true;
+        l.kernel = Some("");
+        assert!(super::live(&l, &ANY_TIME, true).hidden.contains("os_kernel"), "a kernel not known has no name");
+        let names = ["Linux version 6.18.0-phai #1 Phai Kernel 0.1.0", "Linux version 6.18.70-0-lts (x@y) #1-Alpine SMP PREEMPT", "Linux version 6.8.0 #1 SMP", ""].map(kernel_name);
+        assert_eq!(names, ["Phai Kernel", "Linux Kernel", "Linux Kernel", ""]);
+        l.kernel = Some("Linux Kernel");
+        assert_eq!(super::live(&l, &ANY_TIME, true).text["os_kernel"], "Linux Kernel");
         let live = live(&l, &ANY_TIME, true);
         for id in CURTAIN {
             assert!(!live.hidden.contains(id), "{id} hidden under the curtain");
         }
         let at = When { hour: 9, minute: 5, second: 7, weekday: 4, day: 10, month: 11, year: 2026 };
         let shown = super::live(&l, &at, true);
-        assert_eq!(shown.text["time"], "09:05:07");
-        assert_eq!(shown.text["date"], "วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569");
-        assert_eq!(shown.text["os_th"], "ระบบปฏิบัติการไผ่ · เดสก์ท็อป");
-        assert_eq!(shown.text["os_en"], "Phai Operating System");
-        assert!(shown.text["os_ver"].starts_with("Desktop v. "), "{}", shown.text["os_ver"]);
-        // as large as the Thai name, the version on its own line under it
-        let font = |id: &str| FORM.controls.iter().find(|c| c.id == id).map(|c| (c.font_size, c.bounds)).unwrap();
-        let (th, en, ver) = (font("os_th"), font("os_en"), font("os_ver"));
-        assert_eq!(en.0, th.0);
-        assert!(ver.1[1] >= en.1[1] + en.1[3], "the version under the name");
+        assert_eq!(shown.text["time"], "๐๙:๐๕:๐๗");
+        assert_eq!(shown.text["date"], "วันพฤหัสบดีที่ ๑๐ ธันวาคม พ.ศ. ๒๕๖๙");
+        assert_eq!(shown.text["os_th"], "ระบบปฏิบัติการไผ่");
+        assert!(shown.text["os_ver"].starts_with("Phai Desktop "), "{}", shown.text["os_ver"]);
+        assert!(version_line(true).starts_with("Phai Server "));
+        // the group in the middle of the screen, a large one and a small one
+        for (w, h) in [(1280, 800), (1366, 768), (1920, 1080)] {
+            let (logo, ver) = (place(w, h, &l, "logo_large").unwrap(), place(w, h, &l, "os_ver").unwrap());
+            assert!((logo.y - (h - ver.bottom())).abs() <= 1, "{w}x{h}: {logo:?} {ver:?}");
+        }
+        assert_eq!((time_line(&at, true).as_str(), date_line(&at, true).as_str()), ("09:05:07", "Thursday 10 December 2026"));
         for id in ["card", "password", "who", "people"] {
             assert!(live.hidden.contains(id), "{id} shown under the curtain");
         }
@@ -383,7 +478,7 @@ mod tests {
         l.curtain = false;
         let up = super::live(&l, &ANY_TIME, true);
         assert!(!up.hidden.contains("card") && !up.hidden.contains("password"));
-        assert!(up.hidden.contains("os_th") && up.hidden.contains("os_en"), "the card has the room");
+        assert!(up.hidden.contains("os_th") && !up.hidden.contains("logo"), "the card has the name's room, the logo stays");
     }
 
     /// The page stands where shell.rs drew it: the card in the middle, 40 below it, the field in
@@ -483,6 +578,15 @@ mod tests {
         }
         assert!(lock.name_done() && lock.step == Step::Password && lock.chosen_name() == Some("admin"));
         assert!(lock.asks().contains("โปรแกรมที่เปิดอยู่ของ รุ่ง จะถูกปิด"), "{}", lock.asks());
+        // the phone's code: in the plain box, no eye over it, its own words under it
+        let mut code = home.clone();
+        code.must_code();
+        code.type_char('1');
+        let l = live(&code, &ANY_TIME, false);
+        assert!(l.hidden.contains("password") && !l.hidden.contains("name") && l.edits["name"].text == "1" && l.text["asks"].contains("6 หลัก"));
+        assert!(l.text.values().any(|t| t.contains("Esc เริ่มใหม่")));
+        let f = field(1280, 800, &code);
+        assert_eq!(hit(1280, 800, &code, f.right() - 12, f.y + f.h / 2), Some(Press::Field));
         let office = Page::of(vec![], "").with_other(Some("phai-office"));
         assert!(office.other() && office.step == Step::Name && office.asks().contains("phai-office"));
         // the corner's one key, on a Desktop, once the curtain is up; its menu above it, each row its

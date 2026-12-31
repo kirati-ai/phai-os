@@ -1,0 +1,19 @@
+[package]
+name = "phai-xserver"
+description = "Phai's own X server, in Xwayland's place: X11 programs on Phai's Wayland desktop. The core protocol and the extensions toolkits ask for, drawn by the processor, written from the protocol's documents"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-font = { path = "../phai-font" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-wayland = { path = "../phai-wayland" }
+phai-sys = { path = "../phai-sys" }
+
+[dev-dependencies]
+phai-x11 = { path = "../phai-x11" }
+phai-input = { path = "../phai-input" }

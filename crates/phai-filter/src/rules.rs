@@ -37,6 +37,9 @@ pub mod tcp {
 pub enum Dir {
     In,
     Out,
+    /// Through this machine, from one of its networks to another ([`crate::Filter::forward`]). Such a rule names the interface it
+    /// comes in by and nothing else; what no rule names is dropped.
+    Forward,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,6 +54,8 @@ pub enum Action {
     Drop,
     /// Dropped, and answered: a TCP RST, or ICMP / ICMPv6 port unreachable ([`crate::Filter::reject_reply`]).
     Reject,
+    /// Forwarded, and sent on with this machine's own address (RFC 3022's NAPT) when it leaves by another interface.
+    Masquerade,
 }
 
 /// An address and how many of its leading bits count. IPv4 addresses are the first 4 bytes, the rest zero.
@@ -171,6 +176,16 @@ impl Rule {
 
     /// Why the rule cannot be taken, if it cannot (docs/kernel-filter.md 3: what a rule may not say).
     pub fn check(&self) -> Result<(), &'static str> {
+        if self.dir == Dir::Forward {
+            if self.iface.is_none() || !matches!(self.action, Action::Accept | Action::Masquerade) {
+                return Err("a forward rule names an interface, and accepts or masquerades");
+            }
+            if *self != (Rule { iface: self.iface, ..Rule::new(self.dir, self.action) }) {
+                return Err("a forward rule names an interface and nothing else");
+            }
+        } else if self.action == Action::Masquerade {
+            return Err("masquerade is for packets sent on");
+        }
         if self.action == Action::Reject && self.dir != Dir::In {
             return Err("reject is for packets coming in");
         }
@@ -270,7 +285,7 @@ impl RuleSet {
         if self.rules.len() > MAX_RULES {
             return Err((self.rules.len(), "more rules than a set may hold"));
         }
-        if self.policy_in == Action::Reject || self.policy_out == Action::Reject {
+        if [self.policy_in, self.policy_out].iter().any(|p| !matches!(p, Action::Accept | Action::Drop)) {
             return Err((self.rules.len(), "a policy is accept or drop"));
         }
         for (i, r) in self.rules.iter().enumerate() {
@@ -285,7 +300,11 @@ impl RuleSet {
     }
 
     pub fn policy(&self, dir: Dir) -> Action {
-        if dir == Dir::In { self.policy_in } else { self.policy_out }
+        match dir {
+            Dir::In => self.policy_in,
+            Dir::Out => self.policy_out,
+            Dir::Forward => Action::Drop,
+        }
     }
 }
 
@@ -859,7 +878,7 @@ impl Plan {
         let mut count: [BTreeMap<K, u32>; 4] = Default::default();
         let mut shape_count: [BTreeMap<Shape, u32>; 4] = Default::default();
         let mut range_shape_count: [BTreeMap<Shape, u32>; 4] = Default::default();
-        for r in &set.rules {
+        for r in set.rules.iter().filter(|r| r.dir != Dir::Forward) {
             // Made here and again in pass 2: all of them kept would be more than the plan itself.
             let ks = kinds(r)?;
             if !may(ks.iter().map(Vec::len).sum::<usize>() * fams(r).len() * KEY_COST) {
@@ -888,7 +907,7 @@ impl Plan {
         let allowed: Vec<Vec<Shape>> = shape_count.iter().map(|m| commonest(m, MAX_SHAPES)).collect::<Option<_>>()?;
         let allowed_range: Vec<Vec<Shape>> = range_shape_count.iter().map(|m| commonest(m, MAX_RANGE_SHAPES)).collect::<Option<_>>()?;
         // pass 2: each rule under the kind whose fullest key is emptiest (ties: the order of `kinds`)
-        for (i, r) in set.rules.iter().enumerate() {
+        for (i, r) in set.rules.iter().enumerate().filter(|(_, r)| r.dir != Dir::Forward) {
             let ks = kinds(r)?;
             for f in fams(r) {
                 let at = dir_index(r.dir) + family_index(*f);

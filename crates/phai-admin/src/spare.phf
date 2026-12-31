@@ -1,0 +1,132 @@
+# รหัสกู้คืน (docs/phai-security-draft.md, ห0): ten codes to write down, each used once in place of the phone's when it is
+# lost; one of them is typed back before the pages open. A form for Phai OS, designed in Phai Studio, answered as plain
+# HTML by phaid (phai_surface::html); spare.rs fills it.
+format = 1
+
+[form]
+name = "Spare"
+title = "รหัสกู้คืน"
+size = [420, 560]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "รหัสกู้คืน 10 ชุด"
+class = "heading"
+bounds = [16, 12, 388, 36]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+bounds = [16, 52, 388, 24]
+image = "warning"
+visible = false
+
+[[control]]
+kind = "label"
+id = "why"
+text = "จดลงกระดาษเดี๋ยวนี้ หน้านี้แสดงครั้งเดียว มือถือหายต้องใช้รหัสนี้ ไม่มีทั้งสองอย่างจะเข้าหลังบ้านไม่ได้"
+class = "wrap"
+bounds = [16, 82, 388, 48]
+
+[[control]]
+kind = "label"
+id = "c1"
+text = ""
+class = "mono"
+bounds = [16, 140, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c2"
+text = ""
+class = "mono"
+bounds = [16, 170, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c3"
+text = ""
+class = "mono"
+bounds = [16, 200, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c4"
+text = ""
+class = "mono"
+bounds = [16, 230, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c5"
+text = ""
+class = "mono"
+bounds = [16, 260, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c6"
+text = ""
+class = "mono"
+bounds = [216, 140, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c7"
+text = ""
+class = "mono"
+bounds = [216, 170, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c8"
+text = ""
+class = "mono"
+bounds = [216, 200, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c9"
+text = ""
+class = "mono"
+bounds = [216, 230, 188, 26]
+
+[[control]]
+kind = "label"
+id = "c10"
+text = ""
+class = "mono"
+bounds = [216, 260, 188, 26]
+
+[[control]]
+kind = "label"
+id = "once"
+text = "ใช้ได้ชุดละครั้ง เก็บไว้คนละที่กับเครื่อง"
+class = "muted wrap"
+bounds = [16, 298, 388, 24]
+
+[[control]]
+kind = "label"
+id = "ask"
+text = "พิมพ์ชุดที่ {n} จากกระดาษที่จดไว้"
+class = "wrap"
+bounds = [16, 332, 388, 24]
+
+[[control]]
+kind = "edit"
+id = "typed"
+text = "เช่น K7QM-4XNP"
+bounds = [16, 360, 388, 32]
+
+[[control]]
+kind = "button"
+id = "confirm"
+text = "จดครบแล้ว"
+class = "primary"
+bounds = [16, 404, 180, 40]
+image = "key"
+on_click = "confirm"

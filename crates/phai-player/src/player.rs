@@ -12,17 +12,32 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::engine::{self, clock, Engine, Note};
+use crate::engine::{self, clock, Engine, Land, Note};
 use crate::player_ui::{clicked, PlayerEvents, FORM};
 use phai_ui::drawn::{Key, Order, Pointer, Program};
-use phai_surface::{Control, Dialog, Form, Live, Painter, Rect};
+use phai_surface::{Control, Dialog, Form, Live, Menu, MenuItem, Painter, Rect};
 use phai_video::subtitle::{self, Cue};
+use phai_sound::mix::MOST;
 use phai_video::Kind;
 
 /// Films whose place is remembered at most.
 pub const MOST_RESUME: usize = 200;
 /// The bars hide after this long without the pointer moving, in full screen.
 const BARS_FOR: Duration = Duration::from_secs(3);
+
+/// The volume of the slider's place (0 to 1): its middle is the film as it is, its end twice that. It stays at 100 % a little to
+/// each side, or nobody would find it again.
+fn slid_to(place: f32) -> f32 {
+    let v = place * MOST;
+    if (v - 1.0).abs() < 0.04 { 1.0 } else { v }
+}
+
+/// Whether the pointer, not moved for `still`, has rested in full screen (a slider being dragged is held, not resting).
+fn rests(full: bool, still: Duration, held: bool) -> bool {
+    full && !held && still > BARS_FOR
+}
+/// What is said by the menu bar goes after this long.
+const SAID_FOR: Duration = Duration::from_secs(8);
 
 /// Where the subtitles come from now.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +77,7 @@ impl Settings {
             for line in t.lines() {
                 let Some((k, v)) = line.split_once('=') else { continue };
                 match (k.trim(), v.trim()) {
-                    ("volume", v) => s.volume = v.parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0),
+                    ("volume", v) => s.volume = v.parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(0.8).clamp(0.0, MOST),
                     ("muted", v) => s.muted = v == "1",
                     ("subs_size", v) => s.subs_size = v.parse::<f32>().unwrap_or(26.0).clamp(12.0, 72.0),
                     _ => {}
@@ -105,8 +120,12 @@ impl Settings {
         self.resume.iter().find(|(p, _)| p == path).map(|(_, ns)| *ns).unwrap_or(0)
     }
 
-    /// `path` left off at `ns` of `len` (forgotten when near the start or played to the end).
+    /// `path` left off at `ns` of `len` (forgotten when near the start or played to the end). A film opens at its start, so
+    /// one only looked into again (its first five minutes) keeps the place it had.
     pub fn remember(&mut self, path: &Path, ns: u64, len: u64) {
+        if ns < 300_000_000_000 && self.resume_at(path) > ns {
+            return;
+        }
         self.resume.retain(|(p, _)| p != path);
         let near_end = len > 0 && ns + 30_000_000_000 > len;
         if ns > 10_000_000_000 && !near_end {
@@ -135,7 +154,15 @@ pub struct Player {
     held: Option<&'static str>,
     full: bool,
     moved_at: Instant,
+    /// The last press on the picture: a second one soon after, near it, is a double click.
+    pressed: Option<(i32, i32, Instant)>,
+    /// When the words by the time were said: they go after [`SAID_FOR`].
+    said: Option<Instant>,
+    /// Where the film playing had been left when it was opened from its start: gone to when asked, however long since.
+    left: u64,
     bars_always: bool,
+    /// The film is the desktop's to show, over the black drawn here.
+    by_desktop: bool,
     /// How the picture fills the screen: fitted, filled (cut), or at an aspect asked.
     pub aspect: Option<f32>,
     fill: bool,
@@ -145,6 +172,12 @@ pub struct Player {
     step: bool,
     saved_at: Instant,
     repeat: bool,
+    /// The film's slider is held: whether the film was playing, and the place still to be shown.
+    scrub: Option<(bool, Option<u64>)>,
+    /// The system was told to keep the screen on.
+    watched: bool,
+    /// On the person's bus: the keyboard's keys for films come by it, whatever window is in front.
+    keys: phai_dbus::media::Player,
 }
 
 /// What a film's file name says without its folder and kind (the window's title).
@@ -185,7 +218,11 @@ impl Player {
             held: None,
             full: false,
             moved_at: Instant::now(),
+            pressed: None,
+            said: None,
+            left: 0,
             bars_always: false,
+            by_desktop: false,
             aspect: None,
             fill: false,
             order: None,
@@ -193,24 +230,48 @@ impl Player {
             step: false,
             saved_at: Instant::now(),
             repeat: false,
+            scrub: None,
+            watched: false,
+            keys: phai_dbus::media::Player::start("phaiplayer", "วิดีโอไผ่ · Phai Video"),
         };
+        for (id, says) in [
+            ("back", "ย้อนหลัง 10 วินาที (ลูกศรซ้าย)"),
+            ("play", "เล่น (Space)"),
+            ("pause", "หยุดชั่วคราว (Space)"),
+            ("ahead", "ข้ามไป 10 วินาที (ลูกศรขวา)"),
+            ("subs", "คำบรรยายถัดไป (S)"),
+            ("mute", "ปิดเสียง (M)"),
+            ("muted", "เปิดเสียง (M)"),
+            ("volume", "ความดัง (100% คือเสียงเดิมของหนัง หมุนล้อเมาส์ก็ได้)"),
+            ("full", "เต็มจอ (F11 หรือดับเบิลคลิกที่ภาพ)"),
+            ("unfull", "ออกจากเต็มจอ (Esc หรือดับเบิลคลิกที่ภาพ)"),
+        ] {
+            p.live.set_tooltip(id, says);
+        }
         p.show();
         p
     }
 
     fn volume_heard(&self) -> f32 {
-        phai_sound::mix::volume(self.settings.volume, self.settings.muted)
+        phai_sound::mix::loud(self.settings.volume, self.settings.muted)
     }
 
-    /// Opens and plays `path` (where it was left off).
+    /// Opens and plays `path` from its start (the owner, 2026-12-28: a film opened again does not stay where it was last);
+    /// going on from there is the menu's.
     pub fn play_file(&mut self, path: &Path) {
+        self.play_from(path, 0);
+    }
+
+    fn play_from(&mut self, path: &Path, at: u64) {
         self.keep_place();
         self.engine = None;
+        self.scrub = None;
         self.file_cues = subtitle::Subtitles::new(Vec::new());
         self.subs = Subs::Off;
         self.subs_shift = 0;
         self.note = Some(format!("กำลังเปิด {}…", film_name(path)));
-        let at = self.settings.resume_at(path);
+        let left = self.settings.resume_at(path);
+        self.left = if at == 0 { left } else { 0 };
         let target = self.target_px(None);
         let opener: Option<engine::Opener> = if self.still {
             None
@@ -229,6 +290,8 @@ impl Player {
                 self.engine = Some(e);
                 if at > 0 {
                     self.say(format!("เล่นต่อจาก {}", clock(at)));
+                } else if left > 0 {
+                    self.say(format!("ค้างไว้ที่ {}", clock(left)));
                 }
             }
             Err(why) => self.note = Some(why),
@@ -256,8 +319,11 @@ impl Player {
         }
     }
 
+    /// Words by the menu bar, for a while; all of them in the tip when the room is too small.
     fn say(&mut self, words: String) {
+        self.live.set_tooltip("status", words.clone());
         self.live.text.insert("status".into(), words);
+        self.said = Some(Instant::now());
     }
 
     /// Where the film is kept, for next time.
@@ -281,7 +347,13 @@ impl Player {
     }
 
     fn bars_hidden(&self) -> bool {
-        self.full && !self.bars_always && self.moved_at.elapsed() > BARS_FOR && self.held.is_none()
+        !self.bars_always && self.pointer_rests()
+    }
+
+    /// The pointer has rested in full screen: it is not shown over the film until it moves (also while the bars are
+    /// kept always shown).
+    fn pointer_rests(&self) -> bool {
+        rests(self.full, self.moved_at.elapsed(), self.held.is_some())
     }
 
     /// The picture's place in units, and its size in the screen's pixels.
@@ -301,9 +373,65 @@ impl Player {
         self.engine.as_ref()?.info.film_size()
     }
 
+    /// How the film stands told to whoever asks on the person's bus, and what the keyboard's keys asked of it done.
+    fn media_keys(&mut self) -> bool {
+        use phai_dbus::media::{Press, State, Status};
+        let mut any = false;
+        while let Some(p) = self.keys.asked() {
+            any = true;
+            match p {
+                Press::PlayPause | Press::Play | Press::Pause => self.play_pause(),
+                Press::Stop => self.stop_film(),
+                // a film stands alone: back and on in it, as the buttons beside play do
+                Press::Next => self.jump(10),
+                Press::Previous => self.jump(-10),
+            }
+        }
+        let status = match (&self.engine, self.playing()) {
+            (None, _) => Status::Stopped,
+            (_, true) => Status::Playing,
+            _ => Status::Paused,
+        };
+        let title = self.engine.as_ref().and_then(|e| std::path::Path::new(&e.info.path).file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default();
+        self.keys.tell(State { status, title, next: self.engine.is_some(), previous: self.engine.is_some(), ..State::default() });
+        any
+    }
+
+    /// Whether the film plays; while its slider is held, whether it will.
+    fn playing(&self) -> bool {
+        match (&self.scrub, &self.engine) {
+            (Some((was, _)), Some(_)) => *was,
+            (_, e) => e.as_ref().is_some_and(|e| !e.paused()),
+        }
+    }
+
+    /// The film's slider at `at`: its picture is shown while it is held, the next place asked for only when the last
+    /// has come (a decoder is never given more than one jump at a time); let go, the film goes on from there.
+    fn scrub_to(&mut self, at: u64, done: bool) {
+        let Some(e) = &mut self.engine else {
+            self.scrub = None;
+            return;
+        };
+        let was = self.scrub.map_or(!e.paused(), |s| s.0);
+        if done {
+            self.scrub = None;
+            e.seek_as(at, Land::Key);
+            e.set_paused(!was);
+            return;
+        }
+        if !e.paused() {
+            e.set_paused(true);
+        }
+        let ready = e.arrived();
+        if ready {
+            e.seek_as(at, Land::Key);
+        }
+        self.scrub = Some((was, (!ready).then_some(at)));
+    }
+
     /// The form's words and what shows, from the state.
     pub fn show(&mut self) {
-        let playing = self.engine.as_ref().is_some_and(|e| !e.paused());
+        let playing = self.playing();
         let has = self.engine.is_some();
         let mut hidden: Vec<&str> = Vec::new();
         hidden.push(if playing { "play" } else { "pause" });
@@ -313,17 +441,18 @@ impl Player {
             hidden.extend(["welcome", "welcome_title", "welcome_note", "open"]);
         }
         if self.bars_hidden() {
-            hidden.extend(["menubar", "seek", "time_at", "time_len", "stop", "back", "play", "pause", "ahead", "status", "speed", "subs", "mute", "muted", "volume", "full", "unfull"]);
+            hidden.extend(["menubar", "seek", "time_at", "time_len", "back", "play", "pause", "ahead", "status", "speed", "subs", "mute", "muted", "volume", "volume_at", "full", "unfull"]);
         }
         self.live.hidden = hidden.into_iter().map(String::from).collect();
-        for id in ["seek", "back", "ahead", "stop", "play", "pause", "subs"] {
+        for id in ["seek", "back", "ahead", "play", "pause", "subs"] {
             if has {
                 self.live.off.remove(id);
             } else {
                 self.live.off.insert(id.into());
             }
         }
-        self.live.value.insert("volume".into(), self.settings.volume);
+        self.live.value.insert("volume".into(), self.settings.volume / MOST);
+        self.live.text.insert("volume_at".into(), if self.settings.muted { "ปิด".into() } else { format!("{}%", percent(self.settings.volume)) });
         let speed = self.engine.as_ref().map(|e| e.speed()).unwrap_or(1.0);
         self.live.text.insert("speed".into(), if (speed - 1.0).abs() < 1e-6 { String::new() } else { format!("ความเร็ว {speed:.2}x") });
         self.times();
@@ -352,6 +481,7 @@ impl Player {
     pub fn stop_film(&mut self) {
         self.keep_place();
         self.engine = None;
+        self.scrub = None;
         self.file_cues = subtitle::Subtitles::new(Vec::new());
         self.note = None;
         self.live.text.insert("status".into(), String::new());
@@ -360,8 +490,9 @@ impl Player {
 
     pub fn jump(&mut self, by_s: i64) {
         if let Some(e) = &mut self.engine {
-            let at = (e.position() as i64 + by_s * 1_000_000_000).max(0) as u64;
-            e.seek(at);
+            let here = e.position();
+            let at = (here as i64 + by_s * 1_000_000_000).max(0) as u64;
+            e.seek_as(at, Land::From(here));
         }
         self.times();
     }
@@ -374,7 +505,7 @@ impl Player {
     }
 
     fn set_volume(&mut self, v: f32) {
-        self.settings.volume = v.clamp(0.0, 1.0);
+        self.settings.volume = v.clamp(0.0, MOST);
         if self.settings.volume > 0.0 {
             self.settings.muted = false;
         }
@@ -382,8 +513,12 @@ impl Player {
         if let Some(e) = &self.engine {
             e.set_volume(heard);
         }
-        self.say(format!("เสียง {}%", (self.settings.volume * 100.0).round()));
+        self.say(format!("ความดัง {}%", percent(self.settings.volume)));
         self.show();
+    }
+
+    fn menu_now(&self) -> MenuNow {
+        MenuNow { film: self.engine.is_some(), playing: self.playing(), full: self.full, muted: self.settings.muted, fill: self.fill, aspect: self.aspect, repeat: self.repeat, left: self.left, volume: self.settings.volume }
     }
 
     fn toggle_mute(&mut self) {
@@ -395,7 +530,7 @@ impl Player {
         self.show();
     }
 
-    fn toggle_full(&mut self) {
+    pub fn toggle_full(&mut self) {
         self.full = !self.full;
         self.moved_at = Instant::now();
         self.order = Some(Order::Fullscreen);
@@ -520,14 +655,91 @@ pub fn track_words(t: &phai_video::Track) -> String {
     w
 }
 
+/// The left button, as evdev numbers it.
+const LEFT_BUTTON: u32 = 0x110;
+
+/// What the picture's own menu goes by.
+#[derive(Clone, Copy, Default)]
+struct MenuNow {
+    film: bool,
+    playing: bool,
+    full: bool,
+    muted: bool,
+    fill: bool,
+    aspect: Option<f32>,
+    repeat: bool,
+    left: u64,
+    volume: f32,
+}
+
+/// The loudness a row of the menu sets (`loud_150`: one and a half times the film's own).
+fn loudness(id: &str) -> Option<f32> {
+    id.strip_prefix("loud_")?.parse::<u8>().ok().map(|p| (p as f32 / 100.0).min(MOST))
+}
+
+/// The loudness in a hundredth's steps, as people are told it.
+fn percent(v: f32) -> u32 {
+    (v * 100.0).round() as u32
+}
+
+impl MenuNow {
+    /// A row of the menu bar's: its words stay, only marked when it is what is in force.
+    fn marked(&self, r: MenuItem) -> MenuItem {
+        let checked = self.row(r.clone()).checked;
+        MenuItem { checked, ..r }
+    }
+
+    /// The rows of a menu as they stand now, those of a group (`in_audio`: the menu `audio`) beside its row.
+    fn rows(&self, rows: Vec<MenuItem>) -> Vec<MenuItem> {
+        let group = |r: &MenuItem| r.id.strip_prefix("in_").and_then(|n| crate::player_ui::menu_named(n, false));
+        rows.into_iter()
+            .filter(|r| r.id != "recent" || self.left > 0)
+            .map(|r| match group(&r) {
+                Some(more) => r.sub(more.into_iter().map(|m| self.row(m)).collect()),
+                None => self.row(r),
+            })
+            .collect()
+    }
+
+    /// A row of the menu: what it would do now, the picture's shape in force marked, what needs a film off without one.
+    fn row(&self, mut r: MenuItem) -> MenuItem {
+        let mut say = |words: &str, icon: &str| (r.words, r.icon) = (words.into(), icon.into());
+        match r.id.as_str() {
+            "play_pause" if self.playing => say("หยุดชั่วคราว", "pause"),
+            "fullscreen_menu" if self.full => say("ออกจากเต็มจอ", "fullscreen-exit"),
+            "recent" => say(&format!("ดูต่อจาก {}", clock(self.left)), "clock"),
+            "mute_menu" if self.muted => say("เปิดเสียง", "sound"),
+            _ => {}
+        }
+        let is = |a: f32| self.aspect.is_some_and(|b| (a - b).abs() < 1e-6);
+        r.checked = match r.id.as_str() {
+            "fit_window" => self.aspect.is_none() && !self.fill,
+            "fill_window" => self.fill,
+            "aspect_16_9" => is(16.0 / 9.0),
+            "aspect_4_3" => is(4.0 / 3.0),
+            "repeat_menu" => self.repeat,
+            id => !self.muted && loudness(id).is_some_and(|v| percent(v) == percent(self.volume)),
+        };
+        r.off = !self.film && !matches!(r.id.as_str(), "" | "open_file" | "fullscreen_menu" | "mute_menu" | "volume_down" | "volume_up" | "repeat_menu" | "quit") && loudness(&r.id).is_none();
+        r
+    }
+}
+
+/// Whether a press at `at` (`None`: not on the picture) is the second of a double click; the third begins anew.
+fn again(last: &mut Option<(i32, i32, Instant)>, at: Option<(i32, i32)>, now: Instant) -> bool {
+    let was = last.take();
+    let Some((x, y)) = at else { return false };
+    if was.is_some_and(|(a, b, t)| (a - x).abs() <= 6 && (b - y).abs() <= 6 && now.saturating_duration_since(t) <= phai_ui::sys::double_click_time()) {
+        return true;
+    }
+    *last = Some((x, y, now));
+    false
+}
+
 impl PlayerEvents for Player {
     fn open_file(&mut self, _sender: &Control) {
         self.picking_subs = false;
         self.order = Some(Order::PickFiles { many: false });
-    }
-
-    fn stop(&mut self, _sender: &Control) {
-        self.stop_film();
     }
 
     fn back(&mut self, _sender: &Control) {
@@ -576,8 +788,21 @@ impl Program for Player {
         self.engine.as_ref().map(|e| format!("{} · วิดีโอไผ่", film_name(&e.info.path)))
     }
 
+    /// A menu of the menu bar, with what is in force now marked.
     fn menu_named(&self, name: &str) -> Option<Vec<phai_surface::MenuItem>> {
-        crate::player_ui::menu_named(name, false)
+        let now = self.menu_now();
+        Some(crate::player_ui::menu_named(name, false)?.into_iter().map(|r| now.marked(r)).collect())
+    }
+
+    /// The right button on the picture: what is done most, as it stands now.
+    fn context(&mut self, on: Option<&str>, x: i32, y: i32) -> bool {
+        // on none: the bars are away and the picture is all of the window
+        if !matches!(on, None | Some("screen")) {
+            return false;
+        }
+        let Some(rows) = crate::player_ui::menu_named("picture", false) else { return false };
+        self.live.menu = Some(Menu::new(self.menu_now().rows(rows), x, y));
+        true
     }
 
     fn menu(&mut self, id: &str) {
@@ -591,8 +816,15 @@ impl Program for Player {
                 self.order = Some(Order::PickFiles { many: false });
             }
             "recent" => {
-                if let Some((p, _)) = self.settings.resume.first().cloned() {
-                    self.play_file(&p);
+                // the film playing first, else the one seen last
+                self.keep_place();
+                let playing = self.engine.as_ref().map(|e| e.info.path.clone()).filter(|p| self.settings.resume_at(p) > 0);
+                if let (Some(e), 1..) = (&mut self.engine, self.left) {
+                    e.seek_as(self.left, Land::Key);
+                    self.say(format!("เล่นต่อจาก {}", clock(self.left)));
+                } else if let Some(p) = playing.or_else(|| self.settings.resume.first().map(|r| r.0.clone())) {
+                    let at = self.settings.resume_at(&p);
+                    self.play_from(&p, at);
                 } else {
                     self.say("ยังไม่มีไฟล์ที่ดูค้างไว้".into());
                 }
@@ -654,6 +886,7 @@ impl Program for Player {
             "mute_menu" => self.toggle_mute(),
             "volume_down" => self.set_volume(self.settings.volume - 0.05),
             "volume_up" => self.set_volume(self.settings.volume + 0.05),
+            loud if loudness(loud).is_some() => self.set_volume(loudness(loud).unwrap_or(1.0)),
             "audio_next" => self.audio_next(),
             "subs_next" => self.subs_next(),
             "subs_off" => self.choose_subs(Subs::Off),
@@ -728,21 +961,38 @@ impl Program for Player {
         self.order.take()
     }
 
+    fn full_screen(&mut self, on: bool) {
+        self.full = on;
+        self.moved_at = Instant::now();
+        self.pressed = None;
+        self.show();
+    }
+
+    fn full_row(&self) -> Option<&str> {
+        (self.full && !self.bars_hidden()).then_some("menubar")
+    }
+
+    fn cursor(&self, _x: i32, _y: i32) -> Option<phai_surface::Cursor> {
+        self.pointer_rests().then_some(phai_surface::Cursor::None)
+    }
+
     fn pointer(&mut self, p: Pointer) -> bool {
         let hidden_before = self.bars_hidden();
         self.moved_at = Instant::now();
         let mut changed = hidden_before;
         match p {
-            Pointer::Down(x, y, _) => {
+            Pointer::Down(x, y, button) => {
                 if let Some((c, v)) = FORM.slide(self.area, &mut self.live, x, y, None) {
                     let id = c.id;
                     self.held = Some(id);
                     self.slid(id, v, false);
                     return true;
                 }
-                // a double click on the picture: full screen (as Windows' players)
-                if self.screen().contains(x, y) && self.engine.is_some() {
-                    return changed;
+                // a double click on the picture: full screen and back (as Windows' players)
+                let on_it = button == LEFT_BUTTON && self.engine.is_some() && self.screen().contains(x, y) && FORM.hit_any(self.area, &self.live, x, y).is_none_or(|c| c.id == "screen");
+                if again(&mut self.pressed, on_it.then_some((x, y)), Instant::now()) {
+                    self.toggle_full();
+                    return true;
                 }
             }
             Pointer::Move(x, y) => {
@@ -773,6 +1023,23 @@ impl Program for Player {
         changed
     }
 
+    /// The film for the desktop to show, when nothing of the player's lies over it: no menu, no word, no subtitle, and all of it in
+    /// the window.
+    fn film(&mut self, area: Rect, under: bool) -> Option<phai_ui::drawn::film::Film> {
+        self.area = area;
+        let (place, _, _) = self.picture_place(self.film_size());
+        let s = self.screen();
+        let inside = place.x >= s.x && place.y >= s.y && place.right() <= s.right() && place.bottom() <= s.bottom();
+        let free = !under && inside && self.note.is_none() && self.cues_now().is_empty();
+        let film = self.engine.as_ref().and_then(|e| {
+            e.set_raw(free);
+            let f = e.shown.as_ref().filter(|f| f.raw && free)?;
+            Some(phai_ui::drawn::film::Film { w: f.w, h: f.h, bytes: f.px.clone(), number: f.number, place })
+        });
+        self.by_desktop = film.is_some();
+        film
+    }
+
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
         self.area = area;
         let screen = self.screen();
@@ -783,12 +1050,13 @@ impl Program for Player {
         p.fill(screen, 0xFF00_0000);
         let film = self.film_size();
         let (dest, w, h) = self.picture_place(film);
-        if let Some(e) = &self.engine {
+        if let Some(e) = &mut self.engine {
             e.set_target(w, h);
-            if let Some(f) = &e.shown {
+            if let Some(f) = e.shown.as_mut().filter(|_| !self.by_desktop) {
+                f.drawn(w, h);
                 // made at the screen's pixels for this place: copied straight in; made for
                 // another size (the window just changed): scaled into it until the next frame
-                p.image(&f.rgba, f.w, f.h, dest);
+                p.image(&f.px, f.w, f.h, dest);
             }
         }
         // what it is doing, or why not, in the middle
@@ -812,17 +1080,32 @@ impl Program for Player {
         }
     }
 
+    /// Never drawn for its own sake: [`Player::tick`] is asked 60 times a second and says when there is a new picture. A film playing
+    /// said so here, and the same picture was gone over again between its 24 a second.
     fn busy(&self) -> bool {
-        self.engine.as_ref().is_some_and(|e| !e.paused())
+        false
     }
 
     fn tick(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.media_keys();
         let mut notes = Vec::new();
         if let Some(e) = &mut self.engine {
             let step = std::mem::take(&mut self.step);
             changed |= e.tick(step);
             notes = e.notes();
+            // the slider went on while the last place was on its way
+            if let Some((was, Some(at))) = self.scrub {
+                if e.arrived() {
+                    e.seek_as(at, Land::Key);
+                    self.scrub = Some((was, None));
+                }
+            }
+        }
+        if self.said.is_some_and(|t| t.elapsed() >= SAID_FOR) {
+            self.said = None;
+            self.live.text.insert("status".into(), String::new());
+            self.live.set_tooltip("status", "");
+            changed = true;
         }
         for n in notes {
             let (Note::NoPicture(w) | Note::NoSound(w) | Note::Damaged(w)) = n;
@@ -858,12 +1141,19 @@ impl Program for Player {
         if self.saved_at.elapsed() > Duration::from_secs(30) && self.engine.as_ref().is_some_and(|e| !e.paused()) {
             self.keep_place();
         }
+        // the screen stays on and unlocked while a film plays (a sound alone lets it go dark)
+        let watched = self.playing() && self.film_size().is_some();
+        if watched != self.watched {
+            self.watched = watched;
+            phai_ui::sys::keep_awake(watched);
+        }
         changed
     }
 
     fn closing(&mut self) {
         self.keep_place();
         self.engine = None;
+        self.scrub = None;
     }
 }
 
@@ -871,14 +1161,12 @@ impl Player {
     /// A slider moved (`done`: let go).
     fn slid(&mut self, id: &str, v: f32, done: bool) {
         match id {
-            "volume" => self.set_volume(v),
+            "volume" => self.set_volume(slid_to(v)),
             "seek" => {
                 let len = self.engine.as_ref().map(|e| e.info.duration_ns).unwrap_or(0);
                 let at = (v as f64 * len as f64) as u64;
                 self.live.text.insert("time_at".into(), clock(at));
-                if done {
-                    self.seek_to(at);
-                }
+                self.scrub_to(at, done);
             }
             _ => {}
         }
@@ -888,6 +1176,79 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pictures_menu_says_what_it_would_do() {
+        let rows = |now: MenuNow| now.rows(crate::player_ui::menu_named("picture", false).unwrap()).into_iter().flat_map(|r| [vec![r.clone()], r.sub.clone()].concat()).collect::<Vec<_>>();
+        let get = |v: &[MenuItem], id: &str| v.iter().find(|r| r.id == id).cloned().unwrap();
+        let v = rows(MenuNow { film: true, playing: true, full: true, muted: true, ..Default::default() });
+        assert_eq!(["play_pause", "fullscreen_menu", "mute_menu"].map(|i| get(&v, i).words), ["หยุดชั่วคราว", "ออกจากเต็มจอ", "เปิดเสียง"]);
+        assert!(v.iter().all(|r| !r.off) && get(&v, "fit_window").checked);
+        let v = rows(MenuNow { film: true, aspect: Some(16.0 / 9.0), ..Default::default() });
+        assert_eq!(v.iter().filter(|r| r.checked).map(|r| r.id.as_str()).collect::<Vec<_>>(), ["aspect_16_9"]);
+        assert_eq!(get(&v, "play_pause").words, "เล่น");
+        assert!(!v.iter().any(|r| r.id == "recent"), "nothing left off");
+        let v = rows(MenuNow { film: true, left: 4_824_000_000_000, ..Default::default() });
+        assert_eq!(get(&v, "recent").words, "ดูต่อจาก 1:20:24");
+        let v = rows(MenuNow::default());
+        assert!(get(&v, "back_10").off && get(&v, "info").off && !get(&v, "open_file").off && !get(&v, "quit").off, "no film");
+        assert!(!v.iter().any(|r| r.id.starts_with("in_") && r.sub.is_empty()), "every group has its rows");
+    }
+
+    #[test]
+    fn the_pointer_hides_only_at_rest_in_full_screen() {
+        let (short, long) = (BARS_FOR, BARS_FOR + Duration::from_millis(1));
+        assert!(rests(true, long, false));
+        assert!(!rests(true, short, false), "just moved");
+        assert!(!rests(false, long, false), "in a window it stays");
+        assert!(!rests(true, long, true), "a slider is being dragged");
+    }
+
+    #[test]
+    fn the_volume_goes_past_a_hundred_and_is_kept() {
+        assert_eq!((slid_to(0.0), slid_to(0.5), slid_to(0.51), slid_to(1.0)), (0.0, 1.0, 1.0, MOST));
+        assert_eq!(slid_to(0.25), 0.5);
+    }
+
+    #[test]
+    fn the_loudness_is_chosen_in_the_sound_menu_and_said_beside_its_slider() {
+        let mut p = Player::open(std::env::temp_dir().join("phai-player-no-such-home"));
+        p.still = true;
+        let marked = |p: &Player| Program::menu_named(p, "audio").unwrap().into_iter().filter(|r| r.checked).map(|r| r.id).collect::<Vec<_>>();
+        for (id, v, says) in [("loud_50", 0.5, "50%"), ("loud_100", 1.0, "100%"), ("loud_150", 1.5, "150%"), ("loud_200", MOST, "200%")] {
+            p.menu(id);
+            assert_eq!((p.settings.volume, p.live.text["volume_at"].as_str()), (v, says));
+            assert_eq!(marked(&p), [id]);
+        }
+        p.menu("volume_down");
+        assert_eq!((p.live.text["volume_at"].as_str(), marked(&p).len()), ("195%", 0), "between two rows none is marked");
+        p.menu("mute_menu");
+        assert_eq!(p.live.text["volume_at"], "ปิด");
+        p.menu("loud_200");
+        assert!(!p.settings.muted && marked(&p) == ["loud_200"], "chosen while muted: heard");
+        // beside the picture's own menu too, with no film open
+        let own = MenuNow { volume: 1.0, ..Default::default() }.rows(crate::player_ui::menu_named("picture", false).unwrap());
+        let loud = own.iter().flat_map(|r| r.sub.iter()).find(|r| r.id == "loud_100").unwrap();
+        assert!(loud.checked && !loud.off);
+        assert_eq!((loudness("loud_900"), loudness("loud_"), loudness("volume_up")), (None, None, None));
+        // room for its words, and none over another
+        let r = |id| FORM.rect_live(p.area, &p.live, id).unwrap();
+        assert!(r("time_len").right() <= r("subs").x && r("volume").right() <= r("volume_at").x && r("volume_at").right() <= r("full").x);
+    }
+
+    #[test]
+    fn two_presses_on_the_picture_are_a_double_click() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut p = None;
+        assert!(!again(&mut p, Some((100, 100)), t));
+        assert!(again(&mut p, Some((103, 98)), t + ms(150)));
+        assert!(!again(&mut p, Some((103, 98)), t + ms(300)), "a third is not another one");
+        assert!(!again(&mut p, Some((300, 98)), t + ms(400)), "elsewhere");
+        assert!(!again(&mut p, Some((300, 98)), t + ms(5000)), "much later");
+        assert!(!again(&mut p, None, t + ms(5100)), "on a button");
+        assert!(!again(&mut p, Some((300, 98)), t + ms(5200)));
+    }
 
     #[test]
     fn a_film_is_placed_fitted_filled_or_at_an_aspect() {
@@ -913,6 +1274,10 @@ mod tests {
         assert_eq!(s.resume_at(p), 0, "near the start: not kept");
         s.remember(p, 600_000_000_000, 7_200_000_000_000);
         assert_eq!(s.resume_at(p), 600_000_000_000);
+        s.remember(p, 20_000_000_000, 7_200_000_000_000);
+        assert_eq!(s.resume_at(p), 600_000_000_000, "opened again and only looked into: the place stays");
+        s.remember(p, 301_000_000_000, 7_200_000_000_000);
+        assert_eq!(s.resume_at(p), 301_000_000_000, "watched anew: the new place");
         s.remember(p, 7_190_000_000_000, 7_200_000_000_000);
         assert_eq!(s.resume_at(p), 0, "near the end: forgotten");
         for i in 0..(MOST_RESUME + 50) {

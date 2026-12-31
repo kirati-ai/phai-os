@@ -1184,6 +1184,10 @@ impl Program for Sql {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::sql_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

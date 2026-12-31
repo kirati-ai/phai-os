@@ -11,11 +11,11 @@
 //! their struct; PREPARE and DROP nothing; PAUSE the number itself (1 hold, 0 go on), although its
 //! request number carries an int's size: an address there always reads as "hold".
 //!
-//! Only for a machine with no sound server: on Phai Desktop PipeWire holds the card (and this
-//! says the card is busy).
+//! [`Card`] is for a program that plays alone, on a machine with no sound server. [`Out`] and [`In`] are for the
+//! sound server (phai-mixer), which never waits on a card: it writes what the card has room for and reads what came.
 
 #[cfg(target_os = "linux")]
-pub use linux::Card;
+pub use linux::{Card, In, Out};
 
 #[cfg(not(target_os = "linux"))]
 pub struct Card;
@@ -67,6 +67,8 @@ pub mod abi {
     pub const DELAY: u64 = ioc(2, 0x21, 8);
     /// _IOW('A', 0x50, struct snd_xferi): result, buffer, frames (8 bytes each).
     pub const WRITEI_FRAMES: u64 = ioc(1, 0x50, 24);
+    /// _IOR('A', 0x51, struct snd_xferi).
+    pub const READI_FRAMES: u64 = ioc(2, 0x51, 24);
 
     /// The parameters (SNDRV_PCM_HW_PARAM_*): three masks, then intervals from 8.
     pub const ACCESS: usize = 0;
@@ -78,6 +80,7 @@ pub mod abi {
     pub const RATE: usize = 11;
     pub const PERIOD_TIME: usize = 12;
     pub const BUFFER_TIME: usize = 16;
+    pub const BUFFER_SIZE: usize = 17;
     /// SNDRV_PCM_ACCESS_RW_INTERLEAVED, SNDRV_PCM_FORMAT_S16_LE.
     pub const RW_INTERLEAVED: u32 = 3;
     pub const S16_LE: u32 = 2;
@@ -143,10 +146,19 @@ pub mod abi {
     /// The card's playback devices in /proc/asound/pcm's lines ("00-00: id : name : playback 1 :
     /// capture 1"): (card, device, name), in order.
     pub fn outputs(pcm: &str) -> Vec<(u32, u32, String)> {
+        devices(pcm, "playback")
+    }
+
+    /// The same for what records.
+    pub fn inputs(pcm: &str) -> Vec<(u32, u32, String)> {
+        devices(pcm, "capture")
+    }
+
+    fn devices(pcm: &str, does: &str) -> Vec<(u32, u32, String)> {
         pcm.lines()
             .filter_map(|l| {
                 let f: Vec<&str> = l.split(" : ").collect();
-                if !f.iter().any(|x| x.trim().starts_with("playback")) {
+                if !f.iter().skip(1).any(|x| x.trim().starts_with(does)) {
                     return None;
                 }
                 let (cd, _) = f.first()?.split_once(": ")?;
@@ -191,10 +203,22 @@ const NAP: std::time::Duration = std::time::Duration::from_millis(4);
 /// Naps with nothing taken before a card counts as stopped: 5 seconds, more than any buffer asked for.
 const NAPS: u32 = 1250;
 
+/// What came of one go at a card that is never waited for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moved {
+    /// So many frames (0: it is full, or has nothing yet).
+    Frames(usize),
+    /// It had run dry, or the machine slept: ready again, nothing moved.
+    Broken,
+}
+
 /// A device whose parameters are set.
 struct Playing<P> {
     f: P,
     rate: u32,
+    channels: u32,
+    /// Frames its buffer holds (0: the card did not say).
+    buffer: u32,
     can_pause: bool,
     held: bool,
 }
@@ -202,6 +226,15 @@ struct Playing<P> {
 impl<P: Pcm> Playing<P> {
     /// 16-bit stereo at `rate`, or the nearest the card has.
     fn new(f: P, rate: u32) -> Result<Self, String> {
+        let p = Self::with(f, rate, 2)?;
+        if p.channels != 2 {
+            return Err("การ์ดเสียงไม่มีสองช่องเสียง".into());
+        }
+        Ok(p)
+    }
+
+    /// 16 bits, `channels` and `rate` or the nearest the card has.
+    fn with(f: P, rate: u32, channels: u32) -> Result<Self, String> {
         use abi::*;
         // what the card can do
         let mut p = any();
@@ -209,18 +242,15 @@ impl<P: Pcm> Playing<P> {
         only(&mut p, FORMAT, S16_LE);
         f.call(HW_REFINE, Arg::Mem(&mut p)).map_err(|e| format!("การ์ดเสียงเล่น 16 บิตแบบนี้ไม่ได้: {e}"))?;
         let (cmin, cmax) = range(&p, CHANNELS);
-        let ch = 2u32.clamp(cmin, cmax.max(cmin));
-        if ch != 2 {
-            return Err("การ์ดเสียงไม่มีสองช่องเสียง".into());
-        }
+        let ch = channels.clamp(cmin, cmax.max(cmin)).clamp(1, 32);
         let (rmin, rmax) = range(&p, RATE);
         let r = rate.clamp(rmin, rmax.max(rmin));
         // set: then a buffer of 100-250 ms in periods of 10-50 ms (left to the card if it cannot)
         let mut want = p;
-        set_range(&mut want, CHANNELS, 2, 2);
+        set_range(&mut want, CHANNELS, ch, ch);
         set_range(&mut want, RATE, r, r);
         set_range(&mut want, SAMPLE_BITS, 16, 16);
-        set_range(&mut want, FRAME_BITS, 32, 32);
+        set_range(&mut want, FRAME_BITS, 16 * ch, 16 * ch);
         ask_all(&mut want);
         let mut timed = want;
         set_range(&mut timed, BUFFER_TIME, 100_000, 250_000);
@@ -231,8 +261,47 @@ impl<P: Pcm> Playing<P> {
         }
         let info = u32::from_le_bytes(timed[INFO_AT..INFO_AT + 4].try_into().unwrap_or([0; 4]));
         f.call(PREPARE, Arg::Nothing).map_err(|e| format!("การ์ดเสียงไม่พร้อม: {e}"))?;
+        let (bmin, bmax) = range(&timed, BUFFER_SIZE);
         // SNDRV_PCM_INFO_PAUSE
-        Ok(Playing { f, rate: r, can_pause: info & 0x80000 != 0, held: false })
+        Ok(Playing { f, rate: r, channels: ch, buffer: if bmin == bmax { bmin } else { 0 }, can_pause: info & 0x80000 != 0, held: false })
+    }
+
+    /// One WRITEI or READI over `s` (interleaved): the frames done.
+    fn transfer(&self, req: u64, s: &mut [i16]) -> std::io::Result<usize> {
+        // struct snd_xferi { snd_pcm_sframes_t result; void *buf; snd_pcm_uframes_t frames; }
+        let mut x = [0u8; 24];
+        let frames = s.len() / self.channels as usize;
+        x[8..16].copy_from_slice(&(s.as_mut_ptr() as u64).to_ne_bytes());
+        x[16..24].copy_from_slice(&(frames as u64).to_ne_bytes());
+        self.f.call(req, Arg::Mem(&mut x))?;
+        Ok((i64::from_ne_bytes(x[0..8].try_into().unwrap_or([0; 8])).max(0) as usize).min(frames))
+    }
+
+    /// As many frames of `s` as go through now, never waiting. The card having run dry (or slept) is made ready again and
+    /// said, with nothing done: the caller begins anew.
+    fn some(&mut self, req: u64, s: &mut [i16]) -> std::io::Result<Moved> {
+        if s.len() < self.channels as usize {
+            return Ok(Moved::Frames(0));
+        }
+        match self.transfer(req, s) {
+            Ok(n) => Ok(Moved::Frames(n)),
+            Err(e) if matches!(e.raw_os_error(), Some(EPIPE | EBADFD | ESTRPIPE)) => {
+                self.f.call(abi::PREPARE, Arg::Nothing)?;
+                Ok(Moved::Broken)
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => Ok(Moved::Frames(0)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Frames given and not heard yet; `None` when it is not playing (it ran dry, or nothing was given).
+    fn left(&self) -> std::io::Result<Option<u32>> {
+        let mut d = [0u8; 8];
+        match self.f.call(abi::DELAY, Arg::Mem(&mut d)) {
+            Ok(()) => Ok(Some(i64::from_ne_bytes(d).clamp(0, 1 << 24) as u32)),
+            Err(e) if matches!(e.raw_os_error(), Some(EPIPE | EBADFD | ESTRPIPE)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn write(&mut self, frames: &[f32]) -> Result<(), String> {
@@ -241,15 +310,9 @@ impl<P: Pcm> Playing<P> {
         let total = s.len() / 2;
         let (mut tries, mut naps) = (0, 0);
         while at < total {
-            // struct snd_xferi { snd_pcm_sframes_t result; void *buf; snd_pcm_uframes_t frames; }
-            let mut x = [0u8; 24];
-            let buf = s[at * 2..].as_mut_ptr() as u64;
-            x[8..16].copy_from_slice(&buf.to_ne_bytes());
-            x[16..24].copy_from_slice(&((total - at) as u64).to_ne_bytes());
-            match self.f.call(abi::WRITEI_FRAMES, Arg::Mem(&mut x)) {
-                Ok(()) => {
-                    let n = i64::from_ne_bytes(x[0..8].try_into().unwrap_or([0; 8]));
-                    at += n.max(0) as usize;
+            match self.transfer(abi::WRITEI_FRAMES, &mut s[at * 2..total * 2]) {
+                Ok(n) => {
+                    at += n;
                     (tries, naps) = (0, 0);
                 }
                 // an underrun (the screen was busy) or the machine slept: ready again, go on
@@ -302,7 +365,7 @@ impl<P: Pcm> Playing<P> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{abi, Arg, Pcm, Playing, NAP};
+    use super::{abi, Arg, Moved, Pcm, Playing, NAP};
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
 
@@ -332,6 +395,55 @@ mod linux {
         }
     }
 
+    /// O_NONBLOCK: a card another program holds says EBUSY at once (a plain open waits until it is let go); the writes then
+    /// wait in small sleeps (EAGAIN) instead of in the kernel. Closed when another program is started.
+    fn node(card: u32, device: u32, way: char) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new().read(true).write(true).custom_flags(O_NONBLOCK).open(format!("/dev/snd/pcmC{card}D{device}{way}"))
+    }
+
+    /// One output of the machine's, for the sound server: stereo, 16 bits, never waited for.
+    pub struct Out(Playing<std::fs::File>);
+
+    impl Out {
+        /// At `rate`, or the nearest it has. `ErrorKind::ResourceBusy` (EBUSY): another program plays on it.
+        pub fn open(card: u32, device: u32, rate: u32) -> std::io::Result<Out> {
+            Playing::new(node(card, device, 'p')?, rate).map(Out).map_err(std::io::Error::other)
+        }
+        pub fn rate(&self) -> u32 {
+            self.0.rate
+        }
+        /// Frames its buffer holds (0: it did not say).
+        pub fn buffer(&self) -> u32 {
+            self.0.buffer
+        }
+        pub fn write(&mut self, stereo: &mut [i16]) -> std::io::Result<Moved> {
+            self.0.some(abi::WRITEI_FRAMES, stereo)
+        }
+        /// Frames given and not heard yet; `None` when it is not playing.
+        pub fn left(&self) -> std::io::Result<Option<u32>> {
+            self.0.left()
+        }
+    }
+
+    /// One input of the machine's (a microphone): 16 bits, one or two channels, never waited for.
+    pub struct In(Playing<std::fs::File>);
+
+    impl In {
+        pub fn open(card: u32, device: u32, rate: u32) -> std::io::Result<In> {
+            Playing::with(node(card, device, 'c')?, rate, 2).map(In).map_err(std::io::Error::other)
+        }
+        pub fn rate(&self) -> u32 {
+            self.0.rate
+        }
+        pub fn channels(&self) -> u32 {
+            self.0.channels
+        }
+        /// What was heard since the last go; the first go starts it.
+        pub fn read(&mut self, s: &mut [i16]) -> std::io::Result<Moved> {
+            self.0.some(abi::READI_FRAMES, s)
+        }
+    }
+
     pub struct Card {
         pcm: Playing<std::fs::File>,
         name: String,
@@ -343,10 +455,7 @@ mod linux {
             let pcm = std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default();
             let outs = abi::outputs(&pcm);
             let (c, d, name) = outs.first().cloned().ok_or("ไม่พบการ์ดเสียงในเครื่องนี้")?;
-            let path = format!("/dev/snd/pcmC{c}D{d}p");
-            // O_NONBLOCK: a card another program holds says EBUSY at once (a plain open waits until
-            // it is let go); the writes then wait in small sleeps (EAGAIN) instead of in the kernel
-            let f = std::fs::OpenOptions::new().read(true).write(true).custom_flags(O_NONBLOCK).open(&path).map_err(|e| match e.raw_os_error() {
+            let f = node(c, d, 'p').map_err(|e| match e.raw_os_error() {
                 Some(16) => "การ์ดเสียงถูกโปรแกรมอื่นใช้อยู่".to_string(),
                 _ => match e.kind() {
                     std::io::ErrorKind::PermissionDenied => "ไม่มีสิทธิ์ใช้การ์ดเสียง (ต้องอยู่ในกลุ่ม audio)".to_string(),
@@ -393,6 +502,7 @@ mod tests {
         assert_eq!(PREPARE, 0x4140);
         assert_eq!(DROP, 0x4143);
         assert_eq!(WRITEI_FRAMES, 0x4018_4150);
+        assert_eq!(READI_FRAMES, 0x8018_4151);
         assert_eq!(PAUSE, 0x4004_4145);
         assert_eq!(DELAY, 0x8008_4121);
         // flags 4, masks 3 x 32, reserved masks 5 x 32, intervals 12 x 12, reserved 9 x 12: 512;
@@ -414,6 +524,8 @@ mod tests {
         let o = outputs(pcm);
         assert_eq!(o, [(0, 0, "ALC892 Analog".to_string()), (0, 1, "ALC892 Digital".into()), (1, 3, "HDMI 0".into())]);
         assert!(outputs("").is_empty());
+        assert_eq!(inputs(pcm), [(0, 0, "ALC892 Analog".to_string()), (0, 2, "ALC892 Alt Analog".into())]);
+        assert!(inputs("00-00: capture card : x : playback 1\n").is_empty(), "a name is no way to record");
     }
 
     use super::*;
@@ -459,7 +571,7 @@ mod tests {
         fn call(&self, req: u64, mut arg: Arg) -> std::io::Result<()> {
             // the struct's size is the one in the number; what takes none is given none
             match (&arg, req) {
-                (Arg::Mem(b), HW_REFINE | HW_PARAMS | DELAY | WRITEI_FRAMES) => assert_eq!(b.len() as u64, req >> 16 & 0x3FFF),
+                (Arg::Mem(b), HW_REFINE | HW_PARAMS | DELAY | WRITEI_FRAMES | READI_FRAMES) => assert_eq!(b.len() as u64, req >> 16 & 0x3FFF),
                 (Arg::Int(_), PAUSE) | (Arg::Nothing, PREPARE | DROP) => {}
                 _ => panic!("{req:#x} was given the wrong kind of argument"),
             }
@@ -495,6 +607,9 @@ mod tests {
                 }
                 DELAY => {
                     let Arg::Mem(b) = arg else { unreachable!() };
+                    if m.st == St::Xrun {
+                        return no(EPIPE);
+                    }
                     b.copy_from_slice(&m.queued.to_ne_bytes());
                 }
                 WRITEI_FRAMES => {
@@ -592,6 +707,22 @@ mod tests {
             c.f.play(500);
             assert_eq!(see(&c, |m| m.heard) - before, 500, "{why}");
         }
+    }
+
+    /// As the sound server writes: what there is room for, at once; run dry, it is told so and goes on.
+    #[test]
+    fn never_waited_for() {
+        let mut c = card(true);
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1; 1600]).unwrap(), Moved::Frames(800));
+        assert_eq!(c.left().unwrap(), Some(800));
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1; 1600]).unwrap(), Moved::Frames(200));
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1; 1600]).unwrap(), Moved::Frames(0), "full: no waiting");
+        assert_eq!(see(&c, |m| m.naps), 0);
+        c.f.play(1000);
+        assert_eq!(c.left().unwrap(), None, "run dry");
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1; 1600]).unwrap(), Moved::Broken);
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1; 1600]).unwrap(), Moved::Frames(800));
+        assert_eq!(c.some(WRITEI_FRAMES, &mut [1]).unwrap(), Moved::Frames(0), "not a whole frame");
     }
 
     #[test]

@@ -123,9 +123,10 @@ fn main() {
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
         quick: None,
+        bell: None,
+        unread: a.iter().any(|v| v == "unread"),
         switcher: None,
         snap_target: None,
-        snap_menu: None,
         phai_menu: None,
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
@@ -136,7 +137,6 @@ fn main() {
         installed_on: Some("/dev/sda".into()),
         disks: vec![("/dev/sda".into(), "/dev/sda · 21.5 GB · VBOX HARDDISK".into()), ("/dev/nvme0n1".into(), "/dev/nvme0n1 · 512 GB · Samsung SSD 980".into())],
         chosen: Some(0),
-        agreed: true,
         step: "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)".into(),
         done: 10,
         total: 21,
@@ -152,33 +152,76 @@ fn main() {
         login: "rung".into(),
         password: "ไผ่1234".into(),
         again: "ไผ่12".into(),
-        machine: "office-1".into(),
+        machine: "rung-phai".into(),
         // `en`: the installer in English; `zone5`: the sixth time zone
         zone: a.iter().find_map(|v| v.strip_prefix("zone").and_then(|n| n.parse().ok())).unwrap_or(0),
         lang: a.iter().any(|v| v == "en") as u8,
         thai_layout: 0,
-        field: if page == Some(6) { phai_display::shell::MACHINE_FIELD } else { 3 },
+        field: 3,
         // the person's page shows what is wrong (`ok`: nothing)
         note: if page != Some(4) || a.iter().any(|v| v == "ok") { String::new() } else if a.iter().any(|v| v == "en") { "The two passwords are not the same".into() } else { "รหัสผ่านสองช่องไม่ตรงกัน".into() },
-        carets: [None; 5],
+        carets: [None; 13],
+        address: Default::default(),
+        can_keep: true,
+        // 06:45 in Bangkok; two hours more in Tokyo; every other zone as Bangkok's
+        now: 23 * 3600 + 45 * 60,
+        zone_offsets: phai_display::shell::ZONES.iter().map(|z| Some(if z.0 == "Asia/Tokyo" { 9 * 3600 } else { 7 * 3600 })).collect(),
+        // `find=ญี่ปุ่น`: typed on the time zones' page
+        zone_find: a.iter().find_map(|v| v.strip_prefix("find=")).unwrap_or("").into(),
+        ..Default::default()
     };
     // `chosen`: each field's words all chosen (Ctrl+A), as the form draws a choice
     let mut setup = setup;
+    if a.iter().any(|v| v == "passok") {
+        setup.again = setup.password.clone();
+        setup.note.clear();
+    }
+    // the network page: `cable`: one in; `off`: Wi-Fi off; `joined`: connected; else one chosen, its password typed
+    {
+        use phai_display::login_wifi::Net;
+        let en = setup.lang == 1;
+        let has = |k: &str| a.iter().any(|v| v == k);
+        let net = |id: &str, dbm: i32, kind: &str, connected: bool| {
+            let words = phai_wifi::net_words(&phai_wifi::Net { kind: kind.into(), dbm: Some(dbm), connected, ..Default::default() });
+            Net { id: id.into(), name: id.into(), words: if en { phai_wifi::english(&words) } else { words }, locked: kind != "open", known: false, connected }
+        };
+        let nets = if has("off") { vec![] } else { vec![net("บ้านไผ่", -48, "psk", has("joined")), net("Office-5G", -63, "psk", false), net("Cafe", -72, "open", false), net("Phone", -80, "psk", false)] };
+        setup.wifi.nets = nets.clone();
+        if !has("off") && !has("joined") && !has("cable") {
+            setup.wifi.chosen = Some("บ้านไผ่".into());
+            (setup.net_picked, setup.wifi.pass) = (true, "bamboo2027".into());
+        }
+        phai_display::setup::net_seen(&mut setup, Some(has("cable")), Some(!has("off")), nets, String::new(), false);
+    }
     if a.iter().any(|v| v == "chosen") {
         for f in 0..5 {
             setup.carets[f] = Some(phai_display::shell::Caret { at: setup.field_str(f).len(), anchor: Some(0), top: 0 });
         }
     }
+    // `setup11`, `setup12`: the code from the phone and the recovery codes (`ask`: one asked back)
+    let rnd: [u8; 128] = std::array::from_fn(|i| phai_crypto::md::hmac_sha1(b"draft", &[i as u8])[0]);
+    let issuer = if phai_display::shell::server() { "เซิร์ฟเวอร์ไผ่" } else { "ไผ่" };
+    let (login, machine) = (setup.login.clone(), setup.machine.clone());
+    setup.second.begin(&login, &machine, issuer, &rnd);
+    setup.second.asking = a.iter().any(|v| v == "ask");
+    if let Some(c) = a.iter().find_map(|v| v.strip_prefix("code=")) {
+        setup.second.code = c.into();
+    }
     let mut scene = scene;
     // `hover`: the dock's fourth icon under the pointer, as a spring that has settled
     let mut sp = phai_display::spring::Springs::default();
     sp.set("Dock.dock#dock3", 1.0);
-    // `snap`: the tile under the pointer, lit as main.rs lights it (snap::hover_keys)
-    let mut sp_snap = phai_display::spring::Springs::default();
     let mut sp_quick = phai_display::spring::Springs::default();
+    if let Some(k) = a.iter().find_map(|v| v.strip_prefix("tip=")) {
+        sp.set(&format!("Programs.programs#{k}"), 1.0);
+    }
     if a.iter().any(|v| v == "hover") {
         scene.springs = Some(&sp);
         scene.live = false;
+    }
+    // `menu tip=power|logout|lock`: the program panel's button under the pointer, its tip beside it
+    if a.iter().any(|v| v.starts_with("tip=")) {
+        scene.springs = Some(&sp);
     }
     // `pins=CMD,CMD`: the dock pinned so (ไผ่ always first); with `pinmenu`, the right-click menu of
     // the second pinned tile ("เอาออกจาก dock") and of the first unpinned open one ("ปักไว้ที่ dock")
@@ -283,6 +326,26 @@ fn main() {
             login.password = "ไผ่".into();
         }
     }
+    // `linux`: as on a machine that runs on Linux; else Phai Kernel
+    // `phone`: a server's login page, its admin with no second key yet
+    if a.iter().any(|v| v == "phone") {
+        login.phone = Some(Box::new(phai_display::setup::alone("rung", "office-1", 0)));
+    }
+    // `code`: the login page after a right password, the phone's code asked
+    if a.iter().any(|v| v == "code") {
+        login.must_code();
+        login.code = "492".into();
+    }
+    // `wifi`: the login page's Wi-Fi card open, the one chosen asking for its password
+    login.wifi_here = true;
+    if a.iter().any(|v| v == "wifi") {
+        let net = |id: &str, words: &str, locked, connected| phai_display::login_wifi::Net { id: id.into(), name: id.into(), words: words.into(), locked, known: false, connected };
+        let mut c = phai_display::login_wifi::Card::default();
+        c.fill(Some(true), vec![net("บ้านไผ่ 5G", "สัญญาณแรง · มีรหัสผ่าน", true, false), net("ร้านกาแฟหน้าปากซอย", "สัญญาณปานกลาง · ไม่มีรหัสผ่าน", false, false), net("Office", "สัญญาณอ่อน · มีรหัสผ่าน", true, false)], String::new(), false);
+        "ไผ่12345".chars().for_each(|k| c.type_char(k));
+        login.wifi = Some(c);
+    }
+    login.kernel = Some(if a.iter().any(|v| v == "linux") { "Linux Kernel" } else { "Phai Kernel" });
     // `powermenu`: the power key's menu open above it (พักเครื่อง, เริ่มใหม่, ปิดเครื่อง)
     if a.iter().any(|v| v == "powermenu") {
         login.power_menu = phai_display::login::power_menu(lw, lh, &login, true);
@@ -291,11 +354,16 @@ fn main() {
     if a.iter().any(|v| v == "login" || v == "lock" || v == "curtain" || v == "people" || v.starts_with("other")) {
         scene.login = Some(&login);
     }
-    let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into(), ..Default::default() };
+    let mut sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into(), ..Default::default() };
+    if a.iter().any(|v| v == "code") {
+        (sudo.coding, sudo.password, sudo.note) = (true, "492".into(), String::new());
+    }
     if a.iter().any(|v| v == "sudo") {
         let (sw, sh) = (phai_display::shell::SUDO_W, phai_display::shell::SUDO_H);
         scene.windows = vec![WinView { title: "ยืนยันเจ้าของเครื่อง", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, machine: None, control: None, sudo: Some(&sudo), server: None, extras: vec![], clear: false }];
     }
+    // `setup10`: a server's address, filled in (`auto`: from DHCP)
+    setup.address = phai_display::shell::Address { card: "eth0".into(), auto: a.iter().any(|v| v == "auto"), boxes: ["192.168.1.10", "255.255.255.0", "192.168.1.1", "192.168.1.1"].map(String::from), ..Default::default() };
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
         // the window's title in the installer's language, as main.rs names it
@@ -310,8 +378,8 @@ fn main() {
     // `machine`: เกี่ยวกับเครื่องนี้ (about.phf)
     let machine = {
         let en = phai_surface::words::language() == "en";
-        let rows = if en { ["Phai OS 1.0.0", "phai-server", "Gigabyte B85M-HD3-A", "Intel Core i3-4130 3.40 GHz · 4 threads", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · free 105 GB", "3 days 4 hours"] } else { ["ระบบปฏิบัติการไผ่ · Phai OS 1.0.0", "phai-server", "Gigabyte B85M-HD3-A", "Intel Core i3-4130 3.40 GHz · 4 เธรด", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · ว่าง 105 GB", "3 วัน 4 ชั่วโมง"] };
-        phai_display::about::Machine { en, server: phai_display::shell::server(), version: "1.0.0 รุ่นทดลอง · Preview".into(), rows: rows.map(String::from), kernel: if en { "Kernel Linux 6.18.70".into() } else { "เคอร์เนล Linux 6.18.70".into() } }
+        let rows = if en { ["Phai OS 1.0.0", "Phai Kernel 0.1.0", "phai-server", "Gigabyte B85M-HD3-A", "Intel Core i3-4130 3.40 GHz · 4 threads", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · free 105 GB", "3 days 4 hours"] } else { ["ระบบปฏิบัติการไผ่ · Phai OS 1.0.0", "เคอร์เนลไผ่ · Phai Kernel 0.1.0", "phai-server", "Gigabyte B85M-HD3-A", "Intel Core i3-4130 3.40 GHz · 4 เธรด", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · ว่าง 105 GB", "3 วัน 4 ชั่วโมง"] };
+        phai_display::about::Machine { en, server: phai_display::shell::server(), version: "1.0.0 รุ่นทดลอง · Preview".into(), rows: rows.map(String::from) }
     };
     if a.iter().any(|v| v == "machine") {
         let (ww, wh) = (phai_display::about::W, phai_display::about::H);
@@ -368,6 +436,15 @@ fn main() {
         };
         if v.page == 2 {
             v.wifi_on = Some(true);
+        }
+        // `page=4`: the programs as phai-display lists them; `find=WORDS`: typed in ค้นหาโปรแกรม
+        if v.page == 4 {
+            let apps = phai_display::shell::apps().iter().filter(|a| !matches!(a.cmd, "logout" | "lock" | "setup" | "about"));
+            v.programs = apps.map(|a| phai_display::control_panel::ProgramRow { id: a.cmd.into(), name: a.name().into(), more: "รุ่น 1.5.4 · ไผ่ · 29 ธ.ค. 2569".into(), size: "6.4 MB".into(), icon: a.icon.into(), removable: phai_display::removing::may_go(a.cmd) }).collect();
+            v.programs.push(phai_display::control_panel::ProgramRow { id: "app none".into(), name: "โปรแกรมที่ไม่มีภาพ".into(), size: "317.7 MB".into(), removable: true, ..Default::default() });
+            if let Some(q) = a.iter().find_map(|v| v.strip_prefix("find=")) {
+                cp.edits.entry("apps_find".into()).or_default().text = q.into();
+            }
         }
         if a.iter().any(|v| v == "control-wifi") {
             use phai_wifi::{net_words, Net};
@@ -643,23 +720,25 @@ fn main() {
         }
         scene.springs = Some(&sp_quick);
     }
-    // `snap`: the green light's menu of the window in front, the pointer on a zone; `snap-edge`:
-    // a window dragged to the left edge
-    if a.iter().any(|v| v == "snap") {
-        let win = scene.windows[1].rect;
-        scene.snap_menu = Some(win);
-        // the pointer on two thirds at the left (snap.phf's `wide_left`)
-        let z = phai_display::snap::tiles(win, lw).into_iter().find(|(z, _)| *z == (0, 0, 8, 12)).unwrap().1;
-        scene.pointer = (z.x + z.w / 2, z.y + z.h / 2);
-        for k in phai_display::snap::hover_keys(win, lw, scene.pointer.0, scene.pointer.1) {
-            sp_snap.set(&k, 1.0);
-        }
-        scene.springs = Some(&sp_snap);
+    // `bell`: ระฆังแจ้งเตือน open, as in the draft the owner said yes to (`bell-empty`: with nothing told)
+    let mut bl = phai_display::bell::Bell::default();
+    if a.iter().any(|v| v == "bell") {
+        use phai_display::bell::Kind as K;
+        bl.tell(secs - 90_000, K::Backup, "ไม่ได้สำรองข้อมูล", "ไฟล์สำรองล่าสุดเก่า 3 วันแล้ว");
+        bl.tell(secs - 86_400, K::DiskFull, "พื้นที่ใกล้เต็ม", "เหลือ 6.2 GB ลบไฟล์ที่ไม่ใช้ออกบ้าง");
+        bl.tell(secs - 5200, K::Drive, "เสียบ SanDisk แล้ว", "62 GB · เปิดดูได้ในไฟล์ไผ่");
+        bl.tell(secs - 3100, K::Update("1.0.1".into()), "มีรุ่นใหม่ 1.0.1", "สตูดิโอไผ่มากับเครื่อง · ธีมสว่างขึ้นทุกสี");
+        bl.tell(secs - 600, K::Battery, "แบตเตอรี่เหลือ 10% เสียบสายชาร์จได้แล้ว", "เสียบสายชาร์จก่อนเครื่องดับ");
+    }
+    if a.iter().any(|v| v == "bell" || v == "bell-empty") {
+        bl.open = true;
+        scene.bell = Some((&bl, secs));
         scene.toast = None;
         scene.live = false;
     }
+    // `snap-edge`: a window dragged to the left edge
     if a.iter().any(|v| v == "snap-edge") {
-        scene.snap_target = Some((0, 0, 6, 12));
+        scene.snap_target = Some(phai_display::shell::zone_outer(lw, lh, (0, 0, 6, 12)));
         scene.pointer = (0, 300);
         scene.toast = None;
         scene.live = false;

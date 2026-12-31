@@ -1,25 +1,66 @@
-# The installer's first page (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): the
-# language first, with the Thai keyboard and the time zone that go with it; its title in both languages, as
-# nobody has chosen one yet. Chosen once: back from the disk does not come here (it cancels the install).
-# A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
-# ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
-# (setup.rs sets it: Thai, or English from its .en.phs). Studio writes its _ui.rs.
+# The installer's page 1 of 4 (ติดตั้งไผ่): the language, two buttons to press; the time zone and the Thai keyboard set
+# already, each with เปลี่ยน (the zone's is searched by typing, setup_zone.phf). Asked the first thing, in both languages.
+# setup.rs fills it.
 format = 1
 
 [form]
 name = "SetupMachine"
 title = "ติดตั้งระบบปฏิบัติการไผ่"
-size = [560, 360]
+size = [640, 450]
 platform = "phai"
 theme = "desktop.css"
 
 [[control]]
-kind = "picture"
-id = "face"
-class = "success"
-image = "web"
-bounds = [22, 20, 24, 24]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [20, 16, 92, 24]
 anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+class = "center"
+font_size = 10
+bold = true
+bounds = [20, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+class = "center dim"
+font_size = 10
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center dim"
+font_size = 10
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
 
 [[control]]
 kind = "label"
@@ -27,16 +68,16 @@ id = "title"
 text = "เลือกภาษา · Choose your language"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [24, 48, 510, 30]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "line"
-text = "ภาษาที่เครื่องนี้ใช้ แป้นพิมพ์ไทย และเขตเวลา"
+text = "กดเลือกแล้วไปต่อได้เลย ที่เหลือตั้งให้แล้ว"
 class = "dim"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [24, 78, 510, 20]
 anchor = "left top"
 
 [[control]]
@@ -45,16 +86,56 @@ id = "note"
 text = ""
 class = "warning"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "lang_th"
+text = "ไทย"
+class = "choice"
+font_size = 16
+bounds = [24, 116, 290, 60]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "lang_en"
+text = "English"
+class = "choice"
+font_size = 16
+bounds = [326, 116, 290, 60]
 anchor = "left top"
 
 [[control]]
 kind = "label"
-id = "lang_label"
-text = "ภาษา · Language"
+id = "zone_label"
+text = "เวลา"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 98, 140, 20]
+bounds = [24, 205, 140, 20]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "zone"
+class = "group"
+bounds = [170, 198, 330, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "zone_name"
+text = "ประเทศไทย · ตอนนี้ 06:45 น."
+font_size = 11
+bounds = [184, 204, 304, 22]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "zone_change"
+text = "เปลี่ยน"
+bounds = [512, 198, 104, 34]
 anchor = "left top"
 
 [[control]]
@@ -63,79 +144,36 @@ id = "keys_label"
 text = "แป้นพิมพ์ไทย"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 142, 140, 20]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "zone_label"
-text = "เขตเวลา"
-class = "dim secondary"
-font_size = 11
-bounds = [24, 186, 140, 20]
-anchor = "left top"
-
-[[control]]
-kind = "combo"
-id = "lang"
-items = ["ไทย", "English"]
-class = "segmented"
-bounds = [170, 92, 240, 34]
-anchor = "left top"
-
-[[control]]
-kind = "combo"
-id = "keys"
-items = ["เกษมณี", "ปัตตะโชติ"]
-class = "segmented"
-bounds = [170, 136, 240, 34]
+bounds = [24, 249, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "panel"
-id = "zone"
+id = "keys"
 class = "group"
-bounds = [170, 180, 366, 34]
-anchor = "left top"
-
-[[control]]
-kind = "button"
-id = "zone_back"
-class = "flat"
-image = "back"
-bounds = [170, 180, 34, 34]
+bounds = [170, 242, 330, 34]
 anchor = "left top"
 
 [[control]]
 kind = "label"
-id = "zone_name"
-text = "ประเทศไทย"
+id = "keys_name"
+text = "เกษมณี\nปัตตะโชติ"
 font_size = 11
-bounds = [214, 186, 200, 22]
-anchor = "left top"
-
-[[control]]
-kind = "label"
-id = "zone_tz"
-text = "Asia/Bangkok"
-class = "right dim"
-font_size = 9
-bounds = [372, 187, 120, 20]
+bounds = [184, 248, 304, 22]
 anchor = "left top"
 
 [[control]]
 kind = "button"
-id = "zone_next"
-class = "flat"
-image = "forward"
-bounds = [502, 180, 34, 34]
+id = "keys_change"
+text = "เปลี่ยน"
+bounds = [512, 242, 104, 34]
 anchor = "left top"
 
 [[control]]
 kind = "button"
 id = "try_first"
 text = "ลองใช้ก่อน"
-bounds = [20, 306, 130, 34]
+bounds = [20, 396, 130, 34]
 anchor = "left bottom"
 
 [[control]]
@@ -143,5 +181,5 @@ kind = "button"
 id = "next"
 text = "ถัดไป"
 class = "primary"
-bounds = [396, 306, 144, 34]
+bounds = [476, 396, 144, 34]
 anchor = "right bottom"

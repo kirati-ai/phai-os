@@ -662,6 +662,38 @@ fn windows_own_films_drawn() {
     }
 }
 
+/// The vector instructions and the plain loops draw the same picture, and `draw_rgba` the same pixels as bytes: every
+/// subsampling and depth, sizes odd and even, grown and shrunk, SDR and HDR, and rows apart.
+#[test]
+fn vector_and_plain_drawing_agree() {
+    let mut rng = Rng(77);
+    let sizes = [(1, 1), (2, 3), (7, 5), (16, 9), (33, 17), (97, 41), (130, 66)];
+    for (k, &(w, h)) in sizes.iter().cycle().take(sizes.len() * 6).enumerate() {
+        let depth = [8, 10, 8, 12, 14, 16][k % 6];
+        let mut p = Pic::random(w, h, k % 4 != 3, k % 4 < 2, depth, &mut rng);
+        if k % 5 == 4 {
+            p.matrix = Matrix::Bt2020;
+            p.transfer = if k % 2 == 0 { Transfer::Pq } else { Transfer::default() };
+        }
+        for (ow, oh) in [(w, h), (w * 7 / 5 + 1, h * 7 / 5 + 1), ((w * 5 / 7).max(1), (h * 5 / 7).max(1)), ((w / 3).max(1), (h / 3).max(1)), (w * 3, h), (w, h * 2 + 1), (61, 35)] {
+            let stride = ow + k % 3;
+            let len = (oh - 1) * stride + ow;
+            let pl = p.planes();
+            let (mut fast, mut slow, mut bytes) = (vec![1u32; len], vec![1u32; len], vec![1u8; len * 4]);
+            draw(&pl, &mut fast, ow, oh, stride, 1);
+            crate::simd::PLAIN.set(true);
+            draw(&pl, &mut slow, ow, oh, stride, 1);
+            crate::simd::PLAIN.set(false);
+            assert_eq!(fast, slow, "{w}x{h} of {depth} bits to {ow}x{oh}");
+            draw_rgba(&pl, &mut bytes, ow, oh, stride, 1);
+            for (i, (v, b)) in fast.iter().zip(bytes.as_chunks::<4>().0).enumerate() {
+                let want = if i % stride < ow { [(v >> 16) as u8, (v >> 8) as u8, *v as u8, 255] } else { [1; 4] };
+                assert_eq!(*b, want, "{w}x{h} to {ow}x{oh}, pixel {i}");
+            }
+        }
+    }
+}
+
 /// Speed, release: `cargo test --release -p phai-video picture -- --ignored --nocapture`.
 #[test]
 #[ignore]
@@ -736,6 +768,45 @@ fn speed() {
     eprintln!("4K 10-bit PQ -> 1920x1080 on 8 threads: median {median:.2} ms, best {best:.2} ms");
 }
 
+/// Where the time goes on one thread, a wide film (1920x804, 8 bits, 4:2:0) in a 1366 wide window:
+/// `cargo test --release -p phai-video film_parts_speed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn film_parts_speed() {
+    let mut rng = Rng(1);
+    let p = Pic::random(1920, 804, true, true, 8, &mut rng);
+    let planes = p.planes();
+    let (ow, oh) = (1366, 572);
+    let mut best = [f64::MAX; 6];
+    let mut out = vec![0u32; ow * oh];
+    for _ in 0..40 {
+        let mut now = [0.0; 6];
+        let t0 = std::time::Instant::now();
+        let job = Job::new(&planes, ow, oh);
+        now[0] = t0.elapsed().as_secs_f64();
+        let mut work = job.planes.each_ref().map(|p| Work { acc: vec![0; p.w], mid: vec![0; p.w + 1], rows: [(usize::MAX, vec![0; ow]), (usize::MAX, vec![0; ow])] });
+        let mut res = [vec![0u16; ow], vec![0u16; ow], vec![0u16; ow]];
+        for oy in 0..oh {
+            for (k, ((pl, r), wk)) in job.planes.iter().zip(res.iter_mut()).zip(work.iter_mut()).enumerate() {
+                let t = std::time::Instant::now();
+                job.plane_row(pl, oy, wk, r);
+                now[1 + k] += t.elapsed().as_secs_f64();
+            }
+            let t = std::time::Instant::now();
+            job.combine(oy, &res, &mut out[oy * ow..][..ow]);
+            now[4] += t.elapsed().as_secs_f64();
+        }
+        let t = std::time::Instant::now();
+        draw(&planes, &mut out, ow, oh, ow, 1);
+        now[5] = t.elapsed().as_secs_f64();
+        for (b, n) in best.iter_mut().zip(now) {
+            *b = b.min(n * 1000.0);
+        }
+    }
+    let [setup, y, u, v, m, all] = best;
+    eprintln!("best of 40, ms: setting up {setup:.3}, luma {y:.2}, U {u:.2}, V {v:.2}, the matrix {m:.2}; draw() whole {all:.2}");
+}
+
 /// Where the time goes on one thread, 1080p 8-bit 4:2:0 to 1080p:
 /// `cargo test --release -p phai-video parts_speed -- --ignored --nocapture`.
 #[test]
@@ -793,4 +864,36 @@ fn parts_speed() {
         best = best.min(t.elapsed().as_secs_f64() * 1000.0);
     }
     eprintln!("HDR tables: {first:.2} ms to build, {again:.3} ms when kept; HDR matrix, tone and curve for a frame: {best:.2} ms");
+}
+
+/// As the screen's circuits take it: of the plain kind only, every sample where NV12 has it whatever the strides, and drawn from there
+/// the same picture as from the planes.
+#[test]
+fn a_plain_film_as_nv12() {
+    let mut rng = Rng(0x5EED);
+    for (w, h) in [(16, 16), (64, 36), (1280, 536), (1366, 768)] {
+        let mut p = Pic::random(w, h, true, true, 8, &mut rng);
+        (p.matrix, p.siting) = (Matrix::Unknown, Siting::default());
+        let src = p.planes();
+        assert!(src.is_plain());
+        let mut raw = vec![0; w * h * 3 / 2];
+        assert!(src.nv12(&mut raw) && !src.nv12(&mut raw[1..]));
+        for (x, y) in [(0, 0), (w - 1, 0), (1, h - 1), (w - 1, h - 1)] {
+            assert_eq!(u16::from(raw[y * w + x]), src.y[y * src.y_stride + x]);
+            let c = [src.u, src.v][x % 2][y / 2 * src.c_stride + x / 2];
+            assert_eq!(u16::from(raw[w * h + y / 2 * w + x]), c);
+        }
+        let (mut a, mut b) = (vec![0; 200 * 100], vec![0; 200 * 100]);
+        draw(&src, &mut a, 200, 100, 200, 1);
+        assert!(draw_nv12(&raw, (w, h), &mut b, 200, 100, 2) && a == b, "{w} x {h}");
+        assert!(!draw_nv12(&raw[1..], (w, h), &mut b, 200, 100, 1) && !draw_nv12(&raw, (0, h), &mut b, 200, 100, 1));
+    }
+    let of = |f: &dyn Fn(&mut Pic)| {
+        let mut p = Pic::flat(1280, 536, true, true, 8, [90, 128, 128]);
+        f(&mut p);
+        p.planes().is_plain()
+    };
+    assert!(of(&|_| {}), "BT.709 is what its size says");
+    assert!(!of(&|p| p.matrix = Matrix::Bt601) && !of(&|p| p.full = true) && !of(&|p| p.depth = 10) && !of(&|p| p.transfer = Transfer::Pq));
+    assert!(!of(&|p| p.sub_y = false) && !of(&|p| p.w = 1279));
 }

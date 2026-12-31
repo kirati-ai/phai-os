@@ -3,8 +3,8 @@
 //! finds the networks and joins them; Phai asks it over D-Bus with phai-dbus, by its documented
 //! interfaces (net.connman.iwd: Device, Station, Network, KnownNetwork), and gives a network's
 //! password the way iwd.network(5) says: a profile file in /var/lib/iwd, so no agent is needed.
-//! The address comes from Phai's own phai-dhcp once the link is up. Phai's own Wi-Fi later
-//! (WPA2/WPA3 from IEEE 802.11).
+//! The address comes from Phai's own phai-dhcp once the link is up. On Phai Kernel no iwd is needed:
+//! the kernel joins by itself, asked through /dev/phai-wifi (`kernel`); `Wifi` is the same for both.
 
 pub use phai_dbus::{Error, Value};
 
@@ -182,6 +182,8 @@ pub fn error_words(e: &Error) -> String {
         Error::Remote { name, .. } => {
             let last = name.rsplit('.').next().unwrap_or(name);
             match last {
+                "Password" => "รหัสผ่านไม่ถูกต้อง ลองพิมพ์ใหม่อีกครั้ง",
+                "Broken" => "การ์ด Wi-Fi หยุดทำงาน ลองปิดแล้วเปิด Wi-Fi ใหม่",
                 "Failed" | "InvalidFormat" => "เชื่อมต่อไม่ได้: รหัสผ่านอาจผิด หรือสัญญาณอ่อนเกินไป",
                 "NoAgent" => "ต้องใส่รหัสผ่านของเครือข่ายนี้ก่อน",
                 "NotSupported" => "เครือข่ายแบบนี้เดสก์ท็อปไผ่ยังต่อไม่ได้",
@@ -200,6 +202,39 @@ pub fn error_words(e: &Error) -> String {
         Error::Io(_) => "ระบบ D-Bus ไม่ได้ทำงาน จึงจัดการ Wi-Fi ไม่ได้".into(),
         Error::Wire(_) => "คุยกับตัวจัดการ Wi-Fi ไม่รู้เรื่อง".into(),
     }
+}
+
+/// The words of [`net_words`], [`kind_words`] and [`error_words`] in English; words it does not know stay.
+pub fn english(words: &str) -> String {
+    const ENGLISH: [(&str, &str); 26] = [
+        ("สัญญาณดีมาก", "Excellent signal"),
+        ("สัญญาณดี", "Good signal"),
+        ("สัญญาณพอใช้", "Fair signal"),
+        ("สัญญาณอ่อน", "Weak signal"),
+        ("ไม่มีรหัสผ่าน", "No password"),
+        ("มีรหัสผ่าน", "Password needed"),
+        ("ขององค์กร (ยังไม่รองรับ)", "For organizations (not supported yet)"),
+        ("WEP (เก่า ไม่ปลอดภัย)", "WEP (old, not safe)"),
+        ("เชื่อมต่อแล้ว", "Connected"),
+        ("จำไว้แล้ว", "Remembered"),
+        ("รหัสผ่านไม่ถูกต้อง ลองพิมพ์ใหม่อีกครั้ง", "The password is not right: type it again"),
+        ("การ์ด Wi-Fi หยุดทำงาน ลองปิดแล้วเปิด Wi-Fi ใหม่", "The Wi-Fi card stopped: turn Wi-Fi off and on"),
+        ("เชื่อมต่อไม่ได้: รหัสผ่านอาจผิด หรือสัญญาณอ่อนเกินไป", "Could not connect: the password may be wrong, or the signal too weak"),
+        ("ต้องใส่รหัสผ่านของเครือข่ายนี้ก่อน", "This network needs its password first"),
+        ("เครือข่ายแบบนี้เดสก์ท็อปไผ่ยังต่อไม่ได้", "Phai cannot join this kind of network yet"),
+        ("การเชื่อมต่อถูกยกเลิก", "The connection was cancelled"),
+        ("กำลังทำอยู่ รอสักครู่", "Working on it, one moment"),
+        ("ไม่พบเครือข่ายนี้แล้ว ลองค้นหาใหม่", "This network is gone: look again"),
+        ("เชื่อมต่ออยู่แล้ว", "Already connected"),
+        ("Wi-Fi ปิดอยู่", "Wi-Fi is off"),
+        ("ตัวจัดการ Wi-Fi (iwd) ไม่ได้ทำงาน", "The Wi-Fi manager (iwd) is not running"),
+        ("ไม่ได้รับอนุญาตให้จัดการ Wi-Fi", "Not allowed to manage Wi-Fi"),
+        ("เชื่อมต่อไม่ได้", "Could not connect"),
+        ("เราเตอร์ไม่ตอบ ลองใหม่อีกครั้ง", "The router did not answer: try again"),
+        ("ระบบ D-Bus ไม่ได้ทำงาน จึงจัดการ Wi-Fi ไม่ได้", "D-Bus is not running, so Wi-Fi cannot be managed"),
+        ("คุยกับตัวจัดการ Wi-Fi ไม่รู้เรื่อง", "The Wi-Fi manager's answer was not understood"),
+    ];
+    words.split(" · ").map(|w| ENGLISH.iter().find(|(th, _)| *th == w).map_or(w, |(_, en)| *en)).collect::<Vec<_>>().join(" · ")
 }
 
 /// The Wi-Fi interfaces (those with /sys/class/net/NAME/wireless).
@@ -245,6 +280,8 @@ pub struct Watch {
     tries: u32,
     /// When phai-dhcp was last started on each interface (seconds).
     began: Vec<(String, u64)>,
+    /// The kernel's number of each card at the last look.
+    numbers: Vec<(String, u32)>,
 }
 
 /// The least time between two starts of phai-dhcp on the same interface: one whose client dies
@@ -260,6 +297,13 @@ pub const RESTART_GAP_S: u64 = 30;
 pub const RESTART_TRIES: u32 = 3;
 
 impl Watch {
+    /// Before a look: the kernel's number of each card. One pulled out and put in again between two looks has the
+    /// same name and another number: it is a new card, whose client is started at once.
+    pub fn numbers(&mut self, now: Vec<(String, u32)>) {
+        self.began.retain(|(b, _)| !self.numbers.iter().any(|(i, n)| i == b && now.iter().any(|(j, m)| j == i && m != n)));
+        self.numbers = now;
+    }
+
     /// One look. `sys`: the kernel's Wi-Fi interfaces (`wireless_ifaces`); `wired`: the cabled
     /// cards with no word in /etc/network/interfaces ([`cabled`]); `iwd`: iwd's devices'
     /// interfaces, None when iwd is not on the bus (died: it has none then); `dhcp_running`
@@ -311,8 +355,12 @@ impl Watch {
     }
 }
 
+pub mod kernel;
+
 #[cfg(unix)]
 mod iwd;
+#[cfg(unix)]
+use iwd::write_private;
 #[cfg(unix)]
 pub use iwd::Wifi;
 

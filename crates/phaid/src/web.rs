@@ -131,7 +131,7 @@ impl Work for Machine {
         let Ok(dir) = std::fs::read_dir("/sys/block") else { return out };
         for e in dir.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if ["loop", "ram", "sr", "zram", "dm-", "fd"].iter().any(|p| name.starts_with(p)) {
+            if ["loop", "ram", "sr", "zram", "dm-", "fd"].iter().any(|p| name.starts_with(p)) || phai_sys::medium::install_stick(&name) {
                 continue;
             }
             let sectors: u64 = std::fs::read_to_string(e.path().join("size")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
@@ -275,11 +275,26 @@ impl Work for Machine {
     }
 
     fn two_step(&self, login: &str) -> Option<(Vec<u8>, Option<u64>)> {
-        crate::two_step::get(login)
+        phai_second::Place::here().phone(login)
     }
 
     fn two_step_keep(&self, login: &str, kept: Option<(&[u8], u64)>) -> Result<(), String> {
-        crate::two_step::keep(login, kept)
+        phai_second::Place::here().keep_phone(login, kept)
+    }
+
+    fn code(&self, login: &str, typed: &str, now: u64) -> Result<phai_second::Was, String> {
+        phai_second::Place::here().check(login, typed, now)
+    }
+
+    fn spares_left(&self, login: &str) -> Option<usize> {
+        phai_second::Place::here().spares(login).map(|s| s.tags.len())
+    }
+
+    fn spares_keep(&self, login: &str, codes: &[String]) -> Result<(), String> {
+        let mut salt = [0u8; 16];
+        phai_sys::random::fill(&mut salt).map_err(|e| e.to_string())?;
+        let kept = phai_second::spare::Spares::of(codes, salt).ok_or("no memory for the recovery codes")?;
+        phai_second::Place::here().keep_spares(login, Some(&kept))
     }
 
     /// The office's own networks, the networks of this machine's links (an office on public

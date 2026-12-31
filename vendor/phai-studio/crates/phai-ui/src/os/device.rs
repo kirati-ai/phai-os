@@ -12,9 +12,11 @@
 //! - memory: `/proc/meminfo` MemTotal; storage: statvfs(3) on the program's folder;
 //! - cores: what the program may run on.
 //!
-//! Not yet known here (unknown, as the set allows): the screen, touch, dark and reduce motion
-//! (Phai Desktop's settings: phai-app will hand them over), the calendar and digits (Phai OS has
-//! no locale of them yet), being looked at.
+//! - the screen, touch, dark, being looked at: what the program's window hears from Phai Desktop
+//!   ([`told`], by `drawn`'s Wayland loop); unknown until a window has heard it.
+//!
+//! Not yet known here (unknown, as the set allows): reduce motion (Phai Desktop has no such setting), the
+//! calendar and digits (Phai OS has no locale of them yet).
 
 #[path = "../device_info.rs"]
 mod info;
@@ -30,6 +32,31 @@ pub fn can_install() -> bool {
 /// Nothing to do on Phai OS (a web app's offer to be installed, phai-web's `install`).
 pub fn install() {}
 
+/// What only the program's window knows: Wayland says it to a window, no file does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Window {
+    /// The screen in design pixels, and device pixels for each.
+    pub screen: Option<(i32, i32)>,
+    pub pixel_ratio: Option<f32>,
+    pub touch: Option<bool>,
+    pub dark: Option<bool>,
+    /// The desktop asks for its next frame (not minimized).
+    pub visible: Option<bool>,
+}
+
+static WINDOW: std::sync::Mutex<Window> = std::sync::Mutex::new(Window { screen: None, pixel_ratio: None, touch: None, dark: None, visible: None });
+
+/// The window's loop says what it has heard.
+pub fn told(w: Window) {
+    *WINDOW.lock().unwrap_or_else(|p| p.into_inner()) = w;
+}
+
+/// A screen of `mode` pixels at `ratio` device pixels a unit, in design pixels.
+pub fn design_screen(mode: Option<(i32, i32)>, ratio: f32) -> Option<(i32, i32)> {
+    let (w, h) = mode.filter(|&(w, h)| w > 0 && h > 0)?;
+    (ratio > 0.0).then(|| ((w as f32 / ratio).round() as i32, (h as f32 / ratio).round() as i32))
+}
+
 /// The machine now.
 pub fn now() -> Device {
     let mut d = Device { time_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_millis() as i64), installed: Some(true), installable: Some(false), ..Default::default() };
@@ -37,6 +64,8 @@ pub fn now() -> Device {
     d.languages = languages(|k| std::env::var(k).ok());
     #[cfg(target_os = "linux")]
     linux::read(&mut d);
+    let w = *WINDOW.lock().unwrap_or_else(|p| p.into_inner());
+    (d.screen, d.pixel_ratio, d.touch, d.dark, d.visible) = (w.screen, w.pixel_ratio, w.touch, w.dark, w.visible);
     d
 }
 
@@ -370,6 +399,19 @@ mod tests {
         assert!(!has_default_route("Iface\tDestination\tGateway \tFlags\nenp0s3\t0002000A\t00000000\t0001\n"));
         assert_eq!(mem_total_gb("MemTotal:        8388608 kB\nMemFree: 1 kB\n"), Some(8.0));
         assert_eq!(mem_total_gb("nothing"), None);
+    }
+
+    #[test]
+    fn what_the_window_heard_is_in_the_reading() {
+        assert_eq!(design_screen(Some((2880, 1800)), 2.0), Some((1440, 900)));
+        assert_eq!((design_screen(None, 1.0), design_screen(Some((0, 5)), 1.0), design_screen(Some((5, 5)), 0.0)), (None, None, None));
+        told(Window { screen: Some((1440, 900)), pixel_ratio: Some(2.0), touch: Some(false), dark: Some(true), visible: Some(true) });
+        let a = now();
+        assert_eq!((a.screen, a.touch, a.dark, a.visible), (Some((1440, 900)), Some(false), Some(true), Some(true)));
+        told(Window { visible: Some(false), ..Window::default() });
+        let b = now();
+        assert!(changes(&a, &b).contains(&What::Visible));
+        told(Window::default());
     }
 
     #[test]

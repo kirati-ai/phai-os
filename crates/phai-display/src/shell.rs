@@ -142,7 +142,7 @@ pub fn version_shown() -> String {
 ///
 /// When the dock hides for a maximized window (the setting, on by default: the owner, 2026-12-21: "ถ้าเปิด
 /// window maximized ให้ซ่อน dock ด้านล่าง"), the window goes down to the screen's bottom instead
-/// ([`maximized_in`]).
+/// ([`maximized_in`]). The menu bar hides with it (2026-12-28), so the window's title bar is at the screen's top.
 pub fn maximized(w: i32, h: i32) -> Rect {
     maximized_in(w, h, dock_hides())
 }
@@ -157,7 +157,8 @@ pub fn installing_area(w: i32, h: i32) -> Rect {
 /// [`maximized`] with the dock hiding for it (`to_bottom`: down to the screen's bottom) or not (down
 /// to the dock's top).
 pub fn maximized_in(w: i32, h: i32, to_bottom: bool) -> Rect {
-    let top = menubar_h() + title_h();
+    // the menu bar hides with the dock
+    let top = if to_bottom { title_h() } else { menubar_h() + title_h() };
     let bottom = if to_bottom { h } else { h - DOCK_GAP - DOCK_H };
     Rect::new(0, top, w, bottom - top)
 }
@@ -278,6 +279,17 @@ mod told_tests {
     use super::*;
 
     #[test]
+    fn a_moved_window_is_not_shown_with_its_old_picture() {
+        let (was, wanted) = ((800, 600), (1366, 736));
+        assert!(!morph_arrived(Some(was), was, wanted, 0) && !morph_arrived(Some(was), was, wanted, MORPH_WAIT_MS - 1));
+        assert!(morph_arrived(Some(wanted), was, wanted, 0));
+        assert!(morph_arrived(Some((1360, 720)), was, wanted, 0), "whole letters only");
+        assert!(morph_arrived(None, was, wanted, 0), "gone");
+        assert!(morph_arrived(Some(was), was, was, 0), "nothing to wait for");
+        assert!(morph_arrived(Some(was), was, wanted, MORPH_WAIT_MS), "a program that never answers");
+    }
+
+    #[test]
     fn a_maximized_window_stays_so_without_the_keyboard() {
         let m = maximized(1366, 768);
         assert_eq!(told((1366, 768), false, true, None, true), (m.w, m.h, vec![1, 4]));
@@ -332,7 +344,7 @@ pub fn server() -> bool {
 /// Phai Server's programs: every program of the Desktop, and the services' own, which have a panel of
 /// their own ([`is_service`]; the owner, 2026-12-22: "server จะต่างจาก desktop ตรงที่มัน มีให้บริการในส่วน
 /// server เท่านั้นเอง").
-pub const SERVER_APPS: [App; 38] = [
+pub const SERVER_APPS: [App; 39] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // the Server's own panel, beside โปรแกรม: every program of a service (the owner, 2026-12-22: "มันจะมี 2
@@ -388,6 +400,8 @@ pub const SERVER_APPS: [App; 38] = [
     App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
     App { th: "กุญแจ SSH ไผ่", en: "Phai SSH Keys", cmd: "phai-keys", icon: "keys" },
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
+    // หนามไผ่ (the repository phai-security, 2026-12-31): the book of who did what here, root's to read, after the password
+    App { th: "หนามไผ่", en: "Phai Security", cmd: "phai-security-window", icon: "security" },
 ];
 
 /// The program a menu line starts; None for what phai-display does itself.
@@ -401,12 +415,14 @@ pub fn program_of(cmd: &str) -> Option<&str> {
     }
 }
 
-/// The program behind a service's window that no CD carries (roles/common.list, 2026-12-23): its line shows only
+/// The program behind a line that no CD carries (roles/common.list, 2026-12-23): its line shows only
 /// where a person has installed it, on the live CD too.
 fn service_of(cmd: &str) -> Option<&'static str> {
     match cmd {
         "phai-roles sql" => Some("/usr/local/bin/phai-sql-server"),
         "phai-roles desk" => Some("/usr/local/bin/phai-desk-relay"),
+        // a program of a repository of its own, given out when the owner says
+        "phai-security-window" => Some("/usr/local/bin/phai-security-window"),
         _ => None,
     }
 }
@@ -434,20 +450,21 @@ pub fn wine_here() -> bool {
     *HERE.get_or_init(|| ["/usr/bin/wine", "/usr/local/bin/wine"].iter().any(|p| std::path::Path::new(p).exists()))
 }
 
-/// The Server's own programs that are on this machine.
-fn server_apps() -> &'static [App] {
-    static LIST: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| SERVER_APPS.iter().filter(|a| can_open(a.cmd)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect())
+/// The edition's own programs that are on this machine now: one of Phai's taken off (removing.rs) is no longer among them.
+fn own_apps(server: bool) -> Vec<App> {
+    let copy = |a: &App| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon };
+    if server {
+        return SERVER_APPS.iter().filter(|a| can_open(a.cmd)).map(copy).collect();
+    }
+    let wine = wine_here();
+    APPS.iter().filter(|a| present(a.cmd, wine) && can_open(a.cmd)).map(copy).collect()
 }
 
-/// The Desktop's own programs that are on this machine.
-fn desktop_apps() -> &'static [App] {
-    static LIST: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| {
-        let wine = wine_here();
-        APPS.iter().filter(|a| present(a.cmd, wine) && can_open(a.cmd)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect()
-    })
+/// Asks for the programs to be read again at once (one was just taken off).
+pub fn look_again() {
+    LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
 }
+static LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The dock's first tiles of the Desktop: its first DOCK_APPS programs, less those not here.
 fn desktop_dock() -> usize {
@@ -465,6 +482,9 @@ pub fn apps_for(server: bool) -> &'static [App] {
     with_installed_apps(server)
 }
 
+/// How many of each edition's list are its own programs (the Desktop's, the Server's).
+static OWN: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+
 /// The edition's own programs (the Server's when `server`) and, after them, the Windows programs the person installed with
 /// `phai-win` (crates/phai-win: one `ID.app` file each, `name=`/`box=`/`exe=`/`icon=` lines, in
 /// ~/.local/share/phai-win/apps), then the Linux programs installed (their desktop entries,
@@ -474,27 +494,23 @@ fn with_installed_apps(server: bool) -> &'static [App] {
     use std::time::{Instant, SystemTime};
     struct Seen {
         looked: Option<Instant>,
-        changed: Option<(Option<SystemTime>, Option<SystemTime>, Vec<Option<SystemTime>>)>,
+        changed: Option<(Option<SystemTime>, Vec<Option<SystemTime>>)>,
         list: &'static [App],
     }
     // one for each edition: a machine is one of them, the tests ask for both
     static SEEN: [Mutex<Seen>; 2] = [const { Mutex::new(Seen { looked: None, changed: None, list: &[] }) }; 2];
-    let base: &'static [App] = if server { server_apps() } else { desktop_apps() };
-    let Ok(mut seen) = SEEN[server as usize].lock() else { return base };
-    if seen.list.is_empty() {
-        seen.list = base;
-    }
-    if seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
+    let mut seen = SEEN[server as usize].lock().unwrap_or_else(|e| e.into_inner());
+    let again = LOOK.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if !again && seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
         return seen.list;
     }
     seen.looked = Some(Instant::now());
     let home = person_home();
     let dir = home.as_ref().map(|h| h.join(".local/share/phai-win/apps"));
-    let names_file = home.as_ref().map(|h| h.join(".config/phai/names"));
     let data = crate::installed::data_dirs(home.as_deref());
     let time = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let changed = Some((dir.as_deref().and_then(time), names_file.as_deref().and_then(time), data.iter().map(|d| time(&d.join("applications"))).collect()));
-    if changed == seen.changed {
+    let changed = Some((dir.as_deref().and_then(time), data.iter().map(|d| time(&d.join("applications"))).chain([time(std::path::Path::new("/usr/local/bin"))]).collect()));
+    if !again && changed == seen.changed {
         return seen.list;
     }
     seen.changed = changed;
@@ -514,7 +530,8 @@ fn with_installed_apps(server: bool) -> &'static [App] {
         })
         .unwrap_or_default();
     found.sort();
-    let mut list: Vec<App> = base.iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
+    let mut list = own_apps(server);
+    OWN[server as usize].store(list.len(), std::sync::atomic::Ordering::Relaxed);
     for (name, id, icon) in found {
         // leaked: a few bytes for each program installed while the desktop runs
         let name: &'static str = Box::leak(name.into_boxed_str());
@@ -533,37 +550,8 @@ fn with_installed_apps(server: bool) -> &'static [App] {
         list.push(App { th: leak(&p.th), en: leak(&p.en), cmd: leak(&p.cmd()), icon: leak(&p.icon) });
     }
     crate::installed::set(programs);
-    // the names the person gave programs (แผงควบคุม > โปรแกรม > เปลี่ยนชื่อ)
-    let given = names_file.and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_names(&t)).unwrap_or_default();
-    for a in list.iter_mut() {
-        if let Some((_, n)) = given.iter().find(|(c, _)| c == a.cmd) {
-            a.th = Box::leak(n.clone().into_boxed_str());
-        }
-    }
     seen.list = Box::leak(list.into_boxed_slice());
     seen.list
-}
-
-/// The names a person gave programs: `command = name` lines (a later line for the same command wins).
-pub fn parse_names(text: &str) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = Vec::new();
-    for l in text.lines() {
-        let Some((c, n)) = l.split_once(" = ") else { continue };
-        let (c, n) = (c.trim().to_string(), n.trim().to_string());
-        if c.is_empty() || c.starts_with('#') {
-            continue;
-        }
-        v.retain(|(x, _)| *x != c);
-        if !n.is_empty() {
-            v.push((c, n));
-        }
-    }
-    v
-}
-
-/// ~/.config/phai/names of the person named in /etc/phai/desktop-user: the programs' names they chose.
-pub fn names_file() -> Option<std::path::PathBuf> {
-    Some(person_home()?.join(".config/phai/names"))
 }
 
 /// The home of the person named in /etc/phai/desktop-user.
@@ -667,7 +655,10 @@ pub fn pins_moved(cmds: &[String], from: usize, to: usize) -> Vec<String> {
 /// ตรงนั้นตลอดไป", "เปิดเครื่องมาใหม่ ต้องได้แบบก่อนปิดทุกครั้ง"): the programs the person installed, each
 /// on the dock from the moment it is installed until it is removed, in the order kept here
 /// (`installed = CMD` lines in desktop.conf). The programs open that are on neither list come
-/// between the line and these.
+/// between the line and these, for as long as they are open.
+///
+/// The dock shows the [`DOCK_NEW`] newest of them (the owner, 2026-12-27: "ใน dock ให้แสดงโปรแกรมติดตั้งล่าสุดแค่ 5
+/// โปรแกรม"); the others are in the program panel, their order kept, so none of them is taken for a new one.
 static KEPT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 /// A program was installed since desktop.conf was written: phai-display writes it again.
 static KEPT_NEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -675,13 +666,16 @@ static KEPT_NEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// At most this many kept (a desktop.conf written by hand stays small; the dock shows what fits).
 pub const MAX_KEPT: usize = 256;
 
+/// The programs after the dock's line that are shown: the first this many of those kept, the newest installed first.
+pub const DOCK_NEW: usize = 5;
+
 pub fn set_kept(cmds: Vec<String>) {
     *KEPT.write().unwrap_or_else(|e| e.into_inner()) = cmds;
 }
 
 /// The installed programs' order as it is now, to be written to desktop.conf.
 pub fn kept_cmds() -> Vec<String> {
-    kept().iter().map(|&i| apps()[i].cmd.to_string()).collect()
+    kept_all().iter().map(|&i| apps()[i].cmd.to_string()).collect()
 }
 
 /// Whether a program was installed since desktop.conf was written (and forget it).
@@ -696,7 +690,9 @@ pub fn installed_apps() -> Vec<usize> {
         return Vec::new();
     }
     let list = apps();
-    (desktop_apps().len()..list.len()).filter(|&i| !with_the_desktop(list[i].cmd)).collect()
+    // (read after `apps`, which counts them)
+    let own = OWN[0].load(std::sync::atomic::Ordering::Relaxed);
+    (own..list.len()).filter(|&i| !with_the_desktop(list[i].cmd)).collect()
 }
 
 /// Whether installed program `cmd` came with the Desktop's CD, not by the person's choice.
@@ -723,39 +719,44 @@ fn office_stays_off_the_dock() {
     assert!(with_the_desktop("app libreoffice-writer") && !with_the_desktop("app org.mozilla.firefox-esr") && !with_the_desktop("libreoffice-writer"));
 }
 
-/// The programs open the last time [`keep_opened`] looked.
-static OPEN_BEFORE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+/// Takes `cmd` off the dock's programs after the line (เอาออกจาก dock): an installed one goes behind the others (left out of
+/// the list it would be taken for a new one and come first).
+pub fn unkeep(cmd: &str) {
+    let installed = installed_apps().iter().any(|&i| apps()[i].cmd == cmd);
+    let mut cmds = KEPT.write().unwrap_or_else(|e| e.into_inner());
+    cmds.retain(|c| c != cmd);
+    if installed {
+        cmds.push(cmd.to_string());
+    }
+    drop(cmds);
+    KEPT_NEW.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
-/// A Phai program just opened that is on neither list goes to the front of those after the line,
-/// pushing the others along, and stays there when it is closed (the owner, 2026-12-14: "โปรแกรมที่เปิดอยู่
-/// << จะดันโปรแกรมตัวถัดไปให้ก แล้วตัวเองจะยุตรงนั้น"). Only a program that was not open before is put
-/// there, so one taken off the dock while open stays off (it shows until it is closed).
-pub fn keep_opened(owners: &[Owner]) {
-    let now: Vec<usize> = owners.iter().filter_map(|o| if let Owner::App(i) = o { Some(*i) } else { None }).collect();
-    let mut before = OPEN_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
-    let new: Vec<usize> = now.iter().copied().filter(|i| !before.contains(i)).collect();
-    *before = now;
-    drop(before);
-    if new.is_empty() {
+/// Program `cmd` was opened and its window closed: its tile stays on the dock after the line, where one press opens it
+/// again, until it is taken off (เอาออกจาก dock).
+pub fn stays(cmd: &str) {
+    let (list, pins, shown) = (apps(), pinned(), kept());
+    if !on_this_machine(cmd, live()) {
         return;
     }
-    let pins = pinned();
     let mut cmds = KEPT.write().unwrap_or_else(|e| e.into_inner());
-    for i in new {
-        let cmd = apps()[i].cmd;
-        if pins.contains(&i) || cmds.iter().any(|c| c == cmd) {
-            continue;
-        }
-        cmds.insert(0, cmd.to_string());
-        cmds.truncate(MAX_KEPT);
+    if let Some(v) = stays_in(list, &cmds, &pins, &shown, cmd) {
+        *cmds = v;
         KEPT_NEW.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-/// Takes `cmd` off the dock's programs after the line (เอาออกจาก dock).
-pub fn unkeep(cmd: &str) {
-    KEPT.write().unwrap_or_else(|e| e.into_inner()).retain(|c| c != cmd);
-    KEPT_NEW.store(true, std::sync::atomic::Ordering::Relaxed);
+/// [`KEPT`] once `cmd` was closed: first, so it is seen; None when it is on the dock already (`pins`, `shown`: indices into
+/// `list`) or no program of the list.
+pub fn stays_in(list: &[App], cmds: &[String], pins: &[usize], shown: &[usize], cmd: &str) -> Option<Vec<String>> {
+    let i = list.iter().position(|a| a.cmd == cmd)?;
+    if pins.contains(&i) || shown.contains(&i) {
+        return None;
+    }
+    let mut v = vec![cmd.to_string()];
+    v.extend(cmds.iter().filter(|c| *c != cmd).cloned());
+    v.truncate(MAX_KEPT);
+    Some(v)
 }
 
 /// Whether `i` is among the programs after the line.
@@ -769,9 +770,23 @@ pub fn on_this_machine(cmd: &str, live_cd: bool) -> bool {
     live_cd || cmd != "setup"
 }
 
-/// The programs on the dock after its line, as indices into `apps()`.
+/// The programs on the dock after its line, as indices into `apps()`: the newest [`DOCK_NEW`].
 pub fn kept() -> Vec<usize> {
-    let (list, pins, installed) = (apps(), pinned(), installed_apps());
+    let mut v = kept_all();
+    v.truncate(DOCK_NEW);
+    v
+}
+
+/// Where a tile let go after the line goes among those kept: always among the shown ones, never just past them.
+pub fn kept_place(at: usize) -> usize {
+    at.min(DOCK_NEW - 1)
+}
+
+/// Every program the dock could show after its line, in its order: those past [`DOCK_NEW`] are not on it.
+fn kept_all() -> Vec<usize> {
+    let (list, pins, mut installed) = (apps(), pinned(), installed_apps());
+    // several not seen before (a first start, or many installed at once): the newest first
+    installed.sort_by_key(|&i| std::cmp::Reverse(crate::installed::find(list[i].cmd).map_or(0, |p| p.when)));
     let mut cmds = KEPT.write().unwrap_or_else(|e| e.into_inner());
     let v: Vec<usize> = kept_among(list, &cmds, &pins, &installed).into_iter().filter(|&i| on_this_machine(list[i].cmd, live())).collect();
     let now: Vec<String> = v.iter().map(|&i| list[i].cmd.to_string()).collect();
@@ -852,7 +867,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 22] = [
+pub const APPS: [App; 25] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
@@ -878,12 +893,19 @@ pub const APPS: [App; 22] = [
     App { th: "ผู้ใช้ไผ่", en: "Phai Users", cmd: "users", icon: "users" },
     // the machine's fonts, looked at, installed and taken out (phai-font-manager, 2026-12-11)
     App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-font-manager", icon: "fonts" },
+    // programs of other families, each in a room of its own (phai-universal, 2026-12-30)
+    App { th: "ป่าไผ่", en: "Phai Universal", cmd: "phai-universal", icon: "universal" },
     // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
     App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
     // กุญแจ SSH ไผ่ (phai-keys, 2026-12-15): the person's own SSH key and the keys that may log in as
     // them; its root's, after the owner's password (จัดการเซิร์ฟเวอร์ > ผู้ใช้และ SSH)
     App { th: "กุญแจ SSH ไผ่", en: "Phai SSH Keys", cmd: "phai-keys", icon: "keys" },
     App { th: "กุญแจ SSH ผู้ดูแล", en: "Admin SSH keys", cmd: "admin-keys", icon: "keys" },
+    // the network cards, each from DHCP or at a fixed address: one of a Server's services, a program of the machine here
+    // (the owner, 2026-12-29)
+    App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
+    // หนามไผ่ (the repository phai-security, 2026-12-31): the book of who did what here, root's to read, after the password
+    App { th: "หนามไผ่", en: "Phai Security", cmd: "phai-security-window", icon: "security" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -906,7 +928,7 @@ pub fn own_icon(id: &str) -> &'static str {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 31] = [
+const OWNERS: [(&str, &str); 33] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -931,6 +953,8 @@ const OWNERS: [(&str, &str); 31] = [
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
     ("phai-font-manager", "phai-font-manager"),
+    ("phai-universal", "phai-universal"),
+    ("phai-security", "phai-security-window"),
     ("phai-help", "phai-help"),
     ("phai-center", "phai-center"),
     (".exe", "wine winefile"),
@@ -960,7 +984,6 @@ pub fn owner(app_id: &str, title: &str) -> Owner {
 /// The dock's tiles after its line: every other program with windows open, once each, in the
 /// order given (the order they were opened), then the installed programs, open or not.
 pub fn extras(owners: &[Owner]) -> Vec<Owner> {
-    keep_opened(owners);
     after_line(owners, &pinned(), &kept()).0
 }
 
@@ -1024,7 +1047,8 @@ pub enum Part {
     Close,
     Maximize,
     Minimize,
-    Grip,
+    /// An edge or a corner to size it by: xdg_toplevel's resize_edge (top 1, bottom 2, left 4, right 8, a corner two of them).
+    Edge(u32),
     Content,
 }
 
@@ -1040,8 +1064,12 @@ pub fn draw_ghosts(c: &mut Canvas, ghosts: &[Ghost<'_>]) {
         match to {
             Some(to) if morph => {
                 let r = morph_rect(from, to, t);
-                c.shadow(r, FRAME_R, 18.0, 6, 0.4);
-                c.picture_scaled(px, pw, ph, r, 1.0);
+                // arrived: it melts into the window under it, which has its own shadow
+                let a = 2.0 - t.clamp(1.0, 2.0);
+                if t <= 1.0 {
+                    c.shadow(r, FRAME_R, 18.0, 6, 0.4);
+                }
+                c.picture_scaled(px, pw, ph, r, a);
             }
             Some(tile) => c.genie(px, pw, ph, from, tile, t),
             None => {
@@ -1056,8 +1084,20 @@ pub fn draw_ghosts(c: &mut Canvas, ghosts: &[Ghost<'_>]) {
 }
 
 /// A window's picture on its way (Scene::ghosts): its pixels, width, height, where it was, where it
-/// goes (a dock tile, or its new place when `morph`), the step (0 to 1), morph.
+/// goes (a dock tile, or its new place when `morph`), the step (0 to 1; a morph goes on to 2, melting into the
+/// window at its new place), morph.
 pub type Ghost<'a> = (&'a [u32], usize, usize, Rect, Option<Rect>, f32, bool);
+
+/// How long a moved window's old picture takes to melt into its new one.
+pub const MELT_MS: u64 = 160;
+/// The longest a moved window's program is waited for to draw it at its new size.
+pub const MORPH_WAIT_MS: u64 = 700;
+
+/// Whether a window that was moved may be shown at its new place: its program has drawn it at the size asked (`wanted`), or
+/// at another than it had (`was`: a terminal takes whole letters), or is gone, or has had [`MORPH_WAIT_MS`] and more.
+pub fn morph_arrived(now: Option<(i32, i32)>, was: (i32, i32), wanted: (i32, i32), waited_ms: u64) -> bool {
+    now.is_none_or(|n| n == wanted || n != was) || waited_ms >= MORPH_WAIT_MS
+}
 
 /// How clear a window is on its way in or out, `t` from 0 (as it is) to 1 (gone): it fades where it
 /// stands, slowly at first and gently at the end (the owner, 2026-12-05: "ไม่ต้องให้มัน animation
@@ -1086,18 +1126,77 @@ pub fn outline(content: Rect, framed: bool) -> Rect {
     if framed { frame(content) } else { content }
 }
 
-/// The part of a window at (x, y), framed by Phai or not.
-pub fn part_of(content: Rect, framed: bool, x: i32, y: i32) -> Option<Part> {
+/// How far outside a window its edge is still taken hold of, and how far inside.
+const EDGE_OUT: i32 = 6;
+const EDGE_IN: i32 = 2;
+/// How long a corner is along both its edges.
+const CORNER: i32 = 18;
+
+/// The edge or corner of a window of outline `f` at (x, y), in eight directions (the owner, 2026-12-28: "ขยายหน้าต่าง 8 ทิศทาง
+/// เลย"): a band along its outside, little of the inside, so a program's scrollbar at its edge is still its own.
+pub fn edge_of(f: Rect, x: i32, y: i32) -> Option<u32> {
+    let inner = Rect::new(f.x + EDGE_IN, f.y + EDGE_IN, f.w - 2 * EDGE_IN, f.h - 2 * EDGE_IN);
+    let grip = Rect::new(f.right() - 14, f.bottom() - 14, 14, 14);
+    if grip.contains(x, y) {
+        return Some(10);
+    }
+    if !f.grow(EDGE_OUT).contains(x, y) || inner.contains(x, y) {
+        return None;
+    }
+    // a small window keeps something between its corners
+    let (cx, cy) = (CORNER.min(f.w / 3), CORNER.min(f.h / 3));
+    let (l, r) = (x < f.x + EDGE_IN, x >= f.right() - EDGE_IN);
+    let (t, b) = (y < f.y + EDGE_IN, y >= f.bottom() - EDGE_IN);
+    let side = |near: bool, first: u32, far: bool, last: u32| if near { first } else if far { last } else { 0 };
+    let v = side(t || ((l || r) && y < f.y + cy), 1, b || ((l || r) && y >= f.bottom() - cy), 2);
+    let h = side(l || ((t || b) && x < f.x + cx), 4, r || ((t || b) && x >= f.right() - cx), 8);
+    (v | h != 0).then_some(v | h)
+}
+
+/// The part of a window at (x, y), framed by Phai or not; its edges when it may be sized (`sizable`).
+pub fn part_of(content: Rect, framed: bool, sizable: bool, x: i32, y: i32) -> Option<Part> {
+    // the lights before the edge beside them
+    let light = framed.then(|| light_at(content, x, y)).flatten();
+    if light.is_some() {
+        return light;
+    }
+    if framed && !sizable && at_top(content, x, y) {
+        return light_above(content, x);
+    }
+    if let Some(e) = edge_of(outline(content, framed), x, y).filter(|_| sizable) {
+        return Some(Part::Edge(e));
+    }
     if framed {
         return part(content, x, y);
     }
-    if !content.contains(x, y) {
+    content.contains(x, y).then_some(Part::Content)
+}
+
+/// Whether (x, y) is above or beside the lights of a window whose title is at the screen's top.
+fn at_top(content: Rect, x: i32, y: i32) -> bool {
+    let f = frame(content);
+    f.y <= 0 && f.contains(x, y) && y < button(content, 0).bottom() && light_above(content, x).is_some()
+}
+
+/// The light whose column x is in, the close light's as far as the corner: the pointer thrown there closes the window.
+fn light_above(content: Rect, x: i32) -> Option<Part> {
+    if x >= button(content, 0).x - 3 {
+        return Some(Part::Close);
+    }
+    (1..3).find(|&k| (button(content, k).x - 3..button(content, k).right() + 3).contains(&x)).map(|k| LIGHTS[k as usize])
+}
+
+/// Whether `x` is over the lights of a maximized window on a screen `w` wide.
+pub fn by_lights(w: i32, x: i32) -> bool {
+    x >= button(maximized(w, 600), 2).x - 8
+}
+
+/// The light at (x, y).
+fn light_at(content: Rect, x: i32, y: i32) -> Option<Part> {
+    if !frame(content).contains(x, y) {
         return None;
     }
-    if Rect::new(content.right() - 14, content.bottom() - 14, 16, 16).contains(x, y) {
-        return Some(Part::Grip);
-    }
-    Some(Part::Content)
+    (0..3).find(|&k| button(content, k).grow(3).contains(x, y)).map(|k| LIGHTS[k as usize])
 }
 
 /// What a press on the installer from the CD may reach (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close
@@ -1107,19 +1206,14 @@ pub fn locked_part(p: Part) -> Option<Part> {
     (p == Part::Content).then_some(Part::Content)
 }
 
-/// The part of a window frame at (x, y).
+/// The part of a window frame at (x, y), its edges left out.
 pub fn part(content: Rect, x: i32, y: i32) -> Option<Part> {
     let f = frame(content);
     if !f.grow(2).contains(x, y) {
         return None;
     }
-    if Rect::new(f.right() - 14, f.bottom() - 14, 16, 16).contains(x, y) {
-        return Some(Part::Grip);
-    }
-    for k in 0..3 {
-        if button(content, k).grow(3).contains(x, y) {
-            return Some(LIGHTS[k as usize]);
-        }
+    if let Some(l) = light_at(content, x, y) {
+        return Some(l);
     }
     if y < content.y {
         Some(Part::Title)
@@ -1158,9 +1252,10 @@ pub fn listed_for(live: bool) -> Vec<usize> {
     listed_among(apps(), live)
 }
 
-/// [`listed_for`] of a list: the machine's programs, the services' own left to their panel.
+/// [`listed_for`] of a list: the machine's programs, the services' own left to their panel where there is one (the Server).
 pub fn listed_among(list: &[App], live: bool) -> Vec<usize> {
-    (0..list.len()).filter(|&i| !matches!(list[i].cmd, "lock" | "logout" | "programs") && !is_service(list[i].cmd) && (list[i].cmd != "setup" || live)).collect()
+    let panel = list.iter().any(|a| a.cmd == "services");
+    (0..list.len()).filter(|&i| !matches!(list[i].cmd, "lock" | "logout" | "programs") && !(panel && is_service(list[i].cmd)) && (list[i].cmd != "setup" || live)).collect()
 }
 
 /// Whether `cmd` is a program of the Server's services (each role's own, and จัดการเซิร์ฟเวอร์ over them
@@ -1230,6 +1325,89 @@ pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
 pub fn frame_interval(hz: u32) -> std::time::Duration {
     let hz = if hz == 0 { 60 } else { hz.clamp(30, 240) };
     std::time::Duration::from_micros(1_000_000 / hz as u64)
+}
+
+/// Whether the screen's flips keep the refresh's time. A real screen's flip is done at its refresh, so two frames
+/// in a row are never begun less than half a refresh apart, bar the first after a rest; a virtual one (QEMU's
+/// virtio-gpu) says "done" at once, and drawing on its word alone was 240 frames a second on a 60 Hz screen
+/// (2026-12-26). Three in a row, and the clock keeps the time from then on.
+#[derive(Default, Debug)]
+pub struct Pace {
+    quick: u8,
+}
+
+impl Pace {
+    /// A frame was begun, this long after the one before.
+    pub fn drew(&mut self, apart: std::time::Duration, hz: u32) {
+        if self.quick < 3 {
+            self.quick = if apart < frame_interval(hz) / 2 { self.quick + 1 } else { 0 };
+        }
+    }
+    /// The flips do not keep the time: the clock must.
+    pub fn by_clock(&self) -> bool {
+        self.quick >= 3
+    }
+}
+
+/// The size asked of a window of `from` when its `edges` (xdg_toplevel's resize_edge) are pulled by `by`:
+/// the left and top ones grow it as they go left and up; never below what a window can be used at.
+pub fn pulled(edges: u32, from: (i32, i32), by: (i32, i32)) -> (i32, i32) {
+    let side = |less: bool, more: bool, size: i32, d: i32| if less { size.saturating_sub(d) } else if more { size.saturating_add(d) } else { size };
+    (side(edges & 4 != 0, edges & 8 != 0, from.0, by.0).max(160), side(edges & 1 != 0, edges & 2 != 0, from.1, by.1).max(100))
+}
+
+/// The cursor while those edges are pulled.
+pub fn edge_cursor(edges: u32) -> &'static str {
+    match edges {
+        5 | 10 => "nwse-resize",
+        6 | 9 => "nesw-resize",
+        4 | 8 => "ew-resize",
+        1 | 2 => "ns-resize",
+        _ => "nwse-resize",
+    }
+}
+
+/// How long until programs waiting for a frame callback are answered when nothing is drawn (`waits`:
+/// one waits; `since`: the last answer). A program may ask with a commit that changes nothing
+/// (wl_surface.frame: Firefox paces itself so); answered only with a drawing, it stood still on a
+/// quiet screen until the mouse moved or the clock changed. A refresh apart; a second while the
+/// screen is dark, so nobody animates for no one and nobody hangs.
+pub fn frames_due_in(waits: bool, since: std::time::Duration, hz: u32, dark: bool) -> Option<std::time::Duration> {
+    let apart = if dark { std::time::Duration::from_secs(1) } else { frame_interval(hz) };
+    waits.then(|| apart.saturating_sub(since))
+}
+
+/// What the display's loop knows as it goes to wait ([`rest_ms`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Rest {
+    /// The screen is off: nothing is drawn, whatever waits to be.
+    pub dark: bool,
+    /// Something waits to be drawn.
+    pub wants: bool,
+    /// The shutdown sound plays: the machine stops as it ends.
+    pub goodbye: bool,
+    /// The login page's wind: how long until its next frame.
+    pub wind: Option<std::time::Duration>,
+    pub flips: bool,
+    pub flip_pending: bool,
+    pub by_clock: bool,
+    pub interval: std::time::Duration,
+    pub since_draw: std::time::Duration,
+}
+
+/// How long the display's loop may sleep when nothing comes to it, in milliseconds. **Dark, never less than 20**: with the screen off
+/// the lock page still waited to be drawn, so the loop went round without a rest: 3 hours of processor in 2 (the Dell, 2026-12-29).
+pub fn rest_ms(r: &Rest) -> i32 {
+    match (r.wants && !r.dark, r.flips) {
+        (false, _) if r.goodbye => 20,
+        (false, _) if r.dark => 250,
+        // the login page's wind: woken for its next frame (or to see whether its grove is made)
+        (false, _) => r.wind.map_or(250, |w| w.as_millis().min(250) as i32),
+        // waiting for the flip's event (two refreshes at most: then the clock's way)
+        (true, true) if r.flip_pending => (r.interval * 2).as_millis() as i32,
+        (true, true) if !r.by_clock => 0,
+        (true, _) => r.interval.saturating_sub(r.since_draw).as_millis() as i32,
+    }
 }
 
 /// The answers on a `phai-ask` connection, a line each (phai-ui's `OwnerAnswer` reads them): the
@@ -1313,6 +1491,12 @@ impl OwnerAsk {
     pub fn only(&self) -> bool {
         !matches!(self, OwnerAsk::Files(_) | OwnerAsk::Notes(..))
     }
+}
+
+/// A request on `phai-ask` for the desktop's own question about starting the machine again
+/// (ศูนย์โปรแกรม's button after an update). The program only brings the question up; the person answers it.
+pub fn restart_asked(line: &str) -> bool {
+    line.trim_end_matches(['\n', '\r']) == "restart"
 }
 
 /// A request on `phai-ask` to open a program (ศูนย์โปรแกรม's เปิด): `open`, a tab, its name as the
@@ -1405,8 +1589,8 @@ pub fn day_words(unix: i64) -> String {
 }
 
 /// The second line of a program on แผงควบคุม's programs page, as Windows' Installed apps has
-/// it: the version, who makes it, the day and the size, whichever are known.
-pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>, size: Option<u64>) -> String {
+/// it: the version, who makes it and the day, whichever are known (its size stands at the row's right).
+pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>) -> String {
     let mut v: Vec<String> = Vec::new();
     if !version.is_empty() {
         v.push(format!("รุ่น {version}"));
@@ -1416,9 +1600,6 @@ pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>, si
     }
     if let Some(d) = day.filter(|&d| d > 0) {
         v.push(day_words(d));
-    }
-    if let Some(n) = size.filter(|&n| n > 0) {
-        v.push(size_words(n));
     }
     if !kind.is_empty() {
         v.insert(0, kind.to_string());
@@ -1710,16 +1891,20 @@ pub fn draw_bands(c: &mut Canvas, look: &mut Look, workers: &mut Vec<(Look, Canv
             let a = y as usize * c.w + b.x as usize;
             c.px[a..a + b.w as usize].copy_from_slice(&wc.px[a..a + b.w as usize]);
         }
-        // its canvas given back: a worker's canvas is the whole screen but it writes only its band,
-        // and kept from one redraw to the next the bands came to cover all of it, a screen's memory
-        // for each core for good (12 MB at 1280 x 800 on four; the owner, 2026-12-15: phai-display at
-        // most 64 MiB). Made again at the next large redraw, zeroed pages that cost nothing until its
-        // band is drawn: only a band's memory, only while it is drawn.
-        *wc = Canvas::scaled(0, 0, c.scale);
+        // its canvas stays for the next frame: made anew each time, every page of it was a fault, the kernel's work half of a moving
+        // window's on the Dell (2026-12-28). `rest` gives it back when nothing large is drawn.
     }
 }
 
-/// Everything there is to draw now.
+/// The painters' canvases given back, when nothing large has been drawn for a while: each is the whole screen but only its band is
+/// written, and kept for good the bands come to cover all of it, a screen's memory for each core (the owner, 2026-12-15: phai-display
+/// at most 64 MiB).
+pub fn rest(workers: &mut [(Look, Canvas)]) {
+    for (_, c) in workers {
+        *c = Canvas::scaled(0, 0, c.scale);
+    }
+}
+
 /// An open window, for the dock.
 pub struct Task<'a> {
     pub title: &'a str,
@@ -1792,13 +1977,15 @@ pub struct Scene<'a> {
     pub login: Option<&'a Login>,
     /// การตั้งค่าด่วน, open (crate::quick).
     pub quick: Option<&'a crate::quick::Quick>,
+    /// The bell's panel, open (crate::bell), and now, by which it says วันนี้ and เมื่อวาน.
+    pub bell: Option<(&'a crate::bell::Bell, i64)>,
+    /// Something in it is unread.
+    pub unread: bool,
     /// Alt+Tab: each window's card (its picture made small, title and icon), and the one chosen
     /// (switcher.phf, crate::switcher).
     pub switcher: Option<(&'a [crate::switcher::Card<'a>], usize)>,
-    /// Snap: where a window dragged to an edge would go; the green light's menu of a window (its
-    /// content).
-    pub snap_target: Option<Zone>,
-    pub snap_menu: Option<Rect>,
+    /// Snap: the whole place a window dragged to an edge would take ([`zone_outer`]).
+    pub snap_target: Option<Rect>,
     /// The Phai menu open (topbar.phf's menu `start`, crate::phai_menu).
     pub phai_menu: Option<&'a phai_surface::menu::Menu>,
     /// The window in front is full screen (a film): the menu bar and the dock are not drawn.
@@ -1826,6 +2013,11 @@ pub struct Login {
     pub step: Step,
     /// The office login being typed ([`Step::Name`]), then the one signing in.
     pub typed: String,
+    /// An admin of a server with no second key yet sets it up here, before getting in: setup.rs's two pages, in a window
+    /// of their own in the middle, in the card's place.
+    pub phone: Option<Box<Setup>>,
+    /// The code being typed ([`Step::Code`]).
+    pub code: String,
     /// While a new password is set: the one that signed in, and the new one typed first.
     pub old: String,
     pub first: String,
@@ -1834,8 +2026,13 @@ pub struct Login {
     /// The curtain is down: the time and the date over the grove, nothing to type in until a key
     /// or a press lifts it (the owner, 2026-12-10, as Windows' lock screen).
     pub curtain: bool,
+    /// The kernel's name ("": none), said by a picture or a test; None: asked of the machine.
+    pub kernel: Option<&'static str>,
     /// The power key's menu open (login.phf's menu `power`, above the key).
     pub power_menu: Option<phai_surface::menu::Menu>,
+    /// The machine has Wi-Fi: its key is there; its card while it is open.
+    pub wifi_here: bool,
+    pub wifi: Option<crate::login_wifi::Card>,
     /// เปลี่ยนรหัสผ่าน from Ctrl+Alt+Delete: the person's old password, then the new one twice; Escape
     /// goes back to the desktop. Only the person whose session it is, never anyone else.
     pub changing: bool,
@@ -1851,6 +2048,8 @@ pub enum Step {
     /// A new password (the account must change it), then the same again.
     New,
     Again,
+    /// The password was right: the phone's code, or a recovery code from the paper (phai-second).
+    Code,
 }
 
 /// The login page's entry for "someone of the office" (no login name of its own).
@@ -1893,6 +2092,7 @@ impl Login {
             self.step = if p.0 == OTHER { Step::Name } else { Step::Password };
             self.password.clear();
             self.typed.clear();
+            self.code.clear();
             self.old.clear();
             self.first.clear();
             self.note.clear();
@@ -1920,6 +2120,15 @@ impl Login {
                 return false;
             }
             self.typed.push(c);
+        } else if self.step == Step::Code {
+            // digits, or a recovery code's letters as the paper has them
+            if !(c.is_ascii_alphanumeric() || matches!(c, '-' | ' ')) {
+                self.note = if phai_surface::words::language() == "en" { "Digits and English letters only (~ switches)" } else { "พิมพ์เป็นตัวเลขหรืออักษรอังกฤษ (กด ~ เพื่อสลับภาษา)" }.into();
+                return false;
+            }
+            if self.code.len() < 12 {
+                self.code.push(c.to_ascii_uppercase());
+            }
         } else if self.password.chars().count() < 128 {
             self.password.push(c);
         }
@@ -1931,6 +2140,8 @@ impl Login {
     pub fn back(&mut self) {
         if self.step == Step::Name {
             self.typed.pop();
+        } else if self.step == Step::Code {
+            self.code.pop();
         } else {
             let stops = phai_font::shape::caret_stops(&self.password);
             let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
@@ -1948,6 +2159,23 @@ impl Login {
         self.who = self.typed.clone();
         self.note.clear();
         true
+    }
+
+    /// The password was right, and the phone's code is asked before anyone is let in.
+    pub fn must_code(&mut self) {
+        self.password.clear();
+        self.code.clear();
+        self.note.clear();
+        self.show = false;
+        self.step = Step::Code;
+    }
+
+    /// Away from the code: the password from the start.
+    pub fn code_left(&mut self) {
+        if self.step == Step::Code {
+            self.code.clear();
+            self.step = Step::Password;
+        }
     }
 
     /// The account must set a new password: `old` signed in, the field takes the new one.
@@ -1992,6 +2220,8 @@ impl Login {
             Step::Name if office.is_empty() => "พิมพ์ชื่อเข้าระบบ".into(),
             Step::Name => format!("พิมพ์ชื่อเข้าระบบของออฟฟิศ {office}"),
             // on the lock screen another than the one who locked it: their programs will end
+            Step::Code if phai_surface::words::language() == "en" => "The 6 digits on your phone, or a recovery code".into(),
+            Step::Code => "พิมพ์เลข 6 หลักจากมือถือ หรือรหัสกู้คืน".into(),
             Step::Password if self.changing => "เปลี่ยนรหัสผ่าน: ใส่รหัสผ่านเดิมก่อน".into(),
             Step::New if self.changing => "ตั้งรหัสผ่านใหม่ อย่างน้อย 8 ตัว".into(),
             Step::Password if self.locked && self.chosen > 0 => format!("ใส่รหัสผ่าน · โปรแกรมที่เปิดอยู่ของ {} จะถูกปิด", self.people.first().map(|p| p.1.as_str()).unwrap_or("")),
@@ -2337,6 +2567,48 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     draw_steps(c, look, &mut [], &[clip], s);
 }
 
+/// Whether a change within `clip`, solid pixels of the picture of window `k`, shows nowhere else: no glass of what is over that
+/// window reads there. (What is under it, its own frame's glass with it, never sees its picture.)
+pub fn inside(s: &Scene, k: usize, clip: Rect, screen: Rect, scale: f32) -> bool {
+    let Some(win) = s.windows.get(k) else { return false };
+    if s.login.is_some() || s.secure.is_some() || s.live || !s.ghosts.is_empty() || win.pic.is_none() || clip.is_empty() {
+        return false;
+    }
+    // the picture's rounded lower corners are drawn into what is under them
+    let corners = if win.framed { FRAME_R.ceil() as i32 + 1 } else { 0 };
+    let r = Rect::new(win.rect.x, win.rect.y, win.rect.w, win.rect.h - corners);
+    if clip.intersect(&r) != clip || clip.intersect(&screen) != clip {
+        return false;
+    }
+    let m = crate::behind::logical_margin(scale);
+    glass_over(s, screen, scale).iter().all(|n| n.at <= k || n.area.grow(m).intersect(&clip).is_empty())
+}
+
+/// The canvas's clip drawn again where [`inside`] says a change of window `k`'s picture is all there is: that picture, and what is
+/// over it. The wallpaper, the windows under it and the glass of its frame are not drawn: a film's frame in a large window took
+/// 40 ms with them on the Dell (2026-12-28).
+pub fn draw_inside(c: &mut Canvas, look: &mut Look, s: &Scene, k: usize) {
+    let count = s.windows.len();
+    let Some(win) = s.windows.get(k) else { return };
+    if let Some((px, pw, src, bsrc)) = win.pic {
+        c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), 0.0);
+        draw_extras(c, &win.extras);
+    }
+    if win.framed {
+        let lights = [0, 1, 2].map(|n| s.springs.map(|sp| sp.get(&format!("light{k}.{n}"))).unwrap_or(0.0));
+        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == k), lights, opaque: !win.clear, locked: false, whole: false };
+        rim(c, look, frame(win.rect), &fr, window_sheet().as_deref());
+    }
+    let step = DrawStep { begin: false, from: k + 1, to: count + 1, first: vec![], plain: look.frosted.clone() };
+    // the bars are drawn by a step that ends the windows: here also when `k` is the last of them
+    SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
+    if k + 1 < count {
+        draw_step(c, look, s, &step);
+    } else if draw_bars(c, look, s) {
+        draw_cards(c, look, s);
+    }
+}
+
 /// The glass of `s` that lies over a window: a window's own (all of it, or its title bar when its
 /// program covers the inside), and the cards and menus over the windows.
 pub fn glass_over(s: &Scene, screen: Rect, scale: f32) -> Vec<crate::behind::Need> {
@@ -2362,12 +2634,11 @@ pub fn glass_over(s: &Scene, screen: Rect, scale: f32) -> Vec<crate::behind::Nee
         s.update.map(|_| crate::update_card::area(w, notice)),
         s.programs.map(|l| crate::programs::area(l, w, h)),
         s.toast.map(|_| Rect::new(0, 0, w, 160)),
-        s.snap_target.map(|z| crate::snap::target_area(w, h, z)),
-        s.snap_menu.map(|r| crate::snap::area(r, w)),
+        s.snap_target.map(crate::snap::target_in),
         s.switcher.map(|(c, _)| crate::switcher::area(w, h, c.len())),
         s.power_ask.map(|a| crate::power_ask::area_of(w, h, a)),
         // menus with menus of their own, and the panel drawn at its own scale: anywhere
-        (s.quick.is_some() || s.phai_menu.is_some() || s.ctx.is_some()).then_some(screen),
+        (s.quick.is_some() || s.bell.is_some() || s.phai_menu.is_some() || s.ctx.is_some()).then_some(screen),
     ];
     for (k, area) in cards.into_iter().enumerate() {
         needs.extend(area.and_then(|a| crate::behind::Need::new(s.windows.len(), k as u8, a, &below, screen, scale)));
@@ -2488,7 +2759,13 @@ fn draw_ground(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
         // nothing of the desktop shows, not a window, not a name in the menu bar (login.phf's form);
         // while ปิดเครื่องตอนนี้ไหม is asked, only it over the grove: not the card, the clock or the names
         // under it (the owner, 2026-12-15: the question was drawn over the password's card)
-        if s.power_ask.is_none() {
+        if let Some(p) = l.phone.as_deref().filter(|_| s.power_ask.is_none()) {
+            let r = crate::login::phone_place(w, h);
+            let fr = phai_surface::window::Frame { title: p.say("ตั้งรหัสจากมือถือ", "Set up your phone"), active: true, hovered: false, lights: [0.0; 3], opaque: false, locked: true, whole: false };
+            let css = window_sheet();
+            phai_surface::window::draw(&mut Surface { c, look }, to_surface(frame(r)), title_h(), &fr, css.as_deref());
+            crate::setup::draw(&mut Surface { c, look }, r, p, None);
+        } else if s.power_ask.is_none() {
             crate::login::draw(&mut Surface { c, look }, w, h, l, &s.when, s.thai);
         }
         if let Some(a) = s.power_ask {
@@ -2512,7 +2789,8 @@ fn draw_ground(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
     // the desktop's icons (desktop.phf's list `icons`, hidden as the owner asked: DESK_ICONS_SHOWN)
-    if !s.live {
+    // (nor under a full screen, nor on a second one: neither has bars)
+    if !s.live && !s.full_screen {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         crate::desktop::draw_icons(&mut Surface { c, look }, &crate::desktop::icons(s.live, s.icon_px), w, h, Some(&springs));
     }
@@ -2577,7 +2855,21 @@ fn draw_window(c: &mut Canvas, look: &mut Look, s: &Scene, i: usize) {
             }
         }
     }
-    phai_surface::window::draw_over(&mut Surface { c, look }, to_surface(f), &fr, css.as_deref());
+    rim(c, look, f, &fr, css.as_deref());
+}
+
+/// The rim over a window's edge (phai_surface's), its middle left alone: there is nothing of it there, and looking at each pixel of a
+/// large window to find that out took longer than the window's picture.
+fn rim(c: &mut Canvas, look: &mut Look, f: Rect, fr: &phai_surface::window::Frame, css: Option<&phai_surface::sheet::Sheet>) {
+    let clip = c.clip;
+    let e = 24.min(f.w / 2).min(f.h / 2);
+    for r in [Rect::new(f.x, f.y, f.w, e), Rect::new(f.x, f.bottom() - e, f.w, e), Rect::new(f.x, f.y + e, e, f.h - 2 * e), Rect::new(f.right() - e, f.y + e, e, f.h - 2 * e)] {
+        c.clip = clip.intersect(&r);
+        if !c.clip.is_empty() {
+            phai_surface::window::draw_over(&mut Surface { c, look }, to_surface(f), fr, css);
+        }
+    }
+    c.clip = clip;
 }
 
 /// Over the windows: those on their way out, the menu bar. False when nothing more is drawn (the
@@ -2598,9 +2890,11 @@ fn draw_bars(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
         volume: s.volume,
         battery: s.battery,
         drives: s.drives,
+        unread: s.unread,
+        bell_open: s.bell.is_some(),
     });
     // a full-screen window in front: the menu bar and the dock stand aside
-    if !s.full_screen {
+    if !s.full_screen && crate::topbar::up() < menubar_h() {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         phai_surface::draw(&mut Surface { c, look }, &crate::topbar_ui::FORM, to_surface(crate::topbar::area(w)), &bar, Some(&springs));
     }
@@ -2650,17 +2944,16 @@ fn draw_cards(c: &mut Canvas, look: &mut Look, s: &Scene) {
         crate::toast::draw(&mut Surface { c, look }, w, t, k);
     }
     // Snap's target: where a window dragged to an edge will go (snap_target.phf, desktop.css)
-    if let Some(z) = s.snap_target {
-        let a = crate::snap::target_area(w, h, z);
+    if let Some(o) = s.snap_target {
+        let a = crate::snap::target_in(o);
         phai_surface::draw(&mut Surface { c, look }, &crate::snap_target_ui::FORM, to_surface(a), &crate::snap::target_live(), None);
-    }
-    // Snap's menu under a window's green light (snap.phf, desktop.css), its tile under the pointer lit
-    if let Some(win) = s.snap_menu {
-        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
-        phai_surface::draw(&mut Surface { c, look }, &crate::snap_ui::FORM, to_surface(crate::snap::area(win, w)), &crate::snap::live(), Some(&springs));
     }
     if let Some(q) = s.quick {
         quick_panel(c, look, q);
+    }
+    if let Some((b, now)) = s.bell {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        b.draw(&mut Surface { c, look }, w, h, now, s.pointer, Some(&springs));
     }
     // the Phai menu hanging from ไผ่ (topbar.phf's menu `start`, desktop.css), its row under the
     // pointer lit
@@ -2688,21 +2981,31 @@ fn draw_cards(c: &mut Canvas, look: &mut Look, s: &Scene) {
 /// The installer window (ด7), in the same glass: what it shows.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
+    /// Not the installer: the two pages of the second key alone (11, 12), on a server's login page, for one of its admins who has
+    /// none yet. Done, the page is 0; gone back from, 4.
+    pub alone: bool,
     /// The two passwords shown as typed (an eye pressed).
     pub show: bool,
     /// ลองใช้ก่อน is offered (from the CD, the desktop not shown yet).
     pub try_first: bool,
-    /// In the owner's order (2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): 6 the
-    /// language (with the Thai keyboard and the time zone), 0 choose a disk, 4 the person (and the
-    /// machine's name), 1 installing, 2 done, 3 failed; 5 Phai is already on a disk (the CD left
-    /// in after installing; after the language), 7 cancelling asked from the disk page.
+    /// The owner's four steps (2026-12-29): 6 the language, with 8 the time zones opened from it; 9 the network, with 10 a
+    /// server's address after it;
+    /// 4 the person and the machine's name; 0 the disk, with all that was chosen to look over. Then 1 installing,
+    /// 2 done, 3 failed; 5 Phai is already on a disk (the CD left in after installing; after the language).
     pub page: u8,
     /// The disk Phai is already installed on, when the CD finds one.
     pub installed_on: Option<String>,
+    /// The installer can put a new system there and keep the people and files (`phai-install look`).
+    pub can_keep: bool,
     /// (device, what a person reads).
     pub disks: Vec<(String, String)>,
     pub chosen: Option<usize>,
-    pub agreed: bool,
+    /// The first disk shown in the list.
+    pub disk_top: usize,
+    /// The keyboard is on ล้างดิสก์และติดตั้ง, not in the list of disks.
+    pub on_start: bool,
+    /// A page opened by แก้ไข from the disk page: going on or back returns there.
+    pub summing: bool,
     pub step: String,
     pub done: usize,
     pub total: usize,
@@ -2731,8 +3034,28 @@ pub struct Setup {
     pub again: String,
     /// The machine's name (RFC 1123), as the office will see it: `\NAME` and NAME.local.
     pub machine: String,
-    /// The time zone chosen on the language page: an index into [`ZONES`].
+    /// The login and the machine's name were typed by the person: no longer filled in from the name.
+    pub own_login: bool,
+    pub own_machine: bool,
+    /// The time zone chosen: an index into [`ZONES`].
     pub zone: usize,
+    /// The page of the time zones: what is typed to find one, the one lit, the first row shown.
+    pub zone_find: String,
+    pub zone_pick: usize,
+    pub zone_top: usize,
+    /// Each zone's offset from UTC now, in seconds, as the CD's tzdata has it (empty: no times shown), and the
+    /// machine's clock (Unix seconds).
+    pub zone_offsets: Vec<Option<i32>>,
+    pub now: i64,
+    /// The network page: Wi-Fi as the login page's card keeps it; the cable (None: no such card in the machine).
+    pub wifi: crate::login_wifi::Card,
+    pub cable: Option<bool>,
+    /// The Wi-Fi network was pressed by the person, not chosen for them.
+    pub net_picked: bool,
+    /// ต่อแล้วไปต่อ pressed: once joined, the next page comes by itself.
+    pub net_going: bool,
+    /// The first row shown in the list of networks.
+    pub net_top: usize,
     /// The language chosen on the first page: 0 Thai, 1 English (the owner, 2026-12-08: "ภาษาอังกฤษ
     /// ต้องมีมาด้วยเลย เหมือนๆ กับ windows"). The installer speaks it at once; the installed machine
     /// keeps it as `language` in /etc/phai/desktop.conf.
@@ -2743,7 +3066,30 @@ pub struct Setup {
     pub note: String,
     /// Where each field's caret was left and what is chosen in it (Studio's text box, kept
     /// between keys; `field_text`'s numbers). None: at the end, as a field is first shown.
-    pub carets: [Option<Caret>; 5],
+    pub carets: [Option<Caret>; 13],
+    /// A server's page of its address (10).
+    pub address: Address,
+    /// The second key from the phone (11) and its recovery codes (12).
+    pub second: crate::setup_second::Second,
+}
+
+/// The address of the server being installed: the card it is on, how that gets it, and what is in the boxes.
+#[derive(Debug, Clone, Default)]
+pub struct Address {
+    /// The card in use, and how a person knows it; empty: the machine is on no network, and the page is not shown.
+    pub card: String,
+    pub wireless: bool,
+    /// From DHCP; else fixed, as a server's should be.
+    pub auto: bool,
+    /// IP, subnet, gateway, DNS.
+    pub boxes: [String; 4],
+    pub field: usize,
+    /// A person typed in them: what is seen of the network fills them no more.
+    pub own: bool,
+    /// Being put on the card now.
+    pub busy: bool,
+    /// The fixed address the card was given here, for the last page.
+    pub set: Option<String>,
 }
 
 /// A field's caret, its choice and the first byte it shows ([`phai_surface::edit::Edit`]
@@ -2766,33 +3112,111 @@ pub const PERSON_FIELDS: [(&str, &str, &str, &str); 4] = [
 
 /// The machine's name, the person page's last field: `Setup::field_text`'s field number.
 pub const MACHINE_FIELD: usize = 4;
+/// What is typed to find a time zone, and the Wi-Fi password: boxes of their own pages.
+pub const FIND_FIELD: usize = 5;
+pub const PASS_FIELD: usize = 6;
+/// The first of the four boxes of a server's address ([`Address::boxes`]).
+pub const ADDRESS_FIELD: usize = 7;
+/// The phone's 6 digits, and the recovery code typed back.
+pub const CODE_FIELD: usize = 11;
+pub const TYPED_FIELD: usize = 12;
 
-/// The time zones the language page offers: (tz database name, Thai, English). Thailand's first, its
-/// neighbours, then the places Thai offices most often work with; UTC last. tzdata is on both CDs.
-pub const ZONES: [(&str, &str, &str); 23] = [
-    ("Asia/Bangkok", "ประเทศไทย", "Thailand"),
-    ("Asia/Vientiane", "ลาว", "Laos"),
-    ("Asia/Phnom_Penh", "กัมพูชา", "Cambodia"),
-    ("Asia/Yangon", "เมียนมา", "Myanmar"),
-    ("Asia/Ho_Chi_Minh", "เวียดนาม", "Vietnam"),
-    ("Asia/Kuala_Lumpur", "มาเลเซีย", "Malaysia"),
+/// The time zones the installer finds by typing: (tz database name, Thai, English), each a country and its cities as
+/// people call them, so either finds it. Thailand's first, its neighbours, the rest of the world by region; UTC last.
+/// tzdata is on both CDs.
+pub const ZONES: [(&str, &str, &str); 92] = [
+    ("Asia/Bangkok", "ประเทศไทย · กรุงเทพฯ", "Thailand · Bangkok"),
+    ("Asia/Vientiane", "ลาว · เวียงจันทน์", "Laos · Vientiane"),
+    ("Asia/Phnom_Penh", "กัมพูชา · พนมเปญ", "Cambodia · Phnom Penh"),
+    ("Asia/Yangon", "เมียนมา · ย่างกุ้ง", "Myanmar · Yangon"),
+    ("Asia/Ho_Chi_Minh", "เวียดนาม · โฮจิมินห์ ฮานอย", "Vietnam · Ho Chi Minh City, Hanoi"),
+    ("Asia/Kuala_Lumpur", "มาเลเซีย · กัวลาลัมเปอร์", "Malaysia · Kuala Lumpur"),
     ("Asia/Singapore", "สิงคโปร์", "Singapore"),
-    ("Asia/Jakarta", "อินโดนีเซีย (จาการ์ตา)", "Indonesia (Jakarta)"),
-    ("Asia/Manila", "ฟิลิปปินส์", "Philippines"),
-    ("Asia/Shanghai", "จีน", "China"),
+    ("Asia/Brunei", "บรูไน", "Brunei"),
+    ("Asia/Jakarta", "อินโดนีเซีย · จาการ์ตา", "Indonesia · Jakarta"),
+    ("Asia/Makassar", "อินโดนีเซีย · บาหลี", "Indonesia · Bali"),
+    ("Asia/Manila", "ฟิลิปปินส์ · มะนิลา", "Philippines · Manila"),
+    ("Asia/Dili", "ติมอร์-เลสเต · ดิลี", "Timor-Leste · Dili"),
+    ("Asia/Shanghai", "จีน · ปักกิ่ง เซี่ยงไฮ้", "China · Beijing, Shanghai"),
     ("Asia/Hong_Kong", "ฮ่องกง", "Hong Kong"),
-    ("Asia/Taipei", "ไต้หวัน", "Taiwan"),
-    ("Asia/Tokyo", "ญี่ปุ่น", "Japan"),
-    ("Asia/Seoul", "เกาหลีใต้", "South Korea"),
-    ("Asia/Kolkata", "อินเดีย", "India"),
-    ("Asia/Dubai", "สหรัฐอาหรับเอมิเรตส์", "United Arab Emirates"),
-    ("Europe/London", "สหราชอาณาจักร", "United Kingdom"),
-    ("Europe/Berlin", "เยอรมนี", "Germany"),
-    ("Europe/Paris", "ฝรั่งเศส", "France"),
-    ("America/New_York", "สหรัฐอเมริกา (ตะวันออก)", "United States (Eastern)"),
-    ("America/Los_Angeles", "สหรัฐอเมริกา (ตะวันตก)", "United States (Pacific)"),
-    ("Australia/Sydney", "ออสเตรเลีย (ซิดนีย์)", "Australia (Sydney)"),
-    ("UTC", "เวลาสากล (UTC)", "Coordinated Universal Time"),
+    ("Asia/Macau", "มาเก๊า", "Macao"),
+    ("Asia/Taipei", "ไต้หวัน · ไทเป", "Taiwan · Taipei"),
+    ("Asia/Tokyo", "ญี่ปุ่น · โตเกียว โอซากา", "Japan · Tokyo, Osaka"),
+    ("Asia/Seoul", "เกาหลีใต้ · โซล", "South Korea · Seoul"),
+    ("Asia/Ulaanbaatar", "มองโกเลีย · อูลานบาตอร์", "Mongolia · Ulaanbaatar"),
+    ("Asia/Kolkata", "อินเดีย · เดลี มุมไบ", "India · Delhi, Mumbai"),
+    ("Asia/Kathmandu", "เนปาล · กาฐมาณฑุ", "Nepal · Kathmandu"),
+    ("Asia/Thimphu", "ภูฏาน · ทิมพู", "Bhutan · Thimphu"),
+    ("Asia/Dhaka", "บังกลาเทศ · ธากา", "Bangladesh · Dhaka"),
+    ("Asia/Colombo", "ศรีลังกา · โคลัมโบ", "Sri Lanka · Colombo"),
+    ("Indian/Maldives", "มัลดีฟส์ · มาเล", "Maldives · Male"),
+    ("Asia/Karachi", "ปากีสถาน · การาจี", "Pakistan · Karachi"),
+    ("Asia/Tashkent", "อุซเบกิสถาน · ทาชเคนต์", "Uzbekistan · Tashkent"),
+    ("Asia/Almaty", "คาซัคสถาน · อัลมาตี", "Kazakhstan · Almaty"),
+    ("Asia/Tehran", "อิหร่าน · เตหะราน", "Iran · Tehran"),
+    ("Asia/Dubai", "สหรัฐอาหรับเอมิเรตส์ · ดูไบ", "United Arab Emirates · Dubai"),
+    ("Asia/Muscat", "โอมาน · มัสกัต", "Oman · Muscat"),
+    ("Asia/Qatar", "กาตาร์ · โดฮา", "Qatar · Doha"),
+    ("Asia/Bahrain", "บาห์เรน · มานามา", "Bahrain · Manama"),
+    ("Asia/Kuwait", "คูเวต", "Kuwait"),
+    ("Asia/Riyadh", "ซาอุดีอาระเบีย · ริยาด", "Saudi Arabia · Riyadh"),
+    ("Asia/Jerusalem", "อิสราเอล · เยรูซาเลม", "Israel · Jerusalem"),
+    ("Europe/Istanbul", "ตุรกี · อิสตันบูล", "Turkey · Istanbul"),
+    ("Europe/Moscow", "รัสเซีย · มอสโก", "Russia · Moscow"),
+    ("Asia/Vladivostok", "รัสเซีย · วลาดิวอสตอก", "Russia · Vladivostok"),
+    ("Europe/Kyiv", "ยูเครน · เคียฟ", "Ukraine · Kyiv"),
+    ("Europe/Helsinki", "ฟินแลนด์ · เฮลซิงกิ", "Finland · Helsinki"),
+    ("Europe/Athens", "กรีซ · เอเธนส์", "Greece · Athens"),
+    ("Europe/Bucharest", "โรมาเนีย · บูคาเรสต์", "Romania · Bucharest"),
+    ("Europe/London", "สหราชอาณาจักร อังกฤษ · ลอนดอน", "United Kingdom, England · London"),
+    ("Europe/Dublin", "ไอร์แลนด์ · ดับลิน", "Ireland · Dublin"),
+    ("Europe/Lisbon", "โปรตุเกส · ลิสบอน", "Portugal · Lisbon"),
+    ("Europe/Paris", "ฝรั่งเศส · ปารีส", "France · Paris"),
+    ("Europe/Berlin", "เยอรมนี · เบอร์ลิน มิวนิก", "Germany · Berlin, Munich"),
+    ("Europe/Vienna", "ออสเตรีย · เวียนนา", "Austria · Vienna"),
+    ("Europe/Zurich", "สวิตเซอร์แลนด์ · ซูริก", "Switzerland · Zurich"),
+    ("Europe/Rome", "อิตาลี · โรม มิลาน", "Italy · Rome, Milan"),
+    ("Europe/Madrid", "สเปน · มาดริด บาร์เซโลนา", "Spain · Madrid, Barcelona"),
+    ("Europe/Amsterdam", "เนเธอร์แลนด์ · อัมสเตอร์ดัม", "Netherlands · Amsterdam"),
+    ("Europe/Brussels", "เบลเยียม · บรัสเซลส์", "Belgium · Brussels"),
+    ("Europe/Luxembourg", "ลักเซมเบิร์ก", "Luxembourg"),
+    ("Europe/Copenhagen", "เดนมาร์ก · โคเปนเฮเกน", "Denmark · Copenhagen"),
+    ("Europe/Stockholm", "สวีเดน · สตอกโฮล์ม", "Sweden · Stockholm"),
+    ("Europe/Oslo", "นอร์เวย์ · ออสโล", "Norway · Oslo"),
+    ("Atlantic/Reykjavik", "ไอซ์แลนด์ · เรคยาวิก", "Iceland · Reykjavik"),
+    ("Europe/Warsaw", "โปแลนด์ · วอร์ซอ", "Poland · Warsaw"),
+    ("Europe/Prague", "เช็ก · ปราก", "Czechia · Prague"),
+    ("Europe/Budapest", "ฮังการี · บูดาเปสต์", "Hungary · Budapest"),
+    ("Africa/Cairo", "อียิปต์ · ไคโร", "Egypt · Cairo"),
+    ("Africa/Casablanca", "โมร็อกโก · คาซาบลังกา", "Morocco · Casablanca"),
+    ("Africa/Lagos", "ไนจีเรีย · ลากอส", "Nigeria · Lagos"),
+    ("Africa/Nairobi", "เคนยา · ไนโรบี", "Kenya · Nairobi"),
+    ("Africa/Johannesburg", "แอฟริกาใต้ · โจฮันเนสเบิร์ก", "South Africa · Johannesburg"),
+    ("Australia/Perth", "ออสเตรเลีย · เพิร์ท", "Australia · Perth"),
+    ("Australia/Darwin", "ออสเตรเลีย · ดาร์วิน", "Australia · Darwin"),
+    ("Australia/Adelaide", "ออสเตรเลีย · แอดิเลด", "Australia · Adelaide"),
+    ("Australia/Brisbane", "ออสเตรเลีย · บริสเบน", "Australia · Brisbane"),
+    ("Australia/Sydney", "ออสเตรเลีย · ซิดนีย์", "Australia · Sydney"),
+    ("Australia/Melbourne", "ออสเตรเลีย · เมลเบิร์น", "Australia · Melbourne"),
+    ("Pacific/Auckland", "นิวซีแลนด์ · โอ๊คแลนด์", "New Zealand · Auckland"),
+    ("Pacific/Fiji", "ฟิจิ · ซูวา", "Fiji · Suva"),
+    ("Pacific/Guam", "กวม", "Guam"),
+    ("Pacific/Honolulu", "สหรัฐอเมริกา · ฮาวาย", "United States · Hawaii"),
+    ("America/Anchorage", "สหรัฐอเมริกา · อะแลสกา", "United States · Alaska"),
+    ("America/Los_Angeles", "สหรัฐอเมริกา · ลอสแอนเจลิส ซานฟรานซิสโก", "United States · Los Angeles, San Francisco"),
+    ("America/Denver", "สหรัฐอเมริกา · เดนเวอร์", "United States · Denver"),
+    ("America/Phoenix", "สหรัฐอเมริกา · ฟีนิกซ์", "United States · Phoenix"),
+    ("America/Chicago", "สหรัฐอเมริกา · ชิคาโก ฮิวสตัน", "United States · Chicago, Houston"),
+    ("America/New_York", "สหรัฐอเมริกา · นิวยอร์ก วอชิงตัน", "United States · New York, Washington"),
+    ("America/Vancouver", "แคนาดา · แวนคูเวอร์", "Canada · Vancouver"),
+    ("America/Toronto", "แคนาดา · โทรอนโต", "Canada · Toronto"),
+    ("America/Mexico_City", "เม็กซิโก · เม็กซิโกซิตี", "Mexico · Mexico City"),
+    ("America/Bogota", "โคลอมเบีย · โบโกตา", "Colombia · Bogota"),
+    ("America/Lima", "เปรู · ลิมา", "Peru · Lima"),
+    ("America/Santiago", "ชิลี · ซันติอาโก", "Chile · Santiago"),
+    ("America/Argentina/Buenos_Aires", "อาร์เจนตินา · บัวโนสไอเรส", "Argentina · Buenos Aires"),
+    ("America/Sao_Paulo", "บราซิล · เซาเปาลู รีโอเดจาเนโร", "Brazil · Sao Paulo, Rio de Janeiro"),
+    ("UTC", "เวลาสากล (UTC)", "Coordinated Universal Time (UTC)"),
 ];
 
 impl Setup {
@@ -2803,6 +3227,11 @@ impl Setup {
             1 => &mut self.login,
             2 => &mut self.password,
             3 => &mut self.again,
+            FIND_FIELD => &mut self.zone_find,
+            PASS_FIELD => &mut self.wifi.pass,
+            CODE_FIELD => &mut self.second.code,
+            TYPED_FIELD => &mut self.second.typed,
+            ADDRESS_FIELD.. => &mut self.address.boxes[(i - ADDRESS_FIELD).min(3)],
             _ => &mut self.machine,
         }
     }
@@ -2814,6 +3243,11 @@ impl Setup {
             1 => &self.login,
             2 => &self.password,
             3 => &self.again,
+            FIND_FIELD => &self.zone_find,
+            PASS_FIELD => &self.wifi.pass,
+            CODE_FIELD => &self.second.code,
+            TYPED_FIELD => &self.second.typed,
+            ADDRESS_FIELD.. => &self.address.boxes[(i - ADDRESS_FIELD).min(3)],
             _ => &self.machine,
         }
     }
@@ -2849,34 +3283,50 @@ impl Setup {
 /// What a click in the installer means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ctl {
+    /// A disk of the list.
     Disk(usize),
-    Agree,
+    /// ล้างดิสก์และติดตั้ง.
     Start,
     Restart,
     Again,
     /// Phai is already installed: install again over it anyway.
     Reinstall,
-    /// On to the next page: the language to the disk, the disk to the person.
+    /// The system alone is new: the people and files on the disk stay.
+    Keep,
+    /// On to the next page.
     Next,
     /// ลองใช้ก่อน: try Phai from the CD before installing; the desktop comes.
     Try,
-    /// From the person back to the disk.
+    /// To the page before: nothing is changed on the machine until Start.
     Back,
-    /// ยกเลิกการติดตั้ง on the disk page: asks first (page 7); the language is never chosen again
-    /// without a new start (the owner, 2026-12-21).
-    Cancel,
-    /// Asked to cancel: keep installing (back to the disk).
-    Stay,
-    /// A field of the person's page.
+    /// แก้ไข in the disk page's summary: 0 the language and the time, 1 the network, 2 the person.
+    Edit(u8),
+    /// A field of the person's page, or the box of its own page ([`FIND_FIELD`], [`PASS_FIELD`], [`ADDRESS_FIELD`] and on).
     Field(usize),
-    /// The eye in a password field: both passwords shown or hidden.
+    /// The eye in a password field: what is typed shown or hidden.
     Eye,
     /// The first page's language: 0 Thai, 1 English.
     Lang(u8),
     /// The first page's Thai keyboard: 0 Kedmanee, 1 Pattachote.
     Layout(u8),
-    /// The first page's time zone: the next one (true) or the one before.
-    Zone(bool),
+    /// The first page's เปลี่ยน beside the time: the page of the time zones.
+    Zones,
+    /// A time zone of the list, by its place in [`ZONES`].
+    Zone(usize),
+    /// ใช้เวลานี้.
+    UseZone,
+    /// A row of the network page: 0 the cable when the machine has one, then the Wi-Fi networks.
+    Net(usize),
+    /// ต่อแล้วไปต่อ.
+    Join,
+    /// ข้าม: on with no network.
+    Skip,
+    /// เปิด Wi-Fi.
+    PowerOn,
+    /// หาใหม่.
+    Scan,
+    /// A server's address: from DHCP, or fixed.
+    Auto(bool),
 }
 
 /// The owner's password, asked by Phai itself before a program runs as root (the person's own
@@ -2887,6 +3337,8 @@ pub struct Sudo {
     pub what: String,
     pub password: String,
     pub note: String,
+    /// The password was right: `password` now takes the phone's code, or a recovery code.
+    pub coding: bool,
     /// The password shown as typed (its eye pressed).
     pub show: bool,
     /// `what` is a thing done (ติดตั้งฟอนต์ X, เปลี่ยนชื่อเครื่อง), read after "เพื่อ"; else a program
@@ -3020,6 +3472,17 @@ pub const SERVER_H: i32 = 540;
 pub struct Surface<'a> {
     pub c: &'a mut Canvas,
     pub look: &'a mut Look,
+}
+
+/// A tip's words by the place `near` ([`crate::tips`]), inside `screen`.
+pub fn draw_tip(c: &mut Canvas, look: &mut Look, words: &str, near: Rect, screen: Rect) {
+    let theme = phai_surface::Live { css: crate::topbar_ui::sheet(), ..phai_surface::Live::default() }.theme;
+    phai_surface::menu::draw_tip(&mut Surface { c, look }, words, to_surface(near), to_surface(screen), &theme);
+}
+
+/// Where a tip by `near` may be drawn.
+pub fn tip_area(near: Rect, screen: Rect) -> Rect {
+    Rect::new(near.x - 500, near.y - 110, near.w + 1000, near.h + 220).intersect(&screen)
 }
 
 /// A rectangle as phai-surface has them.
@@ -3178,8 +3641,8 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
 pub const SUDO_W: i32 = 440;
 pub const SUDO_H: i32 = 240;
 
-pub const SETUP_W: i32 = 560;
-pub const SETUP_H: i32 = 360;
+pub const SETUP_W: i32 = 640;
+pub const SETUP_H: i32 = 450;
 
 /// The boot screen over what `c` has (its green ground), as the owner asked (2026-12-05: "สกรีน
 /// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): boot.phf,
@@ -3286,6 +3749,8 @@ pub struct Settings {
     pub motion: bool,
     /// The screen's size chosen in ตั้งค่า (`screen = 1920x1080`); None: the screen's own best.
     pub screen: Option<(u16, u16)>,
+    /// A second screen goes on where the first one ends (`second = wide`) rather than show the same picture; default off.
+    pub wide: bool,
     /// How large everything is drawn (`scale = 150` for 150 %); None: from the screen's own size
     /// ([`auto_scale`]).
     pub scale: Option<u16>,
@@ -3310,7 +3775,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, language: 0, wine_wayland: true, update_look: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, dock_hide: true, motion: true, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, update_look: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, dock_hide: true, motion: true, screen: None, wide: false, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -3332,6 +3797,7 @@ impl Settings {
                 ("dock_hide", v) => s.dock_hide = v != "no",
                 ("motion", v) => s.motion = !matches!(v, "off" | "no"),
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
+                ("second", v) => s.wide = v == "wide",
                 ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| scale_choices().contains(p)),
                 ("refresh", v) => s.refresh = v.trim_end_matches("Hz").trim().parse().ok().filter(|h| (24..=360).contains(h)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
@@ -3374,6 +3840,9 @@ impl Settings {
         }
         if let Some((w, h)) = self.screen {
             t.push_str(&format!("screen = {w}x{h}\n"));
+        }
+        if self.wide {
+            t.push_str("second = wide\n");
         }
         if let Some(p) = self.scale {
             t.push_str(&format!("scale = {p}\n"));
@@ -3567,6 +4036,92 @@ pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
 mod tests {
     use super::*;
 
+    /// A film's frame drawn alone ([`draw_inside`]) leaves the very pixels the whole scene drawn again would: a window over another,
+    /// see-through at its foot, a smaller window over its corner, the bars. Where more than the picture would change, [`inside`] says no.
+    #[test]
+    fn a_films_frame_drawn_alone_is_the_whole_scene_drawn_again() {
+        // another test's look between the two drawings would be told as a difference
+        let _held = crate::personalize::trying();
+        let (w, h) = (1366usize, 768usize);
+        let film = |n: u32| -> Vec<u32> {
+            (0..w * 700).map(|i| if i / w < 640 { 0xFF00_0000 | (i as u32).wrapping_mul(n * 2 + 3) & 0xFF_FFFF } else { 0x4010_2030 }).collect()
+        };
+        let under = vec![0xFF80_4020u32; 400 * 300];
+        let small = vec![0xFF20_40F0u32; 200 * 120];
+        let (one, two) = (film(1), film(2));
+        fn win<'a>(px: &'a [u32], pw: usize, r: Rect, active: bool, clear: bool) -> WinView<'a> {
+            let src = Rect::new(0, 0, r.w, r.h);
+            WinView { title: "วิดีโอไผ่ · Phai Video", rect: r, pic: Some((px, pw, src, src)), active, lines: &[], setup: None, framed: true, showcase: false, machine: None, control: None, sudo: None, server: None, extras: vec![], clear }
+        }
+        let scene = |pic: &[u32], act: &dyn Fn(&Scene)| {
+            let s = Scene {
+                full_screen: false,
+                cursor: None,
+                windows: vec![win(&under, 400, Rect::new(300, 90, 400, 300), false, false), win(pic, w, Rect::new(0, 68, w as i32, 700), true, true), win(&small, 200, Rect::new(1100, 560, 200, 120), false, false)],
+                dock_held: None,
+                tasks: vec![],
+                app: "",
+                live: false,
+                icon_px: ICON_DEFAULT,
+                springs: None,
+                programs: None,
+                ctx: None,
+                person: "",
+                thai: true,
+                caps: false,
+                when: when(1_700_000_000),
+                pointer: (500, 300),
+                hover: None,
+                volume: None,
+                battery: None,
+                drives: 0,
+                login: None,
+                notice: None,
+                update: None,
+                power_ask: None,
+                secure: None,
+                toast: None,
+                ghosts: vec![],
+                quick: None, bell: None, unread: false,
+                switcher: None,
+                snap_target: None,
+                phai_menu: None,
+            };
+            act(&s);
+        };
+        let screen = Rect::new(0, 0, w as i32, h as i32);
+        let mut look = crate::look(w, h);
+        let (mut a, mut b) = (Canvas::new(w, h), Canvas::new(w, h));
+        let full = std::cell::RefCell::new((&mut a, &mut b, &mut look));
+        // the film's rows above the small window's glass
+        let clip = Rect::new(0, 110, w as i32, 300);
+        let took = std::cell::Cell::new([std::time::Duration::ZERO; 2]);
+        scene(&one, &|s| {
+            let (a, _, look) = &mut *full.borrow_mut();
+            draw(a, look, s);
+        });
+        scene(&two, &|s| {
+            let (a, b, look) = &mut *full.borrow_mut();
+            assert!(inside(s, 1, clip, screen, 1.0));
+            // its rounded foot, the title of the window over it, a place outside it
+            for no in [Rect::new(0, 110, w as i32, 658), Rect::new(0, 110, w as i32, 440), Rect::new(0, 40, w as i32, 400)] {
+                assert!(!inside(s, 1, no, screen, 1.0), "{no:?}");
+            }
+            let t = std::time::Instant::now();
+            draw(b, look, s);
+            let whole = t.elapsed();
+            a.clip = clip;
+            let t = std::time::Instant::now();
+            draw_inside(a, look, s, 1);
+            took.set([whole, t.elapsed()]);
+            for y in clip.y..clip.bottom() {
+                let r = y as usize * w..(y as usize + 1) * w;
+                assert!(a.px[r.clone()] == b.px[r], "row {y}");
+            }
+        });
+        eprintln!("the scene {:?}, the film's frame alone {:?}", took.get()[0], took.get()[1]);
+    }
+
     /// The installer from the CD is locked (the owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"):
     /// a press on its lights, its title or its grip reaches nothing; its page still takes presses.
     #[test]
@@ -3574,16 +4129,16 @@ mod tests {
         let c = Rect::new(200, 150, 560, 360);
         let f = frame(c);
         let mut seen = std::collections::BTreeSet::new();
-        for y in (f.y - 3..f.bottom() + 3).step_by(2) {
-            for x in (f.x - 3..f.right() + 3).step_by(2) {
-                if let Some(p) = part_of(c, true, x, y) {
+        for y in (f.y - 8..f.bottom() + 8).step_by(2) {
+            for x in (f.x - 8..f.right() + 8).step_by(2) {
+                if let Some(p) = part_of(c, true, true, x, y) {
                     seen.insert(format!("{p:?}"));
                     assert_eq!(locked_part(p), (p == Part::Content).then_some(Part::Content), "{p:?} at {x},{y}");
                 }
             }
         }
         // every part was met, so each was checked
-        for p in ["Close", "Maximize", "Minimize", "Title", "Grip", "Content"] {
+        for p in ["Close", "Maximize", "Minimize", "Title", "Edge(1)", "Edge(2)", "Edge(4)", "Edge(8)", "Edge(5)", "Edge(6)", "Edge(9)", "Edge(10)", "Content"] {
             assert!(seen.contains(p), "{p} not met");
         }
     }
@@ -3776,6 +4331,23 @@ mod tests {
     }
 
     #[test]
+    fn the_corner_of_the_screen_closes_a_maximized_window() {
+        for w in [800, 1366, 1920, 3840] {
+            let c = Rect::new(0, title_h(), w, 700);
+            assert_eq!(part_of(c, true, false, w - 1, 0), Some(Part::Close));
+            for k in 0..3 {
+                let b = button(c, k);
+                assert_eq!(part_of(c, true, false, b.x + b.w / 2, 0), Some(LIGHTS[k as usize]));
+                assert!(by_lights(w, b.x), "{w}: light {k} calls no bar");
+            }
+            assert_eq!(part_of(c, true, false, w / 2, 0), Some(Part::Title));
+            assert!(!by_lights(w, w / 2));
+            // the bar is down, or the window stands elsewhere: only the light itself
+            assert_ne!(part_of(Rect::new(0, 100, w, 600), true, false, w - 1, 100 - title_h()), Some(Part::Close));
+        }
+    }
+
+    #[test]
     fn frame_parts() {
         let c = Rect::new(100, 100, 400, 300);
         assert_eq!(part(c, 300, 85), Some(Part::Title));
@@ -3785,8 +4357,31 @@ mod tests {
         assert!(b.x > 470, "on the right");
         assert_eq!(part(c, button(c, 1).x + 6, b.y + 6), Some(Part::Maximize));
         assert_eq!(part(c, button(c, 2).x + 6, b.y + 6), Some(Part::Minimize));
-        assert_eq!(part(c, 498, 398), Some(Part::Grip));
         assert_eq!(part(c, 50, 50), None);
+        // the eight directions, each with its cursor; and none of a window that may not be sized
+        for framed in [true, false] {
+            let f = outline(c, framed);
+            let (mx, my) = (f.x + f.w / 2, f.y + f.h / 2);
+            for (x, y, e, cur) in [
+                (mx, f.y - 4, 1, "ns-resize"), (mx, f.bottom() + 3, 2, "ns-resize"), (f.x - 4, my, 4, "ew-resize"), (f.right() + 3, my, 8, "ew-resize"),
+                (f.x - 3, f.y - 3, 5, "nwse-resize"), (f.right() + 2, f.y - 3, 9, "nesw-resize"), (f.x - 3, f.bottom() + 2, 6, "nesw-resize"),
+                (f.right() + 2, f.bottom() + 2, 10, "nwse-resize"), (f.right() - 8, f.bottom() - 8, 10, "nwse-resize"), (f.x - 3, f.y + 10, 5, "nwse-resize"),
+            ] {
+                assert_eq!(part_of(c, framed, true, x, y), Some(Part::Edge(e)), "{framed} {x},{y}");
+                assert_eq!(edge_cursor(e), cur);
+                assert!(!matches!(part_of(c, framed, false, x, y), Some(Part::Edge(_))));
+            }
+            assert_eq!(part_of(c, framed, true, f.right() - 4, my), Some(Part::Content), "a scrollbar at the edge is the program's");
+            assert_eq!(part_of(c, framed, true, f.x - 7, my), None);
+        }
+        // the lights win over the edge beside them, wherever they are
+        for k in 0..3 {
+            let b = button(c, k);
+            assert_eq!(part_of(c, true, true, b.x + b.w / 2, b.y + b.h / 2), Some(LIGHTS[k as usize]));
+        }
+        // a window as small as can be still has a middle on each side
+        let s = Rect::new(10, 10, 30, 30);
+        assert_eq!((edge_of(s, 25, 6), edge_of(s, 6, 25)), (Some(1), Some(4)));
     }
 
     /// Every menu line of both editions has its program in that edition's list: none that cannot open.
@@ -3797,23 +4392,24 @@ mod tests {
             let has = |p: &str| common.lines().chain(list.lines()).any(|l| l == format!("/usr/local/bin/{p}") || l == format!("apk {p}"));
             for a in apps {
                 // Wine's line shows only where it is installed (`present`)
-                assert!(program_of(a.cmd).is_none_or(|p| p == "wine" || has(p)), "{}: nothing to open", a.th);
+                assert!(program_of(a.cmd).is_none_or(|p| matches!(p, "wine" | "phai-security-window") || has(p)), "{}: nothing to open", a.th);
             }
         }
-        // the two services whose programs are on no CD: hidden until installed, and really in no list
+        // the two services and หนามไผ่, whose programs are on no CD: hidden until installed, and really in no list
         for (cmd, _) in SERVER_APPS.iter().filter_map(|a| service_of(a.cmd).map(|p| (a.cmd, p))) {
             let p = service_of(cmd).unwrap();
             assert!(!common.lines().chain(include_str!("../../../roles/server.list").lines()).any(|l| l == p), "{p}");
         }
-        assert_eq!(SERVER_APPS.iter().filter(|a| service_of(a.cmd).is_some()).count(), 2);
+        assert_eq!(SERVER_APPS.iter().filter(|a| service_of(a.cmd).is_some()).count(), 3);
         assert_eq!((program_of("settings"), program_of("phai-roles dns"), program_of("users")), (None, Some("phai-roles"), Some("phai-users")));
     }
 
     /// The Server has every program the Desktop has, under the same names and icons, and its services in a
-    /// panel of their own: no service among the machine's programs, none on the Desktop.
+    /// panel of their own: no service among the machine's programs, on the Desktop the network cards' alone.
     #[test]
     fn the_server_is_the_desktop_and_its_services() {
-        for a in APPS.iter().filter(|a| !a.cmd.starts_with("wine ")) {
+        // programs of other families are a person's, on the Desktop alone (blueprint 2.9)
+        for a in APPS.iter().filter(|a| !a.cmd.starts_with("wine ") && a.cmd != "phai-universal") {
             let s = SERVER_APPS.iter().find(|s| s.cmd == a.cmd).unwrap_or_else(|| panic!("{} is not on the Server", a.th));
             assert_eq!((s.th, s.en, s.icon), (a.th, a.en, a.icon));
         }
@@ -3825,7 +4421,10 @@ mod tests {
         for (i, a) in SERVER_APPS.iter().enumerate() {
             assert!(mine.contains(&i) || services.contains(&i) || matches!(a.cmd, "programs" | "lock" | "logout" | "setup"), "{}", a.th);
         }
-        assert!(APPS.iter().all(|a| !is_service(a.cmd) && a.cmd != "services"));
+        // the Desktop has no such panel: its one program of that kind, the network cards', is among the machine's
+        assert_eq!(APPS.iter().filter(|a| is_service(a.cmd)).map(|a| a.cmd).collect::<Vec<_>>(), ["phai-roles net"]);
+        assert!(APPS.iter().all(|a| a.cmd != "services"));
+        assert!(listed_among(&APPS, false).iter().any(|&i| APPS[i].cmd == "phai-roles net"));
     }
 
     /// The edition's programs (จัดการเซิร์ฟเวอร์'s pages are its form's: server_manager.rs' tests).
@@ -3893,7 +4492,7 @@ mod tests {
         let ctl = setup_controls(r, &s);
         // five fields (the machine's name last), back, install, and the two passwords' eyes (found
         // first: inside their fields)
-        assert_eq!(ctl.len(), 9);
+        assert_eq!(ctl.len(), 9, "{ctl:?}");
         let last = ctl.iter().find(|(_, k)| *k == Ctl::Field(MACHINE_FIELD)).unwrap().0;
         let back = ctl.iter().find(|(_, k)| *k == Ctl::Back).unwrap().0;
         assert!(last.bottom() + 8 <= back.y, "the last field above the buttons: {last:?} {back:?}");
@@ -3920,44 +4519,11 @@ mod tests {
         let five = setup_controls(r, &Setup { page: 5, ..Setup::default() });
         assert_eq!(five.iter().map(|(_, k)| *k).collect::<Vec<_>>(), vec![Ctl::Reinstall, Ctl::Restart]);
         assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
-        // the disk page comes after the language: ยกเลิกการติดตั้ง and ถัดไป, never back to the language
-        for try_first in [true, false] {
-            let zero: Vec<Ctl> = setup_controls(r, &Setup { try_first, ..Setup::default() }).iter().map(|(_, k)| *k).collect();
-            assert!(zero.contains(&Ctl::Next) && zero.contains(&Ctl::Cancel) && !zero.contains(&Ctl::Back));
-            assert!(!zero.contains(&Ctl::Try), "ลองใช้ก่อน is on the first page, the language");
-        }
     }
 
-    /// The first page (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง"): the
-    /// language, the Thai keyboard and the time zone, each in its row inside the window, none over
-    /// another or the buttons; ลองใช้ก่อน from the CD, no way back.
+    /// The machine's name, and the world's time zones.
     #[test]
-    fn the_first_card() {
-        use crate::setup::controls as setup_controls;
-        let r = Rect::new(100, 100, SETUP_W, SETUP_H - 30);
-        for try_first in [true, false] {
-            let s = Setup { page: 6, try_first, machine: "phai-desktop".into(), ..Setup::default() };
-            let ctl = setup_controls(r, &s);
-            let kinds: Vec<Ctl> = ctl.iter().map(|(_, k)| *k).collect();
-            let mut want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Layout(0), Ctl::Layout(1), Ctl::Zone(false), Ctl::Zone(true)];
-            if try_first {
-                want.push(Ctl::Try);
-            }
-            want.push(Ctl::Next);
-            assert_eq!(kinds, want);
-            assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
-            // none overlaps another but the zone's arrows, which sit inside its box (no control)
-            for (i, (a, ka)) in ctl.iter().enumerate() {
-                for (b, kb) in &ctl[i + 1..] {
-                    let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
-                    assert!(apart, "{ka:?} {a:?} over {kb:?} {b:?}");
-                }
-            }
-            // the rows above the buttons, the labels' column left of them
-            let next = ctl.iter().find(|(_, k)| *k == Ctl::Next).unwrap().0;
-            assert!(ctl.iter().filter(|(_, k)| !matches!(k, Ctl::Try | Ctl::Next)).all(|(row, _)| row.bottom() + 8 <= next.y && row.x >= r.x + 160));
-            assert_eq!(s.machine_problem(), None);
-        }
+    fn the_machine_s_name_and_the_zones() {
         let mut s = Setup { page: 6, ..Setup::default() };
         assert_eq!(s.machine_problem(), Some("ตั้งชื่อเครื่องก่อน"));
         s.lang = 1;
@@ -3975,7 +4541,7 @@ mod tests {
 erase = yes
 timezone = {tz}
 ")).is_ok(), "{tz}");
-            assert!(!th.is_empty() && !en.is_empty() && en.is_ascii());
+            assert!(!th.is_empty() && !en.is_empty() && !en.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c)), "{en}");
             assert!(!ZONES[i + 1..].iter().any(|z| z.0 == *tz), "{tz} twice");
         }
         // the language is kept with the system's settings, Thai unless English was chosen
@@ -3996,7 +4562,10 @@ timezone = {tz}
         assert_eq!((m.x, m.y, m.w), (0, menubar_h() + title_h(), 1280));
         assert_eq!(m.bottom(), crate::dock::area(1280, 800).y, "down to the dock's top");
         let m = maximized_in(1280, 800, true);
-        assert_eq!((m.y, m.bottom()), (menubar_h() + title_h(), 800), "the dock hidden: down to the bottom");
+        assert_eq!((m.y, m.bottom()), (title_h(), 800), "the bar and the dock hidden: the whole screen");
+        // the bar on its way down pushes the window before it
+        assert_eq!(crate::topbar::pushed(m.y, menubar_h()), title_h());
+        assert_eq!(crate::topbar::pushed(m.y, 0), maximized_in(1280, 800, false).y);
         assert_eq!(work_area(1280, 800).bottom(), crate::dock::area(1280, 800).y);
         assert!(dock_hides(), "on by default");
     }
@@ -4021,6 +4590,9 @@ timezone = {tz}
         let s = Settings::default();
         assert!(s.dock_hide && s.motion);
         assert!(!s.to_text().contains("dock_hide") && !s.to_text().contains("motion"));
+        // the second screen: the same picture until chosen otherwise
+        assert!(!s.wide && !s.to_text().contains("second"));
+        assert!(Settings::parse(&Settings { wide: true, ..Settings::default() }.to_text()).wide);
         let off = Settings::parse(&Settings { dock_hide: false, motion: false, ..Settings::default() }.to_text());
         assert!(!off.dock_hide && !off.motion);
     }
@@ -4112,14 +4684,17 @@ timezone = {tz}
     #[test]
     fn programs_asked_to_be_opened() {
         assert_eq!(open_asked("open\tphai-files\n", true), Some("phai-files"));
+        assert!(restart_asked("restart\n") && restart_asked("restart"));
+        assert!(!restart_asked("restart\tnow\n") && !restart_asked("reboot\n") && !restart_asked("") && !restart_asked("open\trestart\n"));
         assert_eq!(open_asked("open\tphai-roles dns\n", true), Some("phai-roles dns"));
         assert_eq!(open_asked("open\tphai-roles dns", false), None, "the Desktop has no roles");
+        assert_eq!(open_asked("open\tphai-roles net", false), Some("phai-roles net"));
         for cmd in ["admin-terminal", "logout", "lock", "setup", "screenshot", "programs", "/bin/sh", "phai-files /etc", "phai-files\t/etc", ""] {
             assert_eq!(open_asked(&format!("open\t{cmd}"), true), None, "{cmd}");
             assert_eq!(open_asked(&format!("open\t{cmd}"), false), None, "{cmd}");
         }
         // every name the software centre asks by is a program of that edition (its own test lists them)
-        for (server, cmds) in [(true, &["settings", "server-manager", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "admin-keys", "phai-roles print", "phai-roles web", "phai-roles sql", "phai-roles mail", "phai-roles desk", "phai-roles dns", "phai-roles dhcp", "phai-roles vpn", "phai-roles fw", "phai-roles ssh", "phai-roles time", "phai-roles cron"][..]), (false, &["settings", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "phai-keys"][..])] {
+        for (server, cmds) in [(true, &["settings", "server-manager", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "admin-keys", "phai-roles print", "phai-roles web", "phai-roles sql", "phai-roles mail", "phai-roles desk", "phai-roles dns", "phai-roles dhcp", "phai-roles vpn", "phai-roles fw", "phai-roles ssh", "phai-roles time", "phai-roles cron"][..]), (false, &["settings", "phai-files", "phai-notes", "phai-view", "phai-music", "phai-player", "phai-calc", "phai-font-manager", "phai-help", "users", "phai-keys", "phai-universal"][..])] {
             for c in cmds {
                 assert_eq!(open_asked(&format!("open\t{c}"), server), Some(*c), "server {server}");
             }
@@ -4196,9 +4771,45 @@ timezone = {tz}
     #[test]
     fn frames_follow_the_screen() {
         assert_eq!(frame_interval(90).as_micros(), 11_111);
+        // a real screen: a quick one after a rest, then a refresh apart each; never the clock's way
+        let us = std::time::Duration::from_micros;
+        let mut p = Pace::default();
+        for i in 0..1000 {
+            p.drew(us(if i % 3 == 0 { 2_000 } else { 16_600 }), 60);
+        }
+        assert!(!p.by_clock());
+        // a virtual one's flips done at once: the clock's way from the third, and it stays so
+        for _ in 0..3 {
+            p.drew(us(4_500), 60);
+        }
+        assert!(p.by_clock());
+        p.drew(us(16_600), 60);
+        assert!(p.by_clock());
         assert_eq!(frame_interval(60).as_micros(), 16_666);
         assert_eq!(frame_interval(0), frame_interval(60));
         assert_eq!(frame_interval(1000), frame_interval(240), "an odd number kept within 240");
+        // a program waiting for its frame callback on a quiet screen
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(frames_due_in(false, ms(900), 60, false), None, "none waits: nothing wakes the display");
+        // the loop's sleep: with the screen dark it always rests, whatever waits
+        let lit = Rest { interval: frame_interval(60), flips: true, ..Default::default() };
+        assert_eq!(rest_ms(&lit), 250);
+        assert_eq!(rest_ms(&Rest { wants: true, ..lit }), 0, "the flip is done: the next frame at once");
+        assert_eq!(rest_ms(&Rest { wants: true, flip_pending: true, ..lit }), 33);
+        assert_eq!(rest_ms(&Rest { wants: true, flips: false, since_draw: ms(6), ..lit }), 10);
+        assert_eq!((rest_ms(&Rest { wind: Some(ms(40)), ..lit }), rest_ms(&Rest { wind: Some(ms(0)), ..lit })), (40, 0));
+        for n in 0..64u32 {
+            let on = |b: u32| n & (1 << b) != 0;
+            let r = Rest { dark: true, wants: on(0), goodbye: on(1), wind: on(2).then_some(ms(0)), flips: on(3), flip_pending: on(4), by_clock: on(5), interval: frame_interval(60), since_draw: ms(900) };
+            assert!(rest_ms(&r) >= 20, "{r:?}");
+        }
+        // a window's edges pulled: the corner, the left edge (outwards is wider), never too small
+        assert_eq!(pulled(10, (400, 300), (30, -20)), (430, 280));
+        assert_eq!((pulled(4, (400, 300), (-50, 9)), pulled(5, (400, 300), (900, 900))), ((450, 300), (160, 100)));
+        assert_eq!((edge_cursor(4), edge_cursor(6), edge_cursor(77)), ("ew-resize", "nesw-resize", "nwse-resize"));
+        assert_eq!(frames_due_in(true, ms(5), 60, false), Some(frame_interval(60) - ms(5)));
+        assert_eq!(frames_due_in(true, ms(300), 60, false), Some(ms(0)), "late: at once");
+        assert_eq!(frames_due_in(true, ms(300), 60, true), Some(ms(700)), "the screen dark: once a second");
     }
 
     #[test]
@@ -4366,9 +4977,9 @@ timezone = {tz}
         assert_eq!(size_words(3_650_722_202), "3.4 GB");
         // 2026-12-05 12:00 in Thailand
         assert_eq!(day_words(1_796_446_800), "5 ธ.ค. 2569");
-        assert_eq!(program_line("", "1.21.0", "codeberg.org", Some(1_796_446_800), Some(1_258_291)), "รุ่น 1.21.0 · codeberg.org · 5 ธ.ค. 2569 · 1.2 MB");
-        assert_eq!(program_line("โปรแกรม Windows", "", "", Some(0), None), "โปรแกรม Windows");
-        assert_eq!(program_line("", "", "", None, None), "");
+        assert_eq!(program_line("", "1.21.0", "codeberg.org", Some(1_796_446_800)), "รุ่น 1.21.0 · codeberg.org · 5 ธ.ค. 2569");
+        assert_eq!(program_line("โปรแกรม Windows", "", "", Some(0)), "โปรแกรม Windows");
+        assert_eq!(program_line("", "", "", None), "");
     }
 
     #[test]
@@ -4489,6 +5100,23 @@ timezone = {tz}
         // made twice: still one "someone of the office"
         let l = l.with_office("phai-server");
         assert_eq!(l.people.len(), 1);
+        // the phone's code after the password: digits, a recovery code in small letters; away from it, the password again
+        let mut l = Login::of(vec![("rung".into(), "รุ่ง".into()), ("noi".into(), "น้อย".into())], "rung");
+        l.password = "ไผ่".into();
+        l.must_code();
+        assert!(l.password.is_empty() && l.asks().contains("6 หลัก"));
+        assert!(!l.type_char('ก') && !l.note.is_empty());
+        for c in "k7qm-4xnp99999".chars() {
+            l.type_char(c);
+        }
+        assert_eq!((l.code.as_str(), l.note.as_str(), l.password.as_str()), ("K7QM-4XNP999", "", ""));
+        l.back();
+        assert_eq!(l.code, "K7QM-4XNP99");
+        l.code_left();
+        assert!(l.step == Step::Password && l.code.is_empty() && l.chosen == 0);
+        l.must_code();
+        l.choose(1);
+        assert_eq!(l.step, Step::Password, "another person: their own password first");
         // the lock screen asks for the password, as before
         let l = Login { locked: true, ..Default::default() };
         assert!(l.asks().contains("ล็อก"));
@@ -4521,6 +5149,12 @@ timezone = {tz}
         assert_eq!(kept_among(&list, &s(&["phai-calc", "a"]), &pins, &installed), vec![5, 6, 3, 4], "opened once, the calculator stays");
         assert_eq!(kept_among(&list, &s(&["c", "a"]), &[0, 1, 2, 6], &installed), vec![5, 4], "c is a main program now");
         assert_eq!(kept_among(&list, &[], &pins, &[]), Vec::<usize>::new());
+        // the calculator closed: it stays, first; one there already keeps its place, a stranger is not kept
+        assert_eq!(stays_in(&list, &s(&["a", "b"]), &pins, &[4, 5], "phai-calc"), Some(s(&["phai-calc", "a", "b"])));
+        assert_eq!(stays_in(&list, &s(&["a", "phai-calc"]), &pins, &[4], "phai-calc"), Some(s(&["phai-calc", "a"])), "kept but not shown: seen again");
+        assert_eq!(stays_in(&list, &s(&["phai-calc", "a"]), &pins, &[3, 4], "phai-calc"), None);
+        assert_eq!(stays_in(&list, &[], &pins, &[], "phai-files"), None, "a main program");
+        assert_eq!(stays_in(&list, &[], &pins, &[], "x"), None);
         // open: the calculator (from the program panel), b (installed) and a stranger
         let owners = [Owner::App(3), Owner::App(5), Owner::Other("x".into()), Owner::App(3), Owner::App(1)];
         let (after, open) = after_line(&owners, &pins, &[4, 5, 6]);
@@ -4539,6 +5173,14 @@ timezone = {tz}
         assert_eq!(dropped(&p, &k, "programs", false, 0).0, p);
         assert_eq!(dropped(&p, &k, "a", true, 0).0[0], "programs");
         assert_eq!(dropped(&p, &k, "settings", false, 0).0, s(&["programs", "phai-calc", "phai-files", "b"]));
+        // seven installed, five shown: one carried over the line goes to the left at its place and the sixth comes in; let
+        // go back past the last one shown, it is still one of the five
+        let seven = s(&["a", "b", "c", "d", "e", "f", "g"]);
+        let (p, k) = dropped(&s(&["programs", "settings", "phai-files"]), &seven, "b", true, 3);
+        assert_eq!((p.clone(), &k[..DOCK_NEW]), (s(&["programs", "settings", "phai-files", "b"]), &s(&["a", "c", "d", "e", "f"])[..]));
+        let (p, k) = dropped(&p, &k, "b", false, kept_place(5));
+        assert_eq!((p, &k[..DOCK_NEW]), (s(&["programs", "settings", "phai-files"]), &s(&["a", "c", "d", "e", "b"])[..]));
+        assert_eq!(k.len(), 7, "those not shown are remembered, or they would come back as new ones");
         // full: no more than MAX_PINS main programs
         let many: Vec<String> = (0..MAX_PINS).map(|i| format!("p{i}")).collect();
         assert_eq!(dropped(&many, &[], "a", true, 3).0.len(), MAX_PINS);

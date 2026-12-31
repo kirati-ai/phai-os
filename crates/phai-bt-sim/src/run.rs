@@ -29,6 +29,8 @@ struct PollFd {
 pub const SIM: &str = "02:50:48:41:49:00";
 pub const KEYBOARD: &str = "02:50:48:41:49:4B";
 pub const MOUSE: &str = "02:50:48:41:49:4D";
+pub const SPEAKER: &str = "02:50:48:41:49:53";
+pub const SPEAKER_NAME: &str = "ลำโพงจำลอง Phai Sim Speaker";
 pub const KEYBOARD_NAME: &str = "แป้นพิมพ์จำลอง Phai Sim Keyboard";
 pub const MOUSE_NAME: &str = "Phai Sim Mouse";
 
@@ -71,7 +73,7 @@ impl Sim {
         let seed = Instant::now().elapsed().as_nanos() as u64 ^ std::process::id() as u64 ^ 0x5048_4149;
         let mut c = Controller::new(Bdaddr::parse(SIM).unwrap(), seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         c.verbose = verbose;
-        c.remotes = remotes.unwrap_or_else(|| vec![Remote::keyboard(Bdaddr::parse(KEYBOARD).unwrap(), KEYBOARD_NAME), Remote::mouse(Bdaddr::parse(MOUSE).unwrap(), MOUSE_NAME)]);
+        c.remotes = remotes.unwrap_or_else(|| vec![Remote::keyboard(Bdaddr::parse(KEYBOARD).unwrap(), KEYBOARD_NAME), Remote::mouse(Bdaddr::parse(MOUSE).unwrap(), MOUSE_NAME), Remote::speaker(Bdaddr::parse(SPEAKER).unwrap(), SPEAKER_NAME)]);
         let ctrl = Arc::new(Mutex::new(c));
         let stop = Arc::new(AtomicBool::new(false));
         let start = Instant::now();
@@ -169,10 +171,14 @@ impl Runner {
         let mut vars = HashMap::new();
         vars.insert("KB".into(), KEYBOARD.into());
         vars.insert("MOUSE".into(), MOUSE.into());
+        vars.insert("SPEAKER".into(), SPEAKER.into());
         vars.insert("SIM".into(), SIM.into());
         vars.insert("HCI".into(), format!("hci{}", sim.index));
         let bt = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("phai-bluetooth"))).filter(|p| p.exists()).map(|p| p.display().to_string()).unwrap_or_else(|| "phai-bluetooth".into());
         vars.insert("BT".into(), std::env::var("PHAI_BLUETOOTH").unwrap_or(bt));
+        // a tone by the program of whoever has a PipeWire running
+        let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "phai-bt-sim".into());
+        vars.insert("TONE".into(), std::env::var("PHAI_TONE").unwrap_or(format!("{me} tone")));
         Runner { sim, vars, spawned: Vec::new(), ctl: None, input: None, seen: Vec::new() }
     }
 
@@ -373,25 +379,51 @@ impl Runner {
                     std::thread::sleep(Duration::from_millis(20));
                 }
             }
-            Step::Device { mouse, what } => {
-                let kind = if *mouse { Kind::Mouse } else { Kind::Keyboard };
+            Step::Device { which: kind, what } => {
+                let kind = *kind;
                 let now = self.sim.now();
                 let mut c = self.sim.ctrl.lock().unwrap();
                 match what {
                     DeviceAction::Off => c.power_off(kind, now),
                     DeviceAction::On => c.power_on(kind),
                     DeviceAction::Forget => c.forget(kind),
+                    DeviceAction::Call => c.call(kind, now)?,
                 }
             }
-            Step::WaitReady { mouse, secs } => {
+            Step::ExpectTone { hz, secs } => {
+                let until = Instant::now() + Duration::from_secs_f64(*secs);
+                self.sim.ctrl.lock().unwrap().speaker.clear();
+                loop {
+                    let heard = self.sim.ctrl.lock().unwrap().speaker.heard();
+                    let good = heard.as_ref().is_some_and(|h| h.seconds >= 1.0 && h.gaps == 0 && h.hz.iter().all(|x| (x - hz).abs() < hz * 0.01));
+                    if good || Instant::now() >= until {
+                        println!("  the speaker heard {heard:?}");
+                        if !good {
+                            return Err(format!("no clean second of {hz} Hz in {secs} s"));
+                        }
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            Step::ExpectRest { secs } => {
+                let until = Instant::now() + Duration::from_secs_f64(*secs);
+                while self.sim.ctrl.lock().unwrap().speaker.streaming() {
+                    if Instant::now() >= until {
+                        return Err(format!("the speaker is still started after {secs} s"));
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            Step::WaitReady { which, secs } => {
                 let until = Instant::now() + Duration::from_secs_f64(*secs);
                 loop {
                     let ready = {
                         let c = self.sim.ctrl.lock().unwrap();
-                        if *mouse {
-                            c.mouse_ready()
-                        } else {
-                            c.keyboard_ready()
+                        match which {
+                            Kind::Mouse => c.mouse_ready(),
+                            Kind::Keyboard => c.keyboard_ready(),
+                            Kind::Speaker => c.speaker_ready(),
                         }
                     };
                     if ready {

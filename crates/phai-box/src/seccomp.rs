@@ -35,6 +35,7 @@ const CLONE_NEW_ANY: u32 = 0x0002_0000 | 0x0200_0000 | 0x0400_0000 | 0x0800_0000
 const OFF_NR: u32 = 0;
 const OFF_ARCH: u32 = 4;
 const OFF_ARG0: u32 = 16;
+const OFF_ARG1: u32 = 24;
 
 /// x32 system calls on x86_64 carry this bit: refused, as nothing of Phai uses them.
 const X32_BIT: u32 = 0x4000_0000;
@@ -141,6 +142,10 @@ const CLONE: Call = call(56, 220);
 /// Starting a program (a site's process never starts one).
 const EXEC: &[Call] = &[call(59, 221), call(322, 281)]; // execve, execveat
 const SOCKET: Call = call(41, 198);
+/// Requests that type at a terminal, or change what the console's keys and screen do, for whoever reads there next: a walled program
+/// started in a person's terminal would otherwise give the shell outside its commands (TIOCSTI, TIOCLINUX).
+const IOCTL: Call = call(16, 29);
+const TYPES_FOR_ANOTHER: [u32; 2] = [0x5412, 0x541C];
 
 /// What the filter refuses beyond [`ALWAYS_DENIED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -190,6 +195,11 @@ pub fn program(arch: Arch, deny: Deny) -> Vec<Insn> {
     p.push((JEQ, nr(&CLONE), To::Next, To::Over(2)));
     p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
     p.push((JSET, CLONE_NEW_ANY, To::Deny, To::Allow));
+    // the kernel reads a request's low 32 bits alone (ioctl(2) takes an unsigned int), as this does
+    p.push((JEQ, nr(&IOCTL), To::Next, To::Over(3)));
+    p.push((LD_ABS, OFF_ARG1, To::Next, To::Next));
+    p.push((JEQ, TYPES_FOR_ANOTHER[0], To::Deny, To::Next));
+    p.push((JEQ, TYPES_FOR_ANOTHER[1], To::Deny, To::Allow));
     p.push((JEQ, nr(&SOCKET), To::Next, To::Allow));
     p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
     // local sockets only: not AF_INET(6) alone but every other family too - AF_NETLINK
@@ -228,6 +238,11 @@ pub fn program(arch: Arch, deny: Deny) -> Vec<Insn> {
 
 /// What [`program`] decides for one call, run as the kernel runs it (for the tests).
 pub fn run(prog: &[Insn], arch_audit: u32, nr: u32, arg0: u32) -> u32 {
+    run_with(prog, arch_audit, nr, [arg0, 0])
+}
+
+/// As [`run`], with the call's first two arguments.
+pub fn run_with(prog: &[Insn], arch_audit: u32, nr: u32, args: [u32; 2]) -> u32 {
     let (mut a, mut pc) = (0u32, 0usize);
     loop {
         let i = prog[pc];
@@ -236,7 +251,8 @@ pub fn run(prog: &[Insn], arch_audit: u32, nr: u32, arg0: u32) -> u32 {
                 a = match i.k {
                     OFF_NR => nr,
                     OFF_ARCH => arch_audit,
-                    OFF_ARG0 => arg0,
+                    OFF_ARG0 => args[0],
+                    OFF_ARG1 => args[1],
                     _ => 0,
                 };
                 pc += 1;
@@ -338,6 +354,18 @@ mod tests {
                 assert_eq!(run(&p, audit, socket, family), RET_ERRNO | EPERM, "{name}");
             }
             assert!(p.len() < 255, "every jump fits in a byte");
+        }
+    }
+
+    #[test]
+    fn nothing_typed_for_another() {
+        for (arch, audit, ioctl) in [(Arch::X86_64, X, 16), (Arch::Aarch64, A, 29)] {
+            let p = program(arch, Deny::default());
+            for req in TYPES_FOR_ANOTHER {
+                assert_eq!(run_with(&p, audit, ioctl, [0, req]), RET_ERRNO | EPERM, "{req:#x}");
+            }
+            assert_eq!(run_with(&p, audit, ioctl, [0, 0x5413]), RET_ALLOW, "TIOCGWINSZ");
+            assert_eq!(run_with(&p, audit, ioctl + 1, [0, 0x5412]), RET_ALLOW, "another call with the same number in it");
         }
     }
 

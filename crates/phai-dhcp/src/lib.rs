@@ -292,6 +292,12 @@ pub fn broadcast(a: Ipv4Addr, prefix: u8) -> Ipv4Addr {
     Ipv4Addr::from(u32::from(a) | host)
 }
 
+/// Tenths of a second `start` waits for the link to come up, by /etc/phai-release: a Desktop 1 s, anything else 4 s (a Server's
+/// services are told the address it has).
+pub fn grace(release: &str) -> u32 {
+    if release.lines().any(|l| l.trim().replace('"', "") == "VARIANT_ID=desktop") { 10 } else { 40 }
+}
+
 #[cfg(test)]
 mod tests;
 

@@ -27,6 +27,8 @@ struct Flaky {
     disk: MemDisk,
     odds: u64,
     seed: u64,
+    /// Read when the cache said it is likely to ask, until it is written.
+    early: Option<(u64, Vec<u8>)>,
 }
 
 impl Flaky {
@@ -49,12 +51,25 @@ impl BlockDevice for Flaky {
         if self.fails() {
             return Err(Error::Io);
         }
-        self.disk.read(lba, buf)
+        match self.early.take() {
+            Some((at, b)) if at == lba && b.len() == buf.len() => {
+                buf.copy_from_slice(&b);
+                Ok(())
+            }
+            _ => self.disk.read(lba, buf),
+        }
+    }
+    fn read_soon(&mut self, lba: u64, blocks: u64) {
+        let mut b = vec![0; blocks as usize * self.block_size()];
+        self.disk.read(lba, &mut b).unwrap();
+        self.early = Some((lba, b));
     }
     fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
         if self.fails() {
             return Err(Error::Io);
         }
+        let bs = self.block_size();
+        self.early.take_if(|(at, b)| lba < *at + (b.len() / bs) as u64 && *at < lba + (buf.len() / bs) as u64);
         self.disk.write(lba, buf)
     }
     fn flush(&mut self) -> Result<(), Error> {
@@ -72,7 +87,7 @@ fn random_calls_on_a_flaky_device() {
     for bs in [512usize, 4096] {
         let blocks = 200u64;
         let size = blocks * bs as u64;
-        let mut c = Cache::new(Flaky { disk: MemDisk::new(bs, blocks), odds: 7, seed: 77 }, 1 + r.below(24) as usize).unwrap();
+        let mut c = Cache::new(Flaky { disk: MemDisk::new(bs, blocks), odds: 7, seed: 77, early: None }, 1 + r.below(24) as usize).unwrap();
         c.set_read_ahead(1, 1 + r.below(16));
         let mut model: HashMap<u64, u8> = HashMap::new();
         let mut lost = 0;

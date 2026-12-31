@@ -27,6 +27,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "stop", text: "หยุด", bounds: [248, 468, 110, 38], anchor: 9, class: "", image: "close", font_size: 0, bold: false, on_click: "stop" },
         Control { kind: Kind::Button, id: "find", text: "หาอัปเดต", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "find" },
         Control { kind: Kind::Button, id: "install", text: "ติดตั้งอัปเดต", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "remove", text: "ถอนออก", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "remove" },
         Control { kind: Kind::Button, id: "open", text: "เปิด", bounds: [248, 468, 120, 38], anchor: 9, class: "primary", image: "play", font_size: 0, bold: false, on_click: "open" },
         Control { kind: Kind::Label, id: "open_note", text: "", bounds: [382, 476, 362, 22], anchor: 13, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
@@ -48,6 +49,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("open.Text", "Open"),
     ("ours.Text", "No Phai programs found"),
     ("remove.Text", "Remove"),
+    ("restart.Text", "Restart"),
     ("stop.Text", "Stop"),
     ("updates.Text", "Updates"),
     ("windows.Text", "Windows programs"),
@@ -98,6 +100,9 @@ pub trait CenterEvents {
     fn install(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn restart(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn remove(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -113,6 +118,7 @@ pub fn clicked<E: CenterEvents + ?Sized>(events: &mut E, c: &Control) {
         "stop" => events.stop(c),
         "find" => events.find(c),
         "install" => events.install(c),
+        "restart" => events.restart(c),
         "remove" => events.remove(c),
         "open" => events.open(c),
         _ => {}

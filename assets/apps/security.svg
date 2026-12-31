@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- หนามไผ่ · Phai Security: a cane of bamboo with its thorns, before a shield -->
+<path d="M12 1.8l8.6 3.2v6.4c0 5.4-3.6 8.9-8.6 10.8-5-1.9-8.6-5.4-8.6-10.8V5z" fill="#0b6b43"/>
+<path d="M12 1.8l8.6 3.2v6.4c0 5.4-3.6 8.9-8.6 10.8z" fill="#0f8554"/>
+<rect x="10.2" y="5" width="3.6" height="4" rx="1" fill="#d6f5b8"/>
+<rect x="10.2" y="9.8" width="3.6" height="4" rx="1" fill="#d6f5b8"/>
+<rect x="10.2" y="14.6" width="3.6" height="4" rx="1" fill="#d6f5b8"/>
+<path d="M13.8 8.6l3.6-2-1.8 3.4z" fill="#f0c94a"/>
+<path d="M10.2 13.4l-3.6-2 1.8 3.4z" fill="#f0c94a"/>
+</svg>

@@ -100,13 +100,43 @@ fn grave_switches_and_keys_type() {
     assert_eq!(k.key(2, true), Some(Press::Char('1')), "not on digits");
 }
 
+/// The keypad types its digits from the start, the same whichever language is on.
+#[test]
+fn the_keypad() {
+    let mut k = Keyboard::default();
+    let all = [82, 79, 80, 81, 75, 76, 77, 71, 72, 73, 83, 98, 55, 74, 78, 117];
+    let typed = |k: &mut Keyboard| all.iter().filter_map(|&c| if let Some(Press::Char(c)) = k.key(c, true) { Some(c) } else { None }).collect::<String>();
+    assert_eq!(typed(&mut k), "0123456789./*-+=");
+    assert_eq!(k.masks(), (0, 0x10));
+    k.key(KEY_GRAVE, true);
+    assert_eq!(typed(&mut k), "0123456789./*-+=");
+    assert_eq!(k.key(KEY_KPENTER, true), Some(Press::Key(KEY_ENTER)));
+    assert_eq!(k.key(79, false), None);
+    k.key(KEY_LEFTSHIFT, true);
+    assert_eq!(k.key(71, true), Some(Press::Key(KEY_HOME)), "Shift turns it over");
+    k.key(KEY_LEFTSHIFT, false);
+    k.key(KEY_NUMLOCK, true);
+    k.key(KEY_NUMLOCK, false);
+    assert_eq!((typed(&mut k), k.masks()), ("/*-+=".into(), (0, 0)));
+    assert_eq!((k.key(83, true), k.key(76, true)), (Some(Press::Key(KEY_DELETE)), None));
+    k.key(KEY_LEFTSHIFT, true);
+    assert_eq!(k.key(71, true), Some(Press::Char('7')));
+}
+
 #[test]
 fn the_keymap_text() {
     let k = xkb::keymap(&KEDMANEE);
     assert!(k.ends_with("};\n};\n\0"));
     assert!(k.contains("<K17> = 25;"), "evdev + 8");
     assert!(k.contains("key <K17> { type[Group1] = \"ALPHABETIC\", type[Group2] = \"TWO_LEVEL\", symbols[Group1] = [ w, W ], symbols[Group2] = [ U0E44, U0022 ] };"));
-    assert_eq!(k.matches("key <K").count(), 47);
+    assert_eq!(k.lines().filter(|l| l.starts_with("  key <K") && !l.starts_with("  key <KP")).count(), 47);
+    assert!(k.contains("key <KP7> { type = \"KEYPAD\", symbols[Group1] = [ KP_Home, KP_7 ], symbols[Group2] = [ KP_Home, KP_7 ] };"));
+    // a code named twice would take the first name's key away
+    let mut codes: Vec<&str> = k.lines().filter(|l| l.starts_with("  <")).map(|l| l.split(" = ").nth(1).unwrap()).collect();
+    let all = codes.len();
+    codes.sort();
+    codes.dedup();
+    assert_eq!(codes.len(), all);
     assert!(k.contains("key <SPCE> { symbols[Group1] = [ space ], symbols[Group2] = [ space ] };"));
     for line in k.lines().filter(|l| l.trim_start().starts_with("key <")) {
         assert!(line.contains("Group2"), "every key has the Thai group: {line}");
@@ -169,6 +199,8 @@ fn lids_and_power_keys() {
     assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[KEY_SLEEP as usize], 96), &[0; 4], &[0; 4]), Kind::PowerKeys);
     assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[30, 57, KEY_POWER as usize], 96), &[0; 4], &[0; 4]), Kind::Keyboard);
     assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY, EV_REL]), &bits(&[0x110], 96), &[0; 4], &[0; 4]), Kind::Mouse);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[KEY_BRIGHTNESSUP as usize], 96), &[0; 4], &[0; 4]), Kind::HotKeys);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[30, 57, KEY_BRIGHTNESSUP as usize], 96), &[0; 4], &[0; 4]), Kind::Keyboard);
     assert_eq!(kind_of(&ev(&[EV_SYN, EV_SW]), &[0; 96], &bits(&[1], 4), &[0; 4]), Kind::Other, "a tablet-mode switch is not a lid");
     let e = |kind, code, value| Event { kind, code, value };
     assert_eq!(lid_event(&e(EV_SW, SW_LID, 1)), Some(true));
@@ -178,4 +210,19 @@ fn lids_and_power_keys() {
     assert_eq!(power_press(&e(EV_KEY, KEY_POWER, 2)), None, "held");
     assert_eq!(power_press(&e(EV_KEY, KEY_POWER, 0)), None, "let go");
     assert_eq!(power_press(&e(EV_KEY, 30, 1)), None);
+}
+
+#[test]
+fn a_press_and_the_keys_after_it_come_in_the_order_they_were_done() {
+    use crate::events::{in_order, parse_timed, Event, EV_KEY};
+    let e = |code| Event { kind: EV_KEY, code, value: 1 };
+    let record = |sec: u64, usec: u64, code: u16| [&sec.to_ne_bytes()[..], &usec.to_ne_bytes(), &EV_KEY.to_ne_bytes(), &code.to_ne_bytes(), &1i32.to_ne_bytes()].concat();
+    assert_eq!(parse_timed(&[record(2, 5, 30), record(3, 0, 31)].concat()), [(2_000_005, e(30)), (3_000_000, e(31))]);
+    // the keyboard is read first; the mouse was pressed between two of its keys, and once more at the same moment as the last
+    let order = in_order(vec![vec![(10, e(1)), (30, e(2)), (40, e(3))], vec![], vec![(20, e(100)), (40, e(101))]]);
+    assert_eq!(order.iter().map(|&(n, e)| (n, e.code)).collect::<Vec<_>>(), [(0, 1), (2, 100), (0, 2), (0, 3), (2, 101)]);
+    // a clock set back and an event with no time (events lost) stay where the device put them
+    let order = in_order(vec![vec![(50, e(1)), (0, e(2)), (20, e(3))], vec![(60, e(100))]]);
+    assert_eq!(order.iter().map(|&(_, e)| e.code).collect::<Vec<_>>(), [1, 2, 3, 100]);
+    assert!(in_order(vec![]).is_empty());
 }

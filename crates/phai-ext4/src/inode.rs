@@ -52,14 +52,15 @@ pub(crate) const S_IFIFO: u16 = 0o010000;
 
 /// An inode's bytes (the disk's inode size) and its number.
 #[derive(Clone)]
-pub(crate) struct Inode {
+pub(crate) struct Inode<B = Vec<u8>> {
     pub ino: u32,
-    pub raw: Vec<u8>,
+    pub raw: B,
 }
 
-impl Inode {
+/// What is read of an inode, from a copy of its bytes or from those the cache holds ([`crate::Fs`]'s `live_view`).
+impl<B: AsRef<[u8]>> Inode<B> {
     pub fn mode(&self) -> u16 {
-        g16(&self.raw, I_MODE)
+        g16(self.raw.as_ref(), I_MODE)
     }
     pub fn fmt(&self) -> u16 {
         self.mode() & S_IFMT
@@ -74,11 +75,111 @@ impl Inode {
         self.fmt() == S_IFLNK
     }
     pub fn uid(&self) -> u32 {
-        g16(&self.raw, I_UID) as u32 | (g16(&self.raw, I_UID_HI) as u32) << 16
+        g16(self.raw.as_ref(), I_UID) as u32 | (g16(self.raw.as_ref(), I_UID_HI) as u32) << 16
     }
     pub fn gid(&self) -> u32 {
-        g16(&self.raw, I_GID) as u32 | (g16(&self.raw, I_GID_HI) as u32) << 16
+        g16(self.raw.as_ref(), I_GID) as u32 | (g16(self.raw.as_ref(), I_GID_HI) as u32) << 16
     }
+    pub fn size(&self) -> u64 {
+        g32(self.raw.as_ref(), I_SIZE_LO) as u64 | (g32(self.raw.as_ref(), I_SIZE_HIGH) as u64) << 32
+    }
+    pub fn links(&self) -> u16 {
+        g16(self.raw.as_ref(), I_LINKS)
+    }
+    pub fn flags(&self) -> u32 {
+        g32(self.raw.as_ref(), I_FLAGS)
+    }
+    pub fn generation(&self) -> u32 {
+        g32(self.raw.as_ref(), I_GENERATION)
+    }
+    pub fn file_acl(&self) -> u64 {
+        g32(self.raw.as_ref(), I_FILE_ACL_LO) as u64 | (g16(self.raw.as_ref(), I_FILE_ACL_HI) as u64) << 32
+    }
+    /// i_blocks counted in 512-byte sectors (whatever unit the inode keeps them in).
+    pub fn sectors(&self, bs: u32) -> u64 {
+        let n = g32(self.raw.as_ref(), I_BLOCKS_LO) as u64 | (g16(self.raw.as_ref(), I_BLOCKS_HI) as u64) << 32;
+        if self.flags() & FL_HUGE_FILE != 0 { n * (bs as u64 / 512) } else { n }
+    }
+    pub fn i_block(&self) -> &[u8] {
+        &self.raw.as_ref()[I_BLOCK..I_BLOCK + 60]
+    }
+    fn extra(&self) -> usize {
+        if self.raw.as_ref().len() > 128 { g16(self.raw.as_ref(), I_EXTRA_ISIZE) as usize } else { 0 }
+    }
+    /// Whether the extra field ending at `end` (an offset) is present.
+    fn has(&self, end: usize) -> bool {
+        self.raw.as_ref().len() > 128 && 128 + self.extra() >= end && end <= self.raw.as_ref().len()
+    }
+    fn time(&self, base: usize, extra: usize) -> Time {
+        let lo = g32(self.raw.as_ref(), base) as i32 as i64;
+        if self.has(extra + 4) {
+            let e = g32(self.raw.as_ref(), extra);
+            Time { sec: lo + (((e & 3) as i64) << 32), nsec: e >> 2 }
+        } else {
+            Time { sec: lo, nsec: 0 }
+        }
+    }
+    pub fn atime(&self) -> Time {
+        self.time(I_ATIME, I_ATIME_EXTRA)
+    }
+    pub fn mtime(&self) -> Time {
+        self.time(I_MTIME, I_MTIME_EXTRA)
+    }
+    pub fn ctime(&self) -> Time {
+        self.time(I_CTIME, I_CTIME_EXTRA)
+    }
+    pub fn crtime(&self) -> Time {
+        if self.has(I_CRTIME + 4) { self.time(I_CRTIME, I_CRTIME_EXTRA) } else { Time::default() }
+    }
+    pub fn dtime(&self) -> u32 {
+        g32(self.raw.as_ref(), I_DTIME)
+    }
+    /// The seed the checksums of this inode's blocks start from.
+    pub fn csum_seed(&self, fs_seed: u32) -> u32 {
+        let c = crc32c(fs_seed, &self.ino.to_le_bytes());
+        crc32c(c, &self.generation().to_le_bytes())
+    }
+
+    fn csum_value(&self, fs_seed: u32) -> u32 {
+        let mut c = self.csum_seed(fs_seed);
+        let hi = self.has(I_CSUM_HI + 2);
+        c = crc32c(c, &self.raw.as_ref()[..I_CSUM_LO]);
+        c = crc32c(c, &[0, 0]);
+        if self.raw.as_ref().len() <= 128 {
+            return crc32c(c, &self.raw.as_ref()[I_CSUM_LO + 2..]);
+        }
+        c = crc32c(c, &self.raw.as_ref()[I_CSUM_LO + 2..I_CSUM_HI]);
+        if hi {
+            c = crc32c(c, &[0, 0]);
+            crc32c(c, &self.raw.as_ref()[I_CSUM_HI + 2..])
+        } else {
+            crc32c(c, &self.raw.as_ref()[I_CSUM_HI..])
+        }
+    }
+
+    pub fn csum_ok(&self, fs_seed: u32) -> bool {
+        let c = self.csum_value(fs_seed);
+        let lo = g16(self.raw.as_ref(), I_CSUM_LO) as u32;
+        if self.has(I_CSUM_HI + 2) {
+            lo | (g16(self.raw.as_ref(), I_CSUM_HI) as u32) << 16 == c
+        } else {
+            lo == c & 0xffff
+        }
+    }
+
+    /// The device number of a character or block device.
+    pub fn rdev(&self) -> (u32, u32) {
+        let b = self.i_block();
+        let old = g32(b, 0);
+        if old != 0 {
+            return ((old >> 8) & 0xff, old & 0xff);
+        }
+        let new = g32(b, 4);
+        ((new & 0xfff00) >> 8, (new & 0xff) | ((new >> 12) & 0xfff00))
+    }
+}
+
+impl Inode {
     pub fn set_uid(&mut self, v: u32) {
         p16(&mut self.raw, I_UID, v as u16);
         p16(&mut self.raw, I_UID_HI, (v >> 16) as u16);
@@ -87,39 +188,19 @@ impl Inode {
         p16(&mut self.raw, I_GID, v as u16);
         p16(&mut self.raw, I_GID_HI, (v >> 16) as u16);
     }
-    pub fn size(&self) -> u64 {
-        g32(&self.raw, I_SIZE_LO) as u64 | (g32(&self.raw, I_SIZE_HIGH) as u64) << 32
-    }
     pub fn set_size(&mut self, v: u64) {
         p32(&mut self.raw, I_SIZE_LO, v as u32);
         p32(&mut self.raw, I_SIZE_HIGH, (v >> 32) as u32);
     }
-    pub fn links(&self) -> u16 {
-        g16(&self.raw, I_LINKS)
-    }
     pub fn set_links(&mut self, v: u16) {
         p16(&mut self.raw, I_LINKS, v)
-    }
-    pub fn flags(&self) -> u32 {
-        g32(&self.raw, I_FLAGS)
     }
     pub fn set_flags(&mut self, v: u32) {
         p32(&mut self.raw, I_FLAGS, v)
     }
-    pub fn generation(&self) -> u32 {
-        g32(&self.raw, I_GENERATION)
-    }
-    pub fn file_acl(&self) -> u64 {
-        g32(&self.raw, I_FILE_ACL_LO) as u64 | (g16(&self.raw, I_FILE_ACL_HI) as u64) << 32
-    }
     pub fn set_file_acl(&mut self, v: u64) {
         p32(&mut self.raw, I_FILE_ACL_LO, v as u32);
         p16(&mut self.raw, I_FILE_ACL_HI, (v >> 32) as u16);
-    }
-    /// i_blocks counted in 512-byte sectors (whatever unit the inode keeps them in).
-    pub fn sectors(&self, bs: u32) -> u64 {
-        let n = g32(&self.raw, I_BLOCKS_LO) as u64 | (g16(&self.raw, I_BLOCKS_HI) as u64) << 32;
-        if self.flags() & FL_HUGE_FILE != 0 { n * (bs as u64 / 512) } else { n }
     }
     pub fn set_sectors(&mut self, sectors: u64, bs: u32) {
         let n = if self.flags() & FL_HUGE_FILE != 0 { sectors / (bs as u64 / 512) } else { sectors };
@@ -134,27 +215,8 @@ impl Inode {
         let s = self.sectors(bs).saturating_sub(blocks * (bs as u64 / 512));
         self.set_sectors(s, bs);
     }
-    pub fn i_block(&self) -> &[u8] {
-        &self.raw[I_BLOCK..I_BLOCK + 60]
-    }
     pub fn i_block_mut(&mut self) -> &mut [u8] {
         &mut self.raw[I_BLOCK..I_BLOCK + 60]
-    }
-    fn extra(&self) -> usize {
-        if self.raw.len() > 128 { g16(&self.raw, I_EXTRA_ISIZE) as usize } else { 0 }
-    }
-    /// Whether the extra field ending at `end` (an offset) is present.
-    fn has(&self, end: usize) -> bool {
-        self.raw.len() > 128 && 128 + self.extra() >= end && end <= self.raw.len()
-    }
-    fn time(&self, base: usize, extra: usize) -> Time {
-        let lo = g32(&self.raw, base) as i32 as i64;
-        if self.has(extra + 4) {
-            let e = g32(&self.raw, extra);
-            Time { sec: lo + (((e & 3) as i64) << 32), nsec: e >> 2 }
-        } else {
-            Time { sec: lo, nsec: 0 }
-        }
     }
     fn set_time(&mut self, base: usize, extra: usize, t: Time) {
         // Anyone may ask for any time for a file of theirs (utimensat(2)); it becomes the nearest the inode can hold, as in
@@ -168,18 +230,6 @@ impl Inode {
             let epoch = ((t.sec - lo as i64) >> 32) as u32 & 3;
             p32(&mut self.raw, extra, epoch | (t.nsec.min(999_999_999) << 2));
         }
-    }
-    pub fn atime(&self) -> Time {
-        self.time(I_ATIME, I_ATIME_EXTRA)
-    }
-    pub fn mtime(&self) -> Time {
-        self.time(I_MTIME, I_MTIME_EXTRA)
-    }
-    pub fn ctime(&self) -> Time {
-        self.time(I_CTIME, I_CTIME_EXTRA)
-    }
-    pub fn crtime(&self) -> Time {
-        if self.has(I_CRTIME + 4) { self.time(I_CRTIME, I_CRTIME_EXTRA) } else { Time::default() }
     }
     pub fn set_atime(&mut self, t: Time) {
         self.set_time(I_ATIME, I_ATIME_EXTRA, t)
@@ -195,44 +245,8 @@ impl Inode {
             self.set_time(I_CRTIME, I_CRTIME_EXTRA, t)
         }
     }
-    pub fn dtime(&self) -> u32 {
-        g32(&self.raw, I_DTIME)
-    }
     pub fn set_dtime(&mut self, sec: u32) {
         p32(&mut self.raw, I_DTIME, sec)
-    }
-
-    /// The seed the checksums of this inode's blocks start from.
-    pub fn csum_seed(&self, fs_seed: u32) -> u32 {
-        let c = crc32c(fs_seed, &self.ino.to_le_bytes());
-        crc32c(c, &self.generation().to_le_bytes())
-    }
-
-    fn csum_value(&self, fs_seed: u32) -> u32 {
-        let mut c = self.csum_seed(fs_seed);
-        let hi = self.has(I_CSUM_HI + 2);
-        c = crc32c(c, &self.raw[..I_CSUM_LO]);
-        c = crc32c(c, &[0, 0]);
-        if self.raw.len() <= 128 {
-            return crc32c(c, &self.raw[I_CSUM_LO + 2..]);
-        }
-        c = crc32c(c, &self.raw[I_CSUM_LO + 2..I_CSUM_HI]);
-        if hi {
-            c = crc32c(c, &[0, 0]);
-            crc32c(c, &self.raw[I_CSUM_HI + 2..])
-        } else {
-            crc32c(c, &self.raw[I_CSUM_HI..])
-        }
-    }
-
-    pub fn csum_ok(&self, fs_seed: u32) -> bool {
-        let c = self.csum_value(fs_seed);
-        let lo = g16(&self.raw, I_CSUM_LO) as u32;
-        if self.has(I_CSUM_HI + 2) {
-            lo | (g16(&self.raw, I_CSUM_HI) as u32) << 16 == c
-        } else {
-            lo == c & 0xffff
-        }
     }
 
     pub fn set_csum(&mut self, fs_seed: u32) {
@@ -243,16 +257,6 @@ impl Inode {
         }
     }
 
-    /// The device number of a character or block device.
-    pub fn rdev(&self) -> (u32, u32) {
-        let b = self.i_block();
-        let old = g32(b, 0);
-        if old != 0 {
-            return ((old >> 8) & 0xff, old & 0xff);
-        }
-        let new = g32(b, 4);
-        ((new & 0xfff00) >> 8, (new & 0xff) | ((new >> 12) & 0xfff00))
-    }
     pub fn set_rdev(&mut self, major: u32, minor: u32) {
         let b = self.i_block_mut();
         b.fill(0);

@@ -1,6 +1,6 @@
 //! H.264 / AVC (ภ6): Phai's own decoder, written from ITU-T H.264 (06/2026) and nothing else.
-//! `Decoder::decode` takes one access unit (or more) and gives the frames now due for output, in
-//! output order; `flush` gives the rest at the end of a stream or before a jump.
+//! `Decoder::decode` takes one access unit (or more) and gives the frames now due for output and
+//! decoded, in output order (on several threads some come a few calls later: it never waits for them); `flush` gives the rest at the end of a stream or before a jump.
 //!
 //! - Packets are length-prefixed NAL units after `set_avcc` (MP4's avcC, Matroska's
 //!   CodecPrivate for V_MPEG4/ISO/AVC), or an Annex B byte stream without it.
@@ -46,11 +46,12 @@ mod tests;
 pub use crate::vp9::Frame;
 pub use crate::Error;
 
+use crate::samples::{Samples, Spare};
 use bits::BitReader;
 use dpb::{CurInfo, Dpb, FrameStore, OutMeta, PocState, RefPic, LONG, SHORT, UNUSED};
 use mb::MbInfo;
 use params::{Pps, Sps};
-use pic::{Coding, Picture, SharedPic};
+use pic::{Coding, Picture, Pool, SharedPic};
 use slice::SliceHeader;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -118,6 +119,8 @@ pub struct Decoder {
     prev_ref_frame_num: u32,
     last_hdr: Option<SliceHeader>,
     nal_length_size: Option<usize>,
+    /// Due for output, in output order, some perhaps still being decoded on their threads.
+    due: VecDeque<FrameStore>,
     out: VecDeque<Frame>,
     threads: usize,
     /// Each picture is given with the call that brought it ([`Decoder::set_low_delay`]).
@@ -129,6 +132,10 @@ pub struct Decoder {
     groups: Option<(u32, u32, Arc<Vec<u8>>)>,
     /// The macroblock records of pictures done, kept to be used again.
     spare_mbs: Arc<Mutex<Vec<Vec<MbInfo>>>>,
+    /// The sample buffers of pictures no one needs any more, used again.
+    pool: Arc<Pool>,
+    /// The planes of frames given out and dropped.
+    spare_planes: Arc<Spare>,
     /// Pictures being decoded on threads of their own, in decoding order.
     running: VecDeque<JoinHandle<Option<Error>>>,
     /// An error a picture's thread met, given with the next call.
@@ -211,6 +218,7 @@ impl Decoder {
             prev_ref_frame_num: 0,
             last_hdr: None,
             nal_length_size: None,
+            due: VecDeque::new(),
             out: VecDeque::new(),
             threads: 0,
             low_delay: false,
@@ -218,6 +226,8 @@ impl Decoder {
             slice_count: 0,
             groups: None,
             spare_mbs: Arc::new(Mutex::new(Vec::new())),
+            pool: Arc::default(),
+            spare_planes: Arc::default(),
             running: VecDeque::new(),
             late_err: None,
         }
@@ -231,8 +241,10 @@ impl Decoder {
 
     /// For a stream whose pictures are shown in the order they come (a live one: a remote screen, a
     /// camera): each is given by the call that brought it, not kept until the buffer is full as C.4.5.3
-    /// has it. A stream that says so itself (pic_order_cnt_type 2, or max_num_reorder_frames 0) needs no
-    /// asking. With pictures out of order (B pictures before their time) they would come out of order.
+    /// has it, the call waiting until it is decoded. A stream that says it has no pictures out of order
+    /// (pic_order_cnt_type 2, or max_num_reorder_frames 0) is not kept for the buffer either, but on several
+    /// threads its pictures come a few calls later unless this is asked. With pictures out of order (B
+    /// pictures before their time) they would come out of order.
     pub fn set_low_delay(&mut self, on: bool) {
         self.low_delay = on;
     }
@@ -286,6 +298,25 @@ impl Decoder {
         Ok(())
     }
 
+    /// Whether an access unit may be left out and every other picture still come out exact: no other is made from it
+    /// (nal_ref_idc 0 in all its slices, 7.4.1), and it carries no parameter sets. What a player leaves out first when the
+    /// machine cannot keep up. False for one that does not read.
+    pub fn disposable(&self, data: &[u8]) -> bool {
+        let nals = match self.nal_length_size {
+            Some(n) => split_lengths(data, n).unwrap_or_default(),
+            None => split_annexb(data),
+        };
+        let mut slices = 0;
+        for n in nals.iter().filter(|n| !n.is_empty()) {
+            match n[0] & 31 {
+                1 if (n[0] >> 5) & 3 == 0 => slices += 1,
+                1..=5 | 7 | 8 | 13 | 15 => return false,
+                _ => {}
+            }
+        }
+        slices > 0
+    }
+
     /// Decodes one access unit (or several); gives the frames now due for output.
     pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Frame>, Error> {
         let nals = match self.nal_length_size {
@@ -304,6 +335,7 @@ impl Decoder {
         if let Some(e) = self.late_err.take() {
             err.get_or_insert(e);
         }
+        self.give_due(self.low_delay);
         match err {
             Some(e) => Err(e),
             None => Ok(self.out.drain(..).collect()),
@@ -318,8 +350,9 @@ impl Decoder {
         let mut stores = Vec::new();
         self.dpb.flush(&mut stores);
         for s in stores {
-            self.output(&s);
+            self.output(s);
         }
+        self.give_due(true);
         self.join_all();
         self.prev = PrevPic::default();
         self.last_hdr = None;
@@ -560,10 +593,12 @@ impl Decoder {
             let mut stores = Vec::new();
             self.dpb.flush(&mut stores);
             for s in stores {
-                self.output(&s);
+                self.output(s);
             }
             self.prev = PrevPic::default();
             self.poc = PocState::default();
+            self.pool.clear();
+            self.spare_planes.clear();
         }
         if !changed && self.active_sps.as_deref() != Some(sps) {
             self.active_sps = Some(Arc::new(sps.clone()));
@@ -614,7 +649,7 @@ impl Decoder {
             Coding::Frame
         };
         let field_mbs = if h.field_pic { wm * hm / 2 } else { wm * hm };
-        let shared = Arc::new(SharedPic::empty(wm, hm, cwm, chm, coding));
+        let shared = Arc::new(SharedPic::empty(wm, hm, cwm, chm, coding, self.pool.clone()));
         let threads = self.thread_count(wm * hm);
         let st = frames::Start {
             sps: sps_arc.clone(),
@@ -627,6 +662,7 @@ impl Decoder {
             n_mbs: field_mbs,
             threads,
             spare: self.spare_mbs.clone(),
+            pool: self.pool.clone(),
         };
         let runner = if threads > 1 {
             // at most as many pictures at once as threads, and their samples (each twice: as
@@ -686,7 +722,7 @@ impl Decoder {
                 let mut sink = Vec::new();
                 while self.dpb.stores.len() >= self.dpb.size && self.dpb.bump(&mut sink) {}
                 for s in sink {
-                    self.output(&s);
+                    self.output(s);
                 }
                 if self.dpb.stores.len() >= self.dpb.size {
                     // nothing could be output: the oldest unused store makes room
@@ -866,7 +902,7 @@ impl Decoder {
             while self.dpb.bump(&mut stores_out) {}
         }
         for s in stores_out {
-            self.output(&s);
+            self.output(s);
         }
         Ok(())
     }
@@ -899,17 +935,33 @@ impl Decoder {
             let mut out = Vec::new();
             self.store_non_ref(p, &mut out);
             for s in out {
-                self.output(&s);
+                self.output(s);
+            }
+        }
+    }
+
+    /// A store due for output: given by `give_due` once it is decoded.
+    fn output(&mut self, s: FrameStore) {
+        if !s.non_existing {
+            self.due.push_back(s);
+        }
+    }
+
+    /// The pictures due that are decoded, in output order, up to the first still being decoded; all of them when
+    /// `wait`. A call that waited for the picture it brought would decode one picture at a time however many threads
+    /// there are: a B picture nothing is made from is due at once. Those not given are few: a picture still being
+    /// decoded is one of at most `threads` at once.
+    fn give_due(&mut self, wait: bool) {
+        while self.due.front().is_some_and(|s| wait || s.pic.is_done()) {
+            if let Some(s) = self.due.pop_front() {
+                self.give(&s);
             }
         }
     }
 
     /// The cropped frame of a store (C.4.5.3 step 2), in `Frame`'s planes.
-    fn output(&mut self, s: &FrameStore) {
+    fn give(&mut self, s: &FrameStore) {
         prof::stage!(9);
-        if s.non_existing {
-            return;
-        }
         let p = &s.pic;
         let m = &s.meta;
         let [cl, cr, ct, cb] = m.crop;
@@ -924,7 +976,7 @@ impl Decoder {
         let (sx, sy) = if mono { (true, true) } else { (sx, sy) };
         let cw = ((w + sx as u32) >> sx as u32) as usize;
         let chh = ((h + sy as u32) >> sy as u32) as usize;
-        let mut planes: [Vec<u16>; 3] = [Vec::with_capacity((w * h) as usize), Vec::with_capacity(cw * chh), Vec::with_capacity(cw * chh)];
+        let mut planes: [Vec<u16>; 3] = [(w * h) as usize, cw * chh, cw * chh].map(|n| self.spare_planes.take(n));
         // an unpaired field: its rows stand in for the missing field's
         let only = match s.has {
             [true, false] => Some(0usize),
@@ -975,7 +1027,7 @@ impl Decoder {
             subsampling_y: sy,
             color_space,
             full_range: m.full_range,
-            planes,
+            planes: planes.map(|p| Samples::of(p, &self.spare_planes)),
         });
     }
 }

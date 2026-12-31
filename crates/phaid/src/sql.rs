@@ -219,6 +219,7 @@ mod on_linux {
     pub fn settle_ssh() -> Result<(), String> {
         let on = ssh() && std::fs::symlink_metadata(ON).is_ok();
         if on && !std::fs::read_to_string("/etc/group").unwrap_or_default().lines().any(|l| l.split(':').next() == Some(SSH_GROUP)) {
+            let _alone = phai_sys::account::alone();
             let o = std::process::Command::new("addgroup").args(["-S", SSH_GROUP]).output().map_err(|e| format!("addgroup: {e}"))?;
             if !o.status.success() {
                 return Err(format!("addgroup {SSH_GROUP}: {}", String::from_utf8_lossy(&o.stderr).trim()));

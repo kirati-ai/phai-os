@@ -4,7 +4,7 @@
 # เครือข่ายไผ่ · Phai Network
 form.Title = Phai Network
 # การ์ดเครือข่ายของเครื่องนี้
-title.Text = This server's network cards
+title.Text = This computer's network cards
 # กำลังอ่าน…
 state.Text = Reading…
 # การ์ดเครือข่าย
@@ -17,11 +17,19 @@ l_card.Text = Choose a card in the list
 l_way.Text = Address
 # ที่อยู่ IP
 l_address.Text = IP address
-# เช่น 192.168.1.1/24
-address.Text = e.g. 192.168.1.1/24
-# ทางออก (gateway)
+# เช่น 192.168.1.10
+address.Text = e.g. 192.168.1.10
+# Subnet
+l_mask.Text = Subnet
+# เช่น 255.255.255.0
+mask.Text = e.g. 255.255.255.0
+# Gateway
 l_gateway.Text = Gateway
-# ว่างไว้ ถ้าไม่ใช่ทางออกอินเทอร์เน็ต
-gateway.Text = Empty unless this card is the way to the internet
+# เช่น 192.168.1.1
+gateway.Text = e.g. 192.168.1.1
+# DNS
+l_dns.Text = DNS
+# เช่น 192.168.1.1
+dns.Text = e.g. 192.168.1.1
 # บันทึก
 save.Text = Save

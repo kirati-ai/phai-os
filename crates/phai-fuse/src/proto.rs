@@ -223,14 +223,14 @@ pub fn write_out(n: u32) -> Vec<u8> {
 }
 
 /// fuse_statfs_out (80 bytes).
-pub fn statfs_out(blocks: u64, free: u64) -> Vec<u8> {
+pub fn statfs_out(block: u32, blocks: u64, free: u64) -> Vec<u8> {
     let mut o = Vec::with_capacity(STATFS_OUT);
     // blocks, bfree, bavail, files, ffree
     for v in [blocks, free, free, 0, 0] {
         o.extend_from_slice(&v.to_le_bytes());
     }
     // bsize, namelen, frsize, padding, spare[6]
-    for v in [4096u32, 255, 4096, 0, 0, 0, 0, 0, 0, 0] {
+    for v in [block, 255, block, 0, 0, 0, 0, 0, 0, 0] {
         o.extend_from_slice(&v.to_le_bytes());
     }
     o

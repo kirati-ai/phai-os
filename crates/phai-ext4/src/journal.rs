@@ -244,8 +244,10 @@ impl Journal {
         self.write_sb(dev)
     }
 
-    /// Opens the log at its first block (a read-write mount, or the log starting again).
+    /// Opens the log at its first block (a read-write mount, or the log starting again). What it held is written home, and is on
+    /// the medium before the log is let go: a commit does not wait for that.
     pub fn start<D: BlockDevice>(&mut self, dev: &mut D) -> Result<()> {
+        dev.flush().map_err(|_| Error::Io)?;
         self.head = self.first;
         self.start = self.first;
         self.journaled.clear();
@@ -256,6 +258,7 @@ impl Journal {
 
     /// Closes the log: nothing in it needs replaying (everything was written home).
     pub fn stop<D: BlockDevice>(&mut self, dev: &mut D) -> Result<()> {
+        dev.flush().map_err(|_| Error::Io)?;
         self.start = 0;
         pb32(&mut self.sb_raw, JS_SEQUENCE, self.seq);
         pb32(&mut self.sb_raw, JS_START, 0);
@@ -410,7 +413,7 @@ impl Journal {
                 self.journaled.remove(&b);
             }
         }
-        dev.flush().map_err(|_| Error::Io)?;
+        // Not flushed here: until the log starts again a replay puts them home (`start`, `stop`).
         self.head = l;
         self.seq = self.seq.wrapping_add(1);
         Ok(())

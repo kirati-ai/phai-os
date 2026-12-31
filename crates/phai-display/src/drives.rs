@@ -36,6 +36,72 @@ impl Fs {
     }
 }
 
+/// On Phai Kernel a stick's files are read by a program in a box, never by the kernel (its blueprint 5.4). Where it is not, mount(8) is used.
+pub const STICK: &str = "/usr/local/bin/phai-stickfs";
+
+/// One stick shown by [`STICK`]: from its start until its program ended.
+pub struct Stick {
+    pub dev: String,
+    pub at: String,
+    pub name: String,
+    child: std::process::Child,
+    said: std::sync::mpsc::Receiver<bool>,
+    /// Its files are shown.
+    pub shown: bool,
+    /// It was let go, and its last writes may still be on their way.
+    pub leaving: bool,
+}
+
+impl Stick {
+    /// Starts reading `dev`, to be shown at `at` to one person. It may take seconds (a large stick's tables): ask [`Stick::ready`].
+    pub fn start(program: &str, dev: &str, at: &str, name: &str, uid: u32, gid: u32) -> std::io::Result<Stick> {
+        let mut child = std::process::Command::new(program)
+            .args([dev, at, &uid.to_string(), &gid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let (tx, said) = std::sync::mpsc::channel();
+        let out = child.stdout.take();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            if let Some(o) = out {
+                let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(o), &mut line);
+            }
+            let _ = tx.send(line.starts_with("ready"));
+        });
+        Ok(Stick { dev: dev.into(), at: at.into(), name: name.into(), child, said, shown: false, leaving: false })
+    }
+
+    /// Once: whether its files are there now, or never will be. `None`: not known yet, or told already.
+    pub fn ready(&mut self) -> Option<bool> {
+        let r = self.said.try_recv().ok()?;
+        self.shown = r;
+        Some(r)
+    }
+
+    /// Whether its program ended, and whether all that was written is on the stick then.
+    pub fn over(&mut self) -> Option<bool> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(st)) => Some(st.success()),
+            Err(_) => Some(false),
+        }
+    }
+
+    /// As [`Stick::over`], waited for at most `most`.
+    pub fn put_away(&mut self, most: std::time::Duration) -> Option<bool> {
+        self.leaving = true;
+        let end = std::time::Instant::now() + most;
+        loop {
+            let r = self.over();
+            if r.is_some() || std::time::Instant::now() >= end {
+                return r;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
 /// The file system in a partition's first 2048 bytes, and its label when it has one.
 pub fn identify(b: &[u8]) -> Option<(Fs, String)> {
     let at = |o: usize, n: usize| b.get(o..o + n);
@@ -57,6 +123,25 @@ pub fn identify(b: &[u8]) -> Option<(Fs, String)> {
         }
     }
     None
+}
+
+/// exFAT's label is an entry of the root folder, not of the boot sector (sections 3.1, 7.3): where the root's first bytes are, from the boot
+/// sector. `None`: numbers that cannot be.
+pub fn exfat_root(b: &[u8]) -> Option<u64> {
+    let word = |o: usize| b.get(o..o + 4).map(|x| u64::from(u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
+    let (sector, cluster) = (u32::from(*b.get(108)?), u32::from(*b.get(109)?));
+    if !(9..=12).contains(&sector) || cluster > 25 - sector {
+        return None;
+    }
+    let (heap, root) = (word(88)?, word(96)?.checked_sub(2)?);
+    heap.checked_add(root << cluster)?.checked_mul(1 << sector)
+}
+
+/// The label among the root's first entries.
+pub fn exfat_label(entries: &[u8]) -> String {
+    let e = entries.chunks_exact(32).take_while(|e| e[0] != 0).find(|e| e[0] == 0x83);
+    let letters: Vec<u16> = e.map_or(Vec::new(), |e| e[2..24].chunks_exact(2).take(usize::from(e[1])).map(|c| u16::from_le_bytes([c[0], c[1]])).collect());
+    label(String::from_utf16_lossy(&letters).as_bytes())
 }
 
 /// A label as stored (padded with spaces or zeros); "NO NAME" is FAT's word for none.
@@ -124,12 +209,40 @@ pub fn system_disks(mounts: &str, swaps: &str, medium: Option<&str>) -> Vec<Stri
     v
 }
 
+/// A device's size in bytes by /proc/partitions' text (in KiB there, on every kernel); 0: not there.
+pub fn size(partitions: &str, device: &str) -> u64 {
+    partitions
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .find(|f| f.len() == 4 && device.strip_prefix("/dev/") == Some(f[3]))
+        .and_then(|f| f[2].parse::<u64>().ok())
+        .map_or(0, |k| k.saturating_mul(1024))
+}
+
 /// Where a device is mounted now, from /proc/mounts (with its \040-style escapes undone).
 pub fn mounted_at(mounts: &str, device: &str) -> Option<String> {
     mounts.lines().find_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
         (f.len() >= 2 && f[0] == device).then(|| unescape(f[1]))
     })
+}
+
+/// Whether `device` is shown under /media by [`STICK`] (a FUSE mount of Phai's), as /proc/mounts says.
+pub fn by_stickfs(mounts: &str, device: &str) -> bool {
+    mounts.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).any(|f| f.len() > 2 && f[0] == device && f[1].starts_with("/media/") && f[2] == "fuse.phai")
+}
+
+/// Whether a [`STICK`] for `device` runs now. Asked of /proc, never of its folder: a drive that answers slowly would hold the desktop up.
+pub fn stickfs_runs(device: &str) -> bool {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
+        e.file_name().as_encoded_bytes()[0].is_ascii_digit() && std::fs::read(e.path().join("cmdline")).is_ok_and(|c| shows(&c, device))
+    })
+}
+
+/// Whether a command line (its words ended by a zero each) is [`STICK`] with `device` as one of its words.
+fn shows(cmdline: &[u8], device: &str) -> bool {
+    let mut words = cmdline.split(|b| *b == 0);
+    words.next().is_some_and(|p| p.ends_with(b"phai-stickfs")) && words.any(|w| w == device.as_bytes())
 }
 
 fn unescape(s: &str) -> String {
@@ -152,8 +265,47 @@ fn unescape(s: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_stick_left_by_the_desktop_before() {
+        let m = "/dev/sda2 / ext4 rw 0 0\n/dev/sdb1 /media/somsri/A fuse.phai rw 0 0\n/dev/sdc1 /media/somsri/B vfat rw 0 0\n/dev/sdd1 /mnt fuse.phai rw 0 0\nx\n";
+        assert_eq!(["/dev/sda2", "/dev/sdb1", "/dev/sdc1", "/dev/sdd1", "/dev/sdb"].map(|d| by_stickfs(m, d)), [false, true, false, false, false]);
+        assert!(shows(b"/usr/local/bin/phai-stickfs\0/dev/sdb1\0/media/somsri/A\0", "/dev/sdb1"));
+        for other in [&b""[..], b"phai-stickfs", b"phai-stickfs\0/dev/sdb10\0", b"cat\0/dev/sdb1\0"] {
+            assert!(!shows(other, "/dev/sdb1"));
+        }
+    }
+
+    #[test]
+    fn a_drives_size() {
+        let t = "major minor  #blocks  name\n\n 241 16 100352 sdb\n 241 17 98304 sdb1\n 8 1 x sdc1\n";
+        assert_eq!((size(t, "/dev/sdb1"), size(t, "/dev/sdb"), size(t, "/dev/sdb2"), size(t, "/dev/sdc1"), size("", "sdb")), (98304 * 1024, 100352 * 1024, 0, 0, 0));
+    }
+
     fn sector() -> Vec<u8> {
         vec![0u8; 2048]
+    }
+
+    #[test]
+    fn an_exfat_label_is_found_and_lies_are_borne() {
+        let mut b = vec![0u8; 2048];
+        assert_eq!(exfat_root(&b), None);
+        (b[108], b[109]) = (9, 3);
+        b[88..92].copy_from_slice(&4096u32.to_le_bytes());
+        b[96..100].copy_from_slice(&5u32.to_le_bytes());
+        assert_eq!(exfat_root(&b), Some((4096 + 3 * 8) * 512));
+        b[96..100].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(exfat_root(&b), None);
+        b[96..100].fill(0xFF);
+        (b[108], b[109]) = (12, 13);
+        assert!(exfat_root(&b).is_some());
+        assert_eq!(exfat_root(&b[..100]), None);
+        let mut e = vec![0u8; 96];
+        (e[0], e[32], e[33]) = (0x81, 0x83, 200);
+        for (i, u) in "แท่งไผ่".encode_utf16().enumerate() {
+            e[34 + i * 2..36 + i * 2].copy_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(exfat_label(&e), "แท่งไผ่");
+        assert_eq!(exfat_label(&e[..32]), "");
     }
 
     #[test]

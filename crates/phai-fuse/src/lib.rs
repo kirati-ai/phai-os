@@ -44,6 +44,14 @@ pub struct Attr {
     pub mode: u16,
 }
 
+/// The size of a file system, in blocks of `block` bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub block: u32,
+    pub blocks: u64,
+    pub free: u64,
+}
+
 /// A file system by paths: "" is the top, "a/b" a path below it. Errors are Linux errnos.
 pub trait PathFs {
     fn stat(&mut self, path: &str) -> Result<Attr, i32>;
@@ -59,6 +67,14 @@ pub trait PathFs {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), i32>;
     fn truncate(&mut self, path: &str, size: u64) -> Result<(), i32>;
     fn touch(&mut self, path: &str, mtime: i64) -> Result<(), i32>;
+    /// All that was written is where it stays when it answers Ok (fsync(2), syncfs(2), umount(2)).
+    fn sync(&mut self) -> Result<(), i32> {
+        Ok(())
+    }
+    /// How much there is and how much is free, where the far side can tell.
+    fn room(&mut self) -> Option<Room> {
+        None
+    }
 }
 
 /// The kernel's nodes and the paths they stand for. Node 1 is the top and is never forgotten.
@@ -414,8 +430,12 @@ impl<F: PathFs> Server<F> {
                 let (offset, size) = (b.u64().ok_or(EINVAL)?, b.u32().ok_or(EINVAL)? as usize);
                 self.readdir(nodeid, &p, offset, size)
             }
-            proto::STATFS => Ok(proto::statfs_out(1 << 28, 1 << 27)),
-            proto::RELEASE | proto::RELEASEDIR | proto::FLUSH | proto::FSYNC | proto::FSYNCDIR => Ok(vec![]),
+            proto::STATFS => {
+                let r = self.fs.room().unwrap_or(Room { block: 4096, blocks: 1 << 28, free: 1 << 27 });
+                Ok(proto::statfs_out(r.block, r.blocks, r.free))
+            }
+            proto::FSYNC | proto::FSYNCDIR => self.fs.sync().map(|()| vec![]),
+            proto::RELEASE | proto::RELEASEDIR | proto::FLUSH => Ok(vec![]),
             proto::DESTROY => {
                 self.ended = true;
                 Ok(vec![])

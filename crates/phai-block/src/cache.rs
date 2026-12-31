@@ -54,10 +54,13 @@
 //!
 //! # Read-ahead
 //!
-//! A miss reads the block and up to `window - 1` blocks after it in one device read (never past the disk's end,
-//! never a block already cached, never more than half the capacity). The window doubles while misses follow
+//! A miss reads the block and up to `window - 1` blocks after it in one device read, or as many as the caller's read goes on for
+//! ([`Cache::read_bytes`]) when that is more (never past the disk's end, never a block already cached, never more than half the
+//! capacity). The window doubles while misses follow
 //! each other (each one where the last read-ahead ended), up to its maximum, and falls back to its minimum on a
 //! jump. The asked block is put in last, so its own read-ahead can never evict it.
+//! Once the window is at its maximum, the device is told of the run after it too ([`BlockDevice::read_soon`]): it is on its
+//! way while the caller works on this one, in the device's own memory, and takes none of the cache's room.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -68,6 +71,8 @@ use crate::{BlockDevice, Error};
 const NIL: u32 = u32::MAX;
 /// The most bytes one device read or write joins (a block larger than this goes alone).
 pub const RUN_BYTES: usize = 1 << 20;
+/// The runs of neighbours given to the device together.
+const AT_ONCE: usize = 16;
 /// Write-backs a block may fail before it is given up.
 pub const TRIES: u8 = 4;
 /// What the map may ask for at one insert: a new node on each of its few levels.
@@ -98,6 +103,20 @@ fn block_of(bs: usize) -> Option<Box<[u8]>> {
     v.try_reserve_exact(bs).ok()?;
     v.resize(bs, 0);
     Some(v.into_boxed_slice())
+}
+
+/// Memory holding `data`; `None` when there is none.
+fn copy_of(data: &[u8]) -> Option<Box<[u8]>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(data.len()).ok()?;
+    v.extend_from_slice(data);
+    Some(v.into_boxed_slice())
+}
+
+/// Whether there is memory for what `n` inserts may ask of the map: nodes of 11 entries of 16 bytes at the most, at least
+/// five in each but the last, on each of its few levels.
+fn map_room(n: usize) -> bool {
+    Vec::<u8>::new().try_reserve_exact(MAP_ROOM + (n - 1) * 64).is_ok()
 }
 
 /// A buffer of `n` blocks, or of half as many while there is no memory for it; none for one block.
@@ -156,6 +175,9 @@ pub struct Cache<D: BlockDevice> {
     /// An epoch's slots while it is written, in block order. Its room, as that of `free` and `unflushed_slots`, is taken with
     /// the slots' own.
     order: Vec<u32>,
+    /// The slots a device read fills, and their blocks while it does.
+    taken: Vec<u32>,
+    blocks_read: Vec<Box<[u8]>>,
     epoch: u64,
     /// Whether a block was made dirty in the current epoch (still dirty, or already written back: either way a
     /// barrier must start a new epoch, or a later write would share the earlier ones' epoch and need no flush).
@@ -169,6 +191,8 @@ pub struct Cache<D: BlockDevice> {
     ra_max: u64,
     ra_window: u64,
     ra_next: u64,
+    /// The last run a read of which failed, from and to: its blocks are read one by one.
+    spoiled: (u64, u64),
     stats: Stats,
     /// A block was given up since a flush last answered: the next one says so.
     untold: bool,
@@ -199,6 +223,8 @@ impl<D: BlockDevice> Cache<D> {
             clean: EMPTY,
             waiting: EMPTY,
             order: Vec::new(),
+            taken: Vec::new(),
+            blocks_read: Vec::new(),
             epoch: 0,
             epoch_used: false,
             dirty: 0,
@@ -208,6 +234,7 @@ impl<D: BlockDevice> Cache<D> {
             ra_max: 32,
             ra_window: 1,
             ra_next: u64::MAX,
+            spoiled: (0, 0),
             stats: Stats::default(),
             untold: false,
         })
@@ -333,11 +360,11 @@ impl<D: BlockDevice> Cache<D> {
     }
 
     /// Memory for one more block, and its slot; `None` at the capacity or when there is none.
-    fn new_slot(&mut self) -> Option<u32> {
+    fn new_slot(&mut self, holds: &[u8]) -> Option<u32> {
         if self.held >= self.capacity || self.free.is_empty() && !self.grow() {
             return None;
         }
-        let block = block_of(self.bs)?;
+        let block = if holds.is_empty() { block_of(self.bs)? } else { copy_of(holds)? };
         let s = match self.free.pop() {
             Some(s) => {
                 self.data[s as usize] = block;
@@ -363,11 +390,14 @@ impl<D: BlockDevice> Cache<D> {
 
     /// A slot for a new block, out of the map and every list: a free one, a new one while under the capacity,
     /// the least recently used clean one, or one made clean by writing back the oldest epoch.
-    fn take_slot(&mut self) -> Result<u32, Error> {
-        if block_of(MAP_ROOM).is_none() {
-            return Err(Error::NoRoom);
-        }
-        if let Some(s) = self.new_slot() {
+    /// It holds `holds`, a whole block; or, when that is empty, bytes the caller writes over.
+    fn take_slot(&mut self, holds: &[u8]) -> Result<u32, Error> {
+        if map_room(1) { self.take_one(holds) } else { Err(Error::NoRoom) }
+    }
+
+    /// The same, when the map's room was asked for already.
+    fn take_one(&mut self, holds: &[u8]) -> Result<u32, Error> {
+        if let Some(s) = self.new_slot(holds) {
             return Ok(s);
         }
         if self.clean.head == NIL {
@@ -378,7 +408,7 @@ impl<D: BlockDevice> Cache<D> {
             }
             if self.clean.head == NIL {
                 // One given up left its room.
-                if let Some(s) = self.new_slot() {
+                if let Some(s) = self.new_slot(holds) {
                     return Ok(s);
                 }
                 return Err(r.err().unwrap_or(Error::NoRoom));
@@ -390,6 +420,9 @@ impl<D: BlockDevice> Cache<D> {
         self.map.remove(&lba);
         self.slots[s as usize].state = State::Free;
         self.stats.evictions += 1;
+        if !holds.is_empty() {
+            self.bytes_mut(s).copy_from_slice(holds);
+        }
         Ok(s)
     }
 
@@ -469,50 +502,90 @@ impl<D: BlockDevice> Cache<D> {
     }
 
     fn write_epoch(&mut self, e: u64, order: &[u32]) -> Result<(), Error> {
-        let lba = |c: &Self, i: usize| c.slots[order[i] as usize].lba;
-        // The longest run first: the one buffer serves them all.
-        let (mut longest, mut n) = (1, 1);
-        for i in 1..order.len() {
-            n = if lba(self, i) == lba(self, i - 1) + 1 { n + 1 } else { 1 };
-            longest = longest.max(n);
+        // All of it in one stream, by a device that can. When that fails, what follows writes them again (the same bytes, in
+        // the same epoch), and tells the bad blocks from the good.
+        if order.len() > 1 {
+            let (slots, data) = (&self.slots, &self.data);
+            let all = self.dev.write_gathered(order.len(), &|k| (slots[order[k] as usize].lba, &data[order[k] as usize][..]));
+            if all == Some(Ok(())) {
+                self.stats.device_writes += 1;
+                for &s in order {
+                    self.written(e, s);
+                }
+                return Ok(());
+            }
         }
-        let mut run = run_of(longest.min(RUN_BYTES / self.bs), self.bs);
+        let lba = |c: &Self, i: usize| c.slots[order[i] as usize].lba;
+        // The blocks that have a neighbour go through a buffer that joins them, those alone straight from their slots.
+        let beside = |c: &Self, i: usize| i > 0 && lba(c, i) == lba(c, i - 1) + 1;
+        let joined = (0..order.len()).filter(|&i| beside(self, i) || i + 1 < order.len() && beside(self, i + 1)).count();
+        let mut run = run_of(joined.min(RUN_BYTES / self.bs), self.bs);
         let most = (run.capacity() / self.bs).max(1);
         let mut bad = None;
         let mut i = 0;
         while i < order.len() {
-            let mut j = i + 1;
-            while j < order.len() && j - i < most && lba(self, j) == lba(self, j - 1) + 1 {
+            // Up to AT_ONCE runs go to the device together: (first, one past the last) of `order`.
+            let mut runs = [(0, 0); AT_ONCE];
+            let (mut count, mut held, mut j) = (0, 0, i);
+            run.clear();
+            while j < order.len() && count < AT_ONCE {
+                let from = j;
                 j += 1;
-            }
-            let mut r = Err(Error::Io);
-            if j - i > 1 {
-                run.clear();
-                for &s in &order[i..j] {
-                    run.extend_from_slice(self.bytes(s));
+                while j < order.len() && held + (j - from) < most && beside(self, j) {
+                    j += 1;
                 }
-                r = self.dev.write(lba(self, i), &run);
-                self.stats.device_writes += 1;
-            }
-            for &s in &order[i..j] {
-                // One alone, or of a run that failed: which of its blocks it was, only each by itself tells.
-                let r = if r.is_ok() || matches!(r, Err(Error::Timeout | Error::Device)) {
-                    r
-                } else {
-                    self.stats.device_writes += 1;
-                    self.dev.write(self.slots[s as usize].lba, &self.data[s as usize])
-                };
-                match r {
-                    Ok(()) => self.written(e, s),
-                    // The device, not a block of it: nothing more is asked of it, and nothing is held against the blocks.
-                    Err(x @ (Error::Timeout | Error::Device)) => {
-                        self.stats.write_errors += 1;
-                        return Err(x);
+                if j - from > 1 {
+                    for &s in &order[from..j] {
+                        run.extend_from_slice(self.bytes(s));
                     }
-                    Err(x) => {
-                        self.stats.write_errors += 1;
-                        bad = bad.or(Some(x));
-                        self.refused(s);
+                    held += j - from;
+                }
+                runs[count] = (from, j);
+                count += 1;
+            }
+            let mut pieces: [(u64, &[u8]); AT_ONCE] = [(0, &[]); AT_ONCE];
+            let mut at = 0;
+            for (p, &(from, to)) in pieces.iter_mut().zip(&runs[..count]) {
+                let s = order[from] as usize;
+                let bytes = if to - from > 1 {
+                    let b = &run[at..at + (to - from) * self.bs];
+                    at += b.len();
+                    b
+                } else {
+                    &self.data[s][..]
+                };
+                *p = (self.slots[s].lba, bytes);
+            }
+            let mut done = [false; AT_ONCE];
+            let all = self.dev.write_pieces(&pieces[..count], &mut done[..count]);
+            self.stats.device_writes += count as u64;
+            // Those it took, before an error of the device's own ends this.
+            for (&(from, to), _) in runs[..count].iter().zip(&done).filter(|(_, done)| all.is_ok() || **done) {
+                for &s in &order[from..to] {
+                    self.written(e, s);
+                }
+            }
+            for (&(from, to), _) in runs[..count].iter().zip(&done).filter(|(_, done)| all.is_err() && !**done) {
+                for &s in &order[from..to] {
+                    // One block that was all there was has had its try; else only each by itself tells which it was.
+                    let r = if j - i == 1 || matches!(all, Err(Error::Timeout | Error::Device)) {
+                        all
+                    } else {
+                        self.stats.device_writes += 1;
+                        self.dev.write(self.slots[s as usize].lba, &self.data[s as usize])
+                    };
+                    match r {
+                        Ok(()) => self.written(e, s),
+                        // The device, not a block of it: nothing more is asked of it, and nothing is held against the blocks.
+                        Err(x @ (Error::Timeout | Error::Device)) => {
+                            self.stats.write_errors += 1;
+                            return Err(x);
+                        }
+                        Err(x) => {
+                            self.stats.write_errors += 1;
+                            bad = bad.or(Some(x));
+                            self.refused(s);
+                        }
                     }
                 }
             }
@@ -614,8 +687,25 @@ impl<D: BlockDevice> Cache<D> {
         bad.map_or(Ok(()), Err)
     }
 
-    /// The slot of `lba`, read from the device (with read-ahead) when it is not cached.
-    fn load(&mut self, lba: u64, read_ahead: bool) -> Result<u32, Error> {
+    /// What a read of `want` blocks brings: a long one as much again, within the window's most, for whoever reads much at a place
+    /// mostly reads on, and a disk answers for twice as much in nearly the same time.
+    fn long(&self, want: u64) -> u64 {
+        if want > 1 { want.max((want * 2).min(self.ra_max)) } else { want }
+    }
+
+    /// How many blocks a device read from `lba` takes, `window` at most: those not cached, the disk's end not passed. 0 past it.
+    fn run_from(&self, lba: u64, window: u64) -> u64 {
+        let limit = window.min((self.capacity / 2).min(RUN_BYTES / self.bs).max(1) as u64);
+        let mut n = u64::from(lba < self.blocks);
+        while n > 0 && n < limit && lba + n < self.blocks && !self.map.contains_key(&(lba + n)) {
+            n += 1;
+        }
+        n
+    }
+
+    /// The slot of `lba`, read from the device when it is not cached: with the `want` blocks from it on that the caller is about
+    /// to read (one at least) and, with `read_ahead`, what the window holds.
+    fn load(&mut self, lba: u64, want: u64, read_ahead: bool) -> Result<u32, Error> {
         if lba >= self.blocks {
             return Err(Error::OutOfRange);
         }
@@ -628,71 +718,84 @@ impl<D: BlockDevice> Cache<D> {
             return Ok(s);
         }
         self.stats.misses += 1;
+        let follows = read_ahead && lba == self.ra_next;
         let window = if !read_ahead {
             1
-        } else if lba == self.ra_next {
+        } else if follows {
             self.ra_window = (self.ra_window.saturating_mul(2)).min(self.ra_max);
             self.ra_window
         } else {
             self.ra_window = self.ra_min;
             self.ra_min
         };
-        let limit = window.min((self.capacity / 2).min(RUN_BYTES / self.bs).max(1) as u64);
-        let mut n = 1u64;
-        while n < limit && lba + n < self.blocks && !self.map.contains_key(&(lba + n)) {
-            n += 1;
+        // A run with a bad block in it is read block by block from then on: else each of its good ones would try it again.
+        let alone = lba >= self.spoiled.0 && lba < self.spoiled.1;
+        let mut n = self.run_from(lba, if alone { 1 } else { window.max(self.long(want)) });
+        if n > 1 && (self.taken.try_reserve(n as usize).is_err() || self.blocks_read.try_reserve(n as usize).is_err()) {
+            n = 1;
         }
-        let mut buf = run_of(n as usize, self.bs);
-        n = n.min((buf.capacity() / self.bs) as u64).max(1);
-        if n > 1 {
-            buf.resize(n as usize * self.bs, 0);
-            match self.dev.read(lba, &mut buf) {
-                Ok(()) => {}
-                // One of those after it cannot be read, perhaps: the asked one by itself.
-                Err(Error::Io) => (n, self.ra_window) = (1, self.ra_min),
-                Err(e) => return Err(e),
-            }
+        // The asked one first: only it must have room, those after it are a guess. Out of the map and every list, none of them
+        // makes way for another.
+        if n > 1 && !map_room(n as usize) {
+            n = 1;
         }
-        if n == 1 {
-            let s = self.take_slot()?;
-            if let Err(e) = self.dev.read(lba, &mut self.data[s as usize]) {
-                self.free_slot(s);
-                return Err(e);
-            }
-            self.stats.device_reads += 1;
-            if read_ahead {
-                self.ra_next = lba + 1;
-            }
-            self.insert_clean(s, lba);
-            return Ok(s);
+        let first = self.take_slot(&[])?;
+        self.taken.clear();
+        self.taken.push(first);
+        while (self.taken.len() as u64) < n && let Ok(s) = self.take_one(&[]) {
+            self.taken.push(s);
         }
+        n = self.taken.len() as u64;
+        self.blocks_read.clear();
+        for &s in &self.taken {
+            self.blocks_read.push(core::mem::take(&mut self.data[s as usize]));
+        }
+        let mut r = if n > 1 { self.dev.read_blocks(lba, &mut self.blocks_read) } else { self.dev.read(lba, &mut self.blocks_read[0]) };
+        for (&s, b) in self.taken.iter().zip(self.blocks_read.drain(..)) {
+            self.data[s as usize] = b;
+        }
+        if n > 1 && r == Err(Error::Io) {
+            // One of those after it cannot be read, perhaps: the asked one by itself.
+            self.spoiled = (lba, lba + n);
+            (n, self.ra_window) = (1, self.ra_min);
+            r = self.dev.read(lba, &mut self.data[first as usize]);
+        }
+        let good = if r.is_ok() { n as usize } else { 0 };
+        while self.taken.len() > good && let Some(s) = self.taken.pop() {
+            self.free_slot(s);
+        }
+        r?;
         self.stats.device_reads += 1;
         self.stats.read_ahead_blocks += n - 1;
         if read_ahead {
             self.ra_next = lba + n;
         }
-        // The read-ahead blocks first, the asked one last (the most recent, so the batch never evicts it).
+        // The asked one last, as the most recently used.
         for k in (1..n).chain(core::iter::once(0)) {
-            let s = match self.take_slot() {
-                Ok(s) => s,
-                // The blocks after it were a guess: only the asked one must have room.
-                Err(_) if k != 0 => continue,
-                Err(e) => return Err(e),
-            };
-            let at = k as usize * self.bs;
-            let bs = self.bs;
-            self.bytes_mut(s).copy_from_slice(&buf[at..at + bs]);
-            self.insert_clean(s, lba + k);
+            self.insert_clean(self.taken[k as usize], lba + k);
+        }
+        // Only where reads were seen to follow each other: a guess that is wrong costs the disk's time.
+        if n > 1 && follows && window == self.ra_max && n >= window {
+            let next = lba + n;
+            let blocks = self.run_from(next, window.max(want));
+            if blocks > 1 && !self.map.contains_key(&next) {
+                self.dev.read_soon(next, blocks);
+            }
         }
         Ok(self.map[&lba])
     }
 
     /// Reads `buf.len()` bytes of block `lba` from `offset`.
     pub fn read(&mut self, lba: u64, offset: usize, buf: &mut [u8]) -> Result<(), Error> {
+        self.read_first_of(lba, 1, offset, buf)
+    }
+
+    /// The same, the caller going on to the `want - 1` blocks after it: they are brought by the same device read.
+    fn read_first_of(&mut self, lba: u64, want: u64, offset: usize, buf: &mut [u8]) -> Result<(), Error> {
         if offset.checked_add(buf.len()).is_none_or(|end| end > self.bs) {
             return Err(Error::BadLength);
         }
-        let s = self.load(lba, true)?;
+        let s = self.load(lba, want, true)?;
         buf.copy_from_slice(&self.bytes(s)[offset..offset + buf.len()]);
         Ok(())
     }
@@ -725,11 +828,12 @@ impl<D: BlockDevice> Cache<D> {
             }
             None if offset == 0 && data.len() == self.bs => {
                 self.stats.misses += 1;
-                let s = self.take_slot()?;
+                let s = self.take_slot(data)?;
                 self.insert_clean(s, lba);
-                s
+                self.mark_dirty(s);
+                return Ok(());
             }
-            None => self.load(lba, false)?,
+            None => self.load(lba, 1, false)?,
         };
         self.mark_dirty(s);
         self.bytes_mut(s)[offset..offset + data.len()].copy_from_slice(data);
@@ -748,7 +852,7 @@ impl<D: BlockDevice> Cache<D> {
             let p = pos + done as u64;
             let off = (p % bs) as usize;
             let n = (self.bs - off).min(buf.len() - done);
-            self.read(p / bs, off, &mut buf[done..done + n])?;
+            self.read_first_of(p / bs, (off + buf.len() - done).div_ceil(self.bs) as u64, off, &mut buf[done..done + n])?;
             done += n;
         }
         Ok(())

@@ -18,6 +18,8 @@ pub enum Way {
     Pin { on_cd: bool },
     /// The password was right: the 6-digit code of the phone's authenticator app (docs/decisions.md 2026-12-16).
     Code,
+    /// The password was right and the phone is lost: one of the recovery codes on paper.
+    Spare,
 }
 
 /// What a POST asks.
@@ -62,6 +64,21 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
         live.set_text("by_password", "เริ่มใหม่");
         live.set_tooltip("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");
         live.set_text("note", "รหัสเปลี่ยนทุก 30 วินาที ใช้ได้ครั้งเดียว");
+        live.hidden.remove("forgot");
+        live.set_text("forgot", "มือถือหาย");
+        live.set_tooltip("forgot", "ใช้รหัสกู้คืนที่จดไว้แทน");
+    }
+    if way == Way::Spare {
+        for id in ["l_login", "login", "l_password", "password", "forgot"] {
+            live.hidden.insert(id.into());
+        }
+        for id in ["why", "l_spare", "spare", "by_password"] {
+            live.hidden.remove(id);
+        }
+        live.set_text("why", "ใส่รหัสกู้คืนที่จดไว้ตอนตั้งเครื่อง แล้วตั้งกับมือถือเครื่องใหม่ต่อได้เลย");
+        live.set_text("by_password", "เริ่มใหม่");
+        live.set_tooltip("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");
+        live.set_text("note", "ใช้ได้ชุดละครั้ง ใช้แล้วขีดชุดนั้นทิ้ง");
     }
     live.edits.insert("login".into(), Edit::new(login));
     if let Some((good, words)) = said {
@@ -81,6 +98,7 @@ pub fn body(ca: Option<&[u8]>, way: Way, said: Option<(bool, &str)>, login: &str
     let step = match way {
         Way::Pin { .. } => "pin",
         Way::Code => "code",
+        Way::Spare => "spare",
         Way::Password => "password",
     };
     html::page_with_icons(&FORM, &live, "/phai/login", &[("way", step)], |n| crate::icons::icon(n, 20))
@@ -88,6 +106,8 @@ pub fn body(ca: Option<&[u8]>, way: Way, said: Option<(bool, &str)>, login: &str
 
 struct Step {
     on_cd: bool,
+    /// On the code's page: ลืมรหัสผ่าน is มือถือหาย there.
+    coding: bool,
     then: Asked,
 }
 
@@ -96,7 +116,7 @@ impl LoginEvents for Step {
         self.then = Asked::SignIn;
     }
     fn forgot(&mut self, _sender: &Control) {
-        self.then = Asked::Page(Way::Pin { on_cd: self.on_cd });
+        self.then = Asked::Page(if self.coding { Way::Spare } else { Way::Pin { on_cd: self.on_cd } });
     }
     fn by_password(&mut self, _sender: &Control) {
         self.then = Asked::Page(Way::Password);
@@ -117,10 +137,12 @@ pub fn asked(form: &[(String, String)], raw: &str, on_cd: bool) -> Asked {
         Way::Pin { on_cd }
     } else if field("way") == Some("code") {
         Way::Code
+    } else if field("way") == Some("spare") {
+        Way::Spare
     } else {
         Way::Password
     };
-    let mut step = Step { on_cd, then: Asked::Page(way) };
+    let mut step = Step { on_cd, coding: way == Way::Code, then: Asked::Page(way) };
     let mut live = live(way, None, "");
     if let Some(c) = html::post(&FORM, &mut live, raw) {
         login_ui::clicked(&mut step, c);
@@ -167,6 +189,10 @@ mod tests {
         assert!(!c.contains("name=\"password\"") && !c.contains("name=\"pin\"") && c.contains("title=\"เริ่มใหม่ด้วยชื่อและรหัสผ่าน\">") && c.contains(">เริ่มใหม่</button>"), "{c}");
         assert_eq!(ask("way=code&code=123456&button=sign_in", false), Asked::SignIn);
         assert_eq!(ask("way=code&button=by_password", false), Asked::Page(Way::Password));
-        assert_eq!(ask("way=code&button=forgot", false), Asked::Page(Way::Code), "forgot is not on the code's page");
+        assert_eq!(ask("way=code&button=forgot", false), Asked::Page(Way::Spare), "มือถือหาย: a recovery code");
+        let s = body(None, Way::Spare, None, "");
+        assert!(s.contains("name=\"spare\"") && !s.contains("name=\"code\"") && !s.contains("name=\"password\"") && s.contains("value=\"spare\""));
+        assert_eq!(ask("way=spare&spare=K7QM-4XNP&button=sign_in", false), Asked::SignIn);
+        assert_eq!(ask("way=spare&button=forgot", false), Asked::Page(Way::Spare), "not on that page");
     }
 }

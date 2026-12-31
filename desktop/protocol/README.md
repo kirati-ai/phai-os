@@ -10,6 +10,7 @@ All are MIT (each file carries its copyright and licence).
 | viewporter.xml, linux-dmabuf-v1.xml | wayland-protocols, stable/ | 2026-12-02 night, the owner: "จัดให้หมดเลย" |
 | xdg-decoration, text-input-v3, primary-selection, xdg-output, pointer-constraints, relative-pointer (unstable-v1/v3) | wayland-protocols, unstable/ | the same |
 | xdg-activation-v1.xml, cursor-shape-v1.xml, fractional-scale-v1.xml | wayland-protocols, staging/ | the same |
+| idle-inhibit-unstable-v1.xml | wayland-protocols, unstable/ | 2026-12-28, the owner: a film playing must not lock the screen |
 | org-kde-kwin-server-decoration.xml | written by Phai: the messages GTK 3 asks for a frame with | 2026-12-19 |
 
 The wayland-protocols files were taken from the `main` branch (raw files), not a release tarball.

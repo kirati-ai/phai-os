@@ -1,8 +1,9 @@
 //! Net: what its controls do. Phai Studio made this file once; it is yours.
 //! The form itself is in net_ui.rs, which Phai Studio writes from net.phf.
 //!
-//! Phai Network, the network cards of Phai Server and how each gets its address: from DHCP, or
-//! fixed. The office LAN card the DHCP role serves on needs a fixed address, and the installer
+//! Phai Network, the machine's network cards and how each gets its address: from DHCP, or fixed
+//! (IP, subnet, gateway and DNS). On both editions: a Desktop asks DHCP unless a person sets it;
+//! a Server on DHCP is told that a fixed address is better (the owner, 2026-12-29). The office LAN card the DHCP role serves on needs a fixed address, and the installer
 //! writes only the first card: this is where a second card gets one, for every boot. It reads the
 //! cards (/sys/class/net), their addresses and /etc/network/interfaces; phaid writes the file and
 //! sets the card (`net-set`, docs/ipc.md), as จัดการเซิร์ฟเวอร์ asks phaid for everything else.
@@ -20,10 +21,10 @@
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use crate::net_ui::{clicked, NetEvents, FORM};
+use crate::net_ui::{clicked, NetEvents, FORM, ONE_SIZE};
 use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
-use phai_sys::ifaces::{self, Card, Stanza, Way};
+use phai_sys::ifaces::{self, Card, Stanza, Way, mask_words, name_servers, Wrong};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,8 @@ const DHCP_ON: &str = "/etc/runlevels/default/phai-dhcp-server";
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// The ways of the combo, in its order.
 pub const WAYS: [&str; 2] = ["อัตโนมัติ (DHCP)", "กำหนดเอง"];
+/// The boxes of a fixed address.
+const BOXES: [&str; 4] = ["address", "mask", "gateway", "dns"];
 
 /// What the window knows of the machine.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,6 +49,10 @@ pub struct Seen {
     pub route: Option<(String, Ipv4Addr)>,
     /// The card the DHCP role gives addresses on, while it is on.
     pub dhcp_card: Option<String>,
+    /// The name servers asked now (/etc/resolv.conf).
+    pub dns: Vec<Ipv4Addr>,
+    /// This machine is a Server.
+    pub server: bool,
 }
 
 impl Seen {
@@ -61,6 +68,8 @@ impl Seen {
             file: read(FILE),
             route,
             dhcp_card,
+            dns: name_servers(&read("/etc/resolv.conf")),
+            server: read("/etc/phai-release").lines().any(|l| l.trim() == "VARIANT_ID=server"),
         }
     }
 
@@ -74,6 +83,8 @@ impl Seen {
             file: "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\tdhcp-program phai\n\tuse phai-dhcp\n".into(),
             route: Some(("eth0".into(), Ipv4Addr::new(10, 0, 2, 2))),
             dhcp_card: None,
+            dns: vec![Ipv4Addr::new(10, 0, 2, 3)],
+            server: true,
         }
     }
 
@@ -112,10 +123,12 @@ pub fn rows(s: &Seen) -> Vec<Row> {
             let mut more: Vec<String> = Vec::new();
             more.push(if addrs.is_empty() { "ยังไม่มีที่อยู่".into() } else { addrs.iter().map(|(a, p)| format!("{a}/{p}")).collect::<Vec<_>>().join(", ") });
             more.push(way_words(s.stanza(&c.name).as_ref(), !addrs.is_empty()));
-            more.push(match c.link {
-                Some(true) => "สายต่ออยู่".into(),
-                Some(false) => "ไม่ได้เสียบสาย".into(),
-                None => "ปิดอยู่".into(),
+            more.push(match (c.link, c.wireless) {
+                (Some(true), false) => "สายต่ออยู่".into(),
+                (Some(false), false) => "ไม่ได้เสียบสาย".into(),
+                (Some(true), true) => "เชื่อมต่ออยู่".into(),
+                (Some(false), true) => "ยังไม่ได้เชื่อมต่อ".into(),
+                (None, _) => "ปิดอยู่".into(),
             });
             if s.route.as_ref().is_some_and(|r| r.0 == c.name) {
                 more.push("ทางออกอินเทอร์เน็ต".into());
@@ -123,8 +136,8 @@ pub fn rows(s: &Seen) -> Vec<Row> {
             if s.dhcp_card.as_deref() == Some(c.name.as_str()) {
                 more.push("โปรแกรมแจกที่อยู่ไผ่ใช้การ์ดนี้".into());
             }
-            let name = if c.wireless { format!("{} (Wi-Fi)", c.name) } else { c.name.clone() };
-            Row::new(c.name.clone(), name).more(more.join(" · ")).icon("network")
+            let name = if c.wireless { format!("Wi-Fi ({})", c.name) } else { format!("สาย LAN ({})", c.name) };
+            Row::new(c.name.clone(), name).more(more.join(" · ")).icon(if c.wireless { "wifi" } else { "network" })
         })
         .collect()
 }
@@ -150,21 +163,19 @@ pub fn suggest(others: &[(String, Ipv4Addr, u8)]) -> String {
 }
 
 /// What a person typed, as a setting; Err: what is wrong, in Thai.
-pub fn typed(way: usize, address: &str, gateway: &str) -> Result<Way, String> {
+pub fn typed(way: usize, address: &str, mask: &str, gateway: &str, dns: &str) -> Result<Way, String> {
     if way == 0 {
         return Ok(Way::Dhcp);
     }
-    let a = address.trim();
-    let Some((address, prefix)) = ifaces::parse_cidr(a).or_else(|| a.parse::<Ipv4Addr>().ok().map(|x| (x, 24))) else {
-        return Err("ที่อยู่ IP เขียนเป็นตัวเลขสี่ชุดกับขนาดเครือข่าย เช่น 192.168.1.1/24".into());
-    };
-    let g = gateway.trim();
-    let gateway = if g.is_empty() {
-        None
-    } else {
-        Some(g.parse::<Ipv4Addr>().map_err(|_| "ทางออก (gateway) เขียนเป็นตัวเลขสี่ชุด เช่น 192.168.1.254 หรือว่างไว้".to_string())?)
-    };
-    Ok(Way::Fixed { address, prefix, gateway })
+    ifaces::typed(address, mask, gateway, dns).map_err(|w| {
+        match w {
+            Wrong::Address => "ที่อยู่ IP เขียนเป็นตัวเลขสี่ชุด เช่น 192.168.1.10",
+            Wrong::Mask => "Subnet เขียนแบบ 255.255.255.0 หรือ /24",
+            Wrong::Gateway => "Gateway เขียนเป็นตัวเลขสี่ชุด หรือว่างไว้",
+            Wrong::Dns => "DNS เขียนเป็นตัวเลขสี่ชุด คั่นด้วยเว้นวรรค",
+        }
+        .into()
+    })
 }
 
 /// The setting checked as phaid will check it, and what this window knows more: Err in Thai.
@@ -204,6 +215,7 @@ impl Net {
             l.chosen = first;
         }
         n.fill();
+        n.advise();
         n
     }
 
@@ -231,16 +243,24 @@ impl Net {
         };
         self.live.set_text("l_card", format!("ตั้งค่าการ์ด {card}"));
         let st = self.seen.stanza(&card);
+        // what it has now is shown under DHCP too: choosing กำหนดเอง then keeps the very same address
         let now = self.seen.addresses(&card).first().copied();
-        let (way, address, gateway) = match st.and_then(|s| s.way) {
-            Some(Way::Dhcp) => (0, now.map(|(a, p)| format!("{a}/{p}")).unwrap_or_default(), String::new()),
-            Some(Way::Fixed { address, prefix, gateway }) => (1, format!("{address}/{prefix}"), gateway.map(|g| g.to_string()).unwrap_or_default()),
-            // not set: fixed, at the address it has now or a free network (a server's LAN card)
-            None => (1, now.map(|(a, p)| format!("{a}/{p}")).unwrap_or_else(|| suggest(&self.seen.others(&card))), String::new()),
+        let words = |v: &[Ipv4Addr]| v.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" ");
+        let out = self.seen.route.as_ref().filter(|r| r.0 == card).map(|r| r.1);
+        let (way, at, gateway, dns) = match st.and_then(|s| s.way) {
+            Some(Way::Fixed { address, prefix, gateway, dns }) => (1, Some((address, prefix)), gateway, words(&dns)),
+            // not set: fixed, at the address it has now or a free network (a server's LAN card); a Desktop's asks DHCP
+            w => {
+                let way = usize::from(w.is_none() && self.seen.server);
+                let at = now.or_else(|| (way == 1).then(|| ifaces::parse_cidr(&suggest(&self.seen.others(&card)))).flatten());
+                (way, at, out, if out.is_some() { words(&self.seen.dns) } else { String::new() })
+            }
         };
         self.live.choose("way", Some(way));
-        self.set_box("address", &address);
-        self.set_box("gateway", &gateway);
+        self.set_box("address", &at.map(|a| a.0.to_string()).unwrap_or_default());
+        self.set_box("mask", &at.map(|a| mask_words(a.1)).unwrap_or_default());
+        self.set_box("gateway", &gateway.map(|g| g.to_string()).unwrap_or_default());
+        self.set_box("dns", &dns);
         self.shown = Some(card);
         self.shown_way = Some(way);
         self.confirm = None;
@@ -251,11 +271,18 @@ impl Net {
     fn ways(&mut self) {
         self.live.off.clear();
         if self.live.chosen_index("way") != Some(1) {
-            self.live.off.extend(["address", "gateway"].map(String::from));
+            self.live.off.extend(BOXES.map(String::from));
         }
         if self.shown.is_none() {
-            self.live.off.extend(["way", "address", "gateway", "save"].map(String::from));
+            self.live.off.extend(["way", "save"].map(String::from));
+            self.live.off.extend(BOXES.map(String::from));
         }
+    }
+
+    /// A Server whose card asks DHCP: said, not forbidden (the owner, 2026-12-29: "อย่าง server มันจะต้อง เปลี่ยน ip ไม่ได้").
+    fn advise(&mut self) {
+        let on_dhcp = self.seen.server && self.shown.is_some() && self.live.chosen_index("way") == Some(0);
+        self.say(if on_dhcp { "เซิร์ฟเวอร์ควรกำหนด IP เอง ที่อยู่จะได้ไม่เปลี่ยน" } else { "" });
     }
 
     fn set_box(&mut self, id: &str, s: &str) {
@@ -286,7 +313,7 @@ impl NetEvents for Net {
             return;
         }
         let Some(card) = self.chosen_card() else { return };
-        let way = match typed(self.live.chosen_index("way").unwrap_or(1), &self.text("address"), &self.text("gateway")) {
+        let way = match typed(self.live.chosen_index("way").unwrap_or(1), &self.text("address"), &self.text("mask"), &self.text("gateway"), &self.text("dns")) {
             Ok(w) => w,
             Err(why) => return self.say(why),
         };
@@ -332,11 +359,14 @@ fn ask(card: &str, way: &Way) -> String {
     let mut args = vec![("card".to_string(), Value::from(card))];
     match way {
         Way::Dhcp => args.push(("way".into(), Value::from("dhcp"))),
-        Way::Fixed { address, prefix, gateway } => {
+        Way::Fixed { address, prefix, gateway, dns } => {
             args.push(("way".into(), Value::from("fixed")));
             args.push(("address".into(), Value::from(format!("{address}/{prefix}").as_str())));
             if let Some(g) = gateway {
                 args.push(("gateway".into(), Value::from(g.to_string().as_str())));
+            }
+            if !dns.is_empty() {
+                args.push(("dns".into(), Value::from(dns.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" ").as_str())));
             }
         }
     }
@@ -372,6 +402,10 @@ impl Program for Net {
         &FORM
     }
 
+    fn one_size(&self) -> bool {
+        ONE_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }
@@ -387,10 +421,10 @@ impl Program for Net {
     fn chose(&mut self, id: &str, _index: usize) {
         if id == "cards" {
             self.fill();
-            self.say("");
         } else {
             self.ways();
         }
+        self.advise();
     }
 
     /// phaid's answer taken; another card or way chosen; the machine looked at every two seconds.
@@ -414,6 +448,7 @@ impl Program for Net {
             self.shown_way = way;
             self.confirm = None;
             self.ways();
+            self.advise();
             self.show();
             again = true;
         }
@@ -450,7 +485,7 @@ mod tests {
         assert_eq!(r[2].more, "ยังไม่มีที่อยู่ · ยังไม่ได้ตั้ง · ปิดอยู่");
         assert_eq!(n.chosen_card().as_deref(), Some("eth1"), "a card with a cable and no setting first");
         assert_eq!(n.live.chosen_index("way"), Some(1));
-        assert_eq!(n.text("address"), "192.168.1.1/24");
+        assert_eq!((n.text("address"), n.text("mask")), ("192.168.1.1".into(), "255.255.255.0".into()));
         assert!(!n.live.off.contains("address"));
         assert_eq!(state_words(&n.seen), "3 การ์ด · ต่อออกอินเทอร์เน็ตทาง eth0 ผ่าน 10.0.2.2");
     }
@@ -458,12 +493,12 @@ mod tests {
     #[test]
     fn what_is_typed_is_checked() {
         let s = Seen::example();
-        assert_eq!(typed(1, "192.168.50.1", "").unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: None }, "no /P: /24");
-        assert!(typed(1, "192.168.50", "").unwrap_err().contains("ตัวเลขสี่ชุด"));
-        assert!(typed(1, "192.168.50.1/24", "router").unwrap_err().contains("ทางออก"));
-        assert_eq!(typed(0, "junk", "junk").unwrap(), Way::Dhcp);
-        assert!(check(&s, "eth1", &typed(1, "10.0.2.99/24", "").unwrap()).unwrap_err().contains("eth0"));
-        assert!(check(&s, "eth1", &typed(1, "192.168.50.1/24", "").unwrap()).is_ok());
+        assert_eq!(typed(1, "192.168.50.1", "", "", "").unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: None, dns: vec![] }, "no /P: /24");
+        assert!(typed(1, "192.168.50", "", "", "").unwrap_err().contains("ตัวเลขสี่ชุด"));
+        assert!(typed(1, "192.168.50.1/24", "", "router", "").unwrap_err().contains("Gateway"));
+        assert_eq!(typed(0, "junk", "", "junk", "").unwrap(), Way::Dhcp);
+        assert!(check(&s, "eth1", &typed(1, "10.0.2.99/24", "", "", "").unwrap()).unwrap_err().contains("eth0"));
+        assert!(check(&s, "eth1", &typed(1, "192.168.50.1/24", "", "", "").unwrap()).is_ok());
         let mut served = s.clone();
         served.dhcp_card = Some("eth1".into());
         assert!(check(&served, "eth1", &Way::Dhcp).unwrap_err().contains("แจกที่อยู่ไผ่"));
@@ -503,5 +538,31 @@ mod tests {
         n.clicked(save);
         assert!(n.job.is_none());
         assert!(n.live.text.get("said").unwrap().contains("อยู่แล้ว"));
+    }
+
+    #[test]
+    fn what_is_wrong_is_said_of_its_own_box() {
+        let Ok(Way::Fixed { prefix, gateway, dns, .. }) = typed(1, "10.1.2.3", "255.255.0.0", "10.1.0.1", "10.1.0.1, 1.1.1.1 10.1.0.1") else { panic!() };
+        assert_eq!((prefix, gateway, dns), (16, Some(Ipv4Addr::new(10, 1, 0, 1)), vec![Ipv4Addr::new(10, 1, 0, 1), Ipv4Addr::new(1, 1, 1, 1)]));
+        assert!(typed(1, "10.1.2.3", "255.0.255.0", "", "").unwrap_err().contains("Subnet"));
+        assert!(typed(1, "10.1.2.3", "", "", "router").unwrap_err().contains("DNS"));
+    }
+
+    /// From DHCP to fixed: the same address, way out and name servers, so nothing is cut. A Server is told, a Desktop is not.
+    #[test]
+    fn from_dhcp_to_fixed_keeps_what_it_has() {
+        let mut n = Net::new(Seen::example(), false);
+        n.live.lists.get_mut("cards").unwrap().chosen = Some(0);
+        n.chose("cards", 0);
+        assert_eq!(n.live.chosen_index("way"), Some(0));
+        assert!(n.live.off.contains("address") && n.live.off.contains("dns"));
+        assert!(n.live.text.get("said").is_some_and(|s| s.contains("กำหนด IP เอง")), "a Server on DHCP is told");
+        n.live.choose("way", Some(1));
+        n.chose("way", 1);
+        assert_eq!(BOXES.map(|b| n.text(b)), ["10.0.2.15", "255.255.255.0", "10.0.2.2", "10.0.2.3"]);
+        assert!(!n.live.off.contains("mask"));
+        assert_eq!(n.live.text.get("said").map(String::as_str), Some(""));
+        let desk = Net::new(Seen { server: false, file: String::new(), ..Seen::example() }, false);
+        assert_eq!((desk.live.chosen_index("way"), desk.live.text.get("said").map(String::as_str)), (Some(0), Some("")));
     }
 }

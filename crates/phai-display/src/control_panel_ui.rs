@@ -66,16 +66,13 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "c_often1", text: "", bounds: [624, 290, 356, 58], anchor: 3, class: "group share-30-0-60-0", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "c_often2", text: "", bounds: [260, 354, 356, 58], anchor: 3, class: "group share-0-0-30-0", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "c_often3", text: "", bounds: [624, 354, 356, 58], anchor: 3, class: "group share-30-0-60-0", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "go_programs", text: "โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ", bounds: [260, 290, 356, 58], anchor: 3, class: "link tile tile-green share-0-0-30-0", image: "install", font_size: 0, bold: false, on_click: "page_apps" },
+        Control { kind: Kind::Button, id: "go_programs", text: "โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน", bounds: [260, 290, 356, 58], anchor: 3, class: "link tile tile-green share-0-0-30-0", image: "install", font_size: 0, bold: false, on_click: "page_apps" },
         Control { kind: Kind::Button, id: "go_display", text: "จอ\nความละเอียด ขนาด และตัวอักษร", bounds: [624, 290, 356, 58], anchor: 3, class: "link tile tile-blue share-30-0-60-0", image: "window", font_size: 0, bold: false, on_click: "page_display" },
         Control { kind: Kind::Button, id: "go_users", text: "ผู้ใช้\nคนที่ใช้เครื่องนี้และรหัสผ่าน", bounds: [260, 354, 356, 58], anchor: 3, class: "link tile tile-orange share-0-0-30-0", image: "user", font_size: 0, bold: false, on_click: "page_people" },
         Control { kind: Kind::Button, id: "go_power", text: "พลังงานและแบตเตอรี่\nพักเครื่อง ปิดจอ และแบตเตอรี่", bounds: [624, 354, 356, 58], anchor: 3, class: "link tile tile-orange share-30-0-60-0", image: "power", font_size: 0, bold: false, on_click: "page_power" },
         Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดและปิด", bounds: [314, 503, 240, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรม", bounds: [260, 110, 720, 450], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "install_new", text: "ติดตั้งโปรแกรม", bounds: [260, 576, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install_new" },
-        Control { kind: Kind::Button, id: "uninstall", text: "ถอนโปรแกรม", bounds: [448, 576, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "uninstall" },
-        Control { kind: Kind::Edit, id: "new_name", text: "ชื่อใหม่", bounds: [606, 576, 230, 38], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "rename", text: "เปลี่ยนชื่อ", bounds: [844, 576, 136, 38], anchor: 9, class: "", image: "edit", font_size: 0, bold: false, on_click: "rename" },
+        Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรมชื่อนี้", bounds: [260, 110, 720, 504], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "apps_find", text: "ค้นหาโปรแกรม", bounds: [260, 64, 720, 36], anchor: 7, class: "", image: "search", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "open_users", text: "จัดการผู้ใช้ของเครื่อง", bounds: [260, 152, 260, 38], anchor: 3, class: "owner", image: "user", font_size: 0, bold: false, on_click: "open_users" },
         Control { kind: Kind::Button, id: "open_keys", text: "กุญแจ SSH", bounds: [530, 152, 170, 38], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "open_keys" },
         Control { kind: Kind::Label, id: "lbl_kb", text: "แป้นพิมพ์ไทย", bounds: [314, 193, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -105,7 +102,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "sec_dock", text: "Dock", bounds: [262, 342, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_dock", text: "", bounds: [260, 366, 720, 54], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_dock", text: "", bounds: [274, 379, 28, 28], anchor: 3, class: "tile tile-green", image: "window", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_dock_hide", text: "ซ่อน Dock เมื่อหน้าต่างเต็มจอ", bounds: [314, 379, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_dock_hide", text: "ซ่อนแถบบนและ Dock เมื่อหน้าต่างเต็มจอ", bounds: [314, 379, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "dock_hide", text: "", bounds: [920, 380, 46, 26], anchor: 6, class: "switch", image: "", font_size: 0, bold: false, on_click: "dock_hide" },
         Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 280], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_vol", text: "", bounds: [274, 80, 28, 28], anchor: 3, class: "tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "" },
@@ -135,6 +132,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_n0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-teal", image: "network", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_n2", text: "", bounds: [274, 148, 22, 22], anchor: 3, class: "tile tile-indigo", image: "web", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "open_net", text: "ตั้ง IP", bounds: [846, 102, 120, 38], anchor: 6, class: "owner", image: "network", font_size: 0, bold: false, on_click: "open_net" },
         Control { kind: Kind::Label, id: "sec_wifi", text: "Wi-Fi", bounds: [262, 196, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_u0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_u1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-gray", image: "key", font_size: 0, bold: false, on_click: "" },
@@ -432,7 +430,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "c_print", text: "", bounds: [260, 134, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_print", text: "เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์", bounds: [260, 134, 720, 60], anchor: 7, class: "link tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
         Control { kind: Kind::Panel, id: "c_apps", text: "", bounds: [260, 70, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "r_apps", text: "โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ", bounds: [260, 70, 720, 60], anchor: 7, class: "link tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_apps" },
+        Control { kind: Kind::Button, id: "r_apps", text: "โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน", bounds: [260, 70, 720, 60], anchor: 7, class: "link tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_apps" },
         Control { kind: Kind::Panel, id: "c_windows", text: "", bounds: [260, 134, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "r_windows", text: "โปรแกรม Windows\nเปิดโปรแกรม .exe บนไผ่ด้วยสะพานไผ่", bounds: [260, 134, 720, 60], anchor: 7, class: "link tile tile-teal", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
         Control { kind: Kind::Panel, id: "c_users", text: "", bounds: [260, 70, 720, 60], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -509,7 +507,8 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
-    ("apps.Text", "No programs"),
+    ("apps.Text", "No program of that name"),
+    ("apps_find.Text", "Search programs"),
     ("ask_code.Text", "Type the number here"),
     ("ask_no.Text", "No, cancel"),
     ("ask_title.Text", "Pairing"),
@@ -551,14 +550,13 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("form.Title", "Phai Settings"),
     ("go_display.Text", "Display\nResolution, scale and text"),
     ("go_power.Text", "Power & battery\nSleep, screen off and battery"),
-    ("go_programs.Text", "Installed programs\nInstall, remove and rename"),
+    ("go_programs.Text", "Installed programs\nSee, find and remove"),
     ("go_users.Text", "Users\nPeople on this computer and passwords"),
     ("h_net.Text", "Network\nNot connected"),
     ("h_themes.Text", "Personalize your device"),
     ("h_upd.Text", "Phai Update\nUp to date"),
     ("head_ac.Text", "Plugged in"),
     ("head_dc.Text", "On battery"),
-    ("install_new.Text", "Install a program"),
     ("job_cancel.Text", "Cancel the chosen job"),
     ("jobs.Text", "No jobs waiting"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
@@ -571,7 +569,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lbl_color.Text", "Colour"),
     ("lbl_crit.Text", "At"),
     ("lbl_dim_first.Text", "Dim the screen before it turns off"),
-    ("lbl_dock_hide.Text", "Hide the Dock when a window is maximized"),
+    ("lbl_dock_hide.Text", "Hide the top bar and the Dock when a window is maximized"),
     ("lbl_fonts.Text", "See, install and remove fonts"),
     ("lbl_ink.Text", "Ink"),
     ("lbl_kb.Text", "Thai keyboard"),
@@ -639,7 +637,6 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("machine_rename_ok.Text", "Rename"),
     ("mode_ac.Text", "Balanced"),
     ("mode_dc.Text", "Balanced"),
-    ("new_name.Text", "New name"),
     ("off_ac.Text", "10 min"),
     ("off_dc.Text", "10 min"),
     ("office_addr.Text", "Or type the server's address"),
@@ -650,6 +647,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("open_center.Text", "Install Windows programs"),
     ("open_fonts.Text", "Open Fonts"),
     ("open_keys.Text", "SSH keys"),
+    ("open_net.Text", "Set IP"),
     ("open_update.Text", "See updates in the Program Center"),
     ("open_users.Text", "Manage this computer's users"),
     ("p_devices.Text", "Bluetooth & devices"),
@@ -676,7 +674,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("print_find.Text", "Look again"),
     ("printers.Text", "No printers yet: look again, or type a printer's address"),
     ("r_about.Text", "About\nName, model, memory and system version"),
-    ("r_apps.Text", "Installed programs\nInstall, remove and rename"),
+    ("r_apps.Text", "Installed programs\nSee, find and remove"),
     ("r_bt.Text", "Bluetooth\nHeadphones, speakers, mice, keyboards and phones"),
     ("r_disk.Text", "Disk encryption\nKeep your data safe if the machine or its disk is lost"),
     ("r_display.Text", "Display\nResolution, scale and text"),
@@ -688,7 +686,6 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("r_users.Text", "Users\nPeople on this computer and passwords"),
     ("r_windows.Text", "Windows programs\nRun .exe programs on Phai with Saphan Phai"),
     ("refresh.Text", "Fit to screen"),
-    ("rename.Text", "Rename"),
     ("restart.Text", "Restart"),
     ("saver_at.Text", "20%"),
     ("screen.Text", "Fit to screen"),
@@ -733,7 +730,6 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("text_sample.Text", "Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"),
     ("text_scale.Text", "Fit to screen\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%"),
     ("title.Text", "Home"),
-    ("uninstall.Text", "Uninstall"),
     ("wifi.Text", "No Wi-Fi networks found"),
     ("wifi_forget.Text", "Forget"),
     ("wifi_join.Text", "Connect"),
@@ -835,15 +831,6 @@ pub trait ControlPanelEvents {
     fn page_power(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn install_new(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn uninstall(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn rename(&mut self, sender: &Control) {
-        let _ = sender;
-    }
     fn open_users(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -851,6 +838,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn wine_wayland(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn install_new(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn open_update(&mut self, sender: &Control) {
@@ -899,6 +889,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn bios(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn open_net(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn layout_changed(&mut self, sender: &Control) {
@@ -1088,12 +1081,10 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_display" => events.page_display(c),
         "page_people" => events.page_people(c),
         "page_power" => events.page_power(c),
-        "install_new" => events.install_new(c),
-        "uninstall" => events.uninstall(c),
-        "rename" => events.rename(c),
         "open_users" => events.open_users(c),
         "open_keys" => events.open_keys(c),
         "wine_wayland" => events.wine_wayland(c),
+        "install_new" => events.install_new(c),
         "open_update" => events.open_update(c),
         "defaults" => events.defaults(c),
         "screen_changed" => events.screen_changed(c),
@@ -1110,6 +1101,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
         "bios" => events.bios(c),
+        "open_net" => events.open_net(c),
         "layout_changed" => events.layout_changed(c),
         "update_look" => events.update_look(c),
         "open_fonts" => events.open_fonts(c),

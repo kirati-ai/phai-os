@@ -1,0 +1,10 @@
+[package]
+name = "phai-exfat"
+description = "exFAT for USB sticks, by paths: the boot region with its checksum, the FAT, the bitmap, the up-case table, entry sets with theirs; read, write, create, mkdir, rename, unlink, rmdir, truncate, and mkfs, over a block device trait; written from Microsoft's exFAT file system specification; no_std with alloc, no unsafe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"]
+license = "GPL-2.0-or-later"
+
+[dependencies]

@@ -478,6 +478,10 @@ impl Program for Cert {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::cert_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

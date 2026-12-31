@@ -20,6 +20,8 @@ impl Rng {
 }
 
 type Rgb = [f32; 3];
+/// A pixel being put together for a frame: four numbers, so the processor takes them at once (the fourth is nothing).
+type Px = [f32; 4];
 
 struct Buf {
     w: usize,
@@ -181,7 +183,7 @@ pub struct Grove {
     /// Each thread's piece of [`PIECE`] rows being put together in f32, kept so no frame allocates
     /// it again: never the whole screen (at 1280 x 800 that was 12 MB for as long as the login page
     /// showed; four pieces are 1 MB; the owner, 2026-12-15: phai-display at most 64 MiB).
-    work: Vec<Vec<Rgb>>,
+    work: Vec<Vec<Px>>,
     /// The person's theme's colour (แผงควบคุม › ปรับแต่ง): the grove drawn green, turned to it as
     /// each band is finished ([`phai_surface::look::Tint`]); none for the bamboo's own green.
     tint: phai_surface::look::Tint,
@@ -249,14 +251,6 @@ impl Moving {
             Moving::Grove(g) => g.frame_frosted_on(card, wind),
         }
     }
-}
-
-/// The wait to the desktop's next frame of the moving wallpaper, `ms` being what a whole frame costs here
-/// (the picture and the screen drawn over it): ten a second at most, and never more than a quarter of the
-/// time, so programs keep the machine. None: too slow here to look like moving (about two a second).
-pub fn desk_pace(ms: f32) -> Option<std::time::Duration> {
-    let wait = (ms * 4.0).max(100.0);
-    (wait <= 450.0).then(|| std::time::Duration::from_secs_f32(wait / 1000.0))
 }
 
 /// Rows put together at once in each thread (see [`Grove::work`]).
@@ -612,10 +606,10 @@ impl Grove {
         let Grove { sky, culms, beams, vignette, work, tint, .. } = self;
         work.resize_with(cores, Vec::new);
         let tint = *tint;
-        let job = |y0: usize, c: &mut [Rgb], out: &mut [u32]| {
+        let job = |y0: usize, c: &mut [Px], out: &mut [u32]| {
             let y1 = y0 + c.len() / w;
             for (d, &p) in c.iter_mut().zip(&sky[y0 * w..y1 * w]) {
-                *d = [((p >> 16) & 0xFF) as f32, ((p >> 8) & 0xFF) as f32, (p & 0xFF) as f32];
+                *d = [((p >> 16) & 0xFF) as f32, ((p >> 8) & 0xFF) as f32, (p & 0xFF) as f32, 0.0];
             }
             for m in &back {
                 m.draw(c, w, y0, y1);
@@ -631,42 +625,46 @@ impl Grove {
                     let off = blow * (1.0 - y as f32 / hf).max(0.0).powi(2);
                     let (whole, frac) = (off.floor() as i32, off - off.floor());
                     let row = &mut c[(y - y0) * w..(y - y0 + 1) * w];
-                    // each pixel the strip's two nearest, so it slides smoothly
-                    for j in 0..=px.len() {
-                        let x = x0 + whole + j as i32;
-                        if x < 0 || x as usize >= w {
-                            continue;
+                    // each pixel the strip's two nearest, so it slides smoothly: pixel j between px[j - 1] and px[j], nothing past its ends
+                    let first = x0 + whole;
+                    let (from, to) = ((-first).max(0) as usize, ((w as i32 - first).max(0) as usize).min(px.len() + 1));
+                    if from >= to {
+                        continue;
+                    }
+                    let mix = |d: &mut Px, p: [u8; 4], q: [u8; 4]| {
+                        let m: Px = std::array::from_fn(|k| q[k] as f32 + (p[k] as f32 - q[k] as f32) * frac);
+                        let keep = 1.0 - m[3] * (1.0 / 255.0);
+                        *d = std::array::from_fn(|k| m[k] + d[k] * keep);
+                    };
+                    let row = &mut row[(first + from as i32) as usize..(first + to as i32) as usize];
+                    let at = |k: usize| px.get(k).copied().unwrap_or([0; 4]);
+                    let (inner, end) = (from.max(1), to.min(px.len()));
+                    if from == 0 {
+                        mix(&mut row[0], [0; 4], at(0));
+                    }
+                    if inner < end {
+                        for (d, two) in row[inner - from..end - from].iter_mut().zip(px[inner - 1..end].windows(2)) {
+                            mix(d, two[0], two[1]);
                         }
-                        let pick = |k: usize| px.get(k).map_or([0.0; 4], |p| [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32 / 255.0]);
-                        let (p, q) = (if j > 0 { pick(j - 1) } else { [0.0; 4] }, pick(j));
-                        let m = [q[0] + (p[0] - q[0]) * frac, q[1] + (p[1] - q[1]) * frac, q[2] + (p[2] - q[2]) * frac, q[3] + (p[3] - q[3]) * frac];
-                        if m[3] <= 0.0 {
-                            continue;
-                        }
-                        let d = &mut row[x as usize];
-                        for k in 0..3 {
-                            d[k] = m[k] + d[k] * (1.0 - m[3]);
-                        }
+                    }
+                    if to == px.len() + 1 && to > 1 {
+                        mix(&mut row[to - 1 - from], at(to - 2), [0; 4]);
                     }
                 }
                 for m in &glints[ci] {
                     m.draw(c, w, y0, y1);
                 }
                 if Some(ci) == beams_after {
+                    let from = (shift.max(0) as usize).min(w);
+                    let to = (w as i32 + shift.min(0)).max(0) as usize;
                     for y in y0..y1 {
-                        for x in 0..w {
-                            let sx = x as i32 - shift;
-                            if sx < 0 || sx as usize >= w {
-                                continue;
-                            }
-                            let a = beams[y * w + sx as usize];
-                            if a > 0 {
-                                let a = a as f32 / 255.0 * BEAM_MAX;
-                                let d = &mut c[(y - y0) * w + x];
-                                d[0] += 150.0 * a;
-                                d[1] += 255.0 * a;
-                                d[2] += 190.0 * a;
-                            }
+                        if from >= to {
+                            break;
+                        }
+                        let light = &beams[y * w + (from as i32 - shift) as usize..y * w + (to as i32 - shift) as usize];
+                        for (d, &a) in c[(y - y0) * w + from..(y - y0) * w + to].iter_mut().zip(light) {
+                            let a = a as f32 * (BEAM_MAX / 255.0);
+                            *d = [d[0] + 150.0 * a, d[1] + 255.0 * a, d[2] + 190.0 * a, 0.0];
                         }
                     }
                 }
@@ -675,13 +673,18 @@ impl Grove {
                 m.draw(c, w, y0, y1);
             }
             // mist at the foot, the edges darkened
-            let mist = rgb(8, 28, 18);
+            let [r, g, b] = rgb(8, 28, 18);
+            let mist = [r, g, b, 0.0];
             for y in y0..y1 {
                 let t = (((y as f32 / hf) - 0.82).max(0.0) / 0.18) * 0.45;
-                for x in 0..w {
-                    let p = lerp(c[(y - y0) * w + x], mist, t);
-                    let v = vignette[y * w + x] as f32 / 255.0;
-                    out[(y - y0) * w + x] = ((p[0] * v).clamp(0.0, 255.0) as u32) << 16 | ((p[1] * v).clamp(0.0, 255.0) as u32) << 8 | (p[2] * v).clamp(0.0, 255.0) as u32;
+                let row = (y - y0) * w..(y - y0 + 1) * w;
+                for ((o, p), &v) in out[row.clone()].iter_mut().zip(&c[row]).zip(&vignette[y * w..(y + 1) * w]) {
+                    let v = v as f32 * (1.0 / 255.0);
+                    let q: [i32; 4] = std::array::from_fn(|k| {
+                        let c = (p[k] + (mist[k] - p[k]) * t) * v;
+                        c.clamp(0.0, 255.0) as i32
+                    });
+                    *o = (q[0] as u32) << 16 | (q[1] as u32) << 8 | q[2] as u32;
                 }
             }
             // the theme's colour, this band's alone (so in the bands' threads)
@@ -693,10 +696,10 @@ impl Grove {
         };
         // a band put together a piece of PIECE rows at a time in its thread's own small buffer (the
         // job sets every pixel of the piece from the sky first, so what it held does not matter)
-        let run = |y0: usize, out: &mut [u32], piece: &mut Vec<Rgb>| {
+        let run = |y0: usize, out: &mut [u32], piece: &mut Vec<Px>| {
             for (k, o) in out.chunks_mut(PIECE * w).enumerate() {
                 let n = o.len();
-                piece.resize(n, [0.0; 3]);
+                piece.resize(n, [0.0; 4]);
                 job(y0 + k * PIECE, &mut piece[..n], o);
             }
         };
@@ -842,31 +845,37 @@ impl Mark {
     }
 
     /// Into the rows `y0..y1` held in `c` (`w` wide).
-    fn draw(&self, c: &mut [Rgb], w: usize, y0: usize, y1: usize) {
-        let mut add = |x: i32, y: i32, col: Rgb, a: f32| {
-            if x < 0 || y < y0 as i32 || x as usize >= w || y >= y1 as i32 {
-                return;
-            }
-            let p = &mut c[(y as usize - y0) * w + x as usize];
-            for k in 0..3 {
-                p[k] += col[k] * a;
-            }
-        };
+    fn draw(&self, c: &mut [Px], w: usize, y0: usize, y1: usize) {
         match *self {
             Mark::Disc { x: cx, y: cy, r, col, a, soft } => {
                 let e = (r + soft).ceil() as i32;
                 let (top, bottom) = ((cy as i32 - e).max(y0 as i32), (cy as i32 + e).min(y1 as i32 - 1));
                 for y in top..=bottom {
-                    for x in (cx as i32 - e)..=(cx as i32 + e) {
-                        let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-                        let k = ((r + soft * 0.5 - d) / soft.max(0.5)).clamp(0.0, 1.0);
-                        if k > 0.0 {
-                            add(x, y, col, a * k);
-                        }
+                    // only as far as its light reaches on this row, on the screen
+                    let far = r + soft * 0.5;
+                    let up = (y as f32 + 0.5 - cy).powi(2);
+                    let half = (far * far - up).max(0.0).sqrt().ceil() as i32 + 1;
+                    let (from, to) = ((cx as i32 - half.min(e)).max(0), (cx as i32 + half.min(e) + 1).min(w as i32));
+                    if from >= to {
+                        continue;
+                    }
+                    let (one, start) = (1.0 / soft.max(0.5), (y as usize - y0) * w);
+                    let light = [col[0] * a, col[1] * a, col[2] * a, 0.0];
+                    for (i, p) in c[start + from as usize..start + to as usize].iter_mut().enumerate() {
+                        let d = ((from as f32 + i as f32 + 0.5 - cx).powi(2) + up).sqrt();
+                        let k = ((far - d) * one).clamp(0.0, 1.0);
+                        *p = std::array::from_fn(|j| p[j] + light[j] * k);
                     }
                 }
             }
-            Mark::Px { x, y, col, a } => add(x, y, col, a),
+            Mark::Px { x, y, col, a } => {
+                if x >= 0 && (x as usize) < w && y >= y0 as i32 && y < y1 as i32 {
+                    let p = &mut c[(y as usize - y0) * w + x as usize];
+                    for k in 0..3 {
+                        p[k] += col[k] * a;
+                    }
+                }
+            }
         }
     }
 }
@@ -912,6 +921,59 @@ pub fn frost(wall: &[u32], w: usize, h: usize) -> Vec<u32> {
         });
     }
     out
+}
+
+/// Screen beyond a part of the frost that its blur sees.
+const FROST_ROUND: usize = 64;
+
+/// The frost of one part of the screen (`x`, `y`, `pw`, `ph`), put into `out`, the whole screen's: what `frost` puts there, but for a
+/// shade at most, at the cost of that part alone. The glass of the login page covers a tenth of the screen.
+pub fn frost_part(wall: &[u32], w: usize, h: usize, part: (usize, usize, usize, usize), out: &mut [u32]) {
+    let (x0, y0) = (part.0.min(w), part.1.min(h));
+    let (x1, y1) = ((part.0 + part.2).min(w), (part.1 + part.3).min(h));
+    if x0 >= x1 || y0 >= y1 || wall.len() < w * h || out.len() < w * h {
+        return;
+    }
+    // with what is round it, from a multiple of 4 as the whole's quarter is
+    let (left, top) = (x0.saturating_sub(FROST_ROUND) / 4 * 4, y0.saturating_sub(FROST_ROUND) / 4 * 4);
+    let (right, bottom) = ((x1 + FROST_ROUND).min(w), (y1 + FROST_ROUND).min(h));
+    let (bw, bh) = (right - left, bottom - top);
+    let (qw, qh) = (bw.div_ceil(4).max(2), bh.div_ceil(4).max(2));
+    let mut small = vec![0u32; qw * qh];
+    for (y, row) in small.chunks_mut(qw).enumerate() {
+        for (x, q) in row.iter_mut().enumerate() {
+            let mut acc = [0u32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let p = wall[(top + y * 4 + dy).min(h - 1) * w + (left + x * 4 + dx).min(w - 1)];
+                    acc[0] += (p >> 16) & 0xFF;
+                    acc[1] += (p >> 8) & 0xFF;
+                    acc[2] += p & 0xFF;
+                }
+            }
+            *q = (acc[0] / 16) << 16 | (acc[1] / 16) << 8 | acc[2] / 16;
+        }
+    }
+    let small = crate::canvas::blur(&small, qw, qh, 4);
+    // eighths: a pixel's middle stands 1, 3, 5 or 7 of 8 between two of the quarter's
+    let between = |n: usize, most: usize| {
+        let e = (n * 2 + 1).saturating_sub(4).min((most - 1) * 8);
+        (e / 8, (e / 8 + 1).min(most - 1), (e % 8) as u32)
+    };
+    for y in y0..y1 {
+        let (a, b, ty) = between(y - top, qh);
+        let (a, b) = (&small[a * qw..][..qw], &small[b * qw..][..qw]);
+        for x in x0..x1 {
+            let (l, r, tx) = between(x - left, qw);
+            let p = wall[y * w + x];
+            let ch = |sh: u32| {
+                let g = |q: u32| (q >> sh) & 0xFF;
+                let f = (g(a[l]) * (8 - tx) + g(a[r]) * tx) * (8 - ty) + (g(b[l]) * (8 - tx) + g(b[r]) * tx) * ty;
+                (((p >> sh) & 0xFF) * 40 * 64 + f * 216) >> 14
+            };
+            out[y * w + x] = 0xFF00_0000 | ch(16) << 16 | ch(8) << 8 | ch(0);
+        }
+    }
 }
 
 /// Row `y` of the frost: the blurred quarter-size grove `small` enlarged smoothly, with 40 of 256
@@ -1041,6 +1103,32 @@ mod tests {
         assert!(moved.0 > moved.1 * 3, "{moved:?}");
     }
 
+    /// How long a frame takes on one thread, the grove and its frost (the login page on a machine with no graphics card for it):
+    /// `cargo test -p phai-display --lib --config profile.dev.package.phai-display.opt-level=3 how_fast -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn how_fast() {
+        let (w, h) = (1366, 768);
+        let mut g = Grove::new(w, h, 0x5EED_0B5);
+        let mut took = [Vec::new(), Vec::new(), Vec::new()];
+        let mut out = vec![0; w * h];
+        for i in 0..24 {
+            let t = std::time::Instant::now();
+            let f = g.compose_in(Some(Wind { t: 40.0 + i as f32 / 3.0, strength: 1.0, seed: 7 }), 1);
+            took[0].push(t.elapsed().as_secs_f32() * 1000.0);
+            let t = std::time::Instant::now();
+            std::hint::black_box(frost(&f, w, h));
+            took[1].push(t.elapsed().as_secs_f32() * 1000.0);
+            let t = std::time::Instant::now();
+            frost_part(&f, w, h, (473, 299, 420, 250), &mut out);
+            took[2].push(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        for (what, t) in ["grove, one thread", "frost, all threads", "frost of the card alone, one thread"].iter().zip(&mut took) {
+            t.sort_by(f32::total_cmp);
+            println!("{what}: {:.1} ms in the middle, {:.1} to {:.1}", t[12], t[0], t[23]);
+        }
+    }
+
     /// Drawn in bands on many cores, the very picture drawn in one thread (lights, glints and
     /// bubbles crossing a band's edge included).
     /// The graphics card lays the grove as the CPU does: still and in the wind, at moments far
@@ -1109,6 +1197,33 @@ mod tests {
         }
     }
 
+    /// A part of the frost is the whole's there, but for a shade; nothing beside it is touched; a part off the screen is none.
+    #[test]
+    fn a_part_of_the_frost() {
+        let (w, h) = (401, 303);
+        let wall = Grove::new(w, h, 5).still();
+        let whole = frost(&wall, w, h);
+        for part in [(150, 100, 90, 60), (0, 0, 40, 303), (380, 290, 100, 100), (7, 201, 394, 3)] {
+            let mut out = vec![7u32; w * h];
+            frost_part(&wall, w, h, part, &mut out);
+            for (i, (&a, &b)) in out.iter().zip(&whole).enumerate() {
+                let (x, y) = (i % w, i / w);
+                if x >= part.0 && x < part.0 + part.2 && y >= part.1 && y < part.1 + part.3 {
+                    for sh in [0, 8, 16] {
+                        assert!(((a >> sh) & 255).abs_diff((b >> sh) & 255) <= 3, "{part:?} at {x}, {y}: {a:08x} {b:08x}");
+                    }
+                } else {
+                    assert_eq!(a, 7, "{part:?}: {x}, {y} touched");
+                }
+            }
+        }
+        let mut out = vec![7u32; w * h];
+        for part in [(500, 0, 10, 10), (0, 303, 10, 10), (3, 3, 0, 9)] {
+            frost_part(&wall, w, h, part, &mut out);
+        }
+        assert!(out.iter().all(|&p| p == 7));
+    }
+
     /// Tiny and odd sizes draw without a panic.
     #[test]
     fn odd_sizes() {
@@ -1122,19 +1237,6 @@ mod tests {
 
 #[cfg(test)]
 mod desk_tests {
-    use super::*;
-
-    /// Behind the desktop the wallpaper takes at most a quarter of the time, ten frames a second at most, and
-    /// stands still where that would be a slide show; a cost nobody expects never stalls or panics.
-    #[test]
-    fn the_desktop_keeps_the_machine() {
-        assert_eq!(desk_pace(0.0).unwrap().as_millis(), 100);
-        assert_eq!(desk_pace(20.0).unwrap().as_millis(), 100);
-        assert_eq!(desk_pace(50.0).unwrap().as_millis(), 200);
-        assert!(desk_pace(120.0).is_none() && desk_pace(f32::INFINITY).is_none());
-        assert_eq!(desk_pace(f32::NAN).unwrap().as_millis(), 100);
-    }
-
     /// The lake changes nothing above its first moving row: what the desktop does not draw again is right.
     #[test]
     fn the_lake_moves_below_its_shore_only() {

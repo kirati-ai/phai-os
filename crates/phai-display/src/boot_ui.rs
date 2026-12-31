@@ -12,7 +12,7 @@ pub static FORM: Form = Form {
     title: "เริ่มระบบ",
     size: [1280, 800],
     controls: &[
-        Control { kind: Kind::Picture, id: "mark", text: "", bounds: [576, 273, 128, 128], anchor: 16, class: "app", image: "mark", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "mark", text: "", bounds: [576, 273, 128, 128], anchor: 16, class: "app", image: "logo", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Progress, id: "bar", text: "", bounds: [480, 441, 320, 14], anchor: 16, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "percent", text: "0%", bounds: [440, 465, 400, 24], anchor: 16, class: "center", image: "", font_size: 11, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "status", text: "กำลังเริ่มระบบ", bounds: [240, 497, 800, 28], anchor: 16, class: "center", image: "", font_size: 12, bold: false, on_click: "" },
@@ -21,7 +21,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "failed_2", text: "", bounds: [240, 577, 800, 22], anchor: 16, class: "warning center", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "failed_3", text: "", bounds: [240, 599, 800, 22], anchor: 16, class: "warning center", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "trouble", text: "", bounds: [360, 235, 560, 330], anchor: 16, class: "card warning", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Picture, id: "trouble_mark", text: "", bounds: [388, 257, 32, 32], anchor: 16, class: "app", image: "mark", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "trouble_mark", text: "", bounds: [388, 257, 32, 32], anchor: 16, class: "app", image: "logo", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "trouble_title", text: "เข้าเดสก์ท็อปไม่สำเร็จ", bounds: [434, 252, 460, 40], anchor: 16, class: "warning", image: "", font_size: 15, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "trouble_what", text: "", bounds: [388, 304, 504, 28], anchor: 16, class: "", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "key_enter", text: "Enter", bounds: [388, 353, 72, 32], anchor: 16, class: "", image: "", font_size: 0, bold: false, on_click: "" },

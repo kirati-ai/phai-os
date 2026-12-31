@@ -1,0 +1,34 @@
+# Which maker's notice goes on a CD with which firmware package (server/tools/licences.sh reads it with roles/*.list).
+#
+#   PACKAGE FILE...    the files of this folder that go with Alpine's package PACKAGE
+#   PACKAGE beside     the maker's notice lies in the package itself, beside the firmware
+#
+# The files keep the names they have in linux-firmware, the repository Alpine's packages are made from (version
+# 20260519); WHENCE is that repository's own list of each file's terms, the only place where some old cards' stand.
+# A file named here that is not in this folder is said aloud by every build: the notice is still to be fetched.
+linux-firmware-i915 LICENSE.i915
+linux-firmware-xe LICENSE.xe
+linux-firmware-intel LICENCE.iwlwifi_firmware LICENCE.ibt_firmware WHENCE
+linux-firmware-amdgpu LICENSE.amdgpu
+linux-firmware-radeon LICENSE.radeon
+linux-firmware-nvidia LICENCE.nvidia
+linux-firmware-rtlwifi LICENCE.rtlwifi_firmware.txt
+linux-firmware-rtw88 LICENCE.rtlwifi_firmware.txt
+linux-firmware-rtw89 LICENCE.rtlwifi_firmware.txt
+linux-firmware-rtl_bt LICENCE.rtlwifi_firmware.txt
+linux-firmware-rtl_nic WHENCE
+linux-firmware-mediatek LICENCE.mediatek
+linux-firmware-ath10k beside
+linux-firmware-ath11k beside
+linux-firmware-ath12k beside
+linux-firmware-qca WHENCE
+linux-firmware-brcm LICENCE.broadcom_bcm43xx LICENCE.cypress
+linux-firmware-cypress LICENCE.cypress
+linux-firmware-cirrus LICENSE.cirrus
+linux-firmware-bnx2 WHENCE
+linux-firmware-bnx2x WHENCE
+linux-firmware-tigon WHENCE
+linux-firmware-e100 WHENCE
+linux-firmware-cxgb4 LICENCE.chelsio_firmware
+linux-firmware-qed WHENCE
+sof-firmware LICENCE.sof

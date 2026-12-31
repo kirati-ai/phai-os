@@ -260,6 +260,8 @@ impl UsersEvents for Users {
 fn run(st: &Step) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    #[cfg(unix)]
+    let _users = phai_sys::account::alone();
     let mut c = Command::new(&st.args[0]);
     c.args(&st.args[1..]).stdout(Stdio::null()).stderr(Stdio::piped());
     if st.input.is_some() {
@@ -280,6 +282,10 @@ fn run(st: &Step) -> Result<(), String> {
 impl Program for Users {
     fn form(&self) -> &Form<'static> {
         &FORM
+    }
+
+    fn own_size(&self) -> bool {
+        crate::users_ui::OWN_SIZE
     }
 
     fn live(&self) -> &Live {

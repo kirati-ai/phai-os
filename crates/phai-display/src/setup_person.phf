@@ -1,53 +1,104 @@
-# Who uses this machine: their name, login name and password twice (in memory only until the install
-# starts), and the machine's own name (filled with phai-desktop or phai-server), each with its label (the
-# one typed in brighter), the passwords' eyes. After the disk (the owner, 2026-12-21: "เลือกภาษา -->
-# เลือก disk -> สร้าง user -> ติดตั้ง"; the machine's name after the disk, 2026-12-09).
-# A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
-# ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
-# (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
-# Studio writes its _ui.rs.
+# The installer's page 3 of 4: the person and the machine's name. setup.rs fills it; the passwords' eyes are the edit's own.
 format = 1
 
 [form]
 name = "SetupPerson"
 title = "ติดตั้งระบบปฏิบัติการไผ่"
-size = [560, 360]
+size = [640, 450]
 platform = "phai"
 theme = "desktop.css"
 
 [[control]]
-kind = "picture"
-id = "face"
-class = "success"
-image = "user"
-bounds = [22, 20, 24, 24]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+font_size = 10
+bounds = [48, 16, 64, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+font_size = 10
+bounds = [144, 16, 76, 24]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center"
+font_size = 10
+bold = true
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick1"
+class = "success"
+image = "yes-16"
+bounds = [28, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick2"
+class = "success"
+image = "yes-16"
+bounds = [124, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
+
+[[control]]
+kind = "label"
 id = "title"
-text = "ผู้ใช้เครื่องนี้"
+text = "ใครใช้เครื่องนี้"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [24, 48, 510, 30]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "line"
-text = "โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)"
+text = "ชื่อเครื่องเติมให้เอง แก้ได้ทุกช่อง"
 class = "dim"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [24, 78, 510, 20]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "note"
-text = "รหัสผ่านสองช่องไม่ตรงกัน"
+text = ""
 class = "warning"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [24, 78, 510, 20]
 anchor = "left top"
 
 [[control]]
@@ -56,14 +107,14 @@ id = "name_label"
 text = "ชื่อ"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 86, 140, 20]
+bounds = [24, 123, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "name"
 text = "ชื่อที่จะแสดง เขียนภาษาไทยได้"
-bounds = [170, 80, 366, 34]
+bounds = [170, 116, 446, 34]
 anchor = "left top"
 
 [[control]]
@@ -72,14 +123,14 @@ id = "login_label"
 text = "ชื่อเข้าระบบ"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 128, 140, 20]
+bounds = [24, 171, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "login"
 text = "ภาษาอังกฤษตัวเล็ก เช่น somchai"
-bounds = [170, 122, 366, 34]
+bounds = [170, 164, 446, 34]
 anchor = "left top"
 
 [[control]]
@@ -88,7 +139,7 @@ id = "password_label"
 text = "รหัสผ่าน"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 170, 140, 20]
+bounds = [24, 219, 140, 20]
 anchor = "left top"
 
 [[control]]
@@ -96,7 +147,7 @@ kind = "edit"
 id = "password"
 text = "อย่างน้อย 4 ตัว"
 class = "password"
-bounds = [170, 164, 366, 34]
+bounds = [170, 212, 446, 34]
 anchor = "left top"
 
 [[control]]
@@ -105,7 +156,7 @@ id = "again_label"
 text = "รหัสผ่านอีกครั้ง"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 212, 140, 20]
+bounds = [24, 267, 140, 20]
 anchor = "left top"
 
 [[control]]
@@ -113,7 +164,7 @@ kind = "edit"
 id = "again"
 text = "ให้ตรงกับช่องบน"
 class = "password"
-bounds = [170, 206, 366, 34]
+bounds = [170, 260, 446, 34]
 anchor = "left top"
 
 [[control]]
@@ -122,27 +173,27 @@ id = "machine_label"
 text = "ชื่อเครื่อง"
 class = "dim secondary"
 font_size = 11
-bounds = [24, 254, 140, 20]
+bounds = [24, 315, 140, 20]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "machine"
 text = "ภาษาอังกฤษ ตัวเลข และ - เช่น office-1"
-bounds = [170, 248, 366, 34]
+bounds = [170, 308, 446, 34]
 anchor = "left top"
 
 [[control]]
 kind = "button"
 id = "back"
 text = "ย้อนกลับ"
-bounds = [20, 306, 120, 34]
+bounds = [20, 396, 120, 34]
 anchor = "left bottom"
 
 [[control]]
 kind = "button"
-id = "start"
-text = "ติดตั้ง"
+id = "next"
+text = "ถัดไป"
 class = "primary"
-bounds = [396, 306, 144, 34]
+bounds = [476, 396, 144, 34]
 anchor = "right bottom"

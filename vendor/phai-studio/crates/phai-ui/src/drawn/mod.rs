@@ -14,7 +14,10 @@ use phai_display::shell::{Look, Surface};
 use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Scaled, Springs, Theme};
 
 pub mod buffer;
+pub mod film;
+pub mod frame;
 pub mod touch;
+pub mod wlpointer;
 #[cfg(unix)]
 pub mod wl;
 /// A window a program drives from its own loop (สะพานไผ่'s user32).
@@ -324,6 +327,12 @@ pub trait Program {
     /// Draws what the program draws itself (a panel's contents), after the form; `area` is the
     /// whole window.
     fn paint(&mut self, _p: &mut dyn Painter, _area: Rect) {}
+    /// A film's picture for the desktop to show over what [`Program::paint`] draws, asked before each drawing where the desktop takes
+    /// such ([`crate::sys::shows_films`]). `under`: a menu or a dialog of the window's is open and may lie over it. None: the program
+    /// draws the film itself in the `paint` that follows.
+    fn film(&mut self, _area: Rect, _under: bool) -> Option<film::Film> {
+        None
+    }
     /// Whether it is moving and wants to be drawn again soon (a progress).
     fn busy(&self) -> bool {
         false
@@ -380,7 +389,7 @@ pub trait Program {
     /// something is told; a chip pressed and let go without moving is a click ([`Program::chip`]).
     fn chip_moved(&mut self, _id: &str, _from: usize, _to: phai_surface::ChipDrop) {}
     /// Whether the window goes without the system's title bar, its own top row in its place (as a
-    /// web browser's tabs are): on Windows phai-app then draws the window's buttons (minimize,
+    /// web browser's tabs are): phai-ui then draws the window's buttons (minimize,
     /// maximize, close) in the top-right corner, [`WINDOW_BUTTONS`] wide.
     fn frameless(&self) -> bool {
         false
@@ -390,6 +399,18 @@ pub trait Program {
     /// { MAXIMIZED }`). Restored, the window is the form's own size. On Windows SW_SHOWMAXIMIZED;
     /// on Phai Desktop xdg_toplevel's set_maximized, which the desktop may grant or not.
     fn maximized(&self) -> bool {
+        false
+    }
+    /// Whether the window is a dialog, always of the form's own size: the form's fixed `border` (Phai Studio writes `ONE_SIZE` beside
+    /// the form, and the program gives it here: `fn one_size(&self) -> bool { ONE_SIZE }`). Its edges are not pulled, + does not
+    /// make it fill the screen, and Phai Desktop opens it in the middle at that size.
+    fn one_size(&self) -> bool {
+        false
+    }
+    /// Whether the window opens at the form's own size the first time, where Phai Desktop has a program's main window fill the screen:
+    /// a tool or a settings window (the form's `opens = "own"`; Phai Studio writes `OWN_SIZE`, the program gives it here). It can be
+    /// made larger, and comes back as the person left it.
+    fn own_size(&self) -> bool {
         false
     }
     /// Where a frameless window is moved from (the empty part of its top row): dragged there it
@@ -408,6 +429,15 @@ pub trait Program {
     /// The pointer's shape over what the program draws itself (a web page's link: a hand); `None`
     /// is the default arrow. Text boxes show an I-beam without asking.
     fn cursor(&self, _x: i32, _y: i32) -> Option<Cursor> {
+        None
+    }
+    /// The window has gone to full screen or come back from it, by [`Order::Fullscreen`] or by the desktop itself: a
+    /// program that shows something else in full screen goes by this, never by its own count of what it asked.
+    fn full_screen(&mut self, _on: bool) {}
+    /// In full screen, where there is no title bar: the id of the control at the top that stands in for it
+    /// while it is shown (its menu bar). The window's buttons are drawn at its right end, and its empty part double-clicked, or the middle
+    /// button, gives the window back (the owner, 2026-12-28: "doubleclick title bar หรือ กด maximized").
+    fn full_row(&self) -> Option<&str> {
         None
     }
     /// What the program asks of its window, asked after each round (once each).
@@ -1537,14 +1567,6 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     dirty | prog.pointer(Pointer::Move(x, y))
 }
 
-/// The wheel's `wl_pointer.axis` down as this crate counts it: a display gives 15 to a notch (phai-display, as
-/// libinput does), a program is given 48. Told 15 as it came, a notch was a third of one for whoever counts them
-/// (`MouseWheel`'s 120: a computer far away scrolled by a third; 2026-12-19).
-#[cfg(any(target_os = "linux", test))]
-fn wheel_down(axis: f32) -> f32 {
-    axis * 48.0 / 15.0
-}
-
 /// The wheel at (x, y), `dy` pixels down (48 a notch): a list or document under the pointer
 /// scrolls (Ctrl: a document zooms, round the pointer); else the program hears of it.
 pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f32, ctrl: bool) -> bool {
@@ -2435,6 +2457,29 @@ pub fn new_look() -> Look {
     phai_display::look_with(1.0, Vec::new(), Vec::new())
 }
 
+/// Whether the window's buttons are the program's to draw now: a frameless window, or a full screen whose top row is shown.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn own_row(prog: &dyn Program, full_screen: bool) -> bool {
+    prog.frameless() || full_screen && prog.full_row().is_some()
+}
+
+/// In full screen, the top row when (x, y) is on its empty part: not on one of its menus' titles.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn full_row_free(prog: &dyn Program, area: Rect, x: i32, y: i32) -> Option<Rect> {
+    let r = prog.form().rect_live(area, prog.live(), prog.full_row()?)?;
+    (r.contains(x, y) && prog.form().bar_hit(area, prog.live(), x, y).is_none()).then_some(r)
+}
+
+/// What the window's middle button asks for: out of full screen first, else larger, or back.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn larger_or_back(full_screen: bool, maximized: bool) -> &'static str {
+    match (full_screen, maximized) {
+        (true, _) => "unset_fullscreen",
+        (false, true) => "unset_maximized",
+        (false, false) => "set_maximized",
+    }
+}
+
 /// The window has changed size: its look is kept (the fonts, the icons, the lines already shaped,
 /// the glyphs, the installed faces); only the bamboo of the old size is let go, made again at the
 /// new size by [`frost_for`] if the ground wants it.
@@ -2519,6 +2564,22 @@ pub fn fit_to(form: &Form, w: i32, h: i32) -> (i32, i32, f32) {
     }
     let k = (w as f32 / fw as f32).min(h as f32 / fh as f32).min(1.0);
     (((fw as f32 * k).round() as i32).max(1), ((fh as f32 * k).round() as i32).max(1), k)
+}
+
+/// As [`fit_to`]; a window that fills what it is given (`whole`: maximized, full screen) takes all of it, the form
+/// at the scale it fits in: a fixed form maximized at 200 % left a strip of the desktop beside it (2026-12-26).
+pub fn fit_in(form: &Form, w: i32, h: i32, whole: bool) -> (i32, i32, f32) {
+    let (fw, fh, k) = fit_to(form, w, h);
+    if whole { (w.max(1), h.max(1), k) } else { (fw, fh, k) }
+}
+
+/// The same for a program's window: one whose form scrolls takes the room as it is, at 1, however tall its form (Phai Directory's page,
+/// 1,932 tall, was drawn at a third of its size on a 768-line screen: 2026-12-29).
+pub fn fit_prog(prog: &dyn Program, w: i32, h: i32, whole: bool) -> (i32, i32, f32) {
+    if prog.live().scroll_form.is_some() {
+        return (w.max(1), h.max(1), 1.0);
+    }
+    fit_in(prog.form(), w, h, whole)
 }
 
 /// The window `w` x `h` pixels in the form's units at scale `k`.
@@ -2626,7 +2687,15 @@ mod run_unix {
         let compositor = bind(&mut wl, "wl_compositor", 4)?;
         let shm = bind(&mut wl, "wl_shm", 1)?;
         let wm = bind(&mut wl, "xdg_wm_base", 2)?;
-        let seat = bind(&mut wl, "wl_seat", 5).ok();
+        let seat = bind(&mut wl, "wl_seat", 8).ok();
+        // from 5 the pointer's events come in frames, from 8 the wheel in 120ths of a notch
+        let seat_version = globals.iter().find(|g| g.1 == "wl_seat").map_or(0, |g| g.2.min(8));
+        // the pointer's shape by its name, where the compositor draws them
+        let shapes = bind(&mut wl, "wp_cursor_shape_manager_v1", 1).ok();
+        // the screen kept on while the program asks (sys::keep_awake), where the compositor can
+        let awake = bind(&mut wl, "zwp_idle_inhibit_manager_v1", 1).ok();
+        crate::sys::CAN_KEEP_AWAKE.store(awake.is_some(), std::sync::atomic::Ordering::Relaxed);
+        let mut inhibitor: Option<u32> = None;
         // the system's clipboard (wlclip), where the compositor has one
         let mut clip = match (seat, bind(&mut wl, "wl_data_device_manager", 3).ok()) {
             (Some(seat), Some(m)) => crate::drawn::wlclip::WlClip::new(&mut wl, m, seat).ok(),
@@ -2640,6 +2709,9 @@ mod run_unix {
         // with wl_surface.set_buffer_scale
         let viewporter = bind(&mut wl, "wp_viewporter", 1).ok();
         let fractional = bind(&mut wl, "wp_fractional_scale_manager_v1", 1).ok();
+        // a film's pictures on a surface of their own, where the compositor takes them (it says so of wl_shm)
+        let subs = bind(&mut wl, "wl_subcompositor", 1).ok();
+        let mut film: Option<film::View> = None;
         let viewport = match (viewporter, fractional) {
             (Some(vp), Some(fm)) => {
                 let v = wl.new_id("wp_viewport");
@@ -2657,10 +2729,18 @@ mod run_unix {
         wl.call(xdg, "get_toplevel", vec![Arg::NewId(top)], &[])?;
         wl.call(top, "set_title", vec![Arg::String(Some(title.into()))], &[])?;
         wl.call(top, "set_app_id", vec![Arg::String(Some(app_id.into()))], &[])?;
-        // whether the program asked for full screen (Order::Fullscreen turns it on and off)
+        // whether the window is in full screen, as the desktop's last configure said (Order::Fullscreen asks for it and back)
         let mut full_screen = false;
-        if prog.maximized() {
+        if prog.one_size() {
+            // its least is its most: how xdg_shell says a window has one size
+            let [w, h] = first_size(prog).map(|v| Arg::Int(v.max(1)));
+            wl.call(top, "set_min_size", vec![w.clone(), h.clone()], &[])?;
+            wl.call(top, "set_max_size", vec![w, h], &[])?;
+        } else if prog.maximized() {
             wl.call(top, "set_maximized", vec![], &[])?;
+        } else if prog.own_size() {
+            // said before the window is there: not to fill the screen
+            wl.call(top, "unset_maximized", vec![], &[])?;
         }
         // Phai Desktop draws the window's frame: its title and its three buttons (minimize,
         // maximize, close) as every window has them (the owner, 2026-12-06: "ทุกหน้าต่าง จะต้องมี
@@ -2694,7 +2774,19 @@ mod run_unix {
         let px = |v: i32, dev: f32| ((v as f32) * dev).round().max(1.0) as i32;
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut ctrl, mut alt, mut alt_alone, mut group) = (false, false, false, false, 0u32);
+        // the pointer's place in the window's own units, the last enter's serial, the shape shown
+        let mut at = (-1.0f32, -1.0f32);
+        let (mut entered, mut shaper, mut shape_shown) = (0u32, 0u32, None::<Cursor>);
+        let mut axes = wlpointer::Axes::default();
+        // a frameless window: as the desktop says it is, the last press on its top row, the button held
+        let (mut maximized, mut row_pressed, mut held_button) = (prog.maximized(), None::<Instant>, None::<usize>);
+        // the top row or an edge took the press: its letting go is not the program's either
+        let mut frame_took = false;
+        // the frame the compositor has not asked the next of yet (none while the window is not seen)
+        let mut frame: Option<(u32, Instant)> = None;
         let mut dirty = true;
+        // whether the seat has a touch screen; when `phai_ui::device` was last told
+        let (mut touch, mut told) = (None::<bool>, None::<Instant>);
         // the person's look (แผงควบคุม › ปรับแต่ง): read now, then followed at most once a second, so
         // a theme chosen recolours this window too
         let mut follow = phai_surface::look::Follow::person();
@@ -2716,6 +2808,7 @@ mod run_unix {
                     // told at once: an offer let go must not be asked for by what comes next
                     if let Some(read) = clip.as_mut().and_then(|c| c.reader_if_changed(&wl)) {
                         prog.clipboard(read);
+                        dirty |= prog.clipboard_changed();
                     }
                     continue;
                 }
@@ -2725,10 +2818,29 @@ mod run_unix {
                         prog.closing();
                         return Ok(());
                     }
+                    ("wl_callback", "done") if frame.is_some_and(|f| f.0 == e.object) => frame = None,
                     ("xdg_toplevel", "configure") => {
+                        // the states (xdg_toplevel.state): maximized 1, fullscreen 2
+                        if let Some(Arg::Array(states)) = e.args.get(2) {
+                            let was = maximized;
+                            maximized = states.chunks_exact(4).any(|s| matches!(u32::from_le_bytes([s[0], s[1], s[2], s[3]]), 1 | 2));
+                            dirty |= was != maximized;
+                            let now = states.chunks_exact(4).any(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) == 2);
+                            if now != full_screen {
+                                full_screen = now;
+                                // no frame, so no frost of the desktop's behind it: its own ground, or the window under it shows
+                                // through (the owner's Dell, 2026-12-28: two icons of phai-files over a film's buttons)
+                                set_ground(if now || prog.frameless() { Ground::Solid } else { Ground::Clear });
+                                buffer.invalidate();
+                                prog.full_screen(now);
+                                dirty = true;
+                            }
+                        }
                         // a form that cannot grow smaller by its anchors (a calculator's keys) is
                         // drawn smaller, sharp, when the room it is given is too small
-                        let (cw, ch, sc) = if e.int(0) > 0 && e.int(1) > 0 { fit_to(prog.form(), e.int(0), e.int(1)) } else { (0, 0, fit) };
+                        // a dialog is never larger than its form, and smaller only where the screen is
+                        let most = if prog.one_size() { first_size(prog) } else { [i32::MAX; 2] };
+                        let (cw, ch, sc) = if e.int(0) > 0 && e.int(1) > 0 { fit_prog(prog, e.int(0).min(most[0]), e.int(1).min(most[1]), maximized) } else { (0, 0, fit) };
                         fit = sc;
                         if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
                             (w, h) = (cw, ch);
@@ -2769,7 +2881,13 @@ mod run_unix {
                     }
                     ("wl_display", "delete_id") => wl.forget(e.uint(0)),
                     ("wl_display", "error") => return Err(io::Error::other(format!("the compositor says: {}", e.string(2)))),
+                    ("wl_shm", "format") if e.uint(0) == film::NV12 && subs.is_some() && viewporter.is_some() => {
+                        crate::sys::SHOWS_FILMS.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     ("wl_buffer", "release") => {
+                        if let Some(f) = film.as_mut() {
+                            f.released(e.object);
+                        }
                         if let Some(b) = bufs.as_mut() {
                             if let Some(k) = b.ids.iter().position(|id| *id == e.object) {
                                 b.busy[k] = false;
@@ -2778,30 +2896,47 @@ mod run_unix {
                     }
                     ("wl_seat", "capabilities") => {
                         let caps = e.uint(0);
+                        touch = Some(caps & 4 != 0);
                         if caps & 1 != 0 && pointer == 0 {
                             pointer = wl.new_id("wl_pointer");
                             wl.call(e.object, "get_pointer", vec![Arg::NewId(pointer)], &[])?;
+                            if let Some(m) = shapes {
+                                shaper = wl.new_id("wp_cursor_shape_device_v1");
+                                wl.call(m, "get_pointer", vec![Arg::NewId(shaper), Arg::Object(pointer)], &[])?;
+                            }
                         }
                         if caps & 2 != 0 && keyboard == 0 {
                             keyboard = wl.new_id("wl_keyboard");
                             wl.call(e.object, "get_keyboard", vec![Arg::NewId(keyboard)], &[])?;
                         }
                     }
-                    ("wl_pointer", "enter") => ptr = ((e.fixed(2) as f32 / fit) as i32, (e.fixed(3) as f32 / fit) as i32),
+                    ("wl_pointer", "enter") => {
+                        ptr = ((e.fixed(2) as f32 / fit) as i32, (e.fixed(3) as f32 / fit) as i32);
+                        at = (e.fixed(2) as f32, e.fixed(3) as f32);
+                        // the shape is the program's to say each time the pointer comes in
+                        (entered, shape_shown) = (e.uint(0), None);
+                        dirty |= own_row(prog, full_screen);
+                    }
                     ("wl_pointer", "motion") => {
+                        if own_row(prog, full_screen) {
+                            // over the window's own buttons: drawn again as one lights or goes out
+                            let on = |p: (f32, f32)| frame::window_buttons(canvas.w as i32).iter().position(|r| r.contains((p.0 * dev) as i32, (p.1 * dev) as i32));
+                            dirty |= on(at) != on((e.fixed(1) as f32, e.fixed(2) as f32));
+                        }
+                        at = (e.fixed(1) as f32, e.fixed(2) as f32);
                         ptr = ((e.fixed(1) as f32 / fit) as i32, (e.fixed(2) as f32 / fit) as i32);
                         let mut s = Surface { c: &mut canvas, look: &mut look };
                         dirty |= moved_with(prog, &mut s, units(w, h, fit), ptr.0, ptr.1);
                     }
                     ("wl_pointer", "leave") => {
                         // nothing stays lit under a pointer that left (a list row's tools)
-                        ptr = (-1, -1);
-                        dirty |= moved(prog, units(w, h, fit), -1, -1);
+                        (ptr, at, held_button) = ((-1, -1), (-1.0, -1.0), None);
+                        dirty |= moved(prog, units(w, h, fit), -1, -1) | own_row(prog, full_screen);
                     }
                     // the mouse's side buttons: back and forward, as Windows' WM_APPCOMMAND
                     // a window under one of its program's dialogs: no presses, wheels or keys (let go still: nothing stays held)
                     ("wl_pointer", "button") if prog.inert() && e.uint(3) == 1 => {}
-                    ("wl_pointer", "axis") if prog.inert() => {}
+                    ("wl_pointer", n) if prog.inert() && n.starts_with("axis") => {}
                     ("wl_keyboard", "key") if prog.inert() && e.uint(3) != 0 => {}
                     ("wl_pointer", "button") if crate::sys::AppCommand::from_evdev(e.uint(2)).is_some() => {
                         if e.uint(3) == 1 {
@@ -2814,15 +2949,66 @@ mod run_unix {
                             c.input(e.uint(0));
                         }
                         alt_alone = false;
+                        // a frameless window's own frame: its edges and top row given to the desktop to pull,
+                        // its buttons pressed here (let go on the same one)
+                        if (own_row(prog, full_screen) || held_button.is_some()) && button == phai_input::BTN_LEFT as u32 {
+                            let area = units(w, h, fit);
+                            let drag: Vec<Rect> = if full_screen { full_row_free(prog, area, ptr.0, ptr.1).into_iter().collect() } else { prog.drag_rects(area) };
+                            let drag: Vec<Rect> = drag.into_iter().map(|r| in_pixels(r, fit * dev)).collect();
+                            let part = frame::hit((at.0 * dev) as i32, (at.1 * dev) as i32, canvas.w as i32, canvas.h as i32, maximized, &drag);
+                            let was = held_button.take();
+                            if std::mem::take(&mut frame_took) && !down {
+                                continue;
+                            }
+                            frame_took = down && matches!(part, frame::Part::Edge(_) | frame::Part::Drag);
+                            match (part, down) {
+                                (frame::Part::Edge(edges), true) => {
+                                    if let Some(seat) = seat {
+                                        wl.call(top, "resize", vec![Arg::Object(seat), Arg::Uint(e.uint(0)), Arg::Uint(edges)], &[])?;
+                                    }
+                                    continue;
+                                }
+                                (frame::Part::Drag, true) => {
+                                    if row_pressed.take().is_some_and(|t| t.elapsed() < crate::sys::double_click_time()) {
+                                        wl.call(top, larger_or_back(full_screen, maximized), vec![], &[])?;
+                                    } else if full_screen {
+                                        row_pressed = Some(Instant::now());
+                                    } else if let Some(seat) = seat {
+                                        row_pressed = Some(Instant::now());
+                                        wl.call(top, "move", vec![Arg::Object(seat), Arg::Uint(e.uint(0))], &[])?;
+                                    }
+                                    continue;
+                                }
+                                (frame::Part::Button(i), true) => {
+                                    held_button = Some(i);
+                                    continue;
+                                }
+                                (frame::Part::Button(i), false) if was == Some(i) => {
+                                    match i {
+                                        0 => wl.call(top, "set_minimized", vec![], &[])?,
+                                        1 => wl.call(top, larger_or_back(full_screen, maximized), vec![], &[])?,
+                                        _ => {
+                                            prog.closing();
+                                            return Ok(());
+                                        }
+                                    }
+                                    continue;
+                                }
+                                // pressed on one of its buttons, let go elsewhere: nothing
+                                (_, false) if was.is_some() => continue,
+                                _ => {}
+                            }
+                        }
                         let mut s = Surface { c: &mut canvas, look: &mut look };
                         dirty |= press(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, button, down);
                     }
-                    ("wl_pointer", "axis") => {
-                        // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
-                        let v = e.fixed(2) as f32;
-                        let (dx, dy) = if e.uint(1) == 1 { (v, 0.0) } else { (0.0, wheel_down(v)) };
-                        let mut s = Surface { c: &mut canvas, look: &mut look };
-                        dirty |= wheel_with(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, dx, dy, ctrl);
+                    // the wheel and the touchpad: what comes together counted together (wlpointer.rs)
+                    ("wl_pointer", n) if n.starts_with("axis") || n == "frame" => {
+                        axes.event(e);
+                        if let Some((dx, dy)) = if n == "frame" || seat_version < 5 { axes.take() } else { None } {
+                            let mut s = Surface { c: &mut canvas, look: &mut look };
+                            dirty |= wheel_with(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, dx, dy, ctrl);
+                        }
                     }
                     ("wl_keyboard", "keymap") => {
                         for fd in &e.fds {
@@ -2951,6 +3137,7 @@ mod run_unix {
             }
             if let Some(read) = clip.as_mut().and_then(|c| c.reader_if_changed(&wl)) {
                 prog.clipboard(read);
+                dirty |= prog.clipboard_changed();
             }
             // what the program asks of its window (ปิดหน้าต่าง from its menu)
             while let Some(o) = prog.order() {
@@ -2963,8 +3150,8 @@ mod run_unix {
                     // full screen and back, as on Windows (a video player's, a slideshow's); the
                     // desktop answers with a configure at the screen's size (no output: its choice)
                     Order::Fullscreen => {
-                        full_screen = !full_screen;
-                        if full_screen {
+                        // `full_screen` is what the desktop answered, never what was asked
+                        if !full_screen {
                             wl.call(top, "set_fullscreen", vec![Arg::Object(0)], &[])?
                         } else {
                             wl.call(top, "unset_fullscreen", vec![], &[])?
@@ -2974,7 +3161,27 @@ mod run_unix {
                 }
                 dirty = true;
             }
-            let _ = seat;
+            // the pointer's shape where it is, said when it changes
+            if pointer != 0 && at.0 >= 0.0 {
+                let area = units(w, h, fit);
+                let mut c = cursor_at(prog, area, ptr.0, ptr.1);
+                if own_row(prog, full_screen) {
+                    match frame::hit((at.0 * dev) as i32, (at.1 * dev) as i32, canvas.w as i32, canvas.h as i32, maximized, &[]) {
+                        frame::Part::Edge(edges) => c = frame::edge_cursor(edges),
+                        frame::Part::Button(_) => c = Cursor::Default,
+                        _ => {}
+                    }
+                }
+                if shape_shown != Some(c) {
+                    shape_shown = Some(c);
+                    match wlpointer::shape(c) {
+                        Some(n) if shaper != 0 => wl.call(shaper, "set_shape", vec![Arg::Uint(entered), Arg::Uint(n)], &[])?,
+                        // hidden; a compositor without the shapes keeps its own arrow
+                        None => wl.call(pointer, "set_cursor", vec![Arg::Uint(entered), Arg::Object(0), Arg::Int(0), Arg::Int(0)], &[])?,
+                        _ => {}
+                    }
+                }
+            }
             // the springs: what is under the pointer swells, what is not springs back
             let form = *prog.form();
             let area = units(w, h, fit);
@@ -2997,7 +3204,22 @@ mod run_unix {
             // the person's look changed: everything drawn again in it
             if follow.poll_with(Instant::now(), || crate::os::app::now().hour as u8) {
                 buffer.invalidate();
+                // Phai's own light or dark, as Windows' setting is told
+                let _ = prog.system_dark(super::system_dark());
                 dirty = true;
+            }
+            // what only a window hears, for `phai_ui::device` (once a second)
+            if told.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                told = Some(Instant::now());
+                let mode = WL_PLACE.lock().unwrap_or_else(|p| p.into_inner()).screen;
+                crate::os::device::told(crate::os::device::Window {
+                    screen: crate::os::device::design_screen(mode, dev),
+                    pixel_ratio: Some(dev),
+                    touch,
+                    dark: Some(super::system_dark()),
+                    // a frame asked for half a second ago and not answered: nobody sees the window
+                    visible: Some(!frame.is_some_and(|f| f.1.elapsed() >= Duration::from_millis(500))),
+                });
             }
             // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
             let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
@@ -3005,7 +3227,23 @@ mod run_unix {
             if stepped_springs || busy || ticked || blink || docs {
                 dirty = true;
             }
-            if !(configured && dirty) {
+            if let Some(manager) = awake {
+                match (crate::sys::AWAKE.load(std::sync::atomic::Ordering::Relaxed), inhibitor) {
+                    (true, None) => {
+                        let id = wl.new_id("zwp_idle_inhibitor_v1");
+                        wl.call(manager, "create_inhibitor", vec![Arg::NewId(id), Arg::Object(surface)], &[])?;
+                        inhibitor = Some(id);
+                    }
+                    (false, Some(id)) => {
+                        wl.call(id, "destroy", vec![], &[])?;
+                        inhibitor = None;
+                    }
+                    _ => {}
+                }
+            }
+            // not seen (minimized, covered): the compositor asks for no next frame, and none is drawn; a second
+            // without a word, and it is drawn all the same (a compositor that forgets must not stop a program)
+            if !(configured && dirty) || frame.is_some_and(|f| f.1.elapsed() < Duration::from_secs(1)) {
                 continue;
             }
             let (bw, bh) = (px(w, dev), px(h, dev));
@@ -3034,8 +3272,41 @@ mod run_unix {
             if (canvas.w, canvas.h) != (bw as usize, bh as usize) {
                 buffer.invalidate();
             }
-            let damage = buffer.render(&mut canvas, &mut look, prog, Some(&springs), fit * dev, &mut |_| {});
+            // a film first: `paint` then knows whether it is to draw it
+            let mut left = film.as_ref().is_some_and(|f| f.is_on());
+            if crate::sys::shows_films() {
+                let under = prog.live().menu.is_some() || prog.live().dialog.is_some();
+                if let (Some(f), Some(subs), Some(vp)) = (prog.film(units(w, h, fit), under), subs, viewporter) {
+                    if film.is_none() {
+                        film = Some(film::View::new(&mut wl, compositor, subs, vp, shm, surface)?);
+                    }
+                    if let Some(v) = film.as_mut() {
+                        v.show(&mut wl, &f, fit)?;
+                    }
+                    left = false;
+                }
+            }
+            // a frameless window's own buttons and edge over the form, as on Windows
+            let (frameless, theme, cw, ch) = (own_row(prog, full_screen), prog.live().theme, canvas.w as i32, canvas.h as i32);
+            let at_px = ((at.0 * dev).floor() as i32, (at.1 * dev).floor() as i32);
+            let damage = buffer.render(&mut canvas, &mut look, prog, Some(&springs), fit * dev, &mut |p| {
+                if frameless {
+                    frame::draw_buttons(p, cw, at_px, maximized, &theme);
+                    if !maximized {
+                        phai_surface::edge(p, Rect::new(0, 0, cw, ch), &theme);
+                    }
+                }
+            });
             if damage.is_empty() {
+                // the same picture again: nothing to send, but the next one waits for the screen all the same (a
+                // busy program that changes nothing was drawn without end, minimized too; 2026-12-26)
+                let next = wl.new_id("wl_callback");
+                wl.call(surface, "frame", vec![Arg::NewId(next)], &[])?;
+                frame = Some((next, Instant::now()));
+                wl.call(surface, "commit", vec![], &[])?;
+                if let Some(v) = film.as_mut().filter(|_| left) {
+                    v.hide(&mut wl)?;
+                }
                 dirty = false;
                 continue;
             }
@@ -3075,9 +3346,21 @@ mod run_unix {
             for r in &damage.rects {
                 wl.call(surface, "damage_buffer", vec![Arg::Int(r.x), Arg::Int(r.y), Arg::Int(r.w), Arg::Int(r.h)], &[])?;
             }
+            let next = wl.new_id("wl_callback");
+            wl.call(surface, "frame", vec![Arg::NewId(next)], &[])?;
+            frame = Some((next, Instant::now()));
             wl.call(surface, "commit", vec![], &[])?;
+            // the window has the film in it now
+            if let Some(v) = film.as_mut().filter(|_| left) {
+                v.hide(&mut wl)?;
+            }
             dirty = false;
         }
+    }
+
+    /// A rectangle of the form's units in the window's pixels.
+    fn in_pixels(r: Rect, sc: f32) -> Rect {
+        Rect::new((r.x as f32 * sc) as i32, (r.y as f32 * sc) as i32, (r.w as f32 * sc).ceil() as i32, (r.h as f32 * sc).ceil() as i32)
     }
 
     /// A key for the form with the system's clipboard: Ctrl+V reads it first (only then: a paste
@@ -3595,6 +3878,31 @@ mod tests {
         o.0.dialog = Some(Dialog::alert("a", "b", "ตกลง"));
         key(&mut o, Key::Enter, None);
         assert_eq!(o.1.pop(), Some(("ok".into(), None)));
+    }
+
+    /// In full screen the top row stands in for the title bar while the program shows it: its empty part, not its menus.
+    #[test]
+    fn a_full_screens_top_row_gives_the_window_back() {
+        let bar = Control { kind: Kind::Panel, id: "bar", text: "file | ไฟล์\nview | มุมมอง", bounds: [0, 0, 400, 32], anchor: LEFT | TOP | phai_surface::RIGHT, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" };
+        let controls: &'static [Control<'static>] = Box::leak(Box::new([bar]));
+        let form: &'static Form<'static> = Box::leak(Box::new(Form { name: "T", title: "", size: [400, 260], controls }));
+        struct P(&'static Form<'static>, Live, bool);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { self.0 }
+            fn live(&self) -> &Live { &self.1 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.1 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn full_row(&self) -> Option<&str> { self.2.then_some("bar") }
+        }
+        let area = Rect::new(0, 0, 1366, 768);
+        let mut p = P(form, Live::default(), true);
+        assert!(own_row(&p, true) && !own_row(&p, false), "in a window the desktop's own title bar has them");
+        assert_eq!(full_row_free(&p, area, 700, 10), Some(Rect::new(0, 0, 1366, 32)));
+        assert_eq!(full_row_free(&p, area, 20, 10), None, "a menu's title is the menu's");
+        assert_eq!(full_row_free(&p, area, 700, 40), None, "under it");
+        p.2 = false;
+        assert!(!own_row(&p, true) && full_row_free(&p, area, 700, 10).is_none(), "a film with its bars away");
+        assert_eq!([(true, true), (true, false), (false, true), (false, false)].map(|(f, m)| larger_or_back(f, m)), ["unset_fullscreen", "unset_fullscreen", "unset_maximized", "set_maximized"]);
     }
 
     /// See-through windows (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย", "ปุ่ม ก็
@@ -4371,6 +4679,7 @@ mod tests {
         }
         let mut p = P(Live { scroll_form: Some(Default::default()), ..Live::default() });
         assert_eq!(first_size(&p), [400, SCROLL_FORM_OPENS]);
+        assert_eq!((fit_prog(&p, 640, 300, true), fit_prog(&p, 200, 300, false)), ((640, 300, 1.0), (200, 300, 1.0)), "a form that scrolls is never drawn small");
         let area = Rect::new(0, 0, 400, SCROLL_FORM_OPENS);
         assert!(wheel(&mut p, area, 300, 300, 0.0, 96.0, false));
         assert_eq!(p.0.scroll_form.unwrap().y, 96, "two notches");
@@ -4540,12 +4849,6 @@ mod tests {
         }
     }
 
-    /// A notch from the display (15) is a notch to the program (48), up and down, however many came as one.
-    #[test]
-    fn a_notch_of_the_wheel_is_a_notch() {
-        assert_eq!([15.0, -15.0, 45.0, 0.0].map(wheel_down), [48.0, -48.0, 144.0, 0.0]);
-    }
-
     /// An open menu takes the pointer: a row chosen reaches the program and closes it; a click
     /// outside closes it and reaches nothing under it; Escape closes it.
     #[test]
@@ -4629,6 +4932,8 @@ mod tests {
         let fixed = Form { name: "f", title: "", size: [320, 458], controls: &[] };
         assert_eq!(fit_to(&fixed, 320, 334), (233, 334, 334.0 / 458.0));
         assert_eq!(fit_to(&fixed, 400, 500), (400, 500, 1.0), "room enough: as it is");
+        assert_eq!(fit_in(&fixed, 640, 334, true), (640, 334, 334.0 / 458.0), "maximized: all of the room, the form as large as it fits");
+        assert_eq!(fit_in(&fixed, 320, 334, false), fit_to(&fixed, 320, 334));
         assert_eq!(units(233, 334, 334.0 / 458.0), Rect::new(0, 0, 320, 458));
         // Ctrl and the F keys from evdev: S is 31, F5 63; Ctrl+S in Thai is still Ctrl+S
         assert_eq!(alt_of_code(35, false, false), Some(Alt::With(Key::Char('h'), false, false)), "Alt+H, in Thai too");

@@ -74,6 +74,7 @@ pub fn decode_all(data: &[u8], threads: usize) -> (Vec<Frame>, Vec<String>) {
                 errors.push(e.to_string());
             }
         }
+        d.give_due(false);
         frames.extend(d.out.drain(..));
     }
     frames.extend(d.flush());
@@ -430,6 +431,40 @@ fn kept_streams_decode_by_access_unit_and_by_length_prefix() {
     assert_eq!(got, want);
 }
 
+/// Pictures no other is made from, left out: all the others come out as they were, in their order.
+#[test]
+fn what_is_disposable_may_be_left_out() {
+    let mut left_out = 0;
+    for name in ["SVA_BA2_D", "CABA3_SVA_B", "FM2_SVA_C", "Hi422FR15_SONY_A"] {
+        let data = kept(name);
+        let (mut d, mut got) = (Decoder::new(), Vec::new());
+        let mut skipped = 0;
+        for n in split_annexb(&data) {
+            let mut au = vec![0, 0, 0, 1];
+            au.extend_from_slice(n);
+            if d.disposable(&au) {
+                skipped += 1;
+            } else {
+                d.nal(n).unwrap();
+            }
+        }
+        got.extend(d.flush().iter().map(md5_of));
+        let want = want_md5(name);
+        // each one kept is found after the one before it
+        let mut from = want.iter();
+        for (k, g) in got.iter().enumerate() {
+            assert!(from.any(|w| w == g), "{name}: frame {k} of {} changed", got.len());
+        }
+        assert_eq!(got.len() < want.len(), skipped > 0, "{name}: {} of {} frames, {skipped} slices left out", got.len(), want.len());
+        left_out += want.len() - got.len();
+    }
+    assert!(left_out > 0, "the kept streams hold some");
+    let d = Decoder::new();
+    for (bytes, want) in [(&[][..], false), (&[0, 0, 1, 0x01, 9], true), (&[0, 0, 1, 0x41, 9], false), (&[0, 0, 1, 0x65, 9], false), (&[0, 0, 1, 0x01, 9, 0, 0, 1, 0x67, 9], false), (&[0, 0, 1, 0x06, 9], false)] {
+        assert_eq!(d.disposable(bytes), want, "{bytes:?}");
+    }
+}
+
 // ----- lying and broken streams -----
 
 struct Rng(u64);
@@ -524,6 +559,36 @@ fn changed_bytes_never_panic_or_hang() {
             assert!(t.elapsed().as_secs() < 30, "{name} round {i} took {:?}", t.elapsed());
         }
     }
+}
+
+/// The same with the conformance streams, films' own kind among them (High, 8 bits, CABAC, B pictures, 8x8 transforms):
+/// the first 60 KB of each, changed after the headers and in them, on 1 and 4 threads. PHAI_FUZZ_ROUNDS a stream.
+#[test]
+#[ignore]
+fn changed_conformance_streams_never_panic_or_hang() {
+    let rounds: u64 = std::env::var("PHAI_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let mut rng = Rng(0x0264_1228_2026_0001);
+    let (mut n, mut frames_out) = (0, 0);
+    for s in streams() {
+        let mut data = std::fs::read(&s.bits).unwrap();
+        data.truncate(60_000);
+        for i in 0..rounds {
+            let mut p = data.clone();
+            // mostly the pictures' data; one round in six the headers
+            let from = if i % 6 == 5 { 0 } else { 200.min(p.len() as u64 - 1) };
+            for _ in 0..1 + rng.below(12) {
+                let at = (from + rng.below(p.len() as u64 - from)) as usize;
+                p[at] = if rng.below(2) == 0 { rng.next() as u8 } else { p[at] ^ 1 << rng.below(8) };
+            }
+            let t = std::time::Instant::now();
+            let (frames, _) = decode_all(&p, 1 + (i as usize % 2) * 3);
+            frames_whole(&frames);
+            n += 1;
+            frames_out += frames.len();
+            assert!(t.elapsed().as_secs() < 30, "{} round {i} took {:?}", s.name, t.elapsed());
+        }
+    }
+    println!("{n} changed streams, {frames_out} pictures given");
 }
 
 #[test]
@@ -788,6 +853,26 @@ fn h264_largest() {
 #[test]
 #[ignore]
 fn h264_film_speed() {
+    // another film: `H264_FILM=PATH.mkv`, from its second `H264_FILM_AT`
+    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    if let Some(path) = std::env::var_os("H264_FILM") {
+        let f = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+        let mut d = crate::demux::Demuxer::open(f).unwrap();
+        let v = d.tracks().iter().find(|t| t.kind == crate::Kind::Video).unwrap();
+        let (id, private) = (v.id, v.private.clone());
+        d.seek(number("H264_FILM_AT", 0) * 1_000_000_000, id).unwrap();
+        let mut packets = Vec::new();
+        while packets.len() < number("H264_FILM_FRAMES", 100) as usize {
+            match d.next() {
+                Some(Ok(p)) if p.track == id => packets.push(p.data),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        let refs: Vec<&[u8]> = packets.iter().map(|p| &p[..]).collect();
+        speed_of("the film", &refs, Some(&private));
+        return;
+    }
     let path = r"C:\Windows\SystemApps\Microsoft.Windows.CloudExperienceHost_cw5n1h2txyewy\media\oobe-intro.mp4";
     let Ok(bytes) = std::fs::read(path) else {
         println!("{path} not found: skipped");

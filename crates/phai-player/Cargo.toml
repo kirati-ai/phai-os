@@ -13,3 +13,5 @@ phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-video = { path = "../phai-video" }
 phai-audio = { path = "../phai-audio" }
 phai-sound = { path = "../phai-sound" }
+# what plays told on the person's bus, and the keyboard's keys for it (MPRIS)
+phai-dbus = { path = "../phai-dbus" }

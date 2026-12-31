@@ -12,7 +12,7 @@ pub static FORM: Form = Form {
     title: "ปลดล็อกดิสก์",
     size: [1280, 800],
     controls: &[
-        Control { kind: Kind::Picture, id: "mark", text: "", bounds: [600, 170, 80, 80], anchor: 16, class: "app", image: "mark", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "mark", text: "", bounds: [600, 170, 80, 80], anchor: 16, class: "app", image: "logo", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "card", text: "", bounds: [430, 290, 420, 250], anchor: 16, class: "card glass", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "lock", text: "", bounds: [628, 314, 24, 24], anchor: 16, class: "success", image: "lock", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "ดิสก์นี้เข้ารหัสไว้", bounds: [440, 344, 400, 30], anchor: 16, class: "center", image: "", font_size: 15, bold: true, on_click: "" },

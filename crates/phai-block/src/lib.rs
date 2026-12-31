@@ -36,6 +36,7 @@ pub use due::Due;
 pub use fault::{Faults, Mark};
 pub use room::make_room;
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -66,11 +67,62 @@ pub trait BlockDevice {
     fn blocks(&self) -> u64;
     /// Reads `buf.len() / block_size` blocks starting at `lba`.
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Error>;
+    /// Reads the blocks from `lba` on, each into its own memory: all of one length, a block of the device or several. A device
+    /// whose requests hold many blocks gives them without joining them first.
+    fn read_blocks(&mut self, lba: u64, into: &mut [Box<[u8]>]) -> Result<(), Error> {
+        let per = (into.first().map_or(0, |b| b.len()) / self.block_size().max(1)) as u64;
+        read_joined(0, into, |n, buf| self.read(lba + n * per, buf))
+    }
+    /// A hint: `blocks` blocks from `lba` are likely to be read next, in one [`BlockDevice::read`] from there. A device that
+    /// can begins reading them now, and that read finds them on their way or at hand. Nothing is promised or told of a
+    /// failure, and what is written to them in between is what is read.
+    fn read_soon(&mut self, _lba: u64, _blocks: u64) {}
     /// Writes them. Until [`BlockDevice::flush`], a write may sit in the device's volatile cache, and a power
     /// cut may keep any of those writes or none, in any order.
     fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error>;
+    /// Writes several pieces, each its first block and its bytes, no block in two of them. A device that takes many requests at once has
+    /// them under way together. `done`, as long and all false, is made true for each piece the device took whole; on an error the
+    /// others may be written in part, or not.
+    fn write_pieces(&mut self, pieces: &[(u64, &[u8])], done: &mut [bool]) -> Result<(), Error> {
+        pieces.iter().zip(done).try_for_each(|(&(lba, buf), done)| {
+            self.write(lba, buf)?;
+            *done = true;
+            Ok(())
+        })
+    }
+    /// Writes `n` pieces, `piece(k)` the first block and the bytes of each, in rising order and no block in two of them: neighbours
+    /// joined by the device in its own memory, its requests kept under way from the first to the last. `None`: it cannot, and
+    /// nothing was written. On an error any of them may be written, in part or not at all.
+    fn write_gathered<'a>(&mut self, _n: usize, _piece: &dyn Fn(usize) -> (u64, &'a [u8])) -> Option<Result<(), Error>> {
+        None
+    }
     /// Returns once every write that completed before it is on the medium.
     fn flush(&mut self) -> Result<(), Error>;
+}
+
+/// [`BlockDevice::read_blocks`] by reads of many blocks into one buffer; smaller ones, one block at the least, while there is
+/// no memory for it.
+pub fn read_joined(lba: u64, into: &mut [Box<[u8]>], mut read: impl FnMut(u64, &mut [u8]) -> Result<(), Error>) -> Result<(), Error> {
+    let (mut buf, mut at) = (Vec::new(), 0);
+    while let Some(first) = into.get(at) {
+        let bs = first.len();
+        let mut n = (into.len() - at).min((RUN_BYTES / bs.max(1)).max(1));
+        while n > 1 && buf.try_reserve_exact(n * bs).is_err() {
+            n /= 2;
+        }
+        if n == 1 {
+            read(lba + at as u64, &mut into[at])?;
+        } else {
+            buf.resize(n * bs, 0);
+            read(lba + at as u64, &mut buf)?;
+            for (b, from) in into[at..at + n].iter_mut().zip(buf.chunks_exact(bs)) {
+                b.copy_from_slice(from);
+            }
+            buf.clear();
+        }
+        at += n;
+    }
+    Ok(())
 }
 
 /// Checks that `len` bytes from `lba` are whole blocks inside a device of `blocks` blocks of `bs` bytes.

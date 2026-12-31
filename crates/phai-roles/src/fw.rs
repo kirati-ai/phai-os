@@ -441,6 +441,10 @@ impl Program for Fw {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::fw_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

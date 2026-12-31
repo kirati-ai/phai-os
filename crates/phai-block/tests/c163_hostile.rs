@@ -196,3 +196,87 @@ fn c163_04_block_cache_fuzz_hostile_device_1m() {
     c.flush().unwrap();
     assert!(c.check().is_ok());
 }
+
+/// A device that has a call's pieces under way together: the one at `bad` fails, those before and after it are taken.
+struct Together {
+    data: Vec<u8>,
+    bad: Option<u64>,
+    error: Error,
+    calls: Vec<usize>,
+    alone: Vec<u64>,
+}
+
+impl BlockDevice for Together {
+    fn block_size(&self) -> usize {
+        512
+    }
+    fn blocks(&self) -> u64 {
+        (self.data.len() / 512) as u64
+    }
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Error> {
+        buf.copy_from_slice(&self.data[lba as usize * 512..][..buf.len()]);
+        Ok(())
+    }
+    fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
+        self.alone.push(lba);
+        let last = lba + (buf.len() / 512) as u64;
+        if self.bad.is_some_and(|b| (lba..last).contains(&b)) {
+            return Err(self.error);
+        }
+        self.data[lba as usize * 512..][..buf.len()].copy_from_slice(buf);
+        Ok(())
+    }
+    fn write_pieces(&mut self, pieces: &[(u64, &[u8])], done: &mut [bool]) -> Result<(), Error> {
+        self.calls.push(pieces.len());
+        let mut r = Ok(());
+        for (&(lba, buf), done) in pieces.iter().zip(done) {
+            match self.write(lba, buf) {
+                Ok(()) => *done = true,
+                Err(e) => r = r.and(Err(e)),
+            }
+        }
+        self.alone.clear();
+        r
+    }
+    fn flush(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn pieces_given_together_are_answered_for_one_by_one() {
+    for error in [Error::Io, Error::Timeout] {
+        let dev = Together { data: vec![0; 512 * 256], bad: Some(41), error, calls: Vec::new(), alone: Vec::new() };
+        let mut c = Cache::new(dev, 128).unwrap();
+        // Forty runs, by turns one block and two.
+        let lbas: Vec<u64> = (0..40).flat_map(|k| (0..1 + k % 2).map(move |n| k * 4 + n)).chain([41]).collect();
+        let lbas: std::collections::BTreeSet<u64> = lbas.into_iter().collect();
+        for &l in &lbas {
+            c.write(l, 0, &[l as u8 + 1; 512]).unwrap();
+        }
+        assert_eq!(c.flush(), Err(error));
+        c.check().unwrap();
+        for &l in &lbas {
+            let there = c.device().data[l as usize * 512] == l as u8 + 1;
+            if l == 41 {
+                assert!(!there);
+            } else if error == Error::Io {
+                assert!(there, "block {l}: it was taken, or has had a try by itself");
+            }
+        }
+        if error == Error::Io {
+            assert_eq!(c.device().calls, [16, 16, 8]);
+        } else {
+            // Nothing more is asked of a device that does not answer.
+            assert_eq!(c.device().calls, [16]);
+            assert!(c.device().alone.is_empty());
+        }
+        c.device_mut().bad = None;
+        c.flush().unwrap();
+        c.check().unwrap();
+        assert_eq!(c.dirty(), 0);
+        for &l in &lbas {
+            assert_eq!(c.device().data[l as usize * 512..][..512], [l as u8 + 1; 512], "block {l}");
+        }
+    }
+}

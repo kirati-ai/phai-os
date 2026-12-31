@@ -18,7 +18,9 @@ fn main() -> ExitCode {
     // as rc-service, rc-update, rc-status (links in /usr/local/sbin): Phai's only under phai-init
     #[cfg(target_os = "linux")]
     if let Some(own) = phai_rc::openrc_own(&me) {
-        let under_phai = std::fs::read_to_string("/proc/1/comm").is_ok_and(|c| c.trim() == "phai-init");
+        // not by process 1's name: on Phai Kernel that is the kernel's own and phai-init is its child, so every service asked for went
+        // to OpenRC, which had started none (the Dell, 2026-12-29). The services' own scripts look at the same file.
+        let under_phai = std::path::Path::new(&format!("{}/ctl", phai_init::STATE)).exists();
         if !under_phai {
             use std::os::unix::process::CommandExt;
             let e = std::process::Command::new(own).args(&rest).exec();

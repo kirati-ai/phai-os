@@ -2,8 +2,10 @@
 //! (dbus.freedesktop.org/doc/dbus-specification.html), no libdbus: values and how they lie in
 //! bytes ([`value`]), messages ([`message`]), and a client of a bus over its Unix socket
 //! ([`Bus`]) that logs in by SASL EXTERNAL ("Authentication Protocol") and calls methods.
+//! [`media`]: what plays, and the keyboard's keys for it (MPRIS).
 //! Phai asks daemons through it that speak only D-Bus: iwd for Wi-Fi (phai-wifi, 2026-12-06).
 
+pub mod media;
 pub mod message;
 pub mod value;
 

@@ -556,6 +556,10 @@ impl Program for Vpn {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::vpn_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

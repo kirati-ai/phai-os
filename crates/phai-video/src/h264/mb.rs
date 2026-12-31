@@ -55,6 +55,8 @@ pub struct MbInfo {
     pub ref_pic: [[u32; 4]; 2],
     /// |mvd| per 4x4 block (raster), each component at most 255, for CABAC's contexts.
     pub mvd: [[[u8; 2]; 16]; 2],
+    /// Inter, and all its samples of one motion: no edge inside it is one between two motions.
+    pub whole: bool,
     /// 8x8 blocks predicted by direct prediction (B_Skip, B_Direct_16x16, B_Direct_8x8).
     pub direct: u8,
     /// The macroblock had a non-zero mb_qp_delta (CABAC's context for the next).
@@ -81,6 +83,7 @@ impl Default for MbInfo {
             ref_idx: [[-1; 4]; 2],
             ref_pic: [[0; 4]; 2],
             mvd: [[[0; 2]; 16]; 2],
+            whole: false,
             direct: 0,
             skip: false,
         }

@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-a2dp"
+about = "เสียงไปลำโพงและหูฟังบลูทูธ: ตัวเข้ารหัส SBC, แพ็กเก็ตเสียง และ AVDTP เขียนจากมาตรฐาน"
+cargo = "Cargo.toml"

@@ -8,3 +8,5 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+# sound to speakers (A2DP): the coder and its signalling, pure bytes
+phai-a2dp = { path = "../phai-a2dp" }

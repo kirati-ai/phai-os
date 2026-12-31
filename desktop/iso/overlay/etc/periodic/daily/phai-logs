@@ -1,0 +1,12 @@
+#!/bin/sh
+# Every night (phai-cron runs /etc/periodic/daily at 02:00, or when the machine is next on): a log grown past 2 MiB keeps its last
+# 512 KiB as NAME.1 and begins again. The programs write behind the end (O_APPEND), so they need not be told; what is written between
+# the two steps is lost. Links are left alone, and folders are their own service's.
+cd "${1:-/var/log}" || exit 1
+for f in *.log messages; do
+	[ -f "$f" ] && [ ! -L "$f" ] || continue
+	[ "$(wc -c < "$f")" -gt 2097152 ] || continue
+	rm -f "$f.1"
+	(umask 077; tail -c 524288 "$f" > "$f.1") && : > "$f"
+done
+exit 0

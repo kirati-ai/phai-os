@@ -8,6 +8,8 @@ pub enum Access {
     Read,
     /// Read, and run programs and libraries.
     ReadRun,
+    /// Read, write, make, remove and rename; run nothing, make no device.
+    Write,
     /// Everything: read, write, make, remove, rename, run.
     All,
 }
@@ -31,7 +33,8 @@ pub fn allowed(rules: &[Rule], path: &str) -> Option<Access> {
     let rank = |a: Access| match a {
         Access::Read => 0,
         Access::ReadRun => 1,
-        Access::All => 2,
+        Access::Write => 2,
+        Access::All => 3,
     };
     rules
         .iter()

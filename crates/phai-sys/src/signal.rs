@@ -19,7 +19,7 @@ pub fn catch_term() {
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use super::ASKED;
     use std::os::raw::c_int;
     use std::sync::atomic::Ordering;
@@ -28,7 +28,7 @@ mod linux {
     const SIGTERM: c_int = 15;
 
     extern "C" {
-        fn signal(sig: c_int, handler: extern "C" fn(c_int)) -> usize;
+        pub fn signal(sig: c_int, handler: usize) -> usize;
     }
 
     extern "C" fn asked(_: c_int) {
@@ -39,8 +39,8 @@ mod linux {
         // SAFETY: `signal` from the C library with a handler that only stores to an atomic
         // (async-signal-safe); glibc and musl both keep the handler after it runs (BSD semantics)
         unsafe {
-            signal(SIGTERM, asked);
-            signal(SIGINT, asked);
+            signal(SIGTERM, asked as *const () as usize);
+            signal(SIGINT, asked as *const () as usize);
         }
     }
 }

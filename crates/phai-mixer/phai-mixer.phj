@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-mixer"
+about = "ตัวผสมเสียงของไผ่: รับเสียงจากทุกโปรแกรม ผสม แล้วส่งออกลำโพง"
+cargo = "Cargo.toml"

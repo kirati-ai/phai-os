@@ -97,3 +97,36 @@ fn a_request_of_no_length_is_passed_over_in_silence() {
     assert!(!s.readable());
     assert_eq!(drain(&mut s, &m), vec![]);
 }
+
+/// MSG_PEEK: at every step, with buffers of every size, what is looked at is what is then read, and looking takes nothing.
+#[test]
+fn what_is_looked_at_is_what_is_then_read() {
+    let mut m = populated_model();
+    for max in [1, 16, 40, 100, 1000, 1 << 16] {
+        let mut s = Socket::new(9);
+        s.send(&mut m, &client::link_up(1, 2), true);
+        s.send(&mut m, &client::link_up(2, 99), true);
+        s.send(&mut m, &dump_req(RTM_GETADDR, 3, &[0u8; 8]), true);
+        let mut reads = 0;
+        loop {
+            let (a, b) = (s.peek(&m, max), s.peek(&m, max));
+            assert_eq!(a.is_ok(), s.readable());
+            let r = s.recv(&m, max);
+            assert_eq!((&a, &b), (&r, &r), "{max}");
+            if r.is_err() {
+                assert_eq!(r, Err(EAGAIN));
+                break;
+            }
+            reads += 1;
+            assert!(reads < 1000);
+        }
+        assert!(reads >= 1);
+    }
+    // too many answers: said once, by a look too
+    let mut s = Socket::new(9);
+    for i in 0..MAX_QUEUED as u32 + 2 {
+        s.send(&mut m, &client::link_up(i, 2), true);
+    }
+    assert_eq!(s.peek(&m, 100), Err(ENOBUFS));
+    assert!(s.peek(&m, 100).is_ok() && s.recv(&m, 100).is_ok());
+}

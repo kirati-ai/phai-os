@@ -135,6 +135,9 @@ mod linux {
                 Err(format!("{iface}: phai-dhcp {pid} did not stop in 5 s"))
             }
             _ => {
+                if let Some(l) = net::fixed(iface) {
+                    return set_fixed(iface, &l);
+                }
                 if running(iface).is_some() {
                     return Ok(());
                 }
@@ -161,11 +164,14 @@ mod linux {
                 c.spawn().map_err(|e| e.to_string())?;
                 // As dhcpcd does by default: wait a while for an address, then leave it working on. With no
                 // cable in (or no network joined) none can come: 4 s for the link to come up, no more, or the
-                // boot's bar stood at the network for all 15 (a Server on a laptop with no cable, 2026-12-19)
+                // boot's bar stood at the network for all 15 (a Server on a laptop with no cable, 2026-12-19).
+                // A Desktop waits 1 s: nothing of its start needs the address, and a laptop on Wi-Fi alone
+                // stood here for 5 of its 11 seconds (the Dell, 2026-12-27)
+                let most = phai_dhcp::grace(&std::fs::read_to_string("/etc/phai-release").unwrap_or_default());
                 let mut linked = false;
                 for n in 0..150 {
                     linked |= net::carrier(iface);
-                    if n >= 40 && !linked {
+                    if n >= most && !linked {
                         println!("phai-dhcp: {iface}: no cable or network yet; waiting for it in the background");
                         return Ok(());
                     }
@@ -178,6 +184,19 @@ mod linux {
                 Ok(())
             }
         }
+    }
+
+    /// `start` on a card /etc/network/interfaces gives a fixed address (a Wi-Fi card, whose setting ifupdown does not
+    /// put on at boot): the address, the way out and the name servers, and no client. Done again, it changes nothing.
+    /// phai-wifi's watcher reads the note it leaves in /run and does it again for a card pulled out and put in.
+    fn set_fixed(iface: &str, l: &Lease) -> Result<(), String> {
+        let index = net::index(iface).map_err(|e| format!("{iface}: {e}"))?;
+        let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
+        nl.ask(|s| netlink::link_up(s, index)).map_err(|e| format!("{iface} up: {e}"))?;
+        net::configure(&mut nl, index, net::rank(iface), l, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
+        net::resolv_again().map_err(|e| format!("resolv.conf: {e}"))?;
+        let _ = std::fs::write(phai_sys::ifaces::fixed_note(iface), phai_sys::ifaces::note_of(index, l.addr, l.prefix));
+        Ok(())
     }
 
     /// The client stopped without a RELEASE, and its address and routes put back with no end:
@@ -206,7 +225,7 @@ mod linux {
         let _ = std::fs::remove_file(pid_file(iface));
         let index = net::index(iface).map_err(|e| format!("{iface}: {e}"))?;
         let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
-        net::configure(&mut nl, index, net::wireless(iface), &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
+        net::configure(&mut nl, index, net::rank(iface), &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
         let _ = std::fs::remove_file(lease_run(iface));
         let _ = std::fs::remove_file(lease_kept(iface));
         log(iface, &format!("{}/{} kept for good", lease.addr, lease.prefix));
@@ -234,7 +253,10 @@ mod linux {
         let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
         nl.ask(|s| netlink::link_up(s, index)).map_err(|e| format!("{iface} up: {e}"))?;
         let sock = net::dhcp_socket(iface).map_err(|e| format!("{iface} port 68: {e}"))?;
-        let raw = net::Packet::open(index).map_err(|e| format!("{iface} packet socket: {e}"))?;
+        let raw = net::Packet::sender(index, net::ETH_P_IP).map_err(|e| format!("{iface} packet socket: {e}"))?;
+        // Hears every IPv4 packet that comes, so it is there only while an answer is awaited: with a lease held and nothing asked, a
+        // film coming over the network woke this client for each of its packets (a sixth of a processor on the Dell, 2026-12-29).
+        let mut ears: Option<net::Packet> = None;
         let _ = sock.set_nonblocking(true);
 
         let begun = Instant::now();
@@ -267,6 +289,18 @@ mod linux {
                 log(iface, "stopped");
                 return Ok(());
             }
+            // The card was pulled out (a phone or an adapter on USB), or another has its name now: this client has
+            // nothing left to do. The kernel took the address and the routes with the card; the watcher (phai-wifi)
+            // begins a new client for the next one.
+            if net::index(iface).ok() != Some(index) {
+                let _ = std::fs::remove_file(lease_run(iface));
+                if let Err(e) = net::forget_resolv(iface) {
+                    log(iface, &format!("resolv.conf: {e}"));
+                }
+                let _ = std::fs::remove_file(pid_file(iface));
+                log(iface, "the card is gone; ended");
+                return Ok(());
+            }
             let up = net::carrier(iface);
             if up && !link {
                 log(iface, "link up");
@@ -278,13 +312,24 @@ mod linux {
             if up && now() >= client.next() {
                 actions.extend(client.timer(now()));
             }
+            if client.awaits() {
+                if ears.is_none() {
+                    ears = Some(net::Packet::open(index).map_err(|e| format!("{iface} packet socket: {e}"))?);
+                }
+            } else {
+                ears = None;
+            }
             do_actions(iface, index, (&sock, &raw), &mut nl, std::mem::take(&mut actions), now());
 
             // Everything for port 68 is heard on the packet socket; the UDP socket only sends unicast,
             // so what queues on it is dropped.
             while sock.recv_from(&mut buf).is_ok() {}
             let wait = (client.next() - now()).clamp(0.05, 1.0);
-            if let Some(n) = raw.recv(&mut buf, Duration::from_secs_f64(wait)) {
+            let Some(ears) = &ears else {
+                std::thread::sleep(Duration::from_secs_f64(wait));
+                continue;
+            };
+            if let Some(n) = ears.recv(&mut buf, Duration::from_secs_f64(wait)) {
                 if let Some((_, phai_dhcp::CLIENT_PORT, payload)) = ip::parse_udp(&buf[..n]) {
                     if let Ok(m) = Message::parse(payload) {
                         actions.extend(client.receive(&m, now()));
@@ -309,8 +354,17 @@ mod linux {
                     }
                 }
                 Action::Configure(l) => {
+                    let l = if net::on_usb(iface) {
+                        let Some(l) = l.from_usb() else {
+                            log(iface, "the subnet it gives is wider than a network on USB may have; not taken");
+                            continue;
+                        };
+                        l
+                    } else {
+                        l
+                    };
                     let valid = if l.time == u32::MAX { u32::MAX } else { (l.expires() - now).max(1.0) as u32 };
-                    match net::configure(nl, index, net::wireless(iface), &l, valid) {
+                    match net::configure(nl, index, net::rank(iface), &l, valid) {
                         Ok(()) => {
                             log(iface, &format!("{}/{} from {}, {} s", l.addr, l.prefix, l.server, l.time));
                             if let Err(e) = net::write_resolv(iface, &l) {
@@ -326,8 +380,11 @@ mod linux {
                     }
                 }
                 Action::Deconfigure(l) => {
-                    net::deconfigure(nl, index, net::wireless(iface), &l);
+                    net::deconfigure(nl, index, net::rank(iface), &l);
                     let _ = std::fs::remove_file(lease_run(iface));
+                    if let Err(e) = net::forget_resolv(iface) {
+                        log(iface, &format!("resolv.conf: {e}"));
+                    }
                     log(iface, &format!("{} taken off", l.addr));
                 }
             }

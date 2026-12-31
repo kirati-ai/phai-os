@@ -251,11 +251,11 @@ pub fn show_number(v: f64, step: f64) -> String {
 
 /// The series' colours: the theme's accent first, then colours apart from it and each other.
 pub fn palette(accent: Option<Rgba>) -> Vec<Rgba> {
-    let first = accent.unwrap_or(Rgba::rgb(0x12, 0x85, 0x5f));
+    let first = accent.unwrap_or(Rgba::rgb(0xc2, 0x41, 0x0c));
     let mut out = vec![first];
     // one too like the accent (a blue theme's second blue) left out: two series never look alike
     let near = |c: Rgba| (c.r as i32 - first.r as i32).abs() + (c.g as i32 - first.g as i32).abs() + (c.b as i32 - first.b as i32).abs() < 120;
-    for c in [(0x3b, 0x82, 0xf6), (0xf5, 0x9e, 0x0b), (0xef, 0x44, 0x44), (0x8b, 0x5c, 0xf6), (0x06, 0xb6, 0xd4), (0xec, 0x48, 0x99), (0x84, 0xcc, 0x16), (0x64, 0x74, 0x8b), (0x12, 0x85, 0x5f)] {
+    for c in [(0x3b, 0x82, 0xf6), (0xf5, 0x9e, 0x0b), (0xef, 0x44, 0x44), (0x8b, 0x5c, 0xf6), (0x06, 0xb6, 0xd4), (0xec, 0x48, 0x99), (0x84, 0xcc, 0x16), (0x64, 0x74, 0x8b), (0x12, 0x85, 0x5f), (0xc2, 0x41, 0x0c)] {
         let c = Rgba::rgb(c.0, c.1, c.2);
         if !near(c) {
             out.push(c);
@@ -1754,7 +1754,7 @@ mod tests {
         let far = |a: Rgba, b: Rgba| (a.r as i32 - b.r as i32).abs() + (a.g as i32 - b.g as i32).abs() + (a.b as i32 - b.b as i32).abs();
         assert!(far(p[0], p[1]) >= 120, "{:?}", &p[..2]);
         assert!(p.len() >= 8);
-        // the default (emerald) keeps its colours as they were
+        // the default (rust orange): its own orange and the red like it left out, nine still
         assert_eq!(palette(None)[1], Rgba::rgb(0x3b, 0x82, 0xf6));
         assert_eq!(palette(None).len(), 9);
     }

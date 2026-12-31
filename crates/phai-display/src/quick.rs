@@ -298,6 +298,25 @@ pub fn backlight_value(v: f32, max: u32) -> u32 {
     ((v.clamp(0.05, 1.0) * max as f32).round() as u32).clamp(1, max.max(1))
 }
 
+/// What a key for the light asks: a tenth a press, and again for as long as it is held, on the tens; never darker than the bar goes.
+pub fn light_key(code: u16, value: i32, now: f32) -> Option<f32> {
+    use phai_input::events::{KEY_BRIGHTNESSDOWN, KEY_BRIGHTNESSUP};
+    let tens = (now * 10.0).clamp(0.0, 10.0);
+    match (code, value) {
+        // a hair over or under a ten (367 of 937 parts, read back) is that ten
+        (KEY_BRIGHTNESSUP, 1 | 2) => Some(((tens + 0.05).floor() + 1.0).min(10.0) / 10.0),
+        (KEY_BRIGHTNESSDOWN, 1 | 2) => Some((((tens - 0.05).ceil() - 1.0) / 10.0).max(0.05)),
+        _ => None,
+    }
+}
+
+/// Airplane mode on a machine whose kernel has no switch over the radios (no rfkill, as Phai Kernel): each radio there is turned
+/// off by its own switch, and what was on is kept to be turned on again. `kept`: what was on before (Wi-Fi, Bluetooth), while the
+/// mode is on. None with no radio at all.
+pub fn airplane_by_hand(kept: Option<(bool, bool)>, wifi: Option<bool>, bluetooth: Option<bool>) -> Option<bool> {
+    (wifi.is_some() || bluetooth.is_some()).then_some(kept.is_some())
+}
+
 /// Airplane mode from the radios' `soft` files: on when every radio is blocked; None with no radio.
 pub fn airplane(soft: &[&str]) -> Option<bool> {
     (!soft.is_empty()).then(|| soft.iter().all(|s| s.trim() == "1"))
@@ -382,6 +401,23 @@ pub mod machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Up from the darkest to full and down again, each press one step, as the card gives the value back.
+    #[test]
+    fn the_light_by_its_keys() {
+        let (max, up, down) = (937, 225, 224);
+        let mut v = 0.05;
+        let mut seen = vec![];
+        for code in [up; 11].into_iter().chain([down; 11]) {
+            v = light_key(code, 1, v).unwrap();
+            // read back from the card
+            v = backlight(&backlight_value(v, max).to_string(), &max.to_string()).unwrap();
+            seen.push((v * 100.0).round() as u8);
+        }
+        assert_eq!(seen, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 5, 5]);
+        assert_eq!((light_key(up, 0, 0.5), light_key(up, 2, 0.5), light_key(30, 1, 0.5)), (None, Some(0.6), None), "let go; held; a letter");
+        assert_eq!(light_key(up, 1, 0.392), Some(0.4));
+    }
 
     /// The panel comes out of its form (quick.phf): under the menu bar at the right, every place
     /// inside it; a press finds what is there; what it shows follows the machine.
@@ -468,6 +504,11 @@ mod tests {
         assert_eq!(airplane(&["1\n", "1\n"]), Some(true));
         assert_eq!(airplane(&["1\n", "0\n"]), Some(false));
         assert_eq!(airplane(&[]), None);
+        // no rfkill: a Wi-Fi card alone is enough for the switch, and with no radio there is none
+        assert_eq!(airplane_by_hand(None, Some(true), None), Some(false));
+        assert_eq!(airplane_by_hand(None, Some(false), None), Some(false), "Wi-Fi turned off alone is not the mode");
+        assert_eq!(airplane_by_hand(Some((true, false)), Some(false), Some(false)), Some(true));
+        assert_eq!(airplane_by_hand(None, None, None), None);
         assert_eq!(saver(&["power\n", "power\n"]), Some(true));
         assert_eq!(saver(&["balance_performance\n"]), Some(false));
         assert_eq!(saver(&[]), None);

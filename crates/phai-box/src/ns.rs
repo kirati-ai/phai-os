@@ -12,7 +12,8 @@
 //! child only makes system calls on bytes made before (no allocation).
 
 use std::ffi::CString;
-use std::os::raw::{c_char, c_int, c_ulong, c_void};
+use std::os::raw::{c_char, c_int, c_long, c_ulong, c_void};
+use std::path::Path;
 
 extern "C" {
     fn unshare(flags: c_int) -> c_int;
@@ -123,15 +124,79 @@ const CLONE_NEWIPC: c_int = 0x0800_0000;
 /// Err when the kernel does not let users make namespaces (a sysctl may forbid it): the other
 /// walls still stand.
 pub fn alone() -> Result<(), String> {
+    leave(CLONE_NEWNET | CLONE_NEWIPC)
+}
+
+fn leave(more: c_int) -> Result<(), String> {
     // SAFETY: plain getters
     let (uid, gid) = unsafe { (getuid(), getgid()) };
     // SAFETY: unshare changes only this process
-    if unsafe { unshare(CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWIPC) } != 0 {
+    if unsafe { unshare(CLONE_NEWUSER | more) } != 0 {
         return Err(format!("unshare: {}", std::io::Error::last_os_error()));
     }
     let write = |path: &str, text: String| std::fs::write(path, text).map_err(|e| format!("{path}: {e}"));
     write("/proc/self/setgroups", "deny".into())?;
     write("/proc/self/uid_map", format!("{uid} {uid} 1\n"))?;
     write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))?;
+    Ok(())
+}
+
+extern "C" {
+    fn chroot(path: *const c_char) -> c_int;
+    fn syscall(n: c_long, ...) -> c_long;
+}
+
+fn name(p: &Path) -> Result<CString, String> {
+    use std::os::unix::ffi::OsStrExt;
+    CString::new(p.as_os_str().as_bytes()).map_err(|_| format!("{p:?}: not a name"))
+}
+
+/// As [`alone`], with a tree of mounts of its own too, whose changes stay in it, and the machine's network when `network`.
+pub(crate) fn apart(network: bool) -> Result<(), String> {
+    leave(CLONE_NEWNS | CLONE_NEWIPC | if network { 0 } else { CLONE_NEWNET })?;
+    // SAFETY: a name that ends in NUL; nothing else is read
+    if unsafe { mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(), MS_REC | MS_PRIVATE, std::ptr::null()) } != 0 {
+        return Err(format!("mounts of its own: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// What is at `from`, with all that is mounted in it, seen at `to` as well.
+pub(crate) fn bind(from: &Path, to: &Path) -> Result<(), String> {
+    let (f, t) = (name(from)?, name(to)?);
+    // SAFETY: two names that end in NUL, alive over the call
+    if unsafe { mount(f.as_ptr(), t.as_ptr(), std::ptr::null(), MS_BIND | MS_REC, std::ptr::null()) } != 0 {
+        return Err(format!("{} at {}: {}", from.display(), to.display(), std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// `to` is `/` from now on, and where this process works.
+pub(crate) fn change_root(to: &Path) -> Result<(), String> {
+    let t = name(to)?;
+    // SAFETY: a name that ends in NUL; it changes only this process
+    if unsafe { chroot(t.as_ptr()) } != 0 {
+        return Err(format!("chroot: {}", std::io::Error::last_os_error()));
+    }
+    std::env::set_current_dir("/").map_err(|e| format!("/: {e}"))
+}
+
+/// Every descriptor but the first three closes when the program begins: none leads out of the room.
+pub(crate) fn close_at_exec() -> Result<(), String> {
+    const CLOSE_RANGE: c_long = 436; // the same on x86_64 and aarch64
+    const AT_EXEC: c_long = 4;
+    // SAFETY: only a flag of descriptors is changed
+    if unsafe { syscall(CLOSE_RANGE, 3 as c_long, u32::MAX as c_long, AT_EXEC) } == 0 {
+        return Ok(());
+    }
+    // A kernel without it: those there are, by their list; close-on-exec by fcntl(2).
+    extern "C" {
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    }
+    let all: Vec<c_int> = std::fs::read_dir("/proc/self/fd").map_err(|e| format!("/proc/self/fd: {e}"))?.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+    for fd in all.into_iter().filter(|fd| *fd > 2) {
+        // SAFETY: F_SETFD with FD_CLOEXEC; the list's own descriptor, closed by now, is refused
+        unsafe { fcntl(fd, 2, 1 as c_int) };
+    }
     Ok(())
 }

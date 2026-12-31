@@ -1,0 +1,15 @@
+[package]
+name = "phai-mixer"
+description = "Phai's own sound server: programs' sound taken by the PulseAudio protocol, mixed, and written to the kernel's ALSA; a control socket for the desktop's volume"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-sound = { path = "../phai-sound" }
+phai-json = { path = "../phai-json" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-sys = { path = "../phai-sys" }

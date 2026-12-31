@@ -192,6 +192,10 @@ impl Program for Font {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::font_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

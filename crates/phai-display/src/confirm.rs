@@ -39,15 +39,15 @@ pub fn forget() {
 }
 
 /// A program asked to run as root is a big thing (the password once, 15 minutes) when it can do anything
-/// as root or lets someone in: the administrator's terminal, root's SSH keys (phai-keys), and ไฟล์ or สมุดจด
-/// opened as the machine's keeper. Everything else an owner opens is everyday work and asks nothing: ผู้ใช้
+/// as root, lets someone in, or shows what every person here did: the administrator's terminal, root's SSH keys (phai-keys),
+/// ไฟล์ or สมุดจด opened as the machine's keeper, and หนามไผ่'s book. Everything else an owner opens is everyday work and asks nothing: ผู้ใช้
 /// (ordinary people), ศูนย์โปรแกรม, a Server role's window, sharing a folder, a font for everyone, power.
 /// `terminal`: the administrator's terminal's own program.
 pub fn big(argv: &[String], terminal: &str) -> bool {
     let first = argv.first().map(String::as_str).unwrap_or("");
     let name = first.rsplit('/').next().unwrap_or(first);
     match name {
-        "phai-keys" | "phai-notes" => true,
+        "phai-keys" | "phai-notes" | "phai-security-window" => true,
         // ไฟล์ at a folder as the keeper; --share and --unshare do one thing only
         "phai-files" => !argv.get(1).is_some_and(|a| a.starts_with("--")),
         _ => first == terminal || name == terminal.rsplit('/').next().unwrap_or(terminal),
@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn what_is_big_and_what_is_everyday() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        for big_one in [v(&["phai-keys"]), v(&["phai-files", "/etc"]), v(&["phai-notes", "/etc/hosts"]), v(&["/usr/bin/phai-term", "--root"])] {
+        for big_one in [v(&["phai-keys"]), v(&["phai-security-window"]), v(&["phai-files", "/etc"]), v(&["phai-notes", "/etc/hosts"]), v(&["/usr/bin/phai-term", "--root"])] {
             assert!(big(&big_one, "/usr/bin/phai-term"), "{big_one:?}");
         }
         for everyday in [v(&["phai-users"]), v(&["phai-center"]), v(&["phai-roles", "web"]), v(&["phai-files", "--share", "/srv/a"]), v(&["phai-font-manager", "--for-all", "/a.ttf"]), v(&["reboot"]), v(&["poweroff"])] {

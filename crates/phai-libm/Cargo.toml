@@ -1,0 +1,15 @@
+[package]
+name = "phai-libm"
+description = "Pure-Rust no_std math library (ISO C17 Annex F, IEEE 754) for Phai's own libc"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "phai_libm"
+path = "src/lib.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(phai_exports)'] }

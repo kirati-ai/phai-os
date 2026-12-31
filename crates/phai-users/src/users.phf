@@ -6,6 +6,7 @@ format = 1
 name = "Users"
 title = "ผู้ใช้ไผ่ · Phai Users"
 size = [640, 540]
+opens = "own"
 platform = "phai"
 
 [[control]]

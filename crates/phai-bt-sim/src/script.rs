@@ -1,6 +1,6 @@
 //! Scenarios: what a test does, one step a line. The words are split at spaces; "double quotes"
 //! keep spaces in one word (`\"` and `\\` inside them). `$NAME` is replaced by a variable
-//! (`$KB`, `$MOUSE`, `$HCI`, `$SIM`, `$BT`) before the line is split. `#` starts a comment.
+//! (`$KB`, `$MOUSE`, `$SPEAKER`, `$TONE`, `$HCI`, `$SIM`, `$BT`) before the line is split. `#` starts a comment.
 //!
 //! ```text
 //! verbose on|off                 every HCI command in the log, or only the unusual ones
@@ -24,12 +24,15 @@
 //! expect-keys TEXT SECONDS       the input device gave TEXT's keys, in order
 //! move DX DY | click             the mouse moves / clicks its left button
 //! expect-motion SECONDS          the input device gave relative motion
-//! device keyboard|mouse off|on|forget
-//! wait-ready keyboard|mouse SECONDS   the host has the device's channels open / reports on
+//! device keyboard|mouse|speaker off|on|forget|call    call: it connects to the host by itself
+//! wait-ready keyboard|mouse|speaker SECONDS   the host has the device's channels open / reports on
+//! expect-tone HZ SECONDS         the speaker hears a second of a clean tone of HZ, on both sides, nothing lost
+//! expect-rest SECONDS            the host lets the speaker rest (AVDTP Suspend)
 //! sleep SECONDS
 //! echo TEXT...
 //! ```
 
+use crate::controller::Kind;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,8 +53,10 @@ pub enum Step {
     Move { dx: i8, dy: i8 },
     Click,
     ExpectMotion { secs: f64 },
-    Device { mouse: bool, what: DeviceAction },
-    WaitReady { mouse: bool, secs: f64 },
+    Device { which: Kind, what: DeviceAction },
+    WaitReady { which: Kind, secs: f64 },
+    ExpectTone { hz: f64, secs: f64 },
+    ExpectRest { secs: f64 },
     Sleep(f64),
     Echo(String),
 }
@@ -61,6 +66,7 @@ pub enum DeviceAction {
     Off,
     On,
     Forget,
+    Call,
 }
 
 /// The words of a line: split at spaces, quotes keep spaces.
@@ -129,6 +135,15 @@ fn which(w: Option<&String>) -> Result<bool, String> {
     }
 }
 
+fn whose(w: Option<&String>) -> Result<Kind, String> {
+    match w.map(String::as_str) {
+        Some("keyboard") => Ok(Kind::Keyboard),
+        Some("mouse") => Ok(Kind::Mouse),
+        Some("speaker") => Ok(Kind::Speaker),
+        _ => Err("keyboard, mouse or speaker".into()),
+    }
+}
+
 /// One line (variables already replaced). Ok(None): a blank line or a comment.
 pub fn parse_line(line: &str) -> Result<Option<Step>, String> {
     let t = line.trim();
@@ -169,11 +184,14 @@ pub fn parse_line(line: &str) -> Result<Option<Step>, String> {
                 "off" => DeviceAction::Off,
                 "on" => DeviceAction::On,
                 "forget" => DeviceAction::Forget,
-                _ => return Err("device keyboard|mouse off|on|forget".into()),
+                "call" => DeviceAction::Call,
+                _ => return Err("device keyboard|mouse|speaker off|on|forget|call".into()),
             };
-            Step::Device { mouse: which(arg(1))?, what }
+            Step::Device { which: whose(arg(1))?, what }
         }
-        "wait-ready" if w.len() == 3 => Step::WaitReady { mouse: which(arg(1))?, secs: secs(arg(2))? },
+        "wait-ready" if w.len() == 3 => Step::WaitReady { which: whose(arg(1))?, secs: secs(arg(2))? },
+        "expect-tone" if w.len() == 3 => Step::ExpectTone { hz: w[1].parse().map_err(|_| format!("{}: not a number", w[1]))?, secs: secs(arg(2))? },
+        "expect-rest" if w.len() == 2 => Step::ExpectRest { secs: secs(arg(1))? },
         "sleep" if w.len() == 2 => Step::Sleep(secs(arg(1))?),
         "echo" => Step::Echo(rest(1)),
         other => return Err(format!("{other}: not a step, or the wrong number of words")),
@@ -202,5 +220,6 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("reboot", include_str!("../scenarios/reboot.sim")),
     ("forgot", include_str!("../scenarios/forgot.sim")),
     ("unplug", include_str!("../scenarios/unplug.sim")),
+    ("speaker", include_str!("../scenarios/speaker.sim")),
     ("console", include_str!("../scenarios/console.sim")),
 ];

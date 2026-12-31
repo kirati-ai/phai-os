@@ -1,15 +1,17 @@
 //! `phai-bluetooth serve`: the one program that owns Bluetooth, on Linux. It moves bytes
 //! between the kernel and [`Daemon`] and does nothing else: the mgmt control channel, HID's
 //! L2CAP channels (its own, and those devices open to PSM 0x11 and 0x13), /dev/uhid devices,
-//! and the control socket's clients, all in one poll(2). It runs until killed; the kernel
+//! speakers' two channels (PSM 0x19), the sound program of whoever is signed in, and the control socket's clients, all in
+//! one poll(2). It runs until killed; the kernel
 //! destroys the uhid devices when their descriptors close, and a socket file left behind is
 //! taken over at the next start (one that still answers means another owner runs: it stops).
 
+use crate::audio::{self, Io as SoundIo};
 use crate::control;
 use crate::core::Options;
 use crate::daemon::Daemon;
 use crate::hid::{Io, LinkId, LinkKind, UhidId};
-use crate::link::{self, L2cap, PollFd, Uhid, POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLOUT};
+use crate::link::{self, L2cap, PollFd, Seq, Uhid, POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLOUT};
 use crate::mgmt::MAX_PACKET;
 use crate::socket::Socket;
 use crate::{hidp, uhid};
@@ -41,6 +43,14 @@ enum Slot {
     Link(LinkId),
     Uhid(UhidId),
     Client(u32),
+    Speaker(audio::LinkId),
+    SoundListener,
+    Sound,
+}
+
+struct Channel {
+    sock: L2cap,
+    up: bool,
 }
 
 /// Whether a control socket at `path` answers (another owner runs).
@@ -72,7 +82,16 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
         }
     }
 
+    match L2cap::listen(audio::PSM, hidp::BT_SECURITY_MEDIUM) {
+        Ok(s) => hid_listen.push((audio::PSM, s)),
+        Err(e) => eprintln!("phai-bluetooth: PSM 0x{:04x} cannot be listened on ({e}); speakers that come by themselves will not be taken", audio::PSM),
+    }
+    let sound_listener = listen_for_sound();
+
     let mut d = Daemon::new(opts, clock());
+    let mut channels: HashMap<audio::LinkId, Channel> = HashMap::new();
+    let mut sound: Option<Seq> = None;
+    let mut said_dropped = 0;
     let mut links: HashMap<LinkId, Link> = HashMap::new();
     let mut uhids: HashMap<UhidId, Uhid> = HashMap::new();
     let mut clients: HashMap<u32, UnixStream> = HashMap::new();
@@ -90,8 +109,43 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
                 any = true;
                 run_io(io, &mut d, &mut links, &mut uhids, now);
             }
+            while let Some(io) = d.audio.pop_io() {
+                any = true;
+                run_sound_io(io, &mut d, &mut channels, now);
+            }
             if !any {
                 break;
+            }
+        }
+        while let Some(t) = d.audio.pop_tell() {
+            // it reads them at once or it is not there: a few short lines never fill a socket
+            if sound.as_mut().is_some_and(|s| !matches!(s.send(&t), Ok(true))) {
+                sound = None;
+                d.audio.client_close(clock());
+            }
+        }
+        // the speaker's channel is full: the next packet waits until it can be written
+        let mut radio_full = false;
+        while let Some((id, p)) = d.audio.media() {
+            match channels.get_mut(&id).map(|c| c.sock.send(p)) {
+                Some(Ok(true)) => d.audio.sent(),
+                Some(Ok(false)) => {
+                    radio_full = true;
+                    break;
+                }
+                r => {
+                    let why = r.and_then(|r| r.err()).map_or("the channel is gone".into(), |e| e.to_string());
+                    channels.remove(&id);
+                    d.audio.link_closed(id, &why, clock());
+                }
+            }
+        }
+        // sound the radio could not take: said once in ten seconds, not for each packet
+        if clock() >= said_dropped + 10_000 {
+            let n = d.audio.take_dropped();
+            if n > 0 {
+                said_dropped = clock();
+                eprintln!("phai-bluetooth: the radio was behind: {n} packets of sound left out");
             }
         }
         for l in d.take_log() {
@@ -157,6 +211,16 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
         for (id, u) in &uhids {
             add(u.fd(), POLLIN, Slot::Uhid(*id), &mut fds);
         }
+        let full = radio_full.then(|| d.audio.media().map(|m| m.0)).flatten();
+        for (id, c) in &channels {
+            add(c.sock.fd(), if !c.up { POLLOUT } else if full == Some(*id) { POLLIN | POLLOUT } else { POLLIN }, Slot::Speaker(*id), &mut fds);
+        }
+        if let Some(l) = &sound_listener {
+            add(l.fd(), POLLIN, Slot::SoundListener, &mut fds);
+        }
+        if let Some(s) = &sound {
+            add(s.fd(), POLLIN, Slot::Sound, &mut fds);
+        }
         for (id, s) in &clients {
             let out = d.client(*id).is_some_and(|c| c.waiting() > 0);
             add(s.as_raw_fd(), POLLIN | if out { POLLOUT } else { 0 }, Slot::Client(*id), &mut fds);
@@ -207,6 +271,11 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
                     // a burst of connections is taken a few at a time per wake
                     for _ in 0..8 {
                         match l.accept() {
+                            Ok(Some((sock, peer, local))) if psm == audio::PSM => {
+                                if let Some(id) = d.audio.accepted(local, peer, sock.mtu(), now) {
+                                    channels.insert(id, Channel { sock, up: true });
+                                }
+                            }
                             Ok(Some((sock, peer, local))) => {
                                 let kind = if psm == hidp::PSM_CONTROL { LinkKind::Control } else { LinkKind::Interrupt };
                                 if let Some(id) = d.hid.accepted(local, peer, psm, now) {
@@ -261,6 +330,62 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
                         d.hid.link_closed(id, &why, now);
                     }
                 }
+                Slot::Speaker(id) => {
+                    let mut closed: Option<String> = None;
+                    if let Some(c) = channels.get_mut(&id) {
+                        if !c.up {
+                            match c.sock.connect_result() {
+                                Ok(()) if r & (POLLOUT | POLLHUP | POLLERR) != 0 => {
+                                    c.up = true;
+                                    d.audio.link_up(id, c.sock.mtu(), now);
+                                }
+                                Ok(()) => {}
+                                Err(e) => closed = Some(e.to_string()),
+                            }
+                        } else if r & POLLIN != 0 {
+                            for _ in 0..64 {
+                                match c.sock.recv(&mut buf) {
+                                    Ok(Some(n)) => d.audio.link_data(id, &buf[..n], now),
+                                    Ok(None) => break,
+                                    Err(e) => {
+                                        closed = Some(e.to_string());
+                                        break;
+                                    }
+                                }
+                                if !d.audio.has_link(id) {
+                                    break;
+                                }
+                            }
+                        } else if r & (POLLHUP | POLLERR | POLLNVAL) != 0 {
+                            closed = Some(c.sock.connect_result().err().map_or("the channel closed".into(), |e| e.to_string()));
+                        }
+                    }
+                    if let Some(why) = closed {
+                        channels.remove(&id);
+                        d.audio.link_closed(id, &why, now);
+                    }
+                }
+                Slot::SoundListener => {
+                    while let Some(Ok(Some(s))) = sound_listener.as_ref().map(|l| l.accept()) {
+                        // whoever signed in last has the speaker
+                        sound = Some(s);
+                        d.audio.client_open(now);
+                    }
+                }
+                Slot::Sound => {
+                    for _ in 0..64 {
+                        let Some(s) = &mut sound else { break };
+                        let ok = match s.recv(&mut buf) {
+                            Ok(None) => break,
+                            Ok(Some(n)) => d.audio.client_input(&buf[..n], now),
+                            Err(_) => false,
+                        };
+                        if !ok {
+                            sound = None;
+                            d.audio.client_close(now);
+                        }
+                    }
+                }
                 Slot::Uhid(id) => {
                     let mut failed = None;
                     if let Some(u) = uhids.get_mut(&id) {
@@ -311,6 +436,40 @@ pub fn serve(path: &Path, opts: Options) -> Result<(), String> {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Where the sound program of whoever is signed in comes: root and the group `audio`, whose members have the sound card too.
+/// None, said in the log: this machine then has no sound over Bluetooth, and all else works.
+fn listen_for_sound() -> Option<Seq> {
+    let path = Path::new(phai_a2dp::wire::SOCKET);
+    let _ = std::fs::remove_file(path);
+    // 0660 from the start; root's own group until it is given
+    let r = Seq::listen(path, 0o117).and_then(|s| match link::group("audio") {
+        Some(g) => std::os::unix::fs::chown(path, None, Some(g)).map(|()| s),
+        None => Ok(s),
+    });
+    r.map_err(|e| eprintln!("phai-bluetooth: {}: {e}; no sound to speakers", path.display())).ok()
+}
+
+/// One of the speakers' requests carried out; trouble told back.
+fn run_sound_io(io: SoundIo, d: &mut Daemon, channels: &mut HashMap<audio::LinkId, Channel>, now: u64) {
+    match io {
+        SoundIo::Connect { link, local, peer } => match L2cap::connect(local, peer, crate::AddressType::BrEdr, audio::PSM, 0, hidp::BT_SECURITY_MEDIUM) {
+            Ok(sock) => {
+                channels.insert(link, Channel { sock, up: false });
+            }
+            Err(e) => d.audio.link_closed(link, &e.to_string(), now),
+        },
+        SoundIo::Send { link, data } => {
+            if let Some(Err(e)) = channels.get_mut(&link).map(|c| c.sock.send(&data)) {
+                channels.remove(&link);
+                d.audio.link_closed(link, &e.to_string(), now);
+            }
+        }
+        SoundIo::Close { link } => {
+            channels.remove(&link);
         }
     }
 }

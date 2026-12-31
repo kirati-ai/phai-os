@@ -473,6 +473,8 @@ pub struct Bar {
     pub ringed: Vec<String>,
     /// A short accent line under its icon (Caps Lock on, under the A).
     pub under: Vec<String>,
+    /// A small red dot at its icon's upper right: something there is not read yet (Phai Desktop's bell).
+    pub dots: Vec<String>,
     /// Not shown and given no room (no battery, no sound; the installer's bar).
     pub hidden: Vec<String>,
     /// A level, 0 to 1, filled inside the title's icon: the box a battery icon has (Phai's
@@ -621,6 +623,9 @@ pub fn bar_layout(r: Rect, titles: &[BarTitle], bar: &Bar) -> BarPlaces {
 /// Amber: a title that warns (the battery low).
 const WARN: Rgb = (251, 191, 36);
 
+/// Red: something not read yet ([`Bar::dots`]).
+const DOT: Rgb = (239, 68, 68);
+
 /// Draws a menu bar: its titles, the one whose menu is open (`open`, or lit by the program) on a
 /// light pill, the one under the pointer (`lit`, 0 to 1; the tabs after the titles) a fainter
 /// one; a thin line under the bar. A desktop's top bar (`top`, class `menubar top`) lies on
@@ -708,6 +713,12 @@ fn draw_title(p: &mut dyn Painter, place: Rect, title: &BarTitle, t: &Theme, bar
         t.text
     };
     let iy = place.y + (place.h - px) / 2;
+    // `own`: the picture in its own colours, a logo's (`mark-18:own` is the painter's colour icon "mark"); else one colour
+    let own = colour == "own" && !faint && !has(&bar.warn);
+    let draw = |p: &mut dyn Painter, ix: i32| match icon.rsplit_once('-') {
+        Some((name, _)) if own => p.app_icon(name, Rect::new(ix, iy, px, px), t.text),
+        _ => p.icon(icon, ix, iy, icon_col),
+    };
     // a level inside the icon (a battery's), and a line under it (Caps Lock)
     let marks = |p: &mut dyn Painter, ix: i32| {
         if let Some(v) = bar.level(&title.name).filter(|_| !has(&bar.warn)) {
@@ -719,10 +730,13 @@ fn draw_title(p: &mut dyn Painter, place: Rect, title: &BarTitle, t: &Theme, bar
         if has(&bar.under) {
             p.fill(Rect::new(ix + px / 2 - 4, iy + px + 1, 8, 2), Theme::solid(accent));
         }
+        if has(&bar.dots) {
+            p.round(Rect::new(ix + px - 6, iy - 1, 7, 7), 3.5, &mut |_, _, _| Theme::solid(DOT));
+        }
     };
     if title.words.is_empty() {
         let ix = place.x + (place.w - px) / 2;
-        p.icon(icon, ix, iy, icon_col);
+        draw(p, ix);
         marks(p, ix);
         return;
     }
@@ -733,7 +747,7 @@ fn draw_title(p: &mut dyn Painter, place: Rect, title: &BarTitle, t: &Theme, bar
         place.x + (place.w - w) / 2
     } else {
         let left = place.x + (place.w - w - px - 4) / 2;
-        p.icon(icon, left, iy, icon_col);
+        draw(p, left);
         marks(p, left);
         left + px + 4
     };
@@ -1997,12 +2011,15 @@ mod tests {
         words: Vec<(String, i32, Rgb)>,
         fills: Vec<(Rect, u32)>,
         glass: usize,
+        rounds: Vec<Rect>,
     }
     impl Painter for Ink {
         fn fill(&mut self, r: Rect, c: u32) {
             self.fills.push((r, c));
         }
-        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+            self.rounds.push(r);
+        }
         fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {
             self.glass += 1;
         }
@@ -2080,6 +2097,17 @@ mod tests {
         let lang = icon(&ink, "lang-th-16");
         assert!(ink.fills.iter().any(|(f, _)| *f == Rect::new(lang.1 + 4, lang.2 + 17, 8, 2)), "the Caps line");
         assert_eq!(ink.apps.len(), 3, "each tab its program's icon");
+        // a dot at an icon's corner, only on the title that has one, inside the bar at any size of words
+        for k in [1.0, 24.0 / 13.0] {
+            let (mut with, mut without) = (Ink::default(), Ink::default());
+            let b = Bar { text_k: k, ..Bar::default() };
+            draw_bar_with(&mut without, r, &t, "", &th, &|_| 0.0, &b, true);
+            draw_bar_with(&mut with, r, &t, "", &th, &|_| 0.0, &Bar { dots: vec!["sound".into()], ..b }, true);
+            assert_eq!(with.rounds.len(), without.rounds.len() + 1);
+            let at = icon(&with, "sound-16");
+            let dot = with.rounds.iter().find(|x| x.w == 7 && x.h == 7).unwrap();
+            assert!(dot.x > at.1 + 8 && dot.right() <= at.1 + 17 && dot.y >= r.y, "{dot:?} {at:?}");
+        }
         assert_eq!(ink.words.iter().find(|w| w.0 == "หน้าต่าง 2").unwrap().2, th.dim, "minimized: faint");
         s.warn = vec!["battery".into()];
         let mut ink = Ink::default();
@@ -2097,6 +2125,14 @@ mod tests {
         assert_eq!(&b[1..3], &t[1..3]);
         assert_eq!(bar_titles(&set_bar_icon(text, "lang", ""))[4].icon, "");
         assert_eq!(set_bar_icon(text, "nothing", "x"), text);
+        // a logo in its own colours: the painter's colour icon, at the size its name ends in; faint, in one colour as the rest
+        let logo = bar_titles("start | @mark-18:own ไผ่");
+        let mut ink = Ink::default();
+        draw_bar_with(&mut ink, r, &logo, "", &th, &|_| 0.0, &Bar::default(), true);
+        assert_eq!((ink.apps.len(), ink.icons.len()), (1, 0));
+        let mut ink = Ink::default();
+        draw_bar_with(&mut ink, r, &logo, "", &th, &|_| 0.0, &Bar { faint: vec!["start".into()], ..Bar::default() }, true);
+        assert_eq!((ink.apps.len(), icon(&ink, "mark-18").3), (0, th.dim));
         // the bar with nothing said of it draws as before
         let mut a = Ink::default();
         let mut b = Ink::default();

@@ -18,7 +18,7 @@ theme = "desktop.css"
 kind = "picture"
 id = "mark"
 class = "app"
-image = "mark"
+image = "logo"
 bounds = [576, 273, 128, 128]
 anchor = "none"
 
@@ -89,7 +89,7 @@ anchor = "none"
 kind = "picture"
 id = "trouble_mark"
 class = "app"
-image = "mark"
+image = "logo"
 bounds = [388, 257, 32, 32]
 anchor = "none"
 

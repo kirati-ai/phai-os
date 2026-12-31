@@ -13,6 +13,8 @@ windows.Text = Windows programs
 find.Text = Check for updates
 # ติดตั้งอัปเดต
 install.Text = Install updates
+# เริ่มเครื่องใหม่
+restart.Text = Restart
 # หยุด
 stop.Text = Stop
 # ถอนออก

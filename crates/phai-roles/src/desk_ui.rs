@@ -29,6 +29,9 @@ pub static FORM: Form = Form {
     ],
 };
 
+/// It opens at the form's size, not filling the screen (the form's `opens`): the program's `own_size()` gives it.
+pub const OWN_SIZE: bool = true;
+
 /// The languages the form has words in besides its own (Thai): a table beside it each
 /// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.
 pub const LANGUAGES: &[&str] = &["en"];

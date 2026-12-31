@@ -16,11 +16,12 @@ use crate::updates::{self, day, offer, trouble, At, Found, Job, Offer, Said, Wor
 use phai_update::web::Trouble;
 use phai_update::Doing;
 use phai_ui::drawn::Program;
+use phai_sys::own::{files_of, LISTS};
 use phai_surface::{Control, Form, List, Live, Painter, Rect, Row};
 
 /// Phai's own programs: (file, Thai name, what it is), those with a window first. Every program
 /// roles/*.list names is here (a test); ten of them only were until 2026-12-19.
-pub const PROGRAMS: [(&str, &str, &str); 45] = [
+pub const PROGRAMS: [(&str, &str, &str); 46] = [
     ("phai-display", "หน้าจอไผ่ · Phai Display", "หน้าจอ เดสก์ท็อป และหน้าเข้าสู่ระบบ"),
     ("phai-files", "ไฟล์ไผ่ · Phai Files", "เปิดและจัดการไฟล์"),
     ("phai-notes", "สมุดจดไผ่ · Phai Notes", "เขียนและแก้ข้อความ"),
@@ -31,6 +32,7 @@ pub const PROGRAMS: [(&str, &str, &str); 45] = [
     ("phai-font-manager", "ฟอนต์ไผ่ · Phai Fonts", "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"),
     ("phai-help", "คู่มือไผ่ · Phai Guide", "ภาษาไทย อ่านได้ไม่ต้องมีเน็ต"),
     ("phai-center", "ศูนย์โปรแกรมไผ่ · Phai Software", "โปรแกรมในเครื่องและอัปเดต"),
+    ("phai-universal", "ป่าไผ่ · Phai Universal", "โปรแกรมจากทุกค่าย อยู่ในป่าเดียวกัน"),
     ("phai-users", "ผู้ใช้ไผ่ · Phai Users", "คนที่ใช้เครื่องนี้"),
     ("phai-keys", "กุญแจ SSH ไผ่ · Phai SSH Keys", "กุญแจสำหรับเข้าเครื่องอื่น"),
     ("phai-studio", "สตูดิโอไผ่ · Phai Studio", "ออกแบบและสร้างโปรแกรม"),
@@ -39,7 +41,7 @@ pub const PROGRAMS: [(&str, &str, &str); 45] = [
     // on no CD yet (roles/common.list): named for when it comes
     ("phai-browser", "เบราว์เซอร์ไผ่ · Phai Browser", "ดูเว็บ"),
     ("phai-win", "โปรแกรม Windows ไผ่ · Phai Windows Apps", "ติดตั้งและถอนโปรแกรมของ Windows"),
-    ("phai-roles", "บริการเซิร์ฟเวอร์ไผ่ · Phai Server Roles", "หน้าต่างจัดการของแต่ละบริการ"),
+    ("phai-roles", "บริการเซิร์ฟเวอร์ไผ่ · Phai Server Roles", "ตั้งค่าเครือข่าย และหน้าต่างจัดการของแต่ละบริการ"),
     ("phaid", "ตัวดูแลเครื่องไผ่ · Phai Daemon", "ทำงานที่ต้องใช้สิทธิ์ผู้ดูแล"),
     ("phai-smb", "แชร์ไฟล์ไผ่ · Phai File Sharing", "โฟลเดอร์กลางของออฟฟิศ"),
     ("phai-print", "งานพิมพ์ไผ่ · Phai Print", "เครื่องพิมพ์"),
@@ -72,7 +74,7 @@ pub const PROGRAMS: [(&str, &str, &str); 45] = [
 
 /// What opens a program's window: (its file, the desktop's name for it), as phai-display knows its
 /// programs (`shell::SERVER_APPS`, `APPS`, a desktop entry by its id). A program not here has no window.
-const OPENS: [(&str, &str); 16] = [
+const OPENS: [(&str, &str); 17] = [
     ("phai-display", "settings"),
     ("phai-files", "phai-files"),
     ("phai-notes", "phai-notes"),
@@ -82,6 +84,7 @@ const OPENS: [(&str, &str); 16] = [
     ("phai-calc", "phai-calc"),
     ("phai-font-manager", "phai-font-manager"),
     ("phai-help", "phai-help"),
+    ("phai-universal", "phai-universal"),
     ("phai-users", "users"),
     ("phai-studio", "app phai-studio"),
     ("phai-dbstudio", "app phai-dbstudio"),
@@ -113,48 +116,8 @@ const SERVER_OPENS: [(&str, &str); 16] = [
 
 /// What to ask the desktop to open for the program `file` on this edition; None: it has no window.
 pub fn opens(file: &str, server: bool) -> Option<&'static str> {
-    let own: &[(&str, &'static str)] = if server { &SERVER_OPENS } else { &[("phai-keys", "phai-keys")] };
+    let own: &[(&str, &'static str)] = if server { &SERVER_OPENS } else { &[("phai-keys", "phai-keys"), ("phai-roles", "phai-roles net")] };
     own.iter().chain(OPENS.iter()).find(|(f, _)| *f == file).map(|(_, cmd)| *cmd)
-}
-
-/// What the roles install (phai-install's lists, the same files): a program's files are found in them.
-const LISTS: [&str; 3] = [include_str!("../../../roles/common.list"), include_str!("../../../roles/server.list"), include_str!("../../../roles/desktop.list")];
-
-/// Files a program has that its name does not say: (program, paths).
-const MORE_FILES: [(&str, &[&str]); 7] = [
-    ("phai-sound", &["/usr/share/sounds/phai"]),
-    // the family's programs that no list names since 2026-12-23: where their own installers put them
-    ("cargo", &["/usr/local/share/phai-crates", "/usr/share/phai"]),
-    ("phai-studio", &["/opt/phai-studio", "/usr/share/applications/phai-studio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-studio.png"]),
-    ("phs", &["/usr/local/share/phs"]),
-    ("phai-win", &["/usr/share/applications/phai-exe.desktop"]),
-    ("phai-dbstudio", &["/usr/share/applications/phai-dbstudio.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-dbstudio.png"]),
-    ("phai-desk", &["/usr/bin/phai-desk-agent", "/usr/share/applications/phai-desk.desktop", "/usr/share/icons/hicolor/256x256/apps/phai-desk.png"]),
-];
-
-/// Every path the roles install for the program `file`: its own (the file, folder, desktop entry, icon,
-/// licences: a last part named as the program, before any `.`), not under /etc (settings are the machine's),
-/// and those [`MORE_FILES`] names. `phai`, the command, is its file alone (/usr/share/phai is cargo's).
-pub fn files_of(file: &str) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
-    for l in LISTS.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| l.starts_with('/') && !l.starts_with("/etc/")) {
-        let last = l.rsplit('/').next().unwrap_or("");
-        let stem = last.split('.').next().unwrap_or("");
-        let own = if file == "phai" { l == "/usr/local/bin/phai" } else { stem == file };
-        if own && !v.iter().any(|p| p == l) {
-            v.push(l.to_string());
-        }
-    }
-    for (p, more) in MORE_FILES {
-        if p == file {
-            v.extend(more.iter().map(|m| m.to_string()));
-        }
-    }
-    let bin = format!("/usr/local/bin/{file}");
-    if !v.contains(&bin) {
-        v.push(bin);
-    }
-    v
 }
 
 /// The bytes of a file or of everything under a folder (links not followed).
@@ -434,7 +397,7 @@ impl Center {
         let on_updates = self.page == 1;
         let working = self.work != Work::Idle;
         let on_windows = self.page == 2;
-        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("remove", on_windows && self.chosen.is_some()), ("windows", self.has_windows), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0), ("open", self.page == 0 && self.picked().is_some_and(|p| p.1.is_some())), ("open_note", self.page == 0)] {
+        for (id, show) in [("now", on_updates), ("state", on_updates), ("detail", on_updates), ("news", on_updates && self.offer.is_some()), ("doing", on_updates && working), ("bar", on_updates && working), ("stop", on_updates && matches!(self.work, Work::Fetching(..))), ("find", on_updates && !working), ("install", on_updates && !working && self.offer.is_some()), ("restart", on_updates && !working && self.offer.is_none() && self.installed.is_some()), ("remove", on_windows && self.chosen.is_some()), ("windows", self.has_windows), ("winlist", on_windows && !self.windows.is_empty()), ("ours", self.page == 0), ("open", self.page == 0 && self.picked().is_some_and(|p| p.1.is_some())), ("open_note", self.page == 0)] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -588,6 +551,13 @@ impl CenterEvents for Center {
             At::Web(..) => Work::Fetching(0, o.size),
         };
         self.begin(first, updates::install(o));
+    }
+
+    /// The desktop's own question comes up (ศูนย์โปรแกรม restarts nothing itself).
+    fn restart(&mut self, _sender: &Control) {
+        if phai_ui::drawn::ask_owner_answered(&["restart"]).is_err() {
+            self.live.set_text("detail", "สั่งจากตรงนี้ไม่ได้ เลือกเริ่มเครื่องใหม่จากเมนูไผ่");
+        }
     }
 
     fn stop(&mut self, _sender: &Control) {
@@ -762,7 +732,7 @@ mod tests {
         for own in ["phai-studio", "phai-dbstudio", "phai-desk", "phai-sql-server", "phai-desk-relay", "phs", "phai-win", "cargo"] {
             assert!(!has(&server, own) && !has(&desktop, own), "{own}: people install it themselves (docs/decisions.md 2026-12-23)");
         }
-        assert!(has(&server, "phai-roles") && !has(&desktop, "phai-roles"));
+        assert!(has(&server, "phai-roles") && has(&desktop, "phai-roles"));
         assert!(!has(&server, "phai-browser") && !has(&desktop, "phai-browser"), "on no CD yet");
         assert!(server.len() >= 10 && desktop.len() >= 10, "{} {}", server.len(), desktop.len());
     }
@@ -992,8 +962,10 @@ mod tests {
         assert!(c.live().hidden.contains("stop") && c.live().hidden.contains("install"));
         c.heard(Said::Ended(Err("x".into())));
         assert!(!c.live().hidden.contains("install"), "may be tried again");
+        assert!(c.live().hidden.contains("restart"), "nothing was put in: nothing to restart for");
         c.heard(Said::Ended(Ok("0.4.0".into())));
         assert!(c.live().hidden.contains("install") && c.live().text["detail"].contains("เริ่มเครื่องใหม่"));
+        assert!(!c.live().hidden.contains("restart"), "the button for what the words say");
         c.heard(Said::Looked(Vec::new(), Ok((site.clone(), list(&["0.4.0"])))));
         assert!(c.offer.is_none(), "not offered again before the restart");
         // no network and nothing in hand: said, nothing offered; a machine at the newest: said

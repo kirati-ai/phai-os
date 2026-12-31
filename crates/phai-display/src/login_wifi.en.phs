@@ -1,0 +1,17 @@
+# LoginWifi (เลือก Wi-Fi) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# เลือก Wi-Fi
+form.Title = Choose Wi-Fi
+# เลือก Wi-Fi
+title.Text = Choose Wi-Fi
+# ไม่พบเครือข่าย Wi-Fi
+nets.Text = No Wi-Fi network found
+# รหัสผ่าน Wi-Fi
+pass.Text = Wi-Fi password
+# เชื่อมต่อ
+join.Text = Connect
+# เปิด Wi-Fi
+power.Text = Turn Wi-Fi on
+# ปิด
+close.Text = Close

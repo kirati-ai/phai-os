@@ -100,7 +100,8 @@ impl Node {
     }
 }
 
-fn parse(b: &[u8], cap: usize, blocks: u64) -> Result<Node> {
+/// A tree block's header: how many entries it has, may have, and how deep it is.
+fn head(b: &[u8], cap: usize) -> Result<(usize, u16, u16)> {
     if g16(b, 0) != MAGIC {
         return Err(Error::Corrupt("extent header magic"));
     }
@@ -110,38 +111,98 @@ fn parse(b: &[u8], cap: usize, blocks: u64) -> Result<Node> {
     if max as usize > cap || n > max as usize || depth > MAX_DEPTH || 12 + 12 * max as usize > b.len() {
         return Err(Error::Corrupt("extent header counts"));
     }
-    let mut node = Node { depth, max, ext: Vec::new(), idx: Vec::new() };
+    Ok((n, max, depth))
+}
+
+/// The first logical block of entry `i`, of a leaf or of an index block.
+fn key_at(b: &[u8], i: usize) -> u32 {
+    g32(b, 12 + 12 * i)
+}
+
+/// Entry `i` of a leaf, inside the file system.
+fn ext_at(b: &[u8], i: usize, blocks: u64) -> Result<Ext> {
+    let o = 12 + 12 * i;
+    let raw = g16(b, o + 4) as u32;
+    let (len, unwritten) = if raw > MAX_LEN { (raw - MAX_LEN, true) } else { (raw, false) };
+    let p = (g16(b, o + 6) as u64) << 32 | g32(b, o + 8) as u64;
+    let e = Ext { l: g32(b, o), len, p, unwritten };
+    if len == 0 || p == 0 || p.checked_add(len as u64).is_none_or(|x| x > blocks) || e.end() > 1u64 << 32 {
+        return Err(Error::Corrupt("extent points outside the file system"));
+    }
+    Ok(e)
+}
+
+/// The block entry `i` of an index block leads to, inside the file system.
+fn child_at(b: &[u8], i: usize, blocks: u64) -> Result<u64> {
+    let o = 12 + 12 * i;
+    let child = g32(b, o + 4) as u64 | (g16(b, o + 8) as u64) << 32;
+    if child == 0 || child >= blocks {
+        return Err(Error::Corrupt("extent index points outside the file system"));
+    }
+    Ok(child)
+}
+
+/// Every one of the `n` entries, each checked and in order: a leaf's to `ext`, an index block's to `idx`.
+fn entries(b: &[u8], n: usize, depth: u16, blocks: u64, mut ext: impl FnMut(Ext), mut idx: impl FnMut(u32, u64)) -> Result<()> {
     let mut prev_end = 0u64;
     for i in 0..n {
-        let o = 12 + 12 * i;
+        let l = key_at(b, i);
         if depth == 0 {
-            let l = g32(b, o);
-            let raw = g16(b, o + 4) as u32;
-            let (len, unwritten) = if raw > MAX_LEN { (raw - MAX_LEN, true) } else { (raw, false) };
-            let p = (g16(b, o + 6) as u64) << 32 | g32(b, o + 8) as u64;
-            let e = Ext { l, len, p, unwritten };
-            if len == 0 || p == 0 || p.checked_add(len as u64).is_none_or(|x| x > blocks) || e.end() > 1u64 << 32 {
-                return Err(Error::Corrupt("extent points outside the file system"));
-            }
+            let e = ext_at(b, i, blocks)?;
             if (l as u64) < prev_end {
                 return Err(Error::Corrupt("extents out of order"));
             }
             prev_end = e.end();
-            node.ext.push(e);
+            ext(e);
         } else {
-            let l = g32(b, o);
-            let child = g32(b, o + 4) as u64 | (g16(b, o + 8) as u64) << 32;
-            if child == 0 || child >= blocks {
-                return Err(Error::Corrupt("extent index points outside the file system"));
-            }
+            let child = child_at(b, i, blocks)?;
             if i > 0 && (l as u64) < prev_end {
                 return Err(Error::Corrupt("extent index out of order"));
             }
             prev_end = l as u64 + 1;
-            node.idx.push((l, child));
+            idx(l, child);
         }
     }
-    Ok(node)
+    Ok(())
+}
+
+fn parse(b: &[u8], cap: usize, blocks: u64) -> Result<Node> {
+    let (n, max, depth) = head(b, cap)?;
+    let (mut ext, mut idx) = (Vec::new(), Vec::new());
+    entries(b, n, depth, blocks, |e| ext.push(e), |l, child| idx.push((l, child)))?;
+    Ok(Node { depth, max, ext, idx })
+}
+
+/// What one block of a tree says of a logical block.
+enum Found {
+    Run(Ext),
+    /// Not mapped before this logical block.
+    Before(u32),
+    /// Not mapped to the end of what this block is asked for.
+    End,
+    /// In this block of the tree; its next neighbour begins at `next`.
+    Below { child: u64, next: Option<u32> },
+}
+
+/// Logical block `l` among the `n` entries of a tree block ([`entries`] found them in order), nothing copied out of it.
+fn find(b: &[u8], n: usize, depth: u16, blocks: u64, l: u32) -> Result<Found> {
+    // How many begin at `l` or before it.
+    let (mut k, mut end) = (0, n);
+    while k < end {
+        let mid = (k + end) / 2;
+        if key_at(b, mid) <= l { k = mid + 1 } else { end = mid }
+    }
+    let next = (k < n).then(|| key_at(b, k));
+    if k > 0 {
+        if depth > 0 {
+            return Ok(Found::Below { child: child_at(b, k - 1, blocks)?, next });
+        }
+        let e = ext_at(b, k - 1, blocks)?;
+        if (l as u64) < e.end() {
+            return Ok(Found::Run(e));
+        }
+    }
+    Ok(next.map_or(Found::End, Found::Before))
 }
 
 fn encode(node: &Node, b: &mut [u8]) {
@@ -216,6 +277,39 @@ impl<D: BlockDevice> Fs<D> {
         Ok(n)
     }
 
+    /// Logical block `l` in the tree block `blk` of the inode. Its checksum and its entries are looked at once for the bytes
+    /// held (the cache's mark, which a change of them takes off), not at every read of the file.
+    fn node_find(&mut self, i: &Inode, blk: u64, depth: u16, l: u32) -> Result<Found> {
+        let (cap, blocks, meta) = (self.block_cap(), self.sb.blocks, self.sb.meta_csum());
+        self.may_have(i, blk, 1)?;
+        if blk >= blocks {
+            return Err(Error::Corrupt("block number outside the file system"));
+        }
+        // The seed is this inode's of this generation: another's tree that names the block is looked at itself. The journal's
+        // may lead anywhere, to an inode table too, whose marks mean something else.
+        let seed = i.csum_seed(self.sb.seed);
+        let mark = (i.ino != self.sb.journal_ino).then_some(1 << 63 | u64::from(seed));
+        let (b, good) = self.cache.get_marked(&mut self.dev, blk)?;
+        let (n, max, deep) = head(b, cap)?;
+        let known = mark == Some(*good);
+        if !known {
+            entries(b, n, deep, blocks, |_| (), |_, _| ())?;
+        }
+        if deep != depth {
+            return Err(Error::Corrupt("extent tree depth"));
+        }
+        if !known {
+            let t = 12 + 12 * max as usize;
+            if meta && (t + 4 > b.len() || crc32c(seed, &b[..t]) != g32(b, t)) {
+                return Err(Error::Corrupt("extent block checksum"));
+            }
+            if let Some(m) = mark {
+                *good = m;
+            }
+        }
+        find(b, n, depth, blocks, l)
+    }
+
     fn node_write(&mut self, i: &mut Inode, blk: Option<u64>, n: &Node) -> Result<()> {
         match blk {
             None => encode(n, i.i_block_mut()),
@@ -242,36 +336,27 @@ impl<D: BlockDevice> Fs<D> {
             }
             return Err(BLOCK_MAPPED);
         }
-        let mut node = self.root(i)?;
-        let mut upper: u64 = 1 << 32;
-        let l64 = l as u64;
-        for _ in 0..=MAX_DEPTH {
-            if node.depth == 0 {
-                for e in &node.ext {
-                    if l < e.l {
-                        return Ok(Map::Hole { len: e.l as u64 - l64 });
-                    }
-                    if l64 < e.end() {
-                        self.may_have(i, e.p, e.len as u64)?;
-                        return Ok(Map::Mapped { p: e.p + (l - e.l) as u64, len: e.end() - l64, unwritten: e.unwritten });
-                    }
+        let (b, blocks) = (i.i_block(), self.sb.blocks);
+        let (n, _, mut depth) = head(b, ROOT_CAP)?;
+        entries(b, n, depth, blocks, |_| (), |_, _| ())?;
+        let mut found = find(b, n, depth, blocks, l)?;
+        let (mut upper, l64) = (1u64 << 32, l as u64);
+        // Each block below is one less deep than the one above it, so this ends.
+        loop {
+            found = match found {
+                Found::Run(e) => {
+                    self.may_have(i, e.p, e.len as u64)?;
+                    return Ok(Map::Mapped { p: e.p + (l - e.l) as u64, len: e.end() - l64, unwritten: e.unwritten });
                 }
-                return Ok(Map::Hole { len: upper.saturating_sub(l64).max(1) });
-            }
-            let k = node.idx.partition_point(|x| x.0 <= l);
-            if k == 0 {
-                return Ok(match node.idx.first() {
-                    Some(x) => Map::Hole { len: x.0 as u64 - l64 },
-                    None => Map::Hole { len: upper.saturating_sub(l64).max(1) },
-                });
-            }
-            if let Some(nx) = node.idx.get(k) {
-                upper = upper.min(nx.0 as u64);
-            }
-            let child = node.idx[k - 1].1;
-            node = self.node_read(i, child, node.depth - 1)?;
+                Found::Before(next) => return Ok(Map::Hole { len: next as u64 - l64 }),
+                Found::End => return Ok(Map::Hole { len: upper.saturating_sub(l64).max(1) }),
+                Found::Below { child, next } => {
+                    upper = next.map_or(upper, |x| upper.min(x as u64));
+                    depth -= 1;
+                    self.node_find(i, child, depth, l)?
+                }
+            };
         }
-        Err(Error::Corrupt("extent tree too deep"))
     }
 
     /// Every extent of the inode in order, and every tree block. A block met twice, keys outside their
@@ -602,3 +687,48 @@ pub(crate) fn may_drop(i: &Inode) -> Result<()> {
 
 /// What is said of a file from before extents.
 pub(crate) const BLOCK_MAPPED: Error = Error::Unsupported("a block-mapped file (no extents)");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `find` says of every logical block what going through the list of entries one by one says.
+    #[test]
+    fn a_block_is_found_as_by_going_through_them_all() {
+        let mut seed = 7u32;
+        let mut below = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        let blocks = 1 << 40;
+        for n in [0usize, 1, 2, 3, 4, 5, 17, 84, 340] {
+            let mut b = alloc::vec![0u8; 12 + 12 * 340];
+            let (mut ext, mut idx, mut at) = (Vec::new(), Vec::new(), below(3));
+            for _ in 0..n {
+                let len = 1 + below(4);
+                ext.push(Ext { l: at, len, p: 1 + below(1 << 15) as u64 * 77, unwritten: below(2) == 0 });
+                idx.push((at, 1 + below(1 << 15) as u64));
+                at += len + below(3);
+            }
+            for depth in [0, 2] {
+                encode(&Node { depth, max: 340, ext: ext.clone(), idx: idx.clone() }, &mut b);
+                let (m, _, d) = head(&b, 340).unwrap();
+                assert_eq!((m, d), (n, depth));
+                entries(&b, n, depth, blocks, |_| (), |_, _| ()).unwrap();
+                for l in (0..at + 5).chain([u32::MAX]) {
+                    let next = ext.iter().map(|e| e.l).find(|&x| x > l);
+                    let said = match find(&b, n, depth, blocks, l).unwrap() {
+                        Found::Run(e) => (Some(e), None, None),
+                        Found::Before(x) => (None, None, Some(x)),
+                        Found::End => (None, None, None),
+                        Found::Below { child, next } => (None, Some(child), next),
+                    };
+                    let run = ext.iter().copied().find(|e| e.l <= l && (l as u64) < e.end());
+                    let child = idx.iter().rev().find(|x| x.0 <= l).map(|x| x.1);
+                    let want = if depth == 0 { (run, None, if run.is_some() { None } else { next }) } else { (None, child, next) };
+                    assert_eq!(said, want, "{n} entries, depth {depth}, block {l}");
+                }
+            }
+        }
+    }
+}

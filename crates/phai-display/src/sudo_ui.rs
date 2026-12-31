@@ -17,6 +17,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "line", text: "ใส่รหัสผ่านของ รุ่ง เพื่อเปิดเทอร์มินัลผู้ดูแล", bounds: [56, 46, 360, 20], anchor: 7, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "warn", text: "สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้", bounds: [56, 68, 360, 18], anchor: 7, class: "warning", image: "", font_size: 9, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "password", text: "", bounds: [24, 104, 392, 34], anchor: 7, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "code", text: "เลข 6 หลัก", bounds: [24, 104, 392, 34], anchor: 7, class: "start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "note", text: "รหัสผ่านไม่ถูกต้อง", bounds: [24, 144, 392, 20], anchor: 7, class: "danger", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "cancel", text: "ยกเลิก", bounds: [24, 188, 120, 34], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "ok", text: "ตกลง", bounds: [296, 188, 120, 34], anchor: 12, class: "primary", image: "", font_size: 0, bold: false, on_click: "" },
@@ -30,6 +31,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("cancel.Text", "Cancel"),
+    ("code.Text", "6 digits"),
     ("form.Title", "Confirm the owner"),
     ("line.Text", "Type the password of Rung to open the admin terminal"),
     ("note.Text", "Wrong password"),

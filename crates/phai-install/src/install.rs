@@ -469,6 +469,8 @@ pub enum Step {
     Run(Vec<String>),
     /// A file written with this text (path under the target).
     Write(String, String),
+    /// [`Step::Write`], the file root's alone from its first byte (0600).
+    Secret(String, String),
     /// A directory made (path under the target).
     Dir(String),
     /// The live system's files copied in (paths from `/`).
@@ -542,6 +544,10 @@ pub fn thai(name: &str) -> Option<&'static str> {
     Some(match name {
         "Getting the installer's tools from the CD" => "เตรียมเครื่องมือจากแผ่น",
         "Letting go of anything on the disk" => "ปล่อยดิสก์ให้ว่าง",
+        "Finding the system on the disk" => "หาระบบเดิมบนดิสก์",
+        "Checking the files on the disk" => "ตรวจไฟล์เดิมบนดิสก์",
+        "Making room beside the old system" => "เตรียมที่ข้างระบบเดิม",
+        "Bringing the people and their settings over" => "ย้ายบัญชีและการตั้งค่ามา",
         "Writing the partition table" => "เขียนตารางแบ่งดิสก์",
         "Telling the kernel about it" => "แจ้งระบบเรื่องดิสก์ใหม่",
         "Making the boot file system (FAT32)" => "สร้างพื้นที่บูต",
@@ -629,6 +635,9 @@ pub fn part(name: &str) -> Option<usize> {
     Some(match name {
         "Getting the installer's tools from the CD"
         | "Letting go of anything on the disk"
+        | "Finding the system on the disk"
+        | "Checking the files on the disk"
+        | "Making room beside the old system"
         | "Writing the partition table"
         | "Telling the kernel about it"
         | "Making the boot file system (FAT32)"
@@ -636,7 +645,7 @@ pub fn part(name: &str) -> Option<usize> {
         | "Making the swap (for hibernate)"
         | "Mounting them" => 1,
         "Getting the package keys ready" | "Installing the system from the CD" | "Copying Phai's own files and settings" | "Making Phai's initramfs" => 2,
-        "Making the person's own account" | "Naming the machine and setting its time zone" | "Writing the file system table" | "Turning on the services" | "Letting the given key log in as root" => 3,
+        "Making the person's own account" | "Bringing the people and their settings over" | "Naming the machine and setting its time zone" | "Writing the file system table" | "Turning on the services" | "Letting the given key log in as root" => 3,
         "Installing the BIOS boot loader (syslinux)" | "Letting UEFI machines start the kernel straight from the disk" | "Marking the system as installed" | "Writing everything to the disk" => 4,
         _ => return None,
     })
@@ -786,6 +795,8 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         // nor are the programs opened, pinned and the theme worn while trying it (ลองใช้ก่อน): the CD's dock came
         // along with ติดตั้งไผ่ on it (2026-12-23). The language, the keyboard and the sizes chosen for the screen stay.
         ("", run(&["sh", "-c", &format!("f={t}/etc/phai/desktop.conf; [ ! -f \"$f\" ] || sed -i -e '/^dock *=/d' -e '/^installed *=/d' -e '/^theme *=/d' \"$f\"")])),
+        // the Wi-Fi network joined in the installer, its password for root alone, so the new machine is on it from its first start
+        ("", run(&["sh", "-c", &format!("cd /var/lib/iwd 2>/dev/null || exit 0; mkdir -p {t}/var/lib/iwd && chmod 700 {t}/var/lib/iwd; for f in *.psk *.open; do [ ! -f \"$f\" ] || install -m 600 \"$f\" {t}/var/lib/iwd/ || exit 1; done")])),
         // the role's name, which every program reads (VARIANT_ID): written, not copied from the CD
         ("", Step::Write("/etc/phai-release".into(), edition.release(version))),
     ]);
@@ -805,6 +816,13 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         }
         if let Some(h) = &u.password {
             s.push(("", Step::Password(u.name.clone(), h.clone())));
+        }
+        // the second key set up in the installer: the phone, and the recovery codes' tags (phai-second)
+        if let Some((secret, used)) = &u.phone {
+            s.push(("", Step::Secret("/etc/phai/two-step".into(), phai_second::phone_line(&u.name, secret, *used))));
+        }
+        if let Some(k) = &u.spares {
+            s.push(("", Step::Secret("/etc/phai/recovery".into(), phai_second::spare_line(&u.name, k))));
         }
         // the Desktop starts programs as this person (phai-display)
         s.push(("", Step::Write("/etc/phai/desktop-user".into(), format!("{}\n", u.name))));
@@ -1285,6 +1303,15 @@ erase = yes
         let wheel = at(&|x| matches!(x, Step::Run(v) if v.join(" ") == format!("chroot {TARGET} addgroup rung wheel")));
         let pw = at(&|x| *x == Step::Password("rung".into(), h.into()));
         let named = at(&|x| *x == Step::Write("/etc/phai/desktop-user".into(), "rung\n".into()));
+        // no second key given: none written; given: both files, root's alone
+        assert!(!s.iter().any(|(_, x)| matches!(x, Step::Secret(..))));
+        let mut two = a.clone();
+        if let Some(u) = &mut two.user {
+            (u.phone, u.spares) = (Some((vec![7; 20], 5)), Some(phai_second::spare::Spares { salt: [3; 16], tags: vec![vec![1; 32]] }));
+        }
+        let secrets: Vec<(String, String)> = steps_for(Arch::X86_64, Edition::Server, &two, "0.1.0", &[], 1).into_iter().filter_map(|(_, x)| if let Step::Secret(p, t) = x { Some((p, t)) } else { None }).collect();
+        assert_eq!(secrets.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/etc/phai/two-step", "/etc/phai/recovery"]);
+        assert!(secrets.iter().all(|(_, t)| t.starts_with("rung\t") && t.ends_with('\n')), "{secrets:?}");
         assert!(copy < add && add < wheel && wheel < pw && pw < named);
         let shadow = "root:*:20000:0:::::\nrung:!:20425:0:99999:7:::\nnobody:!::0:::::\n";
         assert_eq!(shadow_with(shadow, "rung", h).unwrap(), format!("root:*:20000:0:::::\nrung:{h}:20425:0:99999:7:::\nnobody:!::0:::::\n"));

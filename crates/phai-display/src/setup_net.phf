@@ -1,0 +1,173 @@
+# The installer's page 2 of 4: the network, a cable that is in already or a Wi-Fi network to choose, or skipped (nothing in the
+# install needs the internet). What is joined here is remembered by the installed system. setup.rs fills it.
+format = 1
+
+[form]
+name = "SetupNet"
+title = "ติดตั้งระบบปฏิบัติการไผ่"
+size = [640, 450]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+font_size = 10
+bounds = [48, 16, 64, 24]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+class = "center"
+font_size = 10
+bold = true
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center dim"
+font_size = 10
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick1"
+class = "success"
+image = "yes-16"
+bounds = [28, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ต่อเครือข่าย"
+font_size = 15
+bold = true
+bounds = [24, 48, 510, 30]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "ข้ามได้ ติดตั้งโดยไม่มีอินเทอร์เน็ตก็ได้"
+class = "dim"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "note"
+text = ""
+class = "warning"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "list"
+id = "nets"
+text = "กำลังค้นหาเครือข่าย…"
+bounds = [24, 112, 592, 178]
+anchor = "all"
+
+[[control]]
+kind = "label"
+id = "pass_label"
+text = "รหัสผ่าน Wi-Fi"
+class = "dim secondary"
+font_size = 11
+bounds = [24, 311, 140, 20]
+anchor = "left bottom"
+
+[[control]]
+kind = "edit"
+id = "pass"
+text = "รหัสของเครือข่ายที่เลือก"
+class = "password"
+bounds = [170, 304, 446, 34]
+anchor = "left right bottom"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+font_size = 11
+bounds = [24, 350, 592, 24]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "back"
+text = "ย้อนกลับ"
+bounds = [20, 396, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "scan"
+text = "หาใหม่"
+bounds = [152, 396, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "skip"
+text = "ข้าม"
+bounds = [324, 396, 120, 34]
+anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "join"
+text = "ต่อแล้วไปต่อ"
+class = "primary"
+bounds = [456, 396, 164, 34]
+anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "power"
+text = "เปิด Wi-Fi"
+class = "primary"
+bounds = [456, 396, 164, 34]
+anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "next"
+text = "ถัดไป"
+class = "primary"
+bounds = [456, 396, 164, 34]
+anchor = "right bottom"

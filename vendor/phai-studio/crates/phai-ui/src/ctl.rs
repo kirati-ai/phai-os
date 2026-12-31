@@ -2196,7 +2196,7 @@ mod tests {
         assert_eq!(chosen.border_width, Some(2));
         // tinted in its intent's colour (the theme's --intent-tint), not the plain card's surface
         let tint = chosen.background.expect("a tint");
-        assert!(Some(tint) != plain_card.background && tint.g > tint.r, "tinted: {tint:?}");
+        assert!(Some(tint) != plain_card.background && tint.r > tint.b, "tinted: {tint:?}");
         card.set_class("card");
         assert_eq!(style().border_color, plain_card.border_color, "given back its own");
         unsafe {

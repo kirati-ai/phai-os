@@ -234,13 +234,31 @@ fn other_confs_people_write() {
 }
 
 #[test]
-fn forwarding_and_nat_are_refused_whole() {
+fn forwarding_and_nat_are_one_rule_an_interface() {
     let text = "tcp 22 ssh\nforward phai-vpn0\nmasquerade phai-vpn0\n";
     let rs = Ruleset::with_links(&conf::parse(text).unwrap(), &conf::links(text).unwrap());
-    assert!(phai_kernel::set(&rs).is_err(), "the VPN role's forward and NAT chains are not in Phai's kernel");
+    let through = |rs: &Ruleset| -> Vec<_> {
+        phai_kernel::set(rs).unwrap().rules.iter().filter(|r| r.dir == phai_filter::Dir::Forward).map(|r| (r.iface, r.action)).collect()
+    };
+    let vpn = phai_filter::rules::ifname(b"phai-vpn0");
+    assert_eq!(through(&rs), [(vpn, phai_filter::Action::Masquerade)]);
+    let set = phai_kernel::set(&rs).unwrap();
+    assert_eq!(door::decode(&door::encode(&set)).unwrap(), set, "and the door takes it");
+    // A chain that says more than the two lines can: refused whole.
+    let mut odd = rs.clone();
+    odd.forward[3].matches.push(phai_fw::Match::L4proto(TCP));
+    assert!(phai_kernel::set(&odd).is_err());
+    let mut odd = rs.clone();
+    odd.nat[0].matches.pop();
+    assert!(phai_kernel::set(&odd).is_err());
+    let mut odd = rs.clone();
+    odd.forward.remove(0);
+    assert!(phai_kernel::set(&odd).is_err(), "the MSS not clamped");
+    let only_nat = Ruleset::with_links(&[], &conf::links("masquerade phai-vpn0\n").unwrap());
+    assert_eq!(through(&only_nat), []);
     let only_forward = "forward phai-vpn0\n";
     let rs = Ruleset::with_links(&[], &conf::links(only_forward).unwrap());
-    assert!(phai_kernel::set(&rs).is_err());
+    assert_eq!(through(&rs), [(vpn, phai_filter::Action::Accept)]);
 }
 
 #[test]

@@ -71,44 +71,21 @@ impl Scales {
     }
 }
 
-/// Scaling of a residual 4x4 block (8.5.12.1); the DC is left as it is when `keep_dc` (Intra_16x16
-/// luma and chroma, whose DC was scaled with its own transform).
-pub fn scale4(c: &mut [i32; 16], ls: &[i32; 16], qp: i32, keep_dc: bool) {
-    let start = keep_dc as usize;
-    if qp >= 24 {
-        let sh = qp / 6 - 4;
-        for k in start..16 {
-            if c[k] != 0 {
-                c[k] = lim((c[k] as i64 * ls[k] as i64) << sh);
-            }
-        }
-    } else {
-        let sh = 4 - qp / 6;
-        let add = 1 << (3 - qp / 6);
-        for k in start..16 {
-            if c[k] != 0 {
-                c[k] = lim((c[k] as i64 * ls[k] as i64 + add) >> sh);
-            }
-        }
-    }
+/// Scaling of a level of a residual 4x4 block (8.5.12.1), or of an 8x8 one (8.5.13.1), by its LevelScale.
+#[inline(always)]
+pub fn scaled(level: i32, ls: i32, qp: i32, eight: bool) -> i32 {
+    let v = level as i64 * ls as i64;
+    let sh = qp / 6 - if eight { 6 } else { 4 };
+    lim(if sh >= 0 { v << sh } else { (v + (1 << (-sh - 1))) >> -sh })
 }
 
-/// Scaling of a residual 8x8 block (8.5.13.1).
-pub fn scale8(c: &mut [i32; 64], ls: &[i32; 64], qp: i32) {
-    if qp >= 36 {
-        let sh = qp / 6 - 6;
-        for k in 0..64 {
-            if c[k] != 0 {
-                c[k] = lim((c[k] as i64 * ls[k] as i64) << sh);
-            }
-        }
-    } else {
-        let sh = 6 - qp / 6;
-        let add = 1 << (5 - qp / 6);
-        for k in 0..64 {
-            if c[k] != 0 {
-                c[k] = lim((c[k] as i64 * ls[k] as i64 + add) >> sh);
-            }
+/// Adds a residual block of n x n samples whose coefficients are all 0 but the first: both transforms (8.5.12.2,
+/// 8.5.13.2) give (c + 32) >> 6 everywhere.
+pub fn add_dc(d: &mut [u16], stride: usize, n: usize, c: i32, max: i32) {
+    let v = (c + 32) >> 6;
+    for row in d.chunks_mut(stride).take(n) {
+        for d in &mut row[..n] {
+            *d = (*d as i32 + v).clamp(0, max) as u16;
         }
     }
 }

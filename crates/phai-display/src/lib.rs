@@ -5,11 +5,15 @@
 pub mod account;
 pub mod bamboo;
 pub mod lake;
+/// The same picture on a second screen of another size.
+pub mod mirror;
 pub mod scenes;
 pub mod behind;
 pub mod boot;
 pub mod bt;
 pub mod xwayland;
+/// A desktop over two screens.
+pub mod wide;
 pub mod boot_ui;
 pub mod canvas;
 pub mod control_panel;
@@ -22,7 +26,10 @@ pub mod dock_ui;
 pub mod drives;
 pub mod login;
 pub mod login_ui;
+pub mod login_wifi;
+pub mod login_wifi_ui;
 pub mod notice;
+pub mod order;
 pub mod notice_ui;
 pub mod update_card;
 pub mod update_card_ui;
@@ -33,12 +40,21 @@ pub mod secure_ui;
 pub mod phai_menu;
 pub mod gtk_look;
 pub mod personalize;
+pub mod places;
+pub mod hover;
 pub mod installed;
 pub mod power;
 pub mod programs;
 pub mod programs_ui;
+pub mod bell;
+pub mod bell_day;
+pub mod bell_day_ui;
+pub mod bell_row;
+pub mod bell_row_ui;
+pub mod bell_ui;
 pub mod quick;
 pub mod quick_ui;
+pub mod removing;
 pub mod server;
 pub mod server_manager;
 pub mod server_manager_ui;
@@ -55,11 +71,22 @@ pub mod setup_disk;
 pub mod setup_disk_ui;
 pub mod setup_end;
 pub mod setup_end_ui;
+pub mod setup_address;
+pub mod setup_address_ui;
+pub mod setup_net;
+pub mod setup_net_ui;
+pub mod setup_zone;
+pub mod setup_zone_ui;
 pub mod setup_machine;
 pub mod setup_machine_ui;
 pub mod unlock;
 pub mod unlock_ui;
 pub mod setup_person;
+pub mod setup_recovery;
+pub mod setup_recovery_ui;
+pub mod setup_second;
+pub mod setup_two_step;
+pub mod setup_two_step_ui;
 pub mod setup_person_ui;
 pub mod setup_progress;
 pub mod setup_progress_ui;
@@ -71,14 +98,16 @@ pub mod showcase_ui;
 pub mod snap;
 pub mod snap_target;
 pub mod snap_target_ui;
-pub mod snap_ui;
 pub mod switcher;
 pub mod switcher_ui;
+pub mod tips;
 pub mod toast;
 pub mod toast_ui;
 pub mod sound;
 /// The sound cards' mixers unmuted at 0 dB (alsactl init's work, Phai's own).
+pub mod media_keys;
 pub mod mixer;
+pub mod mouse;
 pub mod spring;
 pub mod sudo;
 pub mod sudo_ui;
@@ -97,7 +126,7 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 96] = [
+const ICONS: [(&str, &str); 97] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     // บลูทูธ's devices (2026-12-11)
@@ -160,6 +189,7 @@ const ICONS: [(&str, &str); 96] = [
     ("user", include_str!("../../../assets/icons/user.svg")),
     ("people", include_str!("../../../assets/icons/people.svg")),
     ("lock", include_str!("../../../assets/icons/lock.svg")),
+    ("bell", include_str!("../../../assets/icons/bell.svg")),
     ("shield", include_str!("../../../assets/icons/shield.svg")),
     ("gear", include_str!("../../../assets/icons/gear.svg")),
     ("sound", include_str!("../../../assets/icons/sound.svg")),
@@ -200,18 +230,21 @@ const ICONS: [(&str, &str); 96] = [
     ("list", include_str!("../../../assets/icons/list.svg")),
     ("more", include_str!("../../../assets/icons/more.svg")),
 ];
-const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
-/// The mark with light and shade (a logo: gradients), for the colour icon at 40 px and up.
+/// Phai's mark inside the system ("mark"): flat, sharp when small.
+const MARK: &str = include_str!("../../../assets/mark/phai-os-mark.svg");
+/// Phai's logo with light and shade ("logo"): setup, start-up, unlocking and login (the owner, 2026-12-28).
 const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 
 /// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
 /// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
 /// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
-const APP_SVGS: [(&str, &str); 38] = [
+const APP_SVGS: [(&str, &str); 40] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
     ("calc", include_str!("../../../assets/apps/calc.svg")),
+    ("universal", include_str!("../../../assets/apps/universal.svg")),
+    ("security", include_str!("../../../assets/apps/security.svg")),
     ("fonts", include_str!("../../../assets/apps/fonts.svg")),
     ("text", include_str!("../../../assets/apps/text.svg")),
     ("office", include_str!("../../../assets/apps/office.svg")),
@@ -288,7 +321,7 @@ const FILE_SVGS: [(&str, &str); 28] = [
     ("place-usb", include_str!("../../../assets/files/place-usb.svg")),
 ];
 
-/// A program's colour icon (or the bamboo mark, "mark": in 3D at 40 px and up, flat below) at
+/// A program's colour icon (or Phai's "mark" or "logo") at
 /// `px`, premultiplied ARGB.
 pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     if name.starts_with('/') {
@@ -297,7 +330,7 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     if name.starts_with(installed::ICON) {
         return installed::icon(name, px);
     }
-    let i = if name == "mark" && px >= 40 {
+    let i = if name == "logo" {
         phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?
     } else {
         let svg = if name == "mark" { MARK } else { APP_SVGS.iter().chain(FILE_SVGS.iter()).find(|(n, _)| *n == name)?.1 };
@@ -308,9 +341,9 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     Some((premultiplied(&img.rgba), px, px))
 }
 
-/// Phai's logo in its own colours at `px`, straight RGBA (the About window's).
+/// Phai's mark in its own colours at `px`, straight RGBA (the About window's).
 pub fn logo_rgba(px: usize) -> Option<Vec<u8>> {
-    let i = phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?;
+    let i = phai_icon::read(MARK, phai_icon::Kind::Mark).ok()?;
     Some(phai_icon::draw::draw(&i, px, px, (255, 255, 255)).rgba)
 }
 

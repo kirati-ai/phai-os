@@ -155,6 +155,205 @@ pub fn pred_nxn(n: i32, mode: u8, e: &Edge, depth: u32, out: &mut [i32]) {
     }
 }
 
+/// The samples around an N x N block (N 4 or 8) in one line, from below its left side up to its corner and on along
+/// the row above it, both ends repeated: along it every directional mode (8.3.1.2.3 to 8.3.1.2.9, 8.3.2.2.3 to
+/// 8.3.2.2.9) is the mean of two neighbours or the 1-2-1 mean of three, and the block's rows are pieces of those
+/// means. Only for a block whose left, upper and corner samples are all there; `pred_nxn` is the equations as they
+/// are written, for the others, and what this is tested against.
+pub struct Line<const N: usize> {
+    p: [u16; 40],
+}
+
+/// Where the corner p[-1, -1] is in the line: p[-1, y] is at CORNER - 1 - y, p[x, -1] at CORNER + 1 + x.
+const CORNER: usize = 15;
+
+impl<const N: usize> Line<N> {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Line { p: [0; 40] }
+    }
+
+    /// The corner and the N samples above, and N more when they are there (else the last one is repeated).
+    pub fn above(&mut self, s: &[u16]) {
+        self.p[CORNER..CORNER + s.len()].copy_from_slice(s);
+        let last = s[s.len() - 1];
+        self.p[CORNER + s.len()..CORNER + 2 * N + 4].fill(last);
+    }
+
+    /// The N samples to the left, from the top.
+    pub fn left<'s>(&mut self, s: impl Iterator<Item = &'s u16>) {
+        for (y, &v) in s.take(N).enumerate() {
+            self.p[CORNER - 1 - y] = v;
+        }
+        let last = self.p[CORNER - N];
+        self.p[..CORNER - N].fill(last);
+    }
+
+    /// The 1-2-1 mean at each place.
+    #[inline(always)]
+    fn three(&self) -> [u16; 40] {
+        let mut o = self.p;
+        for i in 1..39 {
+            // samples of 14 bits at most: the sum fits 16
+            o[i] = (self.p[i - 1] + 2 * self.p[i] + self.p[i + 1] + 2) >> 2;
+        }
+        o
+    }
+
+    /// The mean of each place and the next.
+    #[inline(always)]
+    fn two(&self) -> [u16; 40] {
+        let mut o = self.p;
+        for i in 0..39 {
+            o[i] = (self.p[i] + self.p[i + 1] + 1) >> 1;
+        }
+        o
+    }
+
+    /// The reference sample filtering of Intra_8x8 (8.3.2.2.1): the 1-2-1 mean, the ends as if repeated.
+    pub fn filter(&mut self) {
+        let mut f = self.three();
+        let (first, last) = (f[CORNER - N], f[CORNER + 2 * N]);
+        f[..CORNER - N].fill(first);
+        f[CORNER + 2 * N + 1..].fill(last);
+        self.p = f;
+    }
+
+    /// The prediction into the block's samples at `d`.
+    pub fn predict(&self, mode: u8, d: &mut [u16], stride: usize) {
+        let rows = d.chunks_mut(stride).map(|r| &mut r[..N]).take(N).enumerate();
+        // place of p[x, -1] is T + x
+        const T: usize = CORNER + 1;
+        match mode {
+            0 => {
+                for (_, r) in rows {
+                    r.copy_from_slice(&self.p[T..T + N]);
+                }
+            }
+            1 => {
+                for (y, r) in rows {
+                    r.fill(self.p[CORNER - 1 - y]);
+                }
+            }
+            2 => {
+                let sum: u32 = self.p[CORNER - N..CORNER].iter().chain(&self.p[T..T + N]).map(|&v| v as u32).sum();
+                let v = ((sum + N as u32) >> (N.trailing_zeros() + 1)) as u16;
+                for (_, r) in rows {
+                    r.fill(v);
+                }
+            }
+            3 => {
+                let f = self.three();
+                for (y, r) in rows {
+                    r.copy_from_slice(&f[T + 1 + y..T + 1 + y + N]);
+                }
+            }
+            4 => {
+                let f = self.three();
+                for (y, r) in rows {
+                    r.copy_from_slice(&f[CORNER - y..CORNER - y + N]);
+                }
+            }
+            5 => {
+                let (f2, f3) = (self.two(), self.three());
+                for (y, r) in rows {
+                    let k = y >> 1;
+                    // zVR = 2x - y: from -1 on, along the row above; before, down the left side
+                    let f = if y % 2 == 0 { &f2 } else { &f3 };
+                    r[k..].copy_from_slice(&f[CORNER..CORNER + N - k]);
+                    for (x, v) in r[..k].iter_mut().enumerate() {
+                        *v = f3[CORNER + 1 + 2 * x - y];
+                    }
+                }
+            }
+            6 => {
+                let (f2, f3) = (self.two(), self.three());
+                // by x - 2y (-zHD), from -(2N - 2)
+                let z: [u16; 24] = std::array::from_fn(|i| {
+                    let u = i as i32 - (2 * N as i32 - 2);
+                    match u {
+                        1.. => f3[(CORNER as i32 - 1 + u).min(39) as usize],
+                        _ if u % 2 == 0 => f2[(CORNER as i32 - 1 + u / 2) as usize],
+                        _ => f3[(CORNER as i32 - (1 - u) / 2) as usize],
+                    }
+                });
+                for (y, r) in rows {
+                    let o = 2 * (N - 1 - y);
+                    r.copy_from_slice(&z[o..o + N]);
+                }
+            }
+            7 => {
+                let (f2, f3) = (self.two(), self.three());
+                for (y, r) in rows {
+                    let k = y >> 1;
+                    r.copy_from_slice(if y % 2 == 0 { &f2[T + k..T + k + N] } else { &f3[T + 1 + k..T + 1 + k + N] });
+                }
+            }
+            _ => {
+                let (f2, f3) = (self.two(), self.three());
+                // by zHU = x + 2y
+                let z: [u16; 24] = std::array::from_fn(|z| if z % 2 == 0 { f2[CORNER - 2 - z / 2] } else { f3[CORNER - 2 - z / 2] });
+                for (y, r) in rows {
+                    r.copy_from_slice(&z[2 * y..2 * y + N]);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agree<const N: usize>(seed: &mut u64, depth: u32) {
+        let mut next = |n: u32| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            (*seed % n as u64) as u16
+        };
+        for right in [false, true] {
+            let above: Vec<u16> = (0..N + 1 + if right { N } else { 0 }).map(|_| next(1 << depth)).collect();
+            let left: Vec<u16> = (0..N).map(|_| next(1 << depth)).collect();
+            let mut e = Edge { has_top: true, has_topright: true, has_left: true, has_corner: true, ..Edge::default() };
+            for i in 0..=2 * N {
+                e.top[i] = above[i.min(above.len() - 1)] as i32;
+            }
+            for (d, &s) in e.left.iter_mut().zip(&left) {
+                *d = s as i32;
+            }
+            let mut l = Line::<N>::new();
+            l.above(&above);
+            l.left(left.iter());
+            if N == 8 {
+                filter8(&mut e);
+                l.filter();
+            }
+            for mode in 0..9 {
+                let mut want = vec![0; N * N];
+                pred_nxn(N as i32, mode, &e, depth, &mut want);
+                let stride = N + 3;
+                let mut got = vec![0u16; (N - 1) * stride + N];
+                l.predict(mode, &mut got, stride);
+                for y in 0..N {
+                    let row: Vec<i32> = got[y * stride..y * stride + N].iter().map(|&v| v as i32).collect();
+                    assert_eq!(row, want[y * N..y * N + N], "{N}x{N} mode {mode} row {y} right {right}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_line_predicts_as_the_equations_do() {
+        let mut seed = 0x2468_1357_9bdf_ace0;
+        for round in 0..300 {
+            let depth = [8, 10, 14][round % 3];
+            agree::<4>(&mut seed, depth);
+            agree::<8>(&mut seed, depth);
+        }
+    }
+}
+
 /// Intra_16x16 prediction (8.3.3) into `out` (16x16 raster).
 pub fn pred16(mode: u8, e: &Edge, depth: u32, out: &mut [i32; 256]) {
     let max = (1 << depth) - 1;

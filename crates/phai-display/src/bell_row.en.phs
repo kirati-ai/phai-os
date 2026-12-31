@@ -1,0 +1,8 @@
+# BellRow (แจ้งเตือนหนึ่งเรื่อง) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+form.Title = One notice
+title.Text = New version 1.0.1
+line.Text = Phai Studio is included
+go.Text = What's new
+later.Text = Later

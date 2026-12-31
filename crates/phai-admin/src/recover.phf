@@ -6,7 +6,7 @@ format = 1
 [form]
 name = "Recover"
 title = "ตั้งรหัสผ่านใหม่"
-size = [420, 470]
+size = [420, 536]
 platform = "phai"
 
 [[control]]
@@ -109,12 +109,24 @@ class = "password new-password"
 bounds = [16, 334, 388, 32]
 
 [[control]]
+kind = "label"
+id = "l_spare"
+text = "รหัสกู้คืนหนึ่งชุด หรือเลข 6 หลักจากมือถือ"
+bounds = [16, 374, 388, 20]
+
+[[control]]
+kind = "edit"
+id = "spare"
+text = "เช่น K7QM-4XNP"
+bounds = [16, 396, 388, 32]
+
+[[control]]
 kind = "button"
 id = "reset"
 text = "ตั้งรหัสผ่านใหม่"
 class = "primary"
 image = "key"
-bounds = [16, 378, 180, 40]
+bounds = [16, 444, 180, 40]
 on_click = "reset"
 
 [[control]]
@@ -123,7 +135,7 @@ id = "make_first"
 text = "สร้างผู้ดูแล"
 class = "primary"
 image = "user"
-bounds = [208, 378, 196, 40]
+bounds = [208, 444, 196, 40]
 on_click = "make_first"
 visible = false
 
@@ -132,4 +144,4 @@ kind = "label"
 id = "note"
 text = "ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่"
 class = "muted note"
-bounds = [16, 428, 388, 36]
+bounds = [16, 494, 388, 36]

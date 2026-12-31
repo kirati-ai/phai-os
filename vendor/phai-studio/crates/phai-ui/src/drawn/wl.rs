@@ -76,7 +76,11 @@ impl Wl {
     pub fn connect() -> io::Result<Wl> {
         let name = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
         let path = if name.starts_with('/') { std::path::PathBuf::from(&name) } else { socket::display_path(&name).ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))? };
-        let stream = UnixStream::connect(path)?;
+        Wl::over(UnixStream::connect(path)?)
+    }
+
+    /// Over a stream that is open.
+    pub fn over(stream: UnixStream) -> io::Result<Wl> {
         let mut objects = HashMap::new();
         objects.insert(1, interface("wl_display").ok_or_else(|| io::Error::other("no wl_display"))?);
         Ok(Wl { stream, buf: Vec::new(), fds: Vec::new(), next: 2, objects })

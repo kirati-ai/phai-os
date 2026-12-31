@@ -15,6 +15,8 @@ mod durability;
 mod format;
 mod fuzz;
 mod gaps;
+mod extent_marks;
+mod inode_marks;
 mod item17;
 mod journal;
 mod l24;

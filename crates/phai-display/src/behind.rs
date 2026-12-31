@@ -58,7 +58,7 @@ impl Need {
 }
 
 /// [`MARGIN`] in logical units, whole cells of it inside whatever the scale rounds.
-fn logical_margin(scale: f32) -> i32 {
+pub(crate) fn logical_margin(scale: f32) -> i32 {
     ((MARGIN + 1) as f32 * CELL as f32 / scale.max(0.1)).ceil() as i32 + 1
 }
 
@@ -446,7 +446,7 @@ mod tests {
         Scene {
             cursor: None, windows, tasks: vec![], dock_held: None, app: "", live: false, icon_px: 48, springs: None, programs: None, ctx: None, person: "", thai: false, caps: false,
             when: crate::shell::when(0), pointer: (0, 0), hover: None, toast: None, notice: None, update: None, power_ask: None, secure: None, ghosts: vec![], volume: None, battery: None,
-            drives: 0, login: None, quick: None, switcher: None, snap_target: None, snap_menu: None, phai_menu: None,
+            drives: 0, login: None, quick: None, bell: None, unread: false, switcher: None, snap_target: None, phai_menu: None,
             // no menu bar or dock: how far the dock has hidden is one value for the program, and other tests move it
             full_screen: true,
         }

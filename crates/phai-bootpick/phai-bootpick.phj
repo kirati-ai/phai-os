@@ -1,0 +1,5 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-bootpick"
+about = "เลือกเคอร์เนลที่จะเริ่ม: ตัวที่ใช้ได้แล้ว หรือตัวใหม่ที่ลองครั้งเดียว ไม่ขึ้นก็กลับตัวเดิมเอง"
+cargo = "Cargo.toml"
+open = "src/lib.rs"

@@ -12,6 +12,8 @@ use std::io;
 /// EFI_GLOBAL_VARIABLE, as efivarfs spells it in file names.
 pub const GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
 pub const EFIVARS: &str = "/sys/firmware/efi/efivars";
+/// Phai Kernel has no efivarfs; this is there where the firmware can stop at its setup when asked.
+pub const PHAI_SETUP: &str = "/sys/firmware/phai/setup";
 /// NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS.
 pub const ATTRS: u32 = 0x7;
 const LOAD_OPTION_ACTIVE: u32 = 0x1;
@@ -220,7 +222,7 @@ mod linux {
     pub fn setup_offered() -> bool {
         static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *CAN.get_or_init(|| {
-            booted_by_uefi() && {
+            std::path::Path::new(PHAI_SETUP).exists() || booted_by_uefi() && {
                 mount_vars();
                 setup_supported(read_var("OsIndicationsSupported").as_deref())
             }
@@ -232,6 +234,11 @@ mod linux {
     pub fn setup_next() -> io::Result<()> {
         if !setup_offered() {
             return Err(io::Error::other("this machine's firmware cannot be asked for its setup"));
+        }
+        if std::path::Path::new(PHAI_SETUP).exists() {
+            // Phai Kernel asks the firmware itself, at the next start: a file on its partition, which the updater alone writes
+            let o = std::process::Command::new("/usr/local/bin/phai-update").arg("bios-next").output()?;
+            return if o.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&o.stderr).trim().to_string())) };
         }
         write_var("OsIndications", &setup_asked(read_var("OsIndications").as_deref()))?;
         match read_var("OsIndications").as_deref().and_then(indications) {

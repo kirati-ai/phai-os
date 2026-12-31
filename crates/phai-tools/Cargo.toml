@@ -1,0 +1,20 @@
+[package]
+name = "phai-tools"
+description = "The basic commands of Phai OS in one program (ls, cp, mv, rm, sed, grep, awk, find...), written from POSIX"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# For the tests alone, never in a program people get: PHAI_TOOLS_STOP=N kills the program at its Nth step (steps.rs)
+test-steps = []
+
+[dependencies]
+phai-sys = { path = "../phai-sys" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-crypto = { path = "../phai-crypto" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+phai-tar = { path = "../phai-tar" }

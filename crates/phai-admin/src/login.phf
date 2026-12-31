@@ -99,6 +99,20 @@ bounds = [16, 272, 388, 32]
 visible = false
 
 [[control]]
+kind = "label"
+id = "l_spare"
+text = "รหัสกู้คืนหนึ่งชุด"
+bounds = [16, 250, 388, 20]
+visible = false
+
+[[control]]
+kind = "edit"
+id = "spare"
+text = "เช่น K7QM-4XNP"
+bounds = [16, 272, 388, 32]
+visible = false
+
+[[control]]
 kind = "button"
 id = "sign_in"
 text = "เข้าสู่ระบบ"

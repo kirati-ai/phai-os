@@ -1,0 +1,11 @@
+[package]
+name = "phai-unwind"
+description = "Phai's unwinder: what a program does when it panics, by the Itanium C++ ABI's exception handling and DWARF's frame tables, in LLVM libunwind's place (docs/libc-plan.md, step ม3)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(phai_exports)'] }

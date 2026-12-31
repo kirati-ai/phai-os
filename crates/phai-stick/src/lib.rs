@@ -168,8 +168,22 @@ pub enum Step {
 /// Writes the image and reads it back. `sum`: the SHA-256 it must have. `told` hears how far each step is, and answers
 /// false to stop. The SHA-256 of what is on the stick.
 pub fn make(from: &mut (impl Read + Seek), sum: Option<[u8; 32]>, to: &mut impl Stick, mut told: impl FnMut(Step, u64, u64) -> bool) -> Result<[u8; 32], Error> {
-    let look = image::look(from)?;
-    let (len, disk) = (look.bytes, to.bytes());
+    let len = image::look(from)?.bytes;
+    write(from, len, sum, to, &mut told)
+}
+
+/// [`make`] for an image that is no .iso of Phai's (Phai Kernel's own, for trying it): only its SHA-256 says it is the right one,
+/// so that is asked for. No window offers this.
+pub fn make_by_sum(from: &mut (impl Read + Seek), sum: [u8; 32], to: &mut impl Stick, mut told: impl FnMut(Step, u64, u64) -> bool) -> Result<[u8; 32], Error> {
+    let len = from.seek(SeekFrom::End(0)).map_err(|e| Error::Io { doing: "reading the image", at: 0, why: e.to_string() })?;
+    if len == 0 || len % 512 != 0 {
+        return Err(Error::NotPhai("its length is not of whole blocks"));
+    }
+    write(from, len, Some(sum), to, &mut told)
+}
+
+fn write(from: &mut (impl Read + Seek), len: u64, sum: Option<[u8; 32]>, to: &mut impl Stick, told: &mut impl FnMut(Step, u64, u64) -> bool) -> Result<[u8; 32], Error> {
+    let disk = to.bytes();
     if len > disk {
         return Err(Error::TooSmall { image: len, disk });
     }

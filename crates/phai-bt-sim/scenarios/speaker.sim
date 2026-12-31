@@ -1,0 +1,51 @@
+# A Bluetooth speaker with somebody signed in on the desktop: found, paired, chosen for by this computer; a tone played by a
+# program of theirs heard at the speaker; let rest in the silence; off and on; and calling by itself, when it chooses.
+# The desktop has started `phai-sound bluetooth`. "tone" finds the person by their PipeWire.
+spawn serve $BT serve
+ctl-connect /run/phai-bluetooth.sock 10
+ctl watch on
+ctl-until 10 "adapter $HCI" list
+ctl power on $HCI
+ctl-until 10 "power=on" list
+ctl-may forget $SPEAKER $HCI
+ctl scan on $HCI
+wait-event "device-found $HCI $SPEAKER" 30
+ctl scan off $HCI
+ctl pair $SPEAKER $HCI
+wait-event "paired $HCI $SPEAKER" 30
+wait-event "input-ready $HCI $SPEAKER" 30
+wait-ready speaker 5
+ctl devices $HCI
+# the person's side looks for the service every five seconds, and PipeWire makes the output
+sleep 8
+sh "ls -l /run/phai-bluetooth-sound.sock; $TONE 1000 4 &"
+expect-tone 1000 10
+sleep 4
+expect-rest 15
+echo "again after the rest, another tone"
+sh "$TONE 440 4 &"
+expect-tone 440 10
+echo "off while it plays, and on"
+sh "$TONE 440 12 &"
+sleep 2
+device speaker off
+wait-event "input-down $HCI $SPEAKER" 15
+device speaker on
+ctl connect $SPEAKER $HCI
+wait-event "input-ready $HCI $SPEAKER" 30
+sleep 12
+sh "$TONE 700 4 &"
+expect-tone 700 10
+echo "off, and on again calling by itself"
+device speaker off
+wait-event "input-down $HCI $SPEAKER" 15
+sleep 1
+device speaker on
+device speaker call
+wait-event "input-ready $HCI $SPEAKER" 30
+wait-ready speaker 5
+sleep 3
+sh "$TONE 1200 4 &"
+expect-tone 1200 10
+ctl forget $SPEAKER $HCI
+wait-event "forgotten $HCI $SPEAKER" 10

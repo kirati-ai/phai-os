@@ -913,27 +913,27 @@ version = "0.3.2"
 
 [[package]]
 name = "phai-av1"
-version = "0.2.29"
+version = "0.2.30"
 
 [[package]]
 name = "phai-beneath"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "phai-box"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "phai-chart"
-version = "0.2.29"
+version = "0.2.30"
 
 [[package]]
 name = "phai-crypto"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "phai-data"
-version = "0.2.29"
+version = "0.2.30"
 dependencies = [
  "base64",
  "hmac 0.12.1",
@@ -955,25 +955,25 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-hevc"
-version = "0.2.29"
+version = "0.2.30"
 
 [[package]]
 name = "phai-http"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "phai-gzip",
 ]
 
 [[package]]
 name = "phai-icon"
-version = "0.2.29"
+version = "0.2.30"
 dependencies = [
  "phai-image",
 ]
 
 [[package]]
 name = "phai-image"
-version = "0.2.29"
+version = "0.2.30"
 dependencies = [
  "phai-av1",
  "phai-gzip",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ipc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "phai-json",
  "phai-sys",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "phai-json"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "phai-secret"
@@ -1023,14 +1023,15 @@ dependencies = [
 
 [[package]]
 name = "phai-ssh"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "phai-crypto",
+ "phai-sys",
 ]
 
 [[package]]
 name = "phai-surface"
-version = "0.2.29"
+version = "0.2.30"
 dependencies = [
  "phai-chart",
  "phai-icon",
@@ -1039,15 +1040,15 @@ dependencies = [
 
 [[package]]
 name = "phai-sys"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "phai-theme"
-version = "0.2.29"
+version = "0.2.30"
 
 [[package]]
 name = "phai-tls"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "phai-crypto",
  "phai-gzip",

@@ -39,6 +39,17 @@ pub fn serve() -> std::io::Result<()> {
             crate::firewall::renew(Path::new(STATE_DIR));
         }
     }
+    // the start after a new kernel, and a kernel a power cut left waiting
+    std::thread::spawn(|| {
+        let state = Path::new(STATE_DIR);
+        crate::kernel::watch(state);
+        let held = std::fs::File::create(state.join("lock")).and_then(|f| f.lock().map(|()| f));
+        match held.map(|_f| crate::kernel::take_waiting(state)) {
+            Ok(Ok(Some(p))) => eprintln!("phai-update: the new kernel ({}) is tried at the next start", p.letter() as char),
+            Ok(Err(e)) => eprintln!("phai-update: the new kernel is not put in: {e}"),
+            _ => {}
+        }
+    });
     let _ = std::fs::remove_file(SOCKET);
     let l = UnixListener::bind(SOCKET)?;
     // anyone may knock; who they are is asked of the kernel below

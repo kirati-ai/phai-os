@@ -31,10 +31,12 @@ struct Dev {
     fail_flush: usize,
     why: Error,
     writes: usize,
+    /// It takes an epoch in one stream; how many it took.
+    streams: Option<usize>,
 }
 
 fn dev(bs: usize, blocks: u64) -> Dev {
-    Dev { d: MemDisk::new(bs, blocks), most: 0, bad: vec![], bad_read: None, fail: 0, fail_flush: 0, why: Error::Io, writes: 0 }
+    Dev { d: MemDisk::new(bs, blocks), most: 0, bad: vec![], bad_read: None, fail: 0, fail_flush: 0, why: Error::Io, writes: 0, streams: None }
 }
 
 impl BlockDevice for Dev {
@@ -61,6 +63,12 @@ impl BlockDevice for Dev {
             return Err(self.why);
         }
         self.d.write(lba, b)
+    }
+    fn write_gathered<'a>(&mut self, n: usize, piece: &dyn Fn(usize) -> (u64, &'a [u8])) -> Option<Result<(), Error>> {
+        *self.streams.as_mut()? += 1;
+        assert!((1..n).all(|k| piece(k - 1).0 < piece(k).0), "in rising order");
+        // Those after a bad one are written all the same, as by a disk that has many under way.
+        Some((0..n).fold(Ok(()), |r, k| r.and(self.write(piece(k).0, piece(k).1))))
     }
     fn flush(&mut self) -> Result<(), Error> {
         if self.fail_flush > 0 {
@@ -251,7 +259,8 @@ fn w2_fuzz() {
             x % n
         };
         let bad: Vec<u64> = (0..r(4)).map(|_| r(64)).collect();
-        let mut c = Cache::new(Dev { bad: bad.clone(), ..dev(512, 64) }, 2 + r(30) as usize).unwrap();
+        let streams = (seed % 2 == 0).then_some(0);
+        let mut c = Cache::new(Dev { bad: bad.clone(), streams, ..dev(512, 64) }, 2 + r(30) as usize).unwrap();
         let mut want = [0u8; 64];
         // Written with an answer of Ok, and not refused since: what the cache must give back.
         for step in 0..600 {
@@ -329,4 +338,51 @@ fn w3_a_gpt_counts_only_behind_its_protective_mbr() {
     // Block 0 wiped: neither table.
     d.write(0, &[0; 512]).unwrap();
     assert_eq!(table::read(&mut d).1, []);
+}
+
+/// A long read over a place that cannot be read fails, and costs the disk a read for each block at the most and one for the run,
+/// not a run again for each.
+#[test]
+fn a_long_read_over_a_bad_block_asks_no_more_than_once_for_each() {
+    let mut c = Cache::new(Dev { bad_read: Some(100), ..dev(512, 512) }, 512).unwrap();
+    let mut b = vec![0; 128 * 512];
+    assert_eq!(c.read_bytes(0, &mut b), Err(Error::Io));
+    assert_eq!((c.stats().device_reads, c.cached()), (100, 100));
+    c.read_bytes(0, &mut b[..100 * 512]).unwrap();
+    c.read_bytes(101 * 512, &mut b[..27 * 512]).unwrap();
+    assert!(c.stats().device_reads <= 127);
+    c.check().unwrap();
+}
+
+/// A device that takes an epoch in one stream: every epoch by itself, a bad place in the middle told from its neighbours,
+/// a device that ends keeps every block for later, and a flush that is refused brings all of them back.
+#[test]
+fn an_epoch_goes_in_one_stream() {
+    let mut c = Cache::new(Dev { streams: Some(0), bad: vec![700], ..dev(512, 1024) }, 1024).unwrap();
+    let fill = |c: &mut Cache<Dev>, v: u8| {
+        for n in 0..500 {
+            c.write(n, 0, &[v; 512]).unwrap();
+        }
+    };
+    fill(&mut c, 1);
+    c.barrier();
+    fill(&mut c, 2);
+    c.write(900, 0, &[2; 512]).unwrap();
+    c.flush().unwrap();
+    assert_eq!(c.device().streams, Some(2), "the older epoch leaves whole before it is written over, then the newer: a stream each");
+    assert!((0..500).all(|n| on(&c, n) == 2) && on(&c, 900) == 2);
+    for n in 690..710 {
+        c.write(n, 0, &[3; 512]).unwrap();
+    }
+    while c.flush().is_err() {}
+    assert!((690..710).all(|n| (on(&c, n) == 3) == (n != 700)) && c.stats().lost == 1);
+    for (fail, fail_flush, why) in [(1, 0, Error::Timeout), (0, 1, Error::Io), (1, 1, Error::Io)] {
+        fill(&mut c, 4);
+        (c.device_mut().fail, c.device_mut().fail_flush, c.device_mut().why) = (fail, fail_flush, why);
+        while c.flush().is_err() {}
+        c.check().unwrap();
+        assert!((0..500).all(|n| on(&c, n) == 4) && c.dirty() == 0 && c.stats().lost == 1);
+        fill(&mut c, 5);
+        c.flush().unwrap();
+    }
 }

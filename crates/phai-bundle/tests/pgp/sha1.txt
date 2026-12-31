@@ -1,0 +1,21 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA1
+
+Origin: Trial
+Suite: stable  
+- -dash first
+- - dash and space
+
+ตัวไทย	
+end
+-----BEGIN PGP SIGNATURE-----
+
+iQFCBAEBAgAsFiEE0snRGn3ps2wBawVgq3MUFrk7U/EFAms1FPsOHGFAZXhhbXBs
+ZS5vcmcACgkQq3MUFrk7U/FJbAgAuaCPrPJxd44J5pimO5W/I3DebDvnmeP05giD
+rWZzXA2WQfrHSs5l1DqyinuEfckkK5DyyYQshml7a0I0pLgQRlYfa4ms2DytFLnz
+sK+VGotM5FwupcSnOsQZ02lV12js1zciGsDQmml76ChCvZJQLDxPXcZTyrCXClQT
+CWNy1tGLTy5h7+++KrmT0V9ZUizSDjVK6eIwdcCpbXEjZoyhaCdNb5UGIhY0fQvR
+0hj+yuF+RJeZVV9wXrM+R1DRsMdIPLgbes0RZ5AbQ7g4clQyxYx8xoDKUd5tNw6h
+itxg0j0bYrXsUIhNdt92fJxeGdbGDMZs3jeDmSYYqjbZgAyF9Q==
+=5qTZ
+-----END PGP SIGNATURE-----

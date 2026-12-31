@@ -11,6 +11,7 @@ license.workspace = true
 phai-crypto = { path = "../phai-crypto" }
 phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
 phai-tar = { path = "../phai-tar" }
+phai-bootpick = { path = "../phai-bootpick" }
 phai-backup = { path = "../phai-backup" }
 phai-sys = { path = "../phai-sys" }
 phai-qr = { path = "../phai-qr" }

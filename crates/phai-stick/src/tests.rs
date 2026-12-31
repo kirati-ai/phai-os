@@ -145,6 +145,21 @@ fn a_damaged_image_never_touches_the_stick() {
 }
 
 #[test]
+fn an_image_of_no_iso_goes_by_its_sum_alone() {
+    let img: Vec<u8> = (0..2 * M + 1024).map(|i| (i * 7 % 251) as u8).collect();
+    let sum = Sha256::digest(&img);
+    let mut m = Mem::new(img.len() + M, img.len() + M);
+    assert!(matches!(make(&mut Cursor::new(&img), Some(sum), &mut m, |_, _, _| true), Err(Error::NotPhai(_))));
+    assert_eq!(make_by_sum(&mut Cursor::new(&img), Sha256::digest(b"another"), &mut m, |_, _, _| true), Err(Error::WrongSum));
+    assert!(matches!(make_by_sum(&mut Cursor::new(&img[..700]), sum, &mut m, |_, _, _| true), Err(Error::NotPhai(_))));
+    assert!(matches!(make_by_sum(&mut Cursor::new(&[]), sum, &mut m, |_, _, _| true), Err(Error::NotPhai(_))));
+    assert!(m.writes.is_empty());
+    assert_eq!(make_by_sum(&mut Cursor::new(&img), sum, &mut m, |_, _, _| true), Ok(sum));
+    assert!(m.held[..img.len()] == img[..], "the image");
+    assert!(m.held[img.len()..].iter().all(|b| *b == 0), "the old end");
+}
+
+#[test]
 fn a_stick_smaller_than_it_says_is_found_out() {
     let img = iso(5 * M);
     let mut m = Mem::new(64 * M, 3 * M);

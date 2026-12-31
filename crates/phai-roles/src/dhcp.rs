@@ -499,6 +499,10 @@ impl Program for Dhcp {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::dhcp_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

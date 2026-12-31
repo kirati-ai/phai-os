@@ -166,8 +166,8 @@ fn read_only_mount_replays_in_memory() {
     // Cut just after the commit block's flush, before the blocks went home.
     let log = rec.log;
     let flushes: Vec<usize> = log.iter().enumerate().filter(|(_, e)| matches!(e, Ev::Flush)).map(|(i, _)| i).collect();
-    // Flushes: mount (sb), journal start, log, commit, home.
-    let commit_flush = flushes[flushes.len() - 2];
+    // Flushes: mount (sb), journal start, log, commit; the blocks go home with no flush of their own.
+    let commit_flush = flushes[flushes.len() - 1];
     let img = apply(&base, &log, commit_flush + 1);
     let mut watch = Rec { inner: img.clone(), log: Vec::new() };
     {
@@ -270,4 +270,124 @@ fn power_cut_across_hashed_directory_splits() {
     ];
     let n = crash_all(fresh(8 << 20, &o), steps, 33);
     eprintln!("{n} power cuts");
+}
+
+/// The log starts again more than once under cuts that keep any part of what was not flushed: what it held must be home, on the
+/// medium, before it is let go, for a commit does not wait for that.
+#[test]
+fn the_log_starts_again_only_when_what_it_held_is_home() {
+    let base = fresh(16 << 20, &MkfsOptions { journal_blocks: Some(1024), ..opts1k() });
+    let mut rec = Rec { inner: base.clone(), log: Vec::new() };
+    let mut states = vec![mount_ro(base.clone()).snapshot().unwrap()];
+    {
+        let mut fs = mount(&mut rec);
+        let files: Vec<u32> = (0..500).map(|k| fs.create(ROOT_INO, format!("{k}").as_bytes(), 0o644, 0, 0).unwrap()).collect();
+        fs.sync().unwrap();
+        states.push(fs.snapshot().unwrap());
+        // Every file's inode in each transaction, some hundred blocks: another size, so that one left behind shows.
+        for n in 1..=24 {
+            for &f in &files {
+                fs.truncate(f, n).unwrap();
+            }
+            fs.sync().unwrap();
+            states.push(fs.snapshot().unwrap());
+        }
+    }
+    let log = rec.log;
+    let mut r = Rng(29);
+    let (mut start, mut cuts) = (0, Vec::new());
+    for f in log.iter().enumerate().filter(|(_, e)| matches!(e, Ev::Flush)).map(|(i, _)| i) {
+        for _ in 0..4 {
+            cuts.push((start, (start..f).filter(|_| r.chance(2)).collect::<Vec<_>>()));
+        }
+        start = f + 1;
+    }
+    let sb = |log: &[Ev]| log.iter().filter(|e| matches!(e, Ev::W(_, d) if d.len() == 1024 && b32(d, 0) == 0xC03B_3998 && b32(d, 4) == 4)).count();
+    assert!(sb(&log) >= 3, "the log started again only {} times", sb(&log));
+    each(&cuts, |_, (start, landed)| {
+        let mut d = apply(&base, &log, *start);
+        for &i in landed {
+            if let Ev::W(off, data) = &log[i] {
+                d.write_at(*off, data).unwrap();
+            }
+        }
+        judge(d, &states, &format!("window from {start}"));
+    });
+    eprintln!("{} power cuts", cuts.len());
+}
+
+/// `sync_data`: one flush and nothing in the journal for bytes written over a file's own; a whole commit when a size, a block or
+/// another file's name waits. After it, whatever is lost of what was not flushed, the bytes are there.
+#[test]
+fn data_written_over_is_kept_by_one_flush() {
+    let base = fresh(32 << 20, &opts4k());
+    let mut rec = Rec { inner: base.clone(), log: Vec::new() };
+    let mut fs = mount(&mut rec);
+    let f = fs.create(ROOT_INO, b"db", 0o644, 0, 0).unwrap();
+    fs.write(f, 0, &data(1, 40_000)).unwrap();
+    // New: its size and blocks are needed to find it.
+    fs.sync_data().unwrap();
+    let mut want = data(1, 40_000);
+    drop(fs);
+    let flushed = |rec: &Rec| rec.log.iter().filter(|e| matches!(e, Ev::Flush)).count();
+    // What a cut leaves that keeps nothing after the last flush.
+    let kept = |rec: &Rec| {
+        let last = rec.log.iter().rposition(|e| matches!(e, Ev::Flush)).unwrap();
+        let mut fs = mount(apply(&base, &rec.log, last));
+        let i = fs.lookup(ROOT_INO, b"db").unwrap();
+        let mut b = vec![0; fs.stat(i).unwrap().size as usize];
+        fs.read(i, 0, &mut b).unwrap();
+        assert_clean(&mut fs);
+        b
+    };
+    assert_eq!(kept(&rec), want);
+
+    let mut fs = mount(&mut rec);
+    // The first transaction of a mount may hold what the mount itself changed.
+    fs.write(f, 0, b"x").unwrap();
+    want[0] = b'x';
+    fs.sync_data().unwrap();
+    fs.write(f, 5000, b"over").unwrap();
+    want[5000..5004].copy_from_slice(b"over");
+    fs.setattr(f, SetAttr { atime: Some(T0), ..SetAttr::default() }).unwrap();
+    let before = flushed(fs.device());
+    let writes = fs.device().log.len();
+    fs.sync_data().unwrap();
+    assert_eq!((flushed(fs.device()) - before, fs.device().log.len() - writes), (1, 1), "one flush, nothing written");
+    drop(fs);
+    assert_eq!(kept(&rec), want);
+
+    // One byte longer; a mode; another file's name: each is a commit, though times alone changed after it.
+    let more: [&dyn Fn(&mut Fs<&mut Rec>, &mut Vec<u8>); 3] = [
+        &|fs, want| {
+            fs.write(f, want.len() as u64, b"+").unwrap();
+            want.push(b'+');
+        },
+        &|fs, _| fs.setattr(f, SetAttr { perm: Some(0o600), ..SetAttr::default() }).unwrap(),
+        &|fs, _| {
+            fs.create(ROOT_INO, b"other", 0o644, 0, 0).unwrap();
+        },
+    ];
+    for change in more {
+        let mut fs = mount(&mut rec);
+        fs.sync().unwrap();
+        change(&mut fs, &mut want);
+        fs.write(f, 9, b"again").unwrap();
+        want[9..14].copy_from_slice(b"again");
+        let before = flushed(fs.device());
+        fs.sync_data().unwrap();
+        assert_eq!(flushed(fs.device()) - before, 2, "the log, then its commit block");
+        drop(fs);
+        assert_eq!(kept(&rec), want);
+    }
+    // fsync still writes the times.
+    let mut fs = mount(&mut rec);
+    fs.sync().unwrap();
+    fs.set_time(Time::new(T0.sec + 77, 0));
+    fs.write(f, 0, b"y").unwrap();
+    fs.sync_data().unwrap();
+    fs.sync().unwrap();
+    drop(fs);
+    let last = rec.log.iter().rposition(|e| matches!(e, Ev::Flush)).unwrap();
+    assert_eq!(mount(apply(&base, &rec.log, last)).stat(f).unwrap().mtime.sec, T0.sec + 77);
 }

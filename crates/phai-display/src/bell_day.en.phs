@@ -1,0 +1,5 @@
+# BellDay (วันของแจ้งเตือน) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+form.Title = The day of the notices
+day.Text = Today

@@ -1,14 +1,20 @@
 # SetupPerson (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
-# ติดตั้งไผ่
+# ติดตั้งระบบปฏิบัติการไผ่
 form.Title = Install Phai
-# ผู้ใช้เครื่องนี้
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
+# ใครใช้เครื่องนี้
 title.Text = Who uses this computer
-# โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)
-line.Text = Every program runs as this person, not as the administrator (root)
-# รหัสผ่านสองช่องไม่ตรงกัน
-note.Text = The two passwords are not the same
+# ชื่อเครื่องเติมให้เอง แก้ได้ทุกช่อง
+line.Text = The computer's name is filled in for you; change anything you like
 # ชื่อ
 name_label.Text = Name
 # ชื่อที่จะแสดง เขียนภาษาไทยได้
@@ -31,5 +37,5 @@ machine_label.Text = Computer name
 machine.Text = English letters, digits and -, e.g. office-1
 # ย้อนกลับ
 back.Text = Back
-# ติดตั้ง
-start.Text = Install
+# ถัดไป
+next.Text = Next

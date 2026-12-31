@@ -5,7 +5,7 @@
 use super::bits::BitReader;
 use super::mb;
 use super::slice;
-use super::slicedec::Ctx;
+use super::slicedec::{Ctx, NONE};
 use super::tables::{CABAC_INIT, RANGE_LPS, TRANS_LPS, TRANS_MPS};
 use super::Error;
 
@@ -13,15 +13,151 @@ fn bad(w: &'static str) -> Error {
     Error::Bad(w)
 }
 
+/// The decoding engine (9.3.1.2). codIOffset is kept with bits not yet asked for below it: `value` holds
+/// 9 + `cnt` bits, and codIOffset >= codIRange is `value` >= `range` << `cnt`, so that a renormalization only
+/// lowers `cnt` and the data is read four bytes at a time.
+#[derive(Clone, Copy)]
+struct Engine {
+    value: u64,
+    range: u32,
+    cnt: i32,
+    /// the byte of the data read next (past its end: zeros)
+    pos: usize,
+}
+
 /// The decoding engine and the slice's context variables.
 pub struct Cabac {
     data: Vec<u8>,
-    /// the bit position in `data`
-    pos: usize,
-    range: u32,
-    offset: u32,
+    e: Engine,
     /// pStateIdx << 1 | valMPS of each ctxIdx
     st: [u8; 1024],
+}
+
+/// rangeTabLPS by (state byte without valMPS) << 1 | qCodIRangeIdx.
+const LPS: [u8; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = RANGE_LPS[i / 4][i % 4];
+        i += 1;
+    }
+    t
+};
+
+/// The state byte after a decision: by the state byte before, + 128 when the bin was the less probable one.
+const NEXT: [u8; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 128 {
+        let (state, mps) = (i / 2, (i % 2) as u8);
+        t[i] = (TRANS_MPS[state] << 1) | mps;
+        t[128 + i] = (TRANS_LPS[state] << 1) | if state == 0 { 1 - mps } else { mps };
+        i += 1;
+    }
+    t
+};
+
+/// How far codIRange is shifted to be 256 or more, by codIRange >> 3 (it is at least 6).
+const SHIFT: [u8; 64] = {
+    let mut t = [6; 64];
+    let mut i = 1u32;
+    while i < 64 {
+        t[i as usize] = (i.leading_zeros() - 26) as u8;
+        i += 1;
+    }
+    t
+};
+
+impl Engine {
+    /// Starts at byte `pos` (9.3.1.2).
+    fn new(data: &[u8], pos: usize) -> Engine {
+        let mut e = Engine { value: 0, range: 510, cnt: -9, pos };
+        e.fill(data);
+        e
+    }
+
+    /// Four more bytes.
+    #[inline]
+    fn fill(&mut self, data: &[u8]) {
+        let v = match data.get(self.pos..self.pos + 4) {
+            Some(b) => u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            None => (0..4).fold(0, |v, k| (v << 8) | data.get(self.pos + k).copied().unwrap_or(0) as u32),
+        };
+        self.value = (self.value << 32) | v as u64;
+        self.cnt += 32;
+        self.pos += 4;
+    }
+
+    /// How many bits of the data the engine has taken.
+    fn taken(&self) -> usize {
+        (self.pos * 8).saturating_sub(self.cnt.max(0) as usize)
+    }
+
+    /// DecodeDecision (9.3.3.2.1) with its state transition and renormalization, without a branch on the bin: it is
+    /// near to a coin's toss, and a wrong guess costs more than all of this.
+    #[inline(always)]
+    fn decision(&mut self, st: &mut u8, data: &[u8]) -> u32 {
+        let s = (*st & 127) as usize;
+        let lps = LPS[((s & 126) << 1) | ((self.range >> 6) & 3) as usize] as u32;
+        let range = self.range.wrapping_sub(lps);
+        let scaled = (range as u64) << (self.cnt & 63);
+        // all ones when the bin is the less probable one
+        let m = ((self.value >= scaled) as u64).wrapping_neg();
+        self.value -= scaled & m;
+        let range = range ^ ((range ^ lps) & m as u32);
+        *st = NEXT[s | (m & 128) as usize];
+        let n = SHIFT[((range >> 3) & 63) as usize];
+        self.range = range << (n & 7);
+        self.cnt -= n as i32;
+        if self.cnt < 8 {
+            self.fill(data);
+        }
+        ((s as u64 ^ m) & 1) as u32
+    }
+
+    /// DecodeBypass (9.3.3.2.3).
+    #[inline(always)]
+    fn bypass(&mut self, data: &[u8]) -> u32 {
+        self.cnt -= 1;
+        let scaled = (self.range as u64) << (self.cnt & 63);
+        let one = self.value >= scaled;
+        self.value -= scaled & (one as u64).wrapping_neg();
+        if self.cnt < 8 {
+            self.fill(data);
+        }
+        one as u32
+    }
+
+    /// The bypass-coded suffix of a UEGk binarization (9.3.2.3).
+    fn ueg_suffix(&mut self, k: u32, data: &[u8]) -> Result<u32, Error> {
+        let mut k = k;
+        let mut v = 0u32;
+        while self.bypass(data) == 1 {
+            v = v.wrapping_add(1 << k);
+            k += 1;
+            if k > 24 {
+                return Err(bad("h264: a CABAC Exp-Golomb suffix too long"));
+            }
+        }
+        while k > 0 {
+            k -= 1;
+            v += self.bypass(data) << k;
+        }
+        Ok(v)
+    }
+}
+
+/// The levels of one residual block that are not 0: their places in coefficient order, and their values.
+pub struct Levels {
+    pub n: usize,
+    pub at: [u8; 64],
+    pub v: [i32; 64],
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Levels { n: 0, at: [0; 64], v: [0; 64] }
+    }
 }
 
 /// ctxIdxBlockCatOffset (Table 9-40) of coded_block_flag, of significant_coeff_flag and
@@ -58,113 +194,56 @@ impl Cabac {
             let pre = (((m as i32 * qp) >> 4) + n as i32).clamp(1, 126);
             *s = if pre <= 63 { ((63 - pre) << 1) as u8 } else { (((pre - 64) << 1) | 1) as u8 };
         }
-        let mut c = Cabac { data, pos: 0, range: 510, offset: 0, st };
-        c.offset = c.bits(9);
-        Ok(c)
-    }
-
-    /// The next n bits (n at most 16), zeros past the end of the data.
-    #[inline(always)]
-    fn bits(&mut self, n: u32) -> u32 {
-        let i = self.pos >> 3;
-        let byte = |k: usize| self.data.get(i + k).copied().unwrap_or(0) as u32;
-        let window = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        let v = (window >> (24 - (self.pos & 7) as u32 - n)) & ((1 << n) - 1);
-        self.pos += n as usize;
-        v
+        let e = Engine::new(&data, 0);
+        Ok(Cabac { data, e, st })
     }
 
     /// Whether the engine read well past the slice's data (a cut or lying stream).
     pub fn overrun(&self) -> bool {
-        self.pos > self.data.len() * 8 + 16
+        self.e.taken() > self.data.len() * 8 + 16
     }
 
-    /// DecodeDecision (9.3.3.2.1) with its state transition and renormalization.
+    /// DecodeDecision (9.3.3.2.1) with context `ctx`.
     #[inline]
     pub fn decision(&mut self, ctx: usize) -> u32 {
-        let s = self.st[ctx];
-        let state = (s >> 1) as usize;
-        let mut mps = (s & 1) as u32;
-        let lps = RANGE_LPS[state][((self.range >> 6) & 3) as usize] as u32;
-        self.range -= lps;
-        let bin;
-        if self.offset >= self.range {
-            bin = 1 - mps;
-            self.offset -= self.range;
-            self.range = lps;
-            if state == 0 {
-                mps = 1 - mps;
-            }
-            self.st[ctx] = (TRANS_LPS[state] << 1) | mps as u8;
-        } else {
-            bin = mps;
-            self.st[ctx] = (TRANS_MPS[state] << 1) | mps as u8;
-        }
-        if self.range < 256 {
-            let n = self.range.leading_zeros() - 23;
-            self.range <<= n;
-            self.offset = (self.offset << n) | self.bits(n);
-        }
-        bin
+        self.e.decision(&mut self.st[ctx & 1023], &self.data)
     }
 
     /// DecodeBypass (9.3.3.2.3).
     #[inline]
     pub fn bypass(&mut self) -> u32 {
-        self.offset = (self.offset << 1) | self.bits(1);
-        if self.offset >= self.range {
-            self.offset -= self.range;
-            1
-        } else {
-            0
-        }
+        self.e.bypass(&self.data)
     }
 
     /// DecodeTerminate (9.3.3.2.4).
     pub fn terminate(&mut self) -> u32 {
-        self.range -= 2;
-        if self.offset >= self.range {
-            1
-        } else {
-            if self.range < 256 {
-                let n = self.range.leading_zeros() - 23;
-                self.range <<= n;
-                self.offset = (self.offset << n) | self.bits(n);
-            }
-            0
+        let e = &mut self.e;
+        e.range -= 2;
+        if e.value >= (e.range as u64) << (e.cnt & 63) {
+            return 1;
         }
+        if e.range < 256 {
+            e.range <<= 1;
+            e.cnt -= 1;
+            if e.cnt < 8 {
+                e.fill(&self.data);
+            }
+        }
+        0
     }
 
     /// The I_PCM samples after mb_type, then the engine started again (9.3.1.2).
     pub fn pcm(&mut self, _r: &mut BitReader, s: &mut [u32], dy: u32, dc: u32) -> Result<(), Error> {
-        self.pos = (self.pos + 7) & !7;
+        let mut r = BitReader::new(&self.data);
+        r.skip(self.e.taken().next_multiple_of(8));
         for (i, v) in s.iter_mut().enumerate() {
-            *v = self.bits(if i < 256 { dy } else { dc });
+            *v = r.u(if i < 256 { dy } else { dc });
         }
-        if self.pos > self.data.len() * 8 {
+        if r.overrun() {
             return Err(bad("h264: I_PCM samples cut short"));
         }
-        self.range = 510;
-        self.offset = self.bits(9);
+        self.e = Engine::new(&self.data, r.pos() / 8);
         Ok(())
-    }
-
-    /// The bypass-coded suffix of a UEGk binarization (9.3.2.3).
-    fn ueg_suffix(&mut self, k: u32) -> Result<u32, Error> {
-        let mut k = k;
-        let mut v = 0u32;
-        while self.bypass() == 1 {
-            v = v.wrapping_add(1 << k);
-            k += 1;
-            if k > 24 {
-                return Err(bad("h264: a CABAC Exp-Golomb suffix too long"));
-            }
-        }
-        while k > 0 {
-            k -= 1;
-            v += self.bypass() << k;
-        }
-        Ok(v)
     }
 }
 
@@ -201,6 +280,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The macroblocks A (left) and B (above) of the current one (6.4.11.1), when available.
     fn mb_ab(&self) -> [Option<usize>; 2] {
+        if !self.mbaff {
+            return [self.near[0], self.near[1]].map(|a| (a != NONE).then_some(a));
+        }
         [self.locate(-1, 0, 16, 16).map(|l| l.0), self.locate(0, -1, 16, 16).map(|l| l.0)]
     }
 
@@ -436,7 +518,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         if v >= 9 {
             let c = self.cabac.as_mut().ok_or(bad("h264: no CABAC"))?;
-            v += c.ueg_suffix(3)?;
+            v += c.e.ueg_suffix(3, &c.data)?;
         }
         let neg = self.byp() == 1;
         self.cabac_check()?;
@@ -558,6 +640,29 @@ impl<'a, 'b> Ctx<'a, 'b> {
     /// raster 4x4 block, chroma component, or 16 + 8 * iCbCr + chroma block).
     fn cbf_inc(&self, cat: u8, blk: usize) -> usize {
         let intra = self.cur.intra;
+        if !self.mbaff {
+            // the flags of the macroblocks to the left and above; of one not there, 1 for an intra macroblock
+            let of = |a: usize| if a == NONE { (intra as u64).wrapping_neg() } else { self.mbs[a].cbf };
+            let (left, top, cur) = (of(self.near[0]), of(self.near[1]), self.cur.cbf);
+            let (a, b) = match cat {
+                0 => (left >> 32, top >> 32),
+                3 => (left >> (33 + blk), top >> (33 + blk)),
+                1 | 2 => (
+                    if blk & 3 != 0 { cur >> (blk - 1) } else { left >> (blk + 3) },
+                    if blk > 3 { cur >> (blk - 4) } else { top >> (blk + 12) },
+                ),
+                _ => {
+                    let (base, b) = (16 + blk / 8 * 8, blk % 8);
+                    // the last row of a chroma block's 4x4 blocks: 2 rows in 4:2:0, 4 in 4:2:2
+                    let last = self.chh / 2 - 2;
+                    (
+                        if b & 1 != 0 { cur >> (base + b - 1) } else { left >> (base + b + 1) },
+                        if b > 1 { cur >> (base + b - 2) } else { top >> (base + last + b) },
+                    )
+                }
+            };
+            return ((a & 1) + 2 * (b & 1)) as usize;
+        }
         let cond = |n: Option<(usize, i32, i32)>, bit: &dyn Fn(i32, i32) -> u32| -> u32 {
             match n {
                 None => intra as u32,
@@ -590,14 +695,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
         (a + 2 * b) as usize
     }
 
-    /// residual_block_cabac (7.3.5.3.3): the levels of one block into `list`; gives the number
-    /// of non-zero levels.
-    pub fn cabac_residual(&mut self, list: &mut [i32], start: usize, end: usize, max: usize, cat: u8, blk: usize) -> Result<u8, Error> {
+    /// residual_block_cabac (7.3.5.3.3): the levels of one block of `end` + 1 coefficients into `lv`.
+    pub fn cabac_residual(&mut self, end: usize, cat: u8, blk: usize) -> Result<(), Error> {
+        self.lv.n = 0;
         let cat = cat as usize;
-        if max != 64 {
+        if cat != 5 {
             let inc = self.cbf_inc(cat as u8, blk);
             if self.dec(85 + CBF_OFF[cat] + inc) == 0 {
-                return Ok(0);
+                return Ok(());
             }
         }
         let field = self.field;
@@ -606,57 +711,70 @@ impl<'a, 'b> Ctx<'a, 'b> {
         } else {
             (if field { 277 } else { 105 } + SIG_OFF[cat], if field { 338 } else { 166 } + SIG_OFF[cat], 227 + ABS_OFF[cat])
         };
-        let num_c8x8 = if self.cat == 2 { 2 } else { 1 };
-        let mut sig = [false; 64];
-        let mut num = end + 1;
-        let mut i = start;
-        while i + 1 < num {
-            let (si, li) = match cat {
-                5 => ((if field { SIG8_FIELD[i] } else { SIG8_FRAME[i] }) as usize, LAST8[i] as usize),
-                3 => ((i / num_c8x8).min(2), (i / num_c8x8).min(2)),
-                _ => (i, i),
-            };
-            if self.dec(sig_base + si) == 1 {
-                sig[i] = true;
-                if self.dec(last_base + li) == 1 {
-                    num = i + 1;
-                }
+        let limit = self.level_limit;
+        let c = self.cabac.as_mut().ok_or(bad("h264: no CABAC"))?;
+        let lv = &mut self.lv;
+        // the engine in this function's own variables while it works
+        let mut e = c.e;
+        let (st, data) = (&mut c.st, &c.data[..]);
+        let mut n = match cat {
+            5 => {
+                let sig = if field { &SIG8_FIELD } else { &SIG8_FRAME };
+                map(&mut e, st, data, &mut lv.at, 63, |i| (sig_base + sig[i] as usize, last_base + LAST8[i] as usize))
             }
-            i += 1;
-        }
-        sig[num - 1] = true;
+            3 => {
+                let num_c8x8 = if self.cat == 2 { 2 } else { 1 };
+                map(&mut e, st, data, &mut lv.at, end, |i| (sig_base + (i / num_c8x8).min(2), last_base + (i / num_c8x8).min(2)))
+            }
+            _ => map(&mut e, st, data, &mut lv.at, end, |i| (sig_base + i, last_base + i)),
+        };
         let mut eq1 = 0;
         let mut gt1 = 0;
-        let mut count = 0u8;
         let gt1_max = if cat == 3 { 3 } else { 4 };
-        for i in (start..num).rev() {
-            if !sig[i] {
-                continue;
-            }
+        lv.n = n;
+        while n > 0 {
+            n -= 1;
             let inc0 = if gt1 != 0 { 0 } else { (1 + eq1).min(4) };
             let mut v = 0u32;
-            if self.dec(abs_base + inc0) == 1 {
-                let ctx = abs_base + 5 + gt1.min(gt1_max);
+            if e.decision(&mut st[(abs_base + inc0) & 1023], data) == 1 {
+                let ctx = &mut st[(abs_base + 5 + gt1.min(gt1_max)) & 1023];
                 v = 1;
-                while v < 14 && self.dec(ctx) == 1 {
+                while v < 14 && e.decision(ctx, data) == 1 {
                     v += 1;
                 }
                 if v >= 14 {
-                    let c = self.cabac.as_mut().ok_or(bad("h264: no CABAC"))?;
-                    v += c.ueg_suffix(0)?;
+                    v += e.ueg_suffix(0, data)?;
                 }
-            }
-            if v == 0 {
-                eq1 += 1;
-            } else {
                 gt1 += 1;
+            } else {
+                eq1 += 1;
             }
             let level = (v as i64 + 1).min(1 << 30) as i32;
-            let level = level.min(self.level_limit);
-            list[i] = if self.byp() == 1 { -level } else { level };
-            count += 1;
+            let level = level.min(limit);
+            let sign = -(e.bypass(data) as i32);
+            lv.v[n & 63] = (level ^ sign) - sign;
         }
-        self.cabac_check()?;
-        Ok(count)
+        c.e = e;
+        self.cabac_check()
     }
+}
+
+/// The significance map (7.3.5.3.3): the places of the levels that are not 0 into `at`; how many. `ctx` gives the
+/// contexts of significant_coeff_flag and last_significant_coeff_flag at a place.
+#[inline(always)]
+fn map(e: &mut Engine, st: &mut [u8; 1024], data: &[u8], at: &mut [u8; 64], end: usize, ctx: impl Fn(usize) -> (usize, usize)) -> usize {
+    let mut n = 0;
+    for i in 0..end {
+        let (sig, last) = ctx(i);
+        if e.decision(&mut st[sig & 1023], data) == 1 {
+            at[n & 63] = i as u8;
+            n += 1;
+            if e.decision(&mut st[last & 1023], data) == 1 {
+                return n;
+            }
+        }
+    }
+    // the last one is there when no other was said to be the last
+    at[n & 63] = end as u8;
+    n + 1
 }

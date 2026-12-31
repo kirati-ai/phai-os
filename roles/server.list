@@ -7,7 +7,6 @@
 /etc/issue
 
 # roles
-/usr/local/bin/phai-roles
 /usr/local/bin/phai-dns
 /usr/local/bin/phai-web
 /etc/periodic/daily/phai-sql

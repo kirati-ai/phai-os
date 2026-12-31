@@ -15,6 +15,7 @@ fn main() {
     eprintln!("phai-wl-test: listening at {}", path.display());
     let (s, _) = l.accept().expect("accept");
     let mut c = phai_wayland::server::Client::new(s);
+    c.seen.pictures = true;
     let start = std::time::Instant::now();
     loop {
         match c.read() {

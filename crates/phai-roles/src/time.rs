@@ -355,6 +355,10 @@ impl Program for Time {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::time_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

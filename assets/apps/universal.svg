@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- ป่าไผ่ · Phai Universal: tiles of four families, one of them Phai's own leaf, in one tray -->
+<rect x="3.6" y="2.6" width="7.8" height="7.8" rx="2" fill="#f0a52a"/>
+<rect x="12.6" y="2.6" width="7.8" height="7.8" rx="2" fill="#3b82f6"/>
+<rect x="3.6" y="11.6" width="7.8" height="7.8" rx="2" fill="#e2557a"/>
+<rect x="12.6" y="11.6" width="7.8" height="7.8" rx="2" fill="#10a36a"/>
+<path d="M13.9 18.1c0-3.4 2-5.2 5.2-5.2 0 3.4-2 5.2-5.2 5.2z" fill="#eafff5"/>
+<rect x="2.4" y="20.4" width="19.2" height="1.9" rx="0.95" fill="#05502f"/>
+</svg>

@@ -15,6 +15,22 @@ extern "C" {
 /// How long a call waits for its reply unless told otherwise.
 pub const WAIT: Duration = Duration::from_secs(25);
 
+/// The other end of the line for a thread that only tells: its own serials, from the middle of them on.
+pub(crate) struct Writer {
+    s: UnixStream,
+    serial: u32,
+}
+
+impl Writer {
+    pub fn send(&mut self, m: Message) -> Result<(), Error> {
+        self.serial = self.serial.wrapping_add(1).max(1 << 31);
+        self.s.write_all(&Message { serial: self.serial, ..m }.encode()).map_err(io)
+    }
+}
+
+/// What [`Bus::next_raw`] says when its time is over.
+pub(crate) const LATE: &str = "no answer in time";
+
 pub struct Bus {
     s: UnixStream,
     serial: u32,
@@ -63,6 +79,11 @@ impl Bus {
         Ok(bus)
     }
 
+    /// For who only tells and answers; no call is made by it, and none here while it is in use.
+    pub(crate) fn writer(&self) -> Result<Writer, Error> {
+        Ok(Writer { s: self.s.try_clone().map_err(io)?, serial: 1 << 31 })
+    }
+
     /// A message sent; its serial.
     pub fn send(&mut self, mut m: Message) -> Result<u32, Error> {
         self.serial = self.serial.wrapping_add(1).max(1);
@@ -81,7 +102,7 @@ impl Bus {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(Error::Io("no answer in time".into()));
+                return Err(Error::Io(LATE.into()));
             }
             self.s.set_read_timeout(Some(left.max(Duration::from_millis(1)))).map_err(io)?;
             let mut chunk = [0u8; 16384];

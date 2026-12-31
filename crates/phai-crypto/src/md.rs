@@ -83,31 +83,112 @@ fn md5_t() -> &'static [u32; 64] {
     &MD5_T
 }
 
+fn md5_block(s: &mut [u32; 4], x: &[u32; 16]) {
+    const SHIFT: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+    let t = md5_t();
+    let [mut a, mut b, mut c, mut d] = *s;
+    for i in 0..64 {
+        let (f, k) = match i / 16 {
+            0 => ((b & c) | (!b & d), i),
+            1 => ((b & d) | (c & !d), (5 * i + 1) % 16),
+            2 => (b ^ c ^ d, (3 * i + 5) % 16),
+            _ => (c ^ (b | !d), (7 * i) % 16),
+        };
+        let n = b.wrapping_add(a.wrapping_add(f).wrapping_add(t[i]).wrapping_add(x[k]).rotate_left(SHIFT[i / 16][i % 4]));
+        a = d;
+        d = c;
+        c = b;
+        b = n;
+    }
+    s[0] = s[0].wrapping_add(a);
+    s[1] = s[1].wrapping_add(b);
+    s[2] = s[2].wrapping_add(c);
+    s[3] = s[3].wrapping_add(d);
+}
+
 /// MD5 of `data` (RFC 1321 section 3).
 pub fn md5(data: &[u8]) -> [u8; 16] {
-    fn block(s: &mut [u32; 4], x: &[u32; 16]) {
-        const SHIFT: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
-        let t = md5_t();
-        let [mut a, mut b, mut c, mut d] = *s;
-        for i in 0..64 {
-            let (f, k) = match i / 16 {
-                0 => ((b & c) | (!b & d), i),
-                1 => ((b & d) | (c & !d), (5 * i + 1) % 16),
-                2 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | !d), (7 * i) % 16),
-            };
-            let n = b.wrapping_add(a.wrapping_add(f).wrapping_add(t[i]).wrapping_add(x[k]).rotate_left(SHIFT[i / 16][i % 4]));
-            a = d;
-            d = c;
-            c = b;
-            b = n;
+    run(data, START, md5_block)
+}
+
+/// Bytes as they come, given on in whole blocks of 64.
+#[derive(Clone)]
+struct Blocks {
+    held: [u8; 64],
+    used: usize,
+    length: u64,
+}
+
+impl Blocks {
+    const NEW: Blocks = Blocks { held: [0; 64], used: 0, length: 0 };
+
+    fn update(&mut self, mut data: &[u8], block: &mut dyn FnMut(&[u8; 64])) {
+        self.length = self.length.wrapping_add(data.len() as u64);
+        if self.used > 0 {
+            let n = data.len().min(64 - self.used);
+            self.held[self.used..self.used + n].copy_from_slice(&data[..n]);
+            self.used += n;
+            data = &data[n..];
+            if self.used < 64 {
+                return;
+            }
+            block(&self.held);
+            self.used = 0;
         }
-        s[0] = s[0].wrapping_add(a);
-        s[1] = s[1].wrapping_add(b);
-        s[2] = s[2].wrapping_add(c);
-        s[3] = s[3].wrapping_add(d);
+        let mut c = data.chunks_exact(64);
+        for b in &mut c {
+            if let Ok(b) = b.try_into() {
+                block(b);
+            }
+        }
+        let r = c.remainder();
+        self.held[..r.len()].copy_from_slice(r);
+        self.used = r.len();
     }
-    run(data, START, block)
+
+    /// The end: 0x80, zeros, the length in bits as its 8 bytes.
+    fn finish(&mut self, length: fn(u64) -> [u8; 8], block: &mut dyn FnMut(&[u8; 64])) {
+        let bits = length(self.length.wrapping_mul(8));
+        let mut end = [0u8; 72];
+        end[0] = 0x80;
+        let zeros = (119 - self.used) % 64 + 1;
+        end[zeros..zeros + 8].copy_from_slice(&bits);
+        self.update(&end[..zeros + 8], block);
+    }
+}
+
+/// MD5 over a stream of bytes, for `md5sum`: a file of any size in little memory. Against an accident only, never an attacker.
+#[derive(Clone)]
+pub struct Md5 {
+    state: [u32; 4],
+    blocks: Blocks,
+}
+
+impl Default for Md5 {
+    fn default() -> Md5 {
+        Md5 { state: START, blocks: Blocks::NEW }
+    }
+}
+
+fn little(b: &[u8; 64]) -> [u32; 16] {
+    core::array::from_fn(|i| u32::from_le_bytes([b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]]))
+}
+
+impl Md5 {
+    pub fn update(&mut self, data: &[u8]) {
+        let s = &mut self.state;
+        self.blocks.update(data, &mut |b| md5_block(s, &little(b)));
+    }
+
+    pub fn finish(mut self) -> [u8; 16] {
+        let s = &mut self.state;
+        self.blocks.finish(u64::to_le_bytes, &mut |b| md5_block(s, &little(b)));
+        let mut out = [0u8; 16];
+        for (o, w) in out.chunks_exact_mut(4).zip(self.state) {
+            o.copy_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
 }
 
 /// HMAC-MD5 (RFC 2104): NTLMv2's whole key and proof scheme (MS-NLMP 3.3.2).
@@ -167,6 +248,28 @@ mod tests {
     }
 
     #[test]
+    fn in_pieces_as_in_one() {
+        assert_eq!(hex(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        let data: Vec<u8> = (0..700u32).map(|i| (i * 7 + i / 13) as u8).collect();
+        for n in 0..300 {
+            for piece in [1, 3, 63, 64, 65, 200] {
+                let (mut m, mut s) = (Md5::default(), Sha1::default());
+                for c in data[..n].chunks(piece) {
+                    m.update(c);
+                    s.update(c);
+                }
+                assert_eq!(m.finish(), md5(&data[..n]), "{n} by {piece}");
+                assert_eq!(s.finish(), sha1(&data[..n]), "{n} by {piece}");
+            }
+        }
+        // FIPS 180's million a's
+        let mut s = Sha1::default();
+        (0..1000).for_each(|_| s.update(&[b'a'; 1000]));
+        assert_eq!(hex(&s.finish()), "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+    }
+
+    #[test]
     fn hmac_md5_by_rfc_2202() {
         assert_eq!(hex(&hmac_md5(&[0x0b; 16], b"Hi There")), "9294727a3638bb1c13f48ef8158bfc9d");
         assert_eq!(hex(&hmac_md5(b"Jefe", b"what do ya want for nothing?")), "750c783e6ab0b503eaa86e310a5db738");
@@ -176,19 +279,7 @@ mod tests {
     }
 }
 
-/// SHA-1 digest (FIPS 180-4 section 6.1), for HMAC-SHA-1 in HOTP/TOTP alone (lifted from phai-vpn's totp.rs).
-pub fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
-    let bits = (data.len() as u64).wrapping_mul(8);
-    let full_len = data.len() / 64 * 64;
-    let mut tail = data[full_len..].to_vec();
-    tail.push(0x80);
-    while tail.len() % 64 != 56 {
-        tail.push(0);
-    }
-    tail.extend_from_slice(&bits.to_be_bytes());
-
-    for chunk in data[..full_len].chunks_exact(64).chain(tail.chunks_exact(64)) {
+fn sha1_block(h: &mut [u32; 5], chunk: &[u8; 64]) {
         let mut w = [0u32; 80];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -201,7 +292,7 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
         }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
+        let [mut a, mut b, mut c, mut d, mut e] = *h;
         for (i, &wi) in w.iter().enumerate() {
             let (f, k) = match i {
                 0..=19 => ((b & c) | ((!b) & d), 0x5a82_7999u32),
@@ -226,13 +317,43 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
         h[2] = h[2].wrapping_add(c);
         h[3] = h[3].wrapping_add(d);
         h[4] = h[4].wrapping_add(e);
+}
+
+/// SHA-1 digest (FIPS 180-4 section 6.1), for HMAC-SHA-1 in HOTP/TOTP (lifted from phai-vpn's totp.rs) and `sha1sum`.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h = Sha1::default();
+    h.update(data);
+    h.finish()
+}
+
+/// SHA-1 over a stream of bytes, for `sha1sum`: against an accident only, never an attacker.
+#[derive(Clone)]
+pub struct Sha1 {
+    state: [u32; 5],
+    blocks: Blocks,
+}
+
+impl Default for Sha1 {
+    fn default() -> Sha1 {
+        Sha1 { state: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0], blocks: Blocks::NEW }
+    }
+}
+
+impl Sha1 {
+    pub fn update(&mut self, data: &[u8]) {
+        let s = &mut self.state;
+        self.blocks.update(data, &mut |b| sha1_block(s, b));
     }
 
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    pub fn finish(mut self) -> [u8; 20] {
+        let s = &mut self.state;
+        self.blocks.finish(u64::to_be_bytes, &mut |b| sha1_block(s, b));
+        let mut out = [0u8; 20];
+        for (o, w) in out.chunks_exact_mut(4).zip(self.state) {
+            o.copy_from_slice(&w.to_be_bytes());
+        }
+        out
     }
-    out
 }
 
 /// HMAC (RFC 2104) over SHA-1: for HOTP/TOTP (RFC 4226, RFC 6238) alone; never for a signature or a new

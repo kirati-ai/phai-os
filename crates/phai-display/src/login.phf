@@ -4,8 +4,8 @@
 # lock screen, the date, a frosted card (desktop.css's `panel.card.glass`) with the person, what the
 # field wants, the password (dots, its eye) or an office login name, the line under it (the keys, what
 # went wrong, the Server being asked; as wide as the date, as the words grow past the card), and
-# under the card everyone who can log in; under the curtain (before a key or a press) the system's name in
-# Thai, the time with its seconds, the date and the English name with its version alone (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
+# under the card everyone who can log in; under the curtain (before a key or a press) the logo, the time
+# with its seconds, the date, the system's name and version alone (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
 format = 1
 
 [form]
@@ -15,27 +15,29 @@ size = [1280, 800]
 platform = "phai"
 theme = "desktop.css"
 
-# under the curtain the system's name in Thai above the time, a line between, then the time with its
-# seconds and the date, two lines, and the English name with its version in bold (the owner,
-# 2026-12-11: "ระบบปฏิบัติการไผ่ - เซิร์ฟเวอร์ << ใหญ่ๆ หน่อย แต่เล็กกว่า เวลา", "เว้น 1 บันทัด", "HH:MM:SS",
-# "date month year", "เว้น 2 บันทัด", "Phai Operating System - Server v. xxxxx <<< ตัวหนา"); the English name
-# as large as the Thai, the edition and its version on a line of their own under it (the owner, 2026-12-12:
-# "เอาขนาดเท่าๆ กับ ภาษาไทย เลย และ เอา Desktop หรือ Server ที่ตามด้วย version ลงมาไว้อีกบันทัดนึง"); the card
-# lifted shows the time and the date alone, where they were
+# under the curtain few words (the owner, 2026-12-28: "ตอนรอ login คำมันเยอะไป"): the logo large, the time with its seconds, the date, and
+# the system's name with its kernel small above it (Phai Kernel or Linux Kernel, the one it runs on) and its edition and version under it, in the one language chosen; the group in the middle of the screen. The card lifted: the logo smaller, the time and the date above it
 [[control]]
-kind = "label"
-id = "os_th"
-text = "ระบบปฏิบัติการไผ่ · เดสก์ท็อป"
-class = "center"
-font_size = 28
-bounds = [340, 76, 600, 44]
+kind = "picture"
+id = "logo_large"
+class = "app"
+image = "logo"
+bounds = [576, 14, 128, 128]
+anchor = ""
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [596, 46, 88, 88]
 anchor = ""
 
 [[control]]
 kind = "label"
 id = "time"
 text = "14:05:09"
-class = "center"
+class = "center clock"
 font_size = 56
 bold = true
 bounds = [340, 150, 600, 84]
@@ -52,21 +54,29 @@ anchor = ""
 
 [[control]]
 kind = "label"
-id = "os_en"
-text = "Phai Operating System"
+id = "os_kernel"
+text = "Phai Kernel"
 class = "center"
-font_size = 28
-bold = true
-bounds = [340, 300, 600, 44]
+font_size = 14
+bounds = [340, 282, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "os_th"
+text = "ระบบปฏิบัติการไผ่"
+class = "center"
+font_size = 36
+bounds = [240, 304, 800, 56]
 anchor = ""
 
 [[control]]
 kind = "label"
 id = "os_ver"
-text = "Desktop v. 0.1.0"
+text = "Phai Desktop 1.0.0"
 class = "center"
-font_size = 17
-bounds = [340, 346, 600, 32]
+font_size = 15
+bounds = [340, 362, 600, 28]
 anchor = ""
 
 [[control]]
@@ -167,6 +177,15 @@ id = "power"
 image = "power"
 class = "soft"
 bounds = [1226, 744, 36, 36]
+anchor = "right bottom"
+
+# Wi-Fi beside it (the owner, 2026-12-28: "น่าจะมีปุ่มเลือก wifi ด้วย"): its card is login_wifi.phf; not shown on a machine without Wi-Fi
+[[control]]
+kind = "button"
+id = "wifi"
+image = "wifi"
+class = "soft"
+bounds = [1182, 744, 36, 36]
 anchor = "right bottom"
 
 # the power key's menu, as the Phai menu's own rows (topbar.phf's `start`)

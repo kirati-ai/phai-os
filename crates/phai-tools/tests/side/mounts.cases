@@ -1,0 +1,61 @@
+mount list	/t/mount; /t/mount -t tmpfs; /t/mount -t proc,sysfs
+mount	mkdir m; /t/mount -t tmpfs -o size=1m,mode=700 x m; echo $?; /t/mount | tail -1; ls -ld m | cut -c1-10; /t/umount m; echo $?; ls -ld m | cut -c1-10
+mount flags	mkdir m; /t/mount -t tmpfs -o nosuid,nodev,noexec,noatime q m; /bb/mount | tail -1; /t/umount q; /t/mount -r -t tmpfs q m; /bb/mount | tail -1; echo x 2>/dev/null > m/x; /t/umount m
+mount bind	mkdir m n; /t/mount -t tmpfs q m; echo f > m/f; /t/mount --bind m n; cat n/f; /t/mount -o bind dir n; ls n; /t/umount n; /t/umount n; /t/umount m
+mount bind ro	mkdir n; /t/mount -o bind,ro dir n; echo $?; touch n/x 2>/dev/null; echo $?; touch dir/y; /bb/umount n
+mount bind keeps	mkdir m n; /bb/mount -t tmpfs -o nosuid,nodev q m; /t/mount -o bind,ro m n; /bb/mount | tail -1; /bb/umount n; /bb/umount m
+mount bind file	echo other > o; /t/mount --bind o a.txt; cat a.txt; /t/umount a.txt; cat a.txt | head -1
+mount rbind	mkdir m n; /bb/mount -t tmpfs q m; mkdir m/s; /bb/mount -t tmpfs q2 m/s; echo z > m/s/z; /t/mount --rbind m n; cat n/s/z; /t/umount n/s; /t/umount n; /t/umount m/s; /t/umount m
+mount remount	mkdir m; /t/mount -t tmpfs q m; /t/mount -o remount,ro m; echo $?; /bb/mount | tail -1; touch m/x 2>/dev/null; echo $?; /t/mount -o remount,rw m; touch m/x; echo $?; /t/umount m
+mount remount keeps	mkdir m; /bb/mount -t tmpfs -o nosuid,nodev q m; /t/mount -o remount,ro m; /bb/mount | tail -1; /bb/umount m
+mount remount off	mkdir m; /bb/mount -t tmpfs -o nosuid,nodev q m; /t/mount -o remount,ro,suid,dev m; /bb/mount | tail -1; /bb/umount m
+mount remount two	mkdir m; /bb/mount -t tmpfs q m; /t/mount -o remount,ro q m; /bb/mount | tail -1; /bb/umount m
+mount move	mkdir m n; /bb/mount --bind m m 2>/dev/null; /bb/mount --make-private m 2>/dev/null; mkdir m/a m/b; /bb/mount -t tmpfs q m/a; echo m > m/a/f; /t/mount --move m/a m/b; echo $?; cat m/b/f; /bb/umount m/b; /bb/umount m
+mount share	mkdir m; /bb/mount -t tmpfs q m; /t/mount --make-shared m; grep -c '/m .*shared:' /proc/self/mountinfo; /t/mount --make-private m; grep -c '/m .*shared:' /proc/self/mountinfo; /t/mount --make-rshared m; echo $?; grep -c '/m .*shared:' /proc/self/mountinfo; /bb/umount m
+mount share too	mkdir m n; /bb/mount -t tmpfs q m; /t/mount --bind --make-private m n; echo $?; /bb/umount n; /bb/umount m
+mount any name	mkdir m; /t/mount -t tmpfs a.txt m; echo $?; /bb/mount | tail -1; /t/umount m
+mount space	mkdir 'm m'; /t/mount -t tmpfs 'q q' 'm m'; /bb/mount | tail -1; /t/umount 'm m'; echo $?
+mount thai	mkdir ไผ่; /t/mount -t tmpfs q ไผ่; /bb/mountpoint ไผ่; /t/umount ไผ่; echo $?
+mount -v	mkdir m; /t/mount -v -t tmpfs q m 2>/dev/null; echo $?; /t/umount -v m 2>/dev/null; echo $?
+mount -f	mkdir m; /t/mount -f -t tmpfs q m; echo $?; /bb/mountpoint m
+mount bad	/t/mount a.txt dir; echo $?; /t/mount -t tmpfs -o zz=1 q dir; echo $?; /t/mount -t nosuchfs q dir; echo $?; /t/mount -t tmpfs q nodir; echo $?; /t/mount /dev/nope dir; echo $?
+mount dir	/t/mount empty dir; echo $?
+mount no fstab	/t/mount nope; echo $?; /t/mount -a; echo $?
+mount opts	/t/mount -Q
+mount three	/t/mount a b c
+mount fstab	mkdir m n; printf '# x\nq1 /w/T/m tmpfs size=1m,mode=755 0 0\nq2 /w/T/n tmpfs noauto,ro 0 0\nq3 none swap sw 0 0\n' > /etc/fstab; /t/mount -a; echo $?; /bb/mount | grep q; /t/mount /w/T/n; echo $?; /bb/mount | grep q2; /t/mount -a; echo $?; /bb/mount | grep -c q; /t/umount -a -t tmpfs; echo $?; /bb/mount | grep -c q; rm /etc/fstab
+mount fstab name	mkdir m; printf 'q1 /w/T/m tmpfs mode=755 0 0\n' > /etc/fstab; /t/mount q1; echo $?; /t/umount m; /t/mount m; echo $?; /t/umount q1; echo $?; /t/mount -o noexec /w/T/m; /bb/mount | tail -1; /t/umount /w/T/m; rm /etc/fstab
+mount -a -t	mkdir m n; printf 'q1 /w/T/m tmpfs defaults 0 0\nproc /w/T/n proc defaults 0 0\n' > /etc/fstab; /t/mount -a -t ext4; /bb/mount | grep -c /w/T; /t/mount -a -t proc; /bb/mount | grep -c /w/T; /t/mount -at notmpfs; /bb/mount | grep -c /w/T; /t/mount -a -t tmpfs,ext4; /bb/mount | grep -c /w/T; /bb/umount m; /bb/umount n; rm /etc/fstab
+mount -a -O	mkdir m n; printf 'q1 /w/T/m tmpfs _netdev 0 0\nq2 /w/T/n tmpfs defaults 0 0\n' > /etc/fstab; /t/mount -a -O no_netdev; /bb/mount | grep /w/T; /t/mount -a -O _netdev; /bb/mount | grep -c /w/T; /bb/umount m; /bb/umount n; rm /etc/fstab
+mount nofail	mkdir m; printf '/dev/nope /w/T/m ext4 nofail 0 0\nq /w/T/m tmpfs nofail,x-a.b=c 0 0\n' > /etc/fstab; /t/mount -a; /bb/mount | grep -c /w/T; /bb/umount m; rm /etc/fstab
+mount fstab bad	mkdir m n; printf '/dev/nope /w/T/m ext4 defaults 0 0\nq /w/T/n tmpfs defaults 0 0\n' > /etc/fstab; /t/mount -a; [ $? != 0 ] && echo bad; /bb/mount | grep -c /w/T; /bb/umount n; rm /etc/fstab
+mount order	mkdir m; printf 'q /w/T/m tmpfs defaults 0 0\nq2 /w/T/m/s tmpfs defaults 0 0\n' > /etc/fstab; /t/mount -a 2>/dev/null; echo $?; mkdir m/s; /t/mount -a; echo $?; /bb/mount | grep -c /w/T; /t/umount -a -t tmpfs; /bb/mount | grep -c /w/T; rm /etc/fstab
+umount	mkdir m; /bb/mount -t tmpfs q m; cd m; /t/umount ../m; echo $?; /t/umount -l ../m; echo $?; cd ..; /bb/mountpoint m
+umount link	mkdir m; /bb/mount -t tmpfs q m; ln -s m l; /t/umount l; echo $?; /bb/mountpoint m
+umount many	mkdir m n; /bb/mount -t tmpfs q m; /bb/mount -t tmpfs q2 n; /t/umount m dir n; echo $?; /bb/mount | grep -c /w/T
+umount twice	mkdir m; /bb/mount -t tmpfs q m; /bb/mount -t tmpfs q2 m; /t/umount m; /bb/mount | tail -1; /t/umount m; /t/umount m; echo $?
+umount bad	/t/umount dir; echo $?; /t/umount nope; echo $?
+umount none	/t/umount
+umount -r	mkdir m; /bb/mount -t tmpfs q m; cd m; /t/umount -r ../m 2>/dev/null; echo $?; /bb/mount | tail -1; cd ..; /bb/umount m
+mountpoint	mkdir m; /bb/mount -t tmpfs x m; /t/mountpoint m; echo $?; /t/mountpoint -q m; echo $?; /t/mountpoint dir; echo $?; /t/mountpoint -q dir; echo $?; /t/mountpoint /; /t/mountpoint /proc; /t/mountpoint -n m; [ "$(/t/mountpoint -d m)" = "$(/bb/mountpoint -d m)" ] && echo same; /bb/umount m
+mountpoint bad	/t/mountpoint a.txt; echo $?; /t/mountpoint nope; echo $?; /t/mountpoint -x /dev/null; echo $?; /t/mountpoint -q nope; echo $?; /t/mountpoint -d dir; echo $?
+mountpoint none	/t/mountpoint
+mountpoint bind	/bb/mount --bind dir empty; /t/mountpoint empty; /bb/umount empty
+sysctl	/t/sysctl kernel.ostype; /t/sysctl -n kernel.ostype; /t/sysctl -n kernel.hostname; /t/sysctl kernel/ostype; /t/sysctl kernel.ostype kernel.pid_max
+sysctl set	/t/sysctl -w kernel.domainname=x.y; /t/sysctl kernel.domainname; /t/sysctl -qw kernel.domainname=z; /t/sysctl -n kernel.domainname; /t/sysctl kernel.domainname='(none)'
+sysctl bad	/t/sysctl nosuch; echo $?; /t/sysctl -e nosuch; echo $?; /t/sysctl -w kernel.ostype=x; echo $?; /t/sysctl -e -q nosuch.key; echo $?
+sysctl -p	printf '# note\n; too\n\nkernel.domainname = from.file\n  kernel.domainname=second\n' > s; /t/sysctl -p s; /t/sysctl -n kernel.domainname; /t/sysctl -q -p s; /t/sysctl -p nofile; echo $?; /t/sysctl -qw kernel.domainname='(none)'
+sysctl -e -p	printf 'no.such = 1\n-no.such2 = 1\nkernel.domainname=x\n' > s; /t/sysctl -e -p s; echo $?; /t/sysctl -p s; echo $?; /t/sysctl -qw kernel.domainname='(none)'
+sysctl tabs	/t/sysctl kernel.printk; /t/sysctl -n kernel.printk
+sysctl -a	/t/sysctl -a 2>/dev/null | grep '^kernel.\(ostype\|hostname\|pid_max\|printk\) '; [ $(/t/sysctl -a 2>/dev/null | wc -l) -gt 300 ] && echo many
+sysctl none	/t/sysctl
+dmesg	/t/dmesg | head -3; /t/dmesg -r | head -2
+dmesg -c	echo '<4>hello from here' > /dev/kmsg; /t/dmesg | grep 'hello from here' | cut -d']' -f2 | tail -1; /t/dmesg -c | tail -1 | cut -d']' -f2; /t/dmesg | wc -l; /t/dmesg -n 1; echo $?; /t/dmesg -n 0; echo $?
+flock	/t/flock l echo in; echo $?; ls l; /t/flock l /bb/sh -c 'exit 7'; echo $?; /t/flock -n l echo again
+flock busy	/bb/flock l /bb/sleep 1 & /bb/sleep 0.3; /t/flock -n l echo no; echo $?; /t/flock l echo after; /t/flock -s l echo shared
+flock fd	(/t/flock -n 9 || exit 1; echo got; /bb/flock -n l echo no; echo $?) 9> l; /bb/flock -n l echo free
+flock -c	/t/flock l -c 'echo a b | wc -w'; echo $?
+flock --command	/t/flock l -c 'echo in; exit 3'; echo $?; /pt/flock l --command 'echo in; exit 3'; echo $?; /pt/flock --command 'echo in; exit 3' l; echo $?
+flock shared	/bb/flock -s l /bb/sleep 1 & /bb/sleep 0.3; /t/flock -n -s l echo both; /t/flock -n -x l echo no; echo $?
+run-parts	mkdir p; for i in b a c.sh d~ e_1; do printf '#!/bb/sh\necho %s $# $1; exit 0\n' $i > p/$i; chmod 755 p/$i; done; printf 'x\n' > p/noexec; mkdir p/dir; /t/run-parts p; echo $?; /t/run-parts -a X p; /t/run-parts --test p; /t/run-parts --reverse p; /t/run-parts --list p; rm -r p
+run-parts fail	mkdir p; printf '#!/bb/sh\necho a; exit 3\n' > p/a; printf '#!/bb/sh\necho b\n' > p/b; chmod 755 p/*; /t/run-parts p; echo $?; /t/run-parts --exit-on-error p; echo $?; /t/run-parts nodir; echo $?; rm -r p

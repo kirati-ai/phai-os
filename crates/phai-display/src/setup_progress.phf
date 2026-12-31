@@ -8,7 +8,7 @@ format = 1
 [form]
 name = "SetupProgress"
 title = "ติดตั้งระบบปฏิบัติการไผ่"
-size = [560, 360]
+size = [640, 450]
 platform = "phai"
 theme = "desktop.css"
 
@@ -17,7 +17,7 @@ kind = "picture"
 id = "face"
 class = "success"
 image = "install"
-bounds = [22, 20, 24, 24]
+bounds = [22, 29, 24, 24]
 anchor = "left top"
 
 [[control]]
@@ -26,7 +26,7 @@ id = "title"
 text = "กำลังติดตั้ง…"
 font_size = 15
 bold = true
-bounds = [56, 18, 480, 28]
+bounds = [56, 26, 470, 30]
 anchor = "left top"
 
 [[control]]
@@ -35,7 +35,7 @@ id = "line"
 text = "อย่าปิดเครื่องระหว่างนี้"
 class = "dim"
 font_size = 10
-bounds = [56, 48, 480, 20]
+bounds = [56, 58, 470, 20]
 anchor = "left top"
 
 [[control]]
@@ -45,7 +45,7 @@ text = "{pct}%"
 class = "right emerald"
 font_size = 26
 bold = true
-bounds = [400, 95, 132, 44]
+bounds = [480, 129, 132, 44]
 anchor = "left top"
 
 [[control]]
@@ -53,13 +53,13 @@ kind = "label"
 id = "step"
 text = "ติดตั้งระบบจากแผ่น"
 font_size = 11
-bounds = [28, 110, 380, 24]
+bounds = [28, 144, 380, 24]
 anchor = "left top"
 
 [[control]]
 kind = "progress"
 id = "bar"
-bounds = [28, 150, 504, 26]
+bounds = [28, 184, 584, 26]
 anchor = "left top"
 
 [[control]]
@@ -68,7 +68,7 @@ id = "steps"
 text = "ช่วงที่ {part} จาก {parts} · {name}"
 class = "dim"
 font_size = 10
-bounds = [28, 188, 504, 20]
+bounds = [28, 222, 584, 20]
 anchor = "left top"
 
 # what the long part is doing now: apk's package (phai-install's [pkg] lines), or a package's work
@@ -79,7 +79,7 @@ id = "doing"
 text = "แพ็กเกจ {n} จาก {total} · {name}"
 class = "dim"
 font_size = 10
-bounds = [28, 212, 504, 20]
+bounds = [28, 246, 584, 20]
 anchor = "left top"
 
 # one of Phai's own programs being copied (phai-install's [own] lines), in the same place
@@ -89,7 +89,7 @@ id = "doing_own"
 text = "โปรแกรมของไผ่ {n} จาก {total} · {name}"
 class = "dim"
 font_size = 10
-bounds = [28, 212, 504, 20]
+bounds = [28, 246, 584, 20]
 anchor = "left top"
 
 [[control]]
@@ -98,5 +98,14 @@ id = "doing_after"
 text = "จัดระบบหลังลงแพ็กเกจ · {name}"
 class = "dim"
 font_size = 10
-bounds = [28, 212, 504, 20]
+bounds = [28, 246, 584, 20]
 anchor = "left top"
+
+# the logo in the corner, as on every page of the installer (the owner, 2026-12-29)
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"

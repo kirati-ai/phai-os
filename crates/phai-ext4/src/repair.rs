@@ -76,6 +76,7 @@ impl<D: BlockDevice> Fs<D> {
         };
         // What was written is read again, not remembered.
         fs.cache.clear();
+        fs.table_of = None;
         fs.dirs.clear();
         let mut l = Look::new(Round::Again, memory, told);
         fs.look(&mut l)?;

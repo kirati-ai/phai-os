@@ -7,6 +7,7 @@ format = 1
 name = "Vpn"
 title = "ทางเข้าออฟฟิศ · Phai VPN"
 size = [640, 740]
+opens = "own"
 platform = "phai"
 
 [[control]]

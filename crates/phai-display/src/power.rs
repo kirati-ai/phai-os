@@ -572,10 +572,14 @@ pub enum Do {
     Shutdown,
     /// The power menu shown.
     Ask,
+    /// ปิดเครื่องตอนนี้ไหม, asked.
+    AskOff,
     /// The screen locked (no input for the lock's minutes).
     Lock,
     /// Battery saver on or off (the CPUs to Efficiency, the backlight lower when `saver_dim`).
     Saver(bool),
+    /// The battery is low (false) or nearly empty (true): said, and kept in the bell.
+    Low(String, bool),
     /// The CPUs' mode set.
     Mode(Mode),
     /// Words for people (a toast).
@@ -592,6 +596,8 @@ pub struct Now {
     pub battery: Option<Reading>,
     /// A window fills the screen (a film, a presentation).
     pub full_screen: bool,
+    /// A window that can be seen keeps the screen on (idle-inhibit: a film playing, a browser's too).
+    pub playing: bool,
     /// Installing from the CD: nothing sleeps, shuts down or turns the screen off by itself (a dark screen half way through
     /// an install looks like a machine that died).
     pub installing: bool,
@@ -631,6 +637,8 @@ pub struct Engine {
     warned: bool,
     critical_done: bool,
     woke_ms: u64,
+    /// When the screen was last kept on by a window: idle is counted from then.
+    kept_ms: Option<u64>,
     idle_slept: bool,
     mode: Option<Mode>,
     plugged_before: Option<bool>,
@@ -638,7 +646,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(set: Settings, caps: Caps) -> Engine {
-        Engine { set, caps, most_lock: None, locked: false, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, idle_slept: false, mode: None, plugged_before: None }
+        Engine { set, caps, most_lock: None, locked: false, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, kept_ms: None, idle_slept: false, mode: None, plugged_before: None }
     }
 
     pub fn screen_off(&self) -> bool {
@@ -735,6 +743,11 @@ impl Engine {
             return self.wake_screen();
         }
         let a = self.set.each(now.source()).button;
+        // a machine that cannot sleep: a screen that only goes dark looks like one that broke, so it asks
+        if matches!(a, Act::Sleep | Act::Hibernate) && self.caps.can(a) == Act::ScreenOff {
+            // installing: `act` says why the machine stays on
+            return if now.installing { self.act(Act::Shutdown, now, en) } else { vec![Do::AskOff] };
+        }
         self.act(a, now, en)
     }
 
@@ -794,13 +807,13 @@ impl Engine {
                 }
                 if self.set.low_note && !self.warned && b.percent <= self.set.low_at && b.percent > self.set.critical_at {
                     self.warned = true;
-                    out.push(Do::Note(if en { format!("Battery low ({}%): plug in the charger", b.percent) } else { format!("แบตเตอรี่เหลือ {}% เสียบสายชาร์จได้แล้ว", b.percent) }));
+                    out.push(Do::Low(if en { format!("Battery low ({}%): plug in the charger", b.percent) } else { format!("แบตเตอรี่เหลือ {}% เสียบสายชาร์จได้แล้ว", b.percent) }, false));
                 }
                 if !self.critical_done && b.percent <= self.set.critical_at {
                     self.critical_done = true;
                     self.warned = true;
                     let a = self.set.critical;
-                    out.push(Do::Note(if en { format!("Battery nearly empty ({}%)", b.percent) } else { format!("แบตเตอรี่ใกล้หมด ({}%)", b.percent) }));
+                    out.push(Do::Low(if en { format!("Battery nearly empty ({}%)", b.percent) } else { format!("แบตเตอรี่ใกล้หมด ({}%)", b.percent) }, true));
                     out.extend(self.act(a, now, en));
                 }
             }
@@ -818,12 +831,20 @@ impl Engine {
         }
         // idle: locked, dim, the screen off, then sleep; a window filling the screen (a film, a
         // presentation) keeps it all on and unlocked, except the office's lock, which is for its safety
-        let kept = now.full_screen && self.set.keep_full;
+        let kept = now.playing || now.full_screen && self.set.keep_full;
+        if kept {
+            self.kept_ms = Some(now.ms);
+        }
         let lock = lock_minutes(if kept { 0 } else { self.set.lock }, self.most_lock);
+        // a film of two hours has ended: the minutes start now, not at the last key before it
+        let since_kept = self.kept_ms.map_or(u64::MAX, |k| now.ms.saturating_sub(k));
+        let idle_ms = now.idle_ms.min(since_kept);
+        // the office's lock counts from the last key all the same
+        let locks_at = |min: u32| idle_ms >= min as u64 * 60_000 || self.most_lock.is_some_and(|m| m > 0 && now.idle_ms >= m as u64 * 60_000);
         // locked when the screen goes off at the latest (on battery it may go off first): never a
         // dark screen left unlocked because the lock was set later than it
         let off = if each.screen_off > 0 && lock > 0 { lock.min(each.screen_off) } else { lock };
-        if off > 0 && !self.locked && !now.installing && now.idle_ms >= off as u64 * 60_000 {
+        if off > 0 && !self.locked && !now.installing && locks_at(off) {
             self.locked = true;
             out.push(Do::Lock);
         }
@@ -832,17 +853,17 @@ impl Engine {
         }
         if each.screen_off > 0 && !now.installing {
             let off_ms = each.screen_off as u64 * 60_000;
-            if self.set.dim_first && !self.dimmed && !self.off && now.idle_ms + DIM_MS >= off_ms && off_ms > DIM_MS {
+            if self.set.dim_first && !self.dimmed && !self.off && idle_ms + DIM_MS >= off_ms && off_ms > DIM_MS {
                 self.dimmed = true;
                 out.push(Do::Dim(true));
             }
-            if !self.off && now.idle_ms >= off_ms {
+            if !self.off && idle_ms >= off_ms {
                 self.off = true;
                 out.push(Do::Screen(false));
             }
         }
         let woke_long_ago = self.woke_ms == 0 || now.ms.saturating_sub(self.woke_ms) >= AFTER_WAKE_MS;
-        if each.sleep > 0 && !self.caps.server && !now.installing && !self.idle_slept && woke_long_ago && now.idle_ms >= each.sleep as u64 * 60_000 {
+        if each.sleep > 0 && !self.caps.server && !now.installing && !self.idle_slept && woke_long_ago && idle_ms >= each.sleep as u64 * 60_000 {
             self.idle_slept = true;
             if self.caps.sleep.is_some() {
                 out.push(Do::Sleep);
@@ -961,6 +982,30 @@ mod tests {
 
     fn on_battery(p: u8) -> Option<Reading> {
         Some(Reading { percent: p, plugged: false, charging: false, minutes: None, health: None })
+    }
+
+    /// A film playing in a window: no lock, no dim, nothing off or asleep; when it ends, the minutes start again from
+    /// there. The office's lock holds through it, as through a full screen.
+    #[test]
+    fn a_film_playing_keeps_the_screen() {
+        let set = Settings::default();
+        let caps = Caps { sleep: Some("mem".into()), ..Caps::default() };
+        let min = 60_000u64;
+        let at = |m: u64, playing: bool| Now { ms: 100 * min + m * min, idle_ms: m * min, playing, ..Now::default() };
+        let mut e = Engine::new(set.clone(), caps.clone());
+        e.tick(&at(0, true), false);
+        for m in 1..=120 {
+            let d = e.tick(&at(m, true), false);
+            assert!(!d.iter().any(|d| matches!(d, Do::Lock | Do::Dim(_) | Do::Screen(_) | Do::Sleep)), "{m}: {d:?}");
+        }
+        assert!(!e.tick(&at(121, false), false).contains(&Do::Lock), "not the moment it ends");
+        assert!(!e.tick(&at(129, false), false).contains(&Do::Lock));
+        assert!(e.tick(&at(130, false), false).contains(&Do::Lock), "ten minutes after it");
+        let mut e = Engine::new(set, caps);
+        e.most_lock = Some(5);
+        e.tick(&at(0, true), false);
+        assert!(!e.tick(&at(4, true), false).contains(&Do::Lock));
+        assert!(e.tick(&at(5, true), false).contains(&Do::Lock), "the office's policy");
     }
 
     /// The settings to their file and back; a damaged file keeps what it can; the critical level
@@ -1089,13 +1134,14 @@ mod tests {
         assert_eq!(e.tick(&at(15.0), false), [Do::Screen(false)]);
         assert_eq!(e.input(), [Do::Screen(true), Do::Dim(false)]);
         assert_eq!(e.tick(&Now { full_screen: true, ..at(40.0) }, false), [], "a film keeps it on");
-        let d = e.tick(&at(30.0), false);
+        assert_eq!(e.tick(&at(40.0), false), [], "nor does it go off the moment the film ends");
+        let d = e.tick(&Now { ms: 3_600_000 + 30 * 60_000, ..at(70.0) }, false);
         assert!(d.contains(&Do::Screen(false)) && d.contains(&Do::Sleep), "{d:?}");
-        assert!(!e.tick(&at(31.0), false).contains(&Do::Sleep), "once");
+        assert!(!e.tick(&Now { ms: 3_600_000 + 31 * 60_000, ..at(71.0) }, false).contains(&Do::Sleep), "once");
         // woke: a minute's grace before idle sleeps again
-        e.woke(3_600_000);
-        assert!(!e.tick(&Now { ms: 3_620_000, idle_ms: 40 * 60_000, ..Now::default() }, false).contains(&Do::Sleep));
-        assert!(e.tick(&Now { ms: 3_700_000, idle_ms: 40 * 60_000, ..Now::default() }, false).contains(&Do::Sleep));
+        e.woke(7_600_000);
+        assert!(!e.tick(&Now { ms: 7_620_000, idle_ms: 40 * 60_000, ..Now::default() }, false).contains(&Do::Sleep));
+        assert!(e.tick(&Now { ms: 7_700_000, idle_ms: 40 * 60_000, ..Now::default() }, false).contains(&Do::Sleep));
         // installing: no sleep; a Server: no sleep
         let mut e = Engine::new(Settings::default(), caps());
         assert!(!e.tick(&Now { installing: true, ..at(60.0) }, false).contains(&Do::Sleep));
@@ -1181,6 +1227,12 @@ mod tests {
         let mut e = Engine::new(s, caps());
         assert_eq!(e.lid(true, &plugged, false), [Do::Screen(false)]);
         assert_eq!(e.lid(false, &plugged, false), [Do::Screen(true)]);
+        // no sleep here: the button asks, in the dark it only wakes; installing, it says why not
+        let mut e = Engine::new(Settings::default(), Caps { sleep: None, hibernate: false, ..caps() });
+        assert_eq!(e.button(&plugged, false), [Do::AskOff]);
+        assert!(matches!(&e.button(&Now { installing: true, ..plugged }, true)[..], [Do::Note(t)] if t.contains("Installing")));
+        assert!(e.lid(true, &plugged, false).contains(&Do::Screen(false)), "the lid: the screen alone");
+        assert_eq!(e.button(&plugged, false), [Do::Screen(true)]);
         // no hibernate here: sleep, said
         let mut s = Settings::default();
         s.dc.lid = Act::Hibernate;
@@ -1209,11 +1261,11 @@ mod tests {
         assert_eq!(e.tick(&at(20), false), [Do::Saver(true), Do::Mode(Mode::Efficiency)]);
         assert!(e.saver_on());
         let w = e.tick(&at(10), false);
-        assert!(matches!(&w[..], [Do::Note(t)] if t.contains("10%")), "{w:?}");
+        assert!(matches!(&w[..], [Do::Low(t, false)] if t.contains("10%")), "{w:?}");
         assert!(e.tick(&at(9), false).is_empty(), "warned once");
         assert!(e.tick(&at(11), false).is_empty(), "a flicker above is not a new discharge");
         let c = e.tick(&at(5), true);
-        assert!(matches!(&c[..], [Do::Note(t), Do::Hibernate] if t.contains("5%")), "{c:?}");
+        assert!(matches!(&c[..], [Do::Low(t, true), Do::Hibernate] if t.contains("5%")), "{c:?}");
         assert!(e.tick(&at(4), false).is_empty(), "once");
         // plugged in: the saver off, the warnings reset
         let plugged = Now { battery: Some(Reading { percent: 6, plugged: true, charging: true, minutes: None, health: None }), ..Now::default() };

@@ -15,6 +15,8 @@ use crate::hid;
 use crate::l2cap::{self, Signaling};
 use crate::sdp;
 use crate::smp::{self, Ltk, Responder, Step};
+use crate::speaker::Speaker;
+use phai_a2dp::a2dp::AVDTP_PSM;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -193,6 +195,14 @@ pub enum Kind {
     Keyboard,
     /// An LE mouse: HID over GATT.
     Mouse,
+    /// A classic speaker: A2DP's sink.
+    Speaker,
+}
+
+impl Kind {
+    pub fn classic(self) -> bool {
+        self != Kind::Mouse
+    }
 }
 
 /// How the keyboard pairs (Secure Simple Pairing's association models, Vol 3 Part C 5.2.2).
@@ -224,6 +234,10 @@ impl Remote {
         Remote { kind: Kind::Keyboard, addr, name: name.into(), in_range: true, pairing: Pairing::JustWorks, link_key: None, ltk: None, gatt: None }
     }
 
+    pub fn speaker(addr: Bdaddr, name: &str) -> Remote {
+        Remote { kind: Kind::Speaker, ..Remote::keyboard(addr, name) }
+    }
+
     pub fn mouse(addr: Bdaddr, name: &str) -> Remote {
         let db = att::Db::mouse(name, hid::MOUSE_MAP, PNP, 85);
         Remote { kind: Kind::Mouse, addr, name: name.into(), in_range: true, pairing: Pairing::JustWorks, link_key: None, ltk: None, gatt: Some(att::Server::new(db)) }
@@ -234,6 +248,8 @@ impl Remote {
         match self.kind {
             Kind::Keyboard => [0x40, 0x05, 0x00],
             Kind::Mouse => [0x80, 0x05, 0x00],
+            // Rendering and Audio; Audio/Video, a loudspeaker
+            Kind::Speaker => [0x14, 0x04, 0x24],
         }
     }
 
@@ -246,7 +262,7 @@ impl Remote {
         e.push(0x09);
         e.extend_from_slice(&name[..n]);
         e.extend_from_slice(&[5, 0x03]);
-        e.extend_from_slice(&sdp::HID_SERVICE.to_le_bytes());
+        e.extend_from_slice(&if self.kind == Kind::Speaker { sdp::AUDIO_SINK } else { sdp::HID_SERVICE }.to_le_bytes());
         e.extend_from_slice(&sdp::PNP_SERVICE.to_le_bytes());
         let mut out = [0u8; 240];
         out[..e.len()].copy_from_slice(&e);
@@ -315,6 +331,8 @@ struct Conn {
     reasm: Reassembly,
     sig: Signaling,
     smp: Option<Responder>,
+    /// The device called the host: it proves itself and opens the channels.
+    called: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -347,6 +365,8 @@ pub struct Controller {
     next_adv: u64,
     accept_list: Vec<(u8, Bdaddr)>,
     le_connecting: Option<LeConnecting>,
+    /// The device whose Connection Request the host has not answered.
+    calling: Option<Bdaddr>,
     inquiry: Option<Inquiry>,
     conns: Vec<Conn>,
     next_handle: u16,
@@ -367,6 +387,8 @@ pub struct Controller {
     pub leds: Option<u8>,
     /// Pairings that finished, by address (for the scenario's waiting).
     pub paired: Vec<Bdaddr>,
+    /// The speaker's AVDTP and what it heard.
+    pub speaker: Speaker,
 }
 
 /// More queued packets than this and the host is not reading: the oldest are kept, new ones
@@ -389,6 +411,7 @@ impl Controller {
             next_adv: 0,
             accept_list: Vec::new(),
             le_connecting: None,
+            calling: None,
             inquiry: None,
             conns: Vec::new(),
             next_handle: 0x0001,
@@ -403,6 +426,7 @@ impl Controller {
             sent_reports: 0,
             leds: None,
             paired: Vec::new(),
+            speaker: Speaker::default(),
         }
     }
 
@@ -541,7 +565,7 @@ impl Controller {
                     return self.status(status::CONNECTION_EXISTS, opcode);
                 }
                 self.status(status::SUCCESS, opcode);
-                match self.remote_by_addr(a).filter(|&r| self.remotes[r].in_range && self.remotes[r].kind == Kind::Keyboard) {
+                match self.remote_by_addr(a).filter(|&r| self.remotes[r].in_range && self.remotes[r].kind.classic()) {
                     Some(r) => {
                         let h = self.new_conn(r, false);
                         self.say(format!("{a} connected (classic, handle {h})"));
@@ -574,9 +598,32 @@ impl Controller {
                 r.extend_from_slice(&p[..6]);
                 self.complete(opcode, &r);
             }
-            0x0409 | 0x040a if need(6) => {
-                // the pretend devices never page the host
+            0x0409 if need(6) => {
+                let a = addr().unwrap_or_default();
+                let called = self.calling.take() == Some(a) && self.conn_by_addr(a, false).is_none();
+                match self.remote_by_addr(a).filter(|_| called) {
+                    Some(r) => {
+                        self.status(status::SUCCESS, opcode);
+                        let h = self.new_conn(r, false);
+                        self.say(format!("{a} connected by itself (classic, handle {h})"));
+                        if let Some(c) = self.conns.last_mut() {
+                            (c.called, c.auth) = (true, Auth::WaitKey);
+                        }
+                        let mut e = vec![status::SUCCESS];
+                        e.extend_from_slice(&h.to_le_bytes());
+                        e.extend_from_slice(&a.0);
+                        e.extend_from_slice(&[0x01, 0x00]);
+                        self.send(30, hci::event(ev::CONN_COMPLETE, &e));
+                        // it proves itself first, as every device with Secure Simple Pairing does
+                        self.send(80, hci::event(ev::LINK_KEY_REQ, &a.0));
+                    }
+                    None => self.status(status::UNKNOWN_CONNECTION, opcode),
+                }
+            }
+            0x040a if need(6) => {
+                self.calling = None;
                 self.status(status::UNKNOWN_CONNECTION, opcode);
+                self.say("the host refused the call".into());
             }
             0x040b if need(22) => self.link_key_reply(opcode, p),
             0x040c if need(6) => self.link_key_negative(opcode, p),
@@ -931,7 +978,13 @@ impl Controller {
             h = if h >= 0x0eff { 1 } else { h + 1 };
         }
         self.next_handle = if h >= 0x0eff { 1 } else { h + 1 };
-        let psms: &[u16] = if le { &[] } else { &[0x0001, 0x0011, 0x0013] };
+        let speaker = self.remotes[remote].kind == Kind::Speaker;
+        let psms: &[u16] = if le { &[] } else if speaker { &[0x0001, 0x0019] } else { &[0x0001, 0x0011, 0x0013] };
+        let mut sig = Signaling::new(psms);
+        if speaker {
+            sig.mtu = Some(crate::speaker::MTU);
+            self.speaker.connected();
+        }
         self.conns.push(Conn {
             handle: h,
             remote,
@@ -941,8 +994,9 @@ impl Controller {
             auth: Auth::None,
             host_io: (0, 0),
             reasm: Reassembly::default(),
-            sig: Signaling::new(psms),
+            sig,
             smp: None,
+            called: false,
         });
         h
     }
@@ -958,7 +1012,7 @@ impl Controller {
     // ---------------------------------------------------------------- inquiry and advertising
 
     fn inquiry_results(&mut self) {
-        let found: Vec<usize> = (0..self.remotes.len()).filter(|&r| self.remotes[r].kind == Kind::Keyboard && self.remotes[r].in_range && self.conn_by_addr(self.remotes[r].addr, false).is_none()).collect();
+        let found: Vec<usize> = (0..self.remotes.len()).filter(|&r| self.remotes[r].kind.classic() && self.remotes[r].in_range && self.conn_by_addr(self.remotes[r].addr, false).is_none()).collect();
         for r in found {
             let rem = &self.remotes[r];
             let mut e = vec![1u8];
@@ -1067,10 +1121,19 @@ impl Controller {
         self.conns[i].auth = Auth::None;
         if self.remotes[ri].link_key.is_some_and(|(k, _)| k == key) {
             self.conns[i].authenticated = true;
-            self.say(format!("{a}: the host's link key is the keyboard's"));
+            self.say(format!("{a}: the host's link key is the device's"));
+            if self.conns[i].called {
+                // asked for by the device: the host hears of the encryption only
+                self.conns[i].encrypted = true;
+                self.send(10, hci::event(ev::ENCRYPT_CHANGE, &[status::SUCCESS, hb[0], hb[1], 1]));
+                self.speaker.chooses = true;
+                let c = self.conns[i].sig.connect(AVDTP_PSM);
+                self.l2cap_send(i, l2cap::CID_SIGNALING, &c.encode(), 150);
+                return;
+            }
             self.send(10, hci::event(ev::AUTH_COMPLETE, &[status::SUCCESS, hb[0], hb[1]]));
         } else {
-            self.say(format!("{a}: the host's link key is not one the keyboard knows"));
+            self.say(format!("{a}: the host's link key is not one the device knows"));
             self.send(10, hci::event(ev::AUTH_COMPLETE, &[status::PIN_OR_KEY_MISSING, hb[0], hb[1]]));
         }
     }
@@ -1317,6 +1380,9 @@ impl Controller {
             let a = self.remotes[self.conns[i].remote].addr;
             for (psm, _) in out.opened {
                 self.say(format!("{a}: L2CAP channel on PSM 0x{psm:04x} open"));
+                if psm == AVDTP_PSM {
+                    self.speaker_channel(i);
+                }
             }
             for (psm, _) in out.closed {
                 self.say(format!("{a}: L2CAP channel on PSM 0x{psm:04x} closed"));
@@ -1326,9 +1392,19 @@ impl Controller {
         let Some(ch) = self.conns[i].sig.by_local(cid).cloned() else { return };
         match ch.psm {
             0x0001 => {
-                let records = sdp::hid_records(&self.remotes[self.conns[i].remote].hid_info());
+                let r = &self.remotes[self.conns[i].remote];
+                let records = if r.kind == Kind::Speaker { sdp::speaker_records(&r.name) } else { sdp::hid_records(&r.hid_info()) };
                 let rsp = sdp::answer(&records, &payload);
                 self.l2cap_send(i, ch.remote, &rsp, 1);
+            }
+            AVDTP_PSM => {
+                // the first channel is the signalling's, the second the sound's
+                if self.conns[i].sig.chans.iter().find(|c| c.psm == ch.psm).is_some_and(|c| c.local == cid) {
+                    self.speaker.signal(&payload, self.now);
+                    self.speaker_says(i);
+                } else {
+                    self.speaker.media(&payload);
+                }
             }
             0x0011 => {
                 if let Some(rsp) = hidp_control(&payload) {
@@ -1345,6 +1421,46 @@ impl Controller {
             }
             _ => {}
         }
+    }
+
+    /// A channel of the speaker's opened: the first is where it begins, if it is to choose.
+    fn speaker_channel(&mut self, i: usize) {
+        if self.conns[i].sig.chans.iter().filter(|c| c.psm == AVDTP_PSM).count() == 1 {
+            self.speaker.signalling(self.now);
+            self.speaker_says(i);
+        }
+    }
+
+    /// What the speaker has to say, sent on its signalling channel, and the sound's channel opened when it is to.
+    fn speaker_says(&mut self, i: usize) {
+        let (packets, opens) = self.speaker.says();
+        let Some(c) = self.conns[i].sig.by_psm(AVDTP_PSM).cloned() else { return };
+        for p in packets {
+            self.l2cap_send(i, c.remote, &p, 1);
+        }
+        if opens {
+            let c = self.conns[i].sig.connect(AVDTP_PSM);
+            self.l2cap_send(i, l2cap::CID_SIGNALING, &c.encode(), 1);
+        }
+        for l in self.speaker.take_log() {
+            self.say(l);
+        }
+    }
+
+    /// A device calls the host by itself, as one does when it is turned on.
+    pub fn call(&mut self, kind: Kind, now: u64) -> Result<(), String> {
+        self.now = now;
+        let r = self.remotes.iter().position(|r| r.kind == kind && r.in_range).ok_or("it is off")?;
+        if self.scan_enable & 2 == 0 {
+            return Err("the host does not listen for calls (page scan is off)".into());
+        }
+        let a = self.remotes[r].addr;
+        self.calling = Some(a);
+        let mut e = a.0.to_vec();
+        e.extend_from_slice(&self.remotes[r].class());
+        e.push(0x01);
+        self.send(1, hci::event(ev::CONN_REQUEST, &e));
+        Ok(())
     }
 
     fn att(&mut self, i: usize, p: &[u8]) {
@@ -1446,6 +1562,11 @@ impl Controller {
             let r = &self.remotes[self.conns[i].remote];
             self.conns[i].encrypted && r.gatt.as_ref().is_some_and(|g| g.db.notifying(g.db.report_cccd))
         })
+    }
+
+    /// Whether both of the speaker's channels are open.
+    pub fn speaker_ready(&self) -> bool {
+        self.remote_conn(Kind::Speaker).is_some_and(|i| self.conns[i].sig.chans.iter().filter(|c| c.psm == AVDTP_PSM && c.open()).count() == 2)
     }
 
     pub fn keyboard_ready(&self) -> bool {

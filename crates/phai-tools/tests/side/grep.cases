@@ -1,0 +1,59 @@
+# grep egrep fgrep
+grep	/t/grep al a.txt
+grep none	/t/grep zzz a.txt
+grep two files	/t/grep a a.txt b.txt
+grep missing	/t/grep a a.txt nope
+grep missing none	/t/grep zzz nope
+grep -s	/t/grep -s a nope a.txt
+grep dir	/t/grep a dir
+grep -n	/t/grep -n a a.txt b.txt
+grep -c	/t/grep -c a a.txt b.txt; /t/grep -c zzz a.txt
+grep -v	/t/grep -v a a.txt; /t/grep -vc a a.txt
+grep -i	/t/grep -i ALPHA a.txt
+grep -l -L	/t/grep -l alpha a.txt b.txt; echo $?; /t/grep -L alpha a.txt b.txt; echo $?
+grep -q	/t/grep -q a a.txt; echo $?; /t/grep -q zzz a.txt; echo $?; /t/grep -q a nope a.txt; echo $?
+grep -o	/t/grep -o 'a.' a.txt; /t/grep -on 'l*' a.txt
+grep -w	/t/grep -w alpha a.txt; printf 'foo bar\nfoobar\nfoo_bar\nbar.foo\n' | /t/grep -w foo
+grep -w retry	printf 'foobar foo\n' | /t/grep -ow foo
+grep -x	/t/grep -x alpha a.txt; /t/grep -x alph a.txt; echo $?
+grep -F	printf 'a.c\nabc\n' | /t/grep -F a.c; printf '1.5*\n' | /t/fgrep '1.5*'
+grep -E	/t/grep -E 'alpha|beta' a.txt; /t/egrep 'l{1,2}' a.txt
+grep bre	/t/grep 'a\|b' a.txt; /t/grep 'l\+' a.txt; /t/grep '\(a\).*\1' a.txt
+grep anchors	/t/grep '^a' a.txt; /t/grep 'a$' a.txt; /t/grep -c '^$' ws.txt
+grep class	/t/grep '[[:digit:]]' num.txt; /t/grep '[^a-z]' num.txt
+grep -e -e	/t/grep -e alpha -e beta a.txt
+grep nl pattern	/t/grep 'alpha
+beta' a.txt
+grep -f	printf 'alpha\ngamma\n' > pat; /t/grep -f pat a.txt
+grep -f empty	/t/grep -f empty.txt a.txt; echo $?
+grep empty pattern	/t/grep '' a.txt; /t/grep -c '' empty.txt; echo $?
+grep -m	/t/grep -m 2 a a.txt
+grep -A	/t/grep -A 1 beta a.txt; /t/grep -A1 -n alpha a.txt b.txt
+grep -B	/t/grep -B 1 gamma a.txt
+grep -C	/t/grep -C 1 -n gamma a.txt; /bb/seq 20 | /t/grep -C1 5
+grep -A sep	/bb/seq 20 | /t/grep -A1 '[27]$'
+grep -r	/t/grep -r a dir | /bb/sort
+grep -r here	cd dir; /t/grep -r . | /bb/sort
+grep -rl	/t/grep -rl a . | /bb/sort
+grep -rh	/t/grep -rh a dir | /bb/sort
+grep -h -H	/t/grep -h a a.txt b.txt; /t/grep -H a a.txt
+grep stdin	/t/grep a < a.txt; /t/grep -H a - < a.txt
+grep noeol	/t/grep . nonl.txt
+grep long	/t/grep --color=never a a.txt
+grep bad re	/t/grep '\(' a.txt; echo $?
+grep bad re E	/t/grep -E '(' a.txt; echo $?
+grep none given	/t/grep
+grep brace lit	printf 'a{b\n{x}\n' | /t/grep -E '{x}'
+grep dash pat	printf -- '-x\n' | /t/grep -- -x; printf -- '-x\n' | /t/grep -e -x
+grep b w	printf 'foo bar\nfoobar\n' | /t/grep '\bbar'; printf 'foo bar\nfoobar\n' | /t/grep '\<bar\>'
+grep W	printf 'a-b\nab\n' | /t/grep 'a\Wb'; printf 'a-b\nab\n' | /t/grep 'a\wb'; echo $?
+grep s	printf 'a b\nab\n' | /t/grep 'a\sb'
+grep thai	/t/grep ที่ thai.txt; /t/grep -o . thai.txt | /bb/head -n 3
+grep vx	/t/grep -vx alpha a.txt
+grep -nv	/t/grep -nv alpha a.txt
+grep -lv	/t/grep -lv alpha a.txt b.txt
+grep pipe	/bb/seq 100000 | /t/grep -m1 5
+grep bin	printf 'a\0b\nc\n' | /t/grep -c b
+grep opts	/t/grep -Eiq 'ALPHA|x' a.txt; echo $?
+grep star first	printf '*a\n' | /t/grep '*a'
+grep inside	printf 'ID="alpine"\nx\n' | /t/grep -oE '"[^"]*"'

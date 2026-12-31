@@ -5,6 +5,7 @@ format = 1
 name = "Usb"
 title = "ทำ USB ไผ่ · Phai USB"
 size = [560, 440]
+border = "fixed_dialog"
 platform = "phai"
 
 [[control]]

@@ -47,7 +47,7 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
 ];
 
 /// The standard theme as the gallery's first pack (`phai:light`, its modes with it).
-const LIGHT_TOML: &str = "name = \"Bamboo\"\nname_th = \"ไผ่\"\nabout = \"Phai's standard theme: Phai green, light, with its dark and high-contrast modes.\"\nabout_th = \"ธีมมาตรฐานของไผ่: สีเขียวไผ่ สว่าง พร้อมโหมดมืดและคอนทราสต์สูง\"\nauthor = \"Phai\"\nversion = \"1.0\"\nlicence = \"MIT\"\n";
+const LIGHT_TOML: &str = "name = \"Bamboo\"\nname_th = \"ไผ่\"\nabout = \"Phai's standard theme: rust orange, light, with its dark and high-contrast modes.\"\nabout_th = \"ธีมมาตรฐานของไผ่: สีส้มสนิม สว่าง พร้อมโหมดมืดและคอนทราสต์สูง\"\nauthor = \"Phai\"\nversion = \"1.0\"\nlicence = \"MIT\"\n";
 
 /// A built-in pack's sheet by its id (`ocean`), for [`builtin`]'s `phai:ocean`.
 pub fn builtin_css(id: &str) -> Option<&'static str> {

@@ -25,7 +25,7 @@
 mod imp {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     /// The X display's sockets, made and waited on.
     pub struct Sockets {
@@ -47,6 +47,13 @@ mod imp {
         pid > 0 && std::path::Path::new(&format!("/proc/{pid}")).exists()
     }
 
+    /// How long ago the file was written, and how long the machine has been on.
+    fn ages(lock: &str) -> (Option<Duration>, Option<Duration>) {
+        let age = std::fs::metadata(lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok());
+        (age, up.and_then(|s| Duration::try_from_secs_f64(s).ok()))
+    }
+
     /// The first free display from :0 (a live lock or a socket that answers is someone's).
     pub fn bind() -> std::io::Result<Sockets> {
         use std::os::linux::net::SocketAddrExt;
@@ -59,7 +66,8 @@ mod imp {
             let lock = format!("/tmp/.X{n}-lock");
             let file = format!("{dir}/X{n}");
             if let Ok(t) = std::fs::read_to_string(&lock) {
-                if t.trim().parse::<i32>().is_ok_and(alive) {
+                let (age, up) = ages(&lock);
+                if t.trim().parse::<i32>().is_ok_and(|pid| super::held(pid, std::process::id(), alive(pid), age, up)) {
                     continue;
                 }
                 let _ = std::fs::remove_file(&lock);
@@ -175,6 +183,15 @@ mod imp {
 #[cfg(target_os = "linux")]
 pub use imp::*;
 
+/// Whether an X display's lock file still holds it: `pid` the process it names, `own` ours, `alive` whether there is such
+/// a process, `age` since the lock was made, `up` since the machine started. /tmp is kept over a restart and process
+/// numbers come again: a lock older than the machine's start, or with our own number, was left by an earlier one (each
+/// start took the next display, and after 32 no X program had any; seen 2026-12-30).
+#[cfg(any(target_os = "linux", test))]
+fn held(pid: i32, own: u32, alive: bool, age: Option<std::time::Duration>, up: Option<std::time::Duration>) -> bool {
+    alive && pid as u32 != own && !matches!((age, up), (Some(a), Some(u)) if a > u)
+}
+
 /// How long Xwayland is kept with no X program before it is ended (it costs memory).
 pub const IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -210,6 +227,17 @@ pub const X_TOPLEVEL: u32 = 0xE000_0000;
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_lock_from_before_the_machine_started_holds_nothing() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert!(held(500, 137, true, s(60), s(600)), "another X server that runs");
+        assert!(!held(500, 137, false, s(60), s(600)), "its process has gone");
+        // phai-display has the same process number at every start of the machine
+        assert!(!held(137, 137, true, s(60), s(600)));
+        assert!(!held(500, 137, true, s(90_000), s(20)), "another program has that number now");
+        assert!(held(500, 137, true, None, s(20)) && held(500, 137, true, s(60), None), "not known: left alone");
+    }
 
     #[test]
     fn ended_only_when_idle_long_enough() {

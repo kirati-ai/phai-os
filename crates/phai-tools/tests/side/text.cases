@@ -1,0 +1,111 @@
+# cut tr sort uniq paste comm nl tac
+cut -d -f	/t/cut -d: -f1 /etc/passwd
+cut -f list	/t/cut -d, -f1,3 c.csv
+cut -f range	/t/cut -d, -f2- c.csv; /t/cut -d, -f-2 c.csv
+cut -f order	/t/cut -d, -f3,1 c.csv
+cut no delim	/t/cut -d, -f2 a.txt
+cut -s	/t/cut -s -d, -f2 a.txt c.csv
+cut -c	/t/cut -c2-3 a.txt
+cut -c thai	/t/cut -c1-2 thai.txt
+cut -b	/t/cut -b1,3 a.txt
+cut -c past	/t/cut -c100 a.txt
+cut -O	/t/cut -d, -f1,2 -O: c.csv
+cut tab	printf 'a\tb\tc\n' | /t/cut -f2
+cut noeol	printf 'a:b' | /t/cut -d: -f2
+cut empty fields	printf ':::\n' | /t/cut -d: -f2,3
+cut bad list	/t/cut -f0 a.txt
+cut bad list 2	/t/cut -f3-1 a.txt
+cut no list	/t/cut a.txt
+cut two kinds	/t/cut -f1 -c1 a.txt
+cut missing	/t/cut -f1 nope
+cut delim two	/t/cut -d ab -f1 a.txt
+cut space	echo 'a b  c' | /t/cut -d' ' -f2,3,4
+tr case	/t/tr a-z A-Z < a.txt
+tr class	/t/tr '[:lower:]' '[:upper:]' < a.txt
+tr brackets	/t/tr '[a-z]' '[A-Z]' < a.txt
+tr -d	/t/tr -d aeiou < a.txt
+tr -d class	/t/tr -d '[:space:]' < ws.txt
+tr -s	/t/tr -s ' ' < ws.txt
+tr -s two	/t/tr -s ' \n' '\n' < ws.txt
+tr -c	/t/tr -c 'a-z\n' _ < b.txt
+tr -cd	/t/tr -cd '0-9\n' < num.txt
+tr -dc	/t/tr -dc '[:alnum:]' < a.txt
+tr -cs	/t/tr -cs 'a-zA-Z' '\n' < b.txt
+tr short second	echo abcde | /t/tr a-e xy
+tr -t	echo abcde | /t/tr -t a-e xy
+tr octal	echo a:b | /t/tr '\072' '\012'
+tr nl	/t/tr '\n' ' ' < a.txt
+tr repeat	echo 12345 | /t/tr 0-9 '[x*]'
+tr repeat n	echo 12345 | /t/tr 1-5 '[a*2]bcd'
+tr range dash	echo a-b | /t/tr -d -- -
+tr -ds	echo aabbcc | /t/tr -ds a b
+tr bad range	/t/tr z-a a < a.txt
+tr one arg	/t/tr a < a.txt
+tr no arg	/t/tr
+tr nul	printf 'a\0b' | /t/tr '\0' x
+tr high	printf '\377a' | /t/tr -d '\377'
+tr thai del	/t/tr -d '\200-\377' < thai.txt
+tr esc	echo 'a\b' | /t/tr '\\' /
+tr class space	/t/tr '[:space:]' _ < ws.txt
+tr double	echo aaa | /t/tr aa bc
+sort	/t/sort unsorted.txt
+sort -r	/t/sort -r unsorted.txt
+sort -u	/t/sort -u dup.txt
+sort -n	/t/sort -n num.txt
+sort -rn	/t/sort -rn num.txt
+sort -nu	/t/sort -nu num.txt
+sort -t -k	/t/sort -t, -k2 c.csv
+sort -k2n	/t/sort -t, -k3,3n c.csv
+sort -k rev	/t/sort -t, -k3,3nr -k1,1 c.csv
+sort -k2,2 blanks	printf 'a  b\nb a\nc   c\n' | /t/sort -k2,2
+sort -k2b	printf 'a  b\nb a\nc   c\n' | /t/sort -k2b,2
+sort -f	printf 'b\nA\na\nB\n' | /t/sort -f
+sort -fu	printf 'b\nA\na\nB\n' | /t/sort -fu
+sort -s	printf 'b 1\na 1\nc 0\n' | /t/sort -s -k2,2
+sort -c ok	/t/sort -c /etc/group; echo $?
+sort -c bad	printf 'b\na\n' | /t/sort -c; echo $?
+sort -h	printf '1G\n2K\n3M\n500\n' | /t/sort -h
+sort -g	printf '1e3\n2\n1e-3\nx\n' | /t/sort -g
+sort -M	printf 'Mar\njan\nFEB\nx\n' | /t/sort -M
+sort -V	printf 'a10\na9\na1.10\na1.9\n' | /t/sort -V
+sort -d	printf 'a-b\nab\na c\n' | /t/sort -d
+sort -b	printf '  b\n a\nc\n' | /t/sort -b
+sort -o self	/t/sort -o unsorted.txt unsorted.txt
+sort two files	/t/sort a.txt b.txt
+sort noeol	printf 'b\na' | /t/sort
+sort -z	printf 'b\0a\0' | /t/sort -z | /bb/tr '\0' '\n'
+sort empty	/t/sort empty.txt
+sort missing	/t/sort nope
+sort bad key	/t/sort -k0 a.txt
+sort char	/t/sort -k1.2,1.3 a.txt
+sort neg	printf -- '-5\n3\n-10\n0\n' | /t/sort -n
+sort dec	printf '1.5\n1.25\n1\n.5\n' | /t/sort -n
+sort thai	/t/sort thai.txt
+sort last resort	printf 'b 1\na 1\n' | /t/sort -k2,2
+sort last resort r	printf 'b 1\na 1\n' | /t/sort -r -k2,2
+sort -t space	printf 'x  2\ny 1\n' | /t/sort -t ' ' -k2,2
+uniq	/t/uniq dup.txt
+uniq -c	/t/uniq -c dup.txt
+uniq -d	/t/uniq -d dup.txt
+uniq -u	/t/uniq -u dup.txt
+uniq -i	printf 'a\nA\nb\n' | /t/uniq -i
+uniq -f	printf '1 a\n2 a\n3 b\n' | /t/uniq -f1
+uniq -s	printf 'xa\nya\nzb\n' | /t/uniq -s1
+uniq -w	printf 'abc\nabd\nb\n' | /t/uniq -w2
+uniq out	/t/uniq dup.txt new
+uniq noeol	printf 'a\na' | /t/uniq
+uniq stdin	/t/sort dup.txt | /t/uniq -c | /t/sort -rn
+uniq missing	/t/uniq nope
+paste	/t/paste a.txt num.txt
+paste -d	/t/paste -d: a.txt num.txt
+paste -s	/t/paste -s a.txt
+paste -sd	/t/paste -sd+ num.txt
+paste -d many	/t/paste -d ',;' a.txt num.txt b.txt
+paste stdin	/t/paste - - < a.txt
+paste missing	/t/paste a.txt nope
+comm	/t/sort a.txt > /tmp/c1; /t/sort hard b.txt > /tmp/c2; /t/comm /tmp/c1 /tmp/c2
+comm -12	/t/sort a.txt > /tmp/c1; /t/sort hard b.txt > /tmp/c2; /t/comm -12 /tmp/c1 /tmp/c2; /t/comm -23 /tmp/c2 /tmp/c1
+nl	/t/nl ws.txt
+nl -ba	/t/nl -b a -w 3 -s: -v 5 -i 2 ws.txt
+tac	/t/tac a.txt
+tac noeol	/t/tac nonl.txt a.txt

@@ -12,7 +12,7 @@ use std::path::Path;
 
 /// The window's inside.
 pub const W: i32 = 760;
-pub const H: i32 = 552;
+pub const H: i32 = 589;
 const LOGO: i32 = 88;
 
 /// The form's events (none: main.rs handles a press by [`button_at`]).
@@ -34,9 +34,8 @@ pub struct Machine {
     pub server: bool,
     /// "1.0.0 รุ่นทดลอง · Preview".
     pub version: String,
-    /// The form's nine rows in its order; an empty one is not known and not shown.
-    pub rows: [String; 9],
-    pub kernel: String,
+    /// The form's ten rows in its order; an empty one is not known and not shown.
+    pub rows: [String; 10],
 }
 
 impl Machine {
@@ -50,12 +49,12 @@ impl Machine {
         // a small ARM board has no DMI: its device tree names it
         let model = if model.trim().is_empty() { read("/proc/device-tree/model").trim_end_matches('\0').to_string() } else { model };
         let os = if en { format!("Phai OS {}", shell::version()) } else { format!("ระบบปฏิบัติการไผ่ · Phai OS {}", shell::version()) };
+        let kernel = kernel_words(&read("/proc/sys/kernel/ostype"), &read("/proc/sys/kernel/osrelease"), &read("/proc/version"), en);
         Machine {
             en,
             server,
             version: shell::version_shown(),
-            rows: [os, read("/etc/hostname"), one_line(&model), cpu_words(&read("/proc/cpuinfo"), en), memory, cards(Path::new("/sys/class/drm"), en), screen_words(screen), disk.map(|d| disk_words(d, en)).unwrap_or_default(), up],
-            kernel: kernel_words(&read("/proc/sys/kernel/ostype"), &read("/proc/sys/kernel/osrelease"), en),
+            rows: [os, kernel, read("/etc/hostname"), one_line(&model), cpu_words(&read("/proc/cpuinfo"), en), memory, cards(Path::new("/sys/class/drm"), en), screen_words(screen), disk.map(|d| disk_words(d, en)).unwrap_or_default(), up],
         }
     }
 }
@@ -105,14 +104,18 @@ fn screen_words((w, h, hz): (usize, usize, u32)) -> String {
     }
 }
 
-/// The kernel, small at the bottom: what it is and its number, without the build's own tail.
-fn kernel_words(kind: &str, release: &str, en: bool) -> String {
+/// The kernel: Phai's own by its name and number (`/proc/version` tells it: "... #1 Phai Kernel 0.1.0"; its release is the
+/// ABI's, for programs), another's by what it says it is, without the build's own tail.
+fn kernel_words(kind: &str, release: &str, version: &str, en: bool) -> String {
+    if let Some((_, own)) = version.split_once("Phai Kernel ") {
+        let number = own.split_whitespace().next().unwrap_or("");
+        return one_line(&if en { format!("Phai Kernel {number}") } else { format!("เคอร์เนลไผ่ · Phai Kernel {number}") });
+    }
     let number = one_line(release.split('-').next().unwrap_or(""));
     if number.is_empty() {
         return String::new();
     }
-    let name = if kind.is_empty() { "Linux" } else { kind };
-    if en { format!("Kernel {} {number}", one_line(name)) } else { format!("เคอร์เนล {} {number}", one_line(name)) }
+    format!("{} {number}", one_line(if kind.is_empty() { "Linux" } else { kind }))
 }
 
 /// The machine's graphics cards (each `cardN` under `drm`), by the names of the PCI list the system carries.
@@ -172,10 +175,9 @@ pub fn live(m: &Machine) -> Live {
         l.set_text(&format!("k{i}"), k);
         l.set_text(&format!("v{i}"), v);
     }
-    for i in known(m).len()..9 {
+    for i in known(m).len()..10 {
         l.hidden.extend([format!("k{i}"), format!("v{i}"), format!("l{i}")]);
     }
-    l.set_text("kernel", m.kernel.as_str());
     l
 }
 
@@ -192,9 +194,6 @@ pub fn words(m: &Machine) -> String {
     let mut out = format!("{}\n{}\n", l.text["name"], l.text["version"]);
     for (k, v) in known(m) {
         out += &format!("{k}: {v}\n");
-    }
-    if !m.kernel.is_empty() {
-        out += &format!("{}\n", m.kernel);
     }
     out
 }
@@ -251,8 +250,8 @@ mod tests {
     use super::*;
 
     fn machine() -> Machine {
-        let rows = ["ระบบปฏิบัติการไผ่ · Phai OS 1.0.0", "phai-server", "", "Intel Core i3-4130 3.40 GHz · 4 เธรด", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · ว่าง 105 GB", "3 วัน"];
-        Machine { en: false, server: true, version: "1.0.0".into(), rows: rows.map(String::from), kernel: "เคอร์เนล Linux 6.18.70".into() }
+        let rows = ["ระบบปฏิบัติการไผ่ · Phai OS 1.0.0", "Linux 6.18.70", "phai-server", "", "Intel Core i3-4130 3.40 GHz · 4 เธรด", "3.8 GB", "Intel HD Graphics 4400", "1920 × 1080 · 60 Hz", "120 GB · ว่าง 105 GB", "3 วัน"];
+        Machine { en: false, server: true, version: "1.0.0".into(), rows: rows.map(String::from) }
     }
 
     #[test]
@@ -264,7 +263,9 @@ mod tests {
         assert_eq!((memory_words(8_000_000), memory_words(512 * 1024)), ("7.6 GB".to_string(), "512 MB".to_string()));
         assert_eq!((disk_words((120_000_000_000, 105_000_000_000), false), disk_words((0, 0), false)), ("120 GB · ว่าง 105 GB".to_string(), String::new()));
         assert_eq!((screen_words((1920, 1080, 60)), screen_words((800, 600, 0)), screen_words((0, 0, 0))), ("1920 × 1080 · 60 Hz".to_string(), "800 × 600".to_string(), String::new()));
-        assert_eq!((kernel_words("Linux", "6.18.70-0-lts", false), kernel_words("", "", false)), ("เคอร์เนล Linux 6.18.70".to_string(), String::new()));
+        assert_eq!((kernel_words("Linux", "6.18.70-0-lts", "Linux version 6.18.70-0-lts (x@y) #1-Alpine SMP", false), kernel_words("", "", "", false)), ("Linux 6.18.70".to_string(), String::new()));
+        let own = "Linux version 6.18.0-phai #1 Phai Kernel 0.1.0";
+        assert_eq!((kernel_words("", "", own, false), kernel_words("Linux", "6.18.0-phai", own, true)), ("เคอร์เนลไผ่ · Phai Kernel 0.1.0".to_string(), "Phai Kernel 0.1.0".to_string()));
     }
 
     #[test]
@@ -284,12 +285,12 @@ mod tests {
         let m = machine();
         let l = live(&m);
         assert_eq!((l.text["name"].as_str(), l.text["version"].as_str()), ("ระบบปฏิบัติการไผ่ · เซิร์ฟเวอร์", "Phai Server 1.0.0"));
-        assert_eq!((l.text["k2"].as_str(), l.text["v2"].as_str()), ("หน่วยประมวลผล", "Intel Core i3-4130 3.40 GHz · 4 เธรด"));
-        assert!(l.hidden.contains("k8") && l.hidden.contains("l8") && !l.hidden.contains("k7"));
+        assert_eq!((l.text["k3"].as_str(), l.text["v3"].as_str()), ("หน่วยประมวลผล", "Intel Core i3-4130 3.40 GHz · 4 เธรด"));
+        assert!(l.hidden.contains("k9") && l.hidden.contains("l9") && !l.hidden.contains("k8"));
         let w = words(&m);
-        assert!(w.contains("ดิสก์: 120 GB · ว่าง 105 GB\n") && w.ends_with("เคอร์เนล Linux 6.18.70\n") && !w.contains("รุ่นเครื่อง"), "{w}");
+        assert!(w.contains("ดิสก์: 120 GB · ว่าง 105 GB\n") && w.contains("เคอร์เนล: Linux 6.18.70\n") && !w.contains("รุ่นเครื่อง"), "{w}");
         // English: nothing of the form's left in Thai
-        let e = live(&Machine { en: true, rows: Default::default(), kernel: String::new(), ..m });
+        let e = live(&Machine { en: true, rows: Default::default(), ..m });
         assert_eq!(live(&Machine { en: true, version: "1.0.0 รุ่นทดลอง · Preview".into(), ..machine() }).text["version"], "Phai Server 1.0.0 Preview");
         for c in FORM.controls.iter().filter(|c| !c.text.is_empty()) {
             let said = e.text.get(c.id).map(String::as_str).unwrap_or(e.designed(c));

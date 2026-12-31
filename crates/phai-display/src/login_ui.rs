@@ -12,11 +12,13 @@ pub static FORM: Form = Form {
     title: "เข้าสู่ระบบ",
     size: [1280, 800],
     controls: &[
-        Control { kind: Kind::Label, id: "os_th", text: "ระบบปฏิบัติการไผ่ · เดสก์ท็อป", bounds: [340, 76, 600, 44], anchor: 16, class: "center", image: "", font_size: 28, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "time", text: "14:05:09", bounds: [340, 150, 600, 84], anchor: 16, class: "center", image: "", font_size: 56, bold: true, on_click: "" },
+        Control { kind: Kind::Picture, id: "logo_large", text: "", bounds: [576, 14, 128, 128], anchor: 16, class: "app", image: "logo", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "logo", text: "", bounds: [596, 46, 88, 88], anchor: 16, class: "app", image: "logo", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "time", text: "14:05:09", bounds: [340, 150, 600, 84], anchor: 16, class: "center clock", image: "", font_size: 56, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "date", text: "วันพุธที่ 9 ธันวาคม พ.ศ. 2569", bounds: [340, 232, 600, 32], anchor: 16, class: "center", image: "", font_size: 17, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "os_en", text: "Phai Operating System", bounds: [340, 300, 600, 44], anchor: 16, class: "center", image: "", font_size: 28, bold: true, on_click: "" },
-        Control { kind: Kind::Label, id: "os_ver", text: "Desktop v. 0.1.0", bounds: [340, 346, 600, 32], anchor: 16, class: "center", image: "", font_size: 17, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "os_kernel", text: "Phai Kernel", bounds: [340, 282, 600, 24], anchor: 16, class: "center", image: "", font_size: 14, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "os_th", text: "ระบบปฏิบัติการไผ่", bounds: [240, 304, 800, 56], anchor: 16, class: "center", image: "", font_size: 36, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "os_ver", text: "Phai Desktop 1.0.0", bounds: [340, 362, 600, 28], anchor: 16, class: "center", image: "", font_size: 15, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "card", text: "", bounds: [430, 315, 420, 250], anchor: 16, class: "card glass", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "face", text: "", bounds: [628, 341, 24, 24], anchor: 16, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "who", text: "รุ่ง", bounds: [340, 372, 600, 30], anchor: 16, class: "center", image: "", font_size: 15, bold: true, on_click: "" },
@@ -29,6 +31,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "wrong", text: "รหัสผ่านไม่ถูกต้อง", bounds: [340, 495, 600, 24], anchor: 16, class: "center danger", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "people", text: "", bounds: [20, 587, 1240, 104], anchor: 5, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "power", text: "", bounds: [1226, 744, 36, 36], anchor: 12, class: "soft", image: "power", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "wifi", text: "", bounds: [1182, 744, 36, 36], anchor: 12, class: "soft", image: "wifi", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -47,9 +50,9 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("menu.power.restart", "Restart"),
     ("menu.power.shutdown", "Shut down"),
     ("menu.power.sleep", "Sleep"),
-    ("os_en.Text", "Phai Operating System"),
-    ("os_th.Text", "Phai Operating System · Desktop"),
-    ("os_ver.Text", "Desktop v. 0.1.0"),
+    ("os_kernel.Text", "Phai Kernel"),
+    ("os_th.Text", "Phai Operating System"),
+    ("os_ver.Text", "Phai Desktop 1.0.0"),
     ("time.Text", "14:05"),
     ("who.Text", "Rung"),
     ("wrong.Text", "Wrong password"),
@@ -77,7 +80,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = include_str!("desktop.css");
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#time { font-weight: bold }\n#os_en { font-weight: bold }\n#who { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#time { font-weight: bold }\n#who { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();

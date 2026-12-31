@@ -8,6 +8,7 @@ format = 1
 name = "Dhcp"
 title = "แจกที่อยู่ไผ่ · Phai DHCP"
 size = [640, 600]
+opens = "own"
 platform = "phai"
 
 [[control]]

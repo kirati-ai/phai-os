@@ -585,6 +585,10 @@ impl Program for Print {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::print_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

@@ -48,7 +48,7 @@ fn frame(f: phai_av1::Frame) -> Frame {
         subsampling_y: f.subsampling_y,
         color_space: f.color_space,
         full_range: f.full_range,
-        planes: f.planes,
+        planes: f.planes.map(Into::into),
     }
 }
 

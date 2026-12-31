@@ -12,7 +12,7 @@ pub static FORM: Form = Form {
     title: "แถบบนสุด",
     size: [1280, 28],
     controls: &[
-        Control { kind: Kind::Panel, id: "bar", text: "start | @mark-18:accent ไผ่\n>\ndrive | @disk-16:accent\nbattery | @battery-16 100%\nsound | @sound-16 50%\nlang | @lang-th-16\nclock | อา. 1 ม.ค.  00:00\n", bounds: [0, 0, 1280, 28], anchor: 15, class: "menubar top", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "bar", text: "start | @mark-18:own ไผ่\n>\ndrive | @disk-16:accent\nbattery | @battery-16 100%\nsound | @sound-16 50%\nlang | @lang-th-16\nbell | @bell-16\nclock | อา. 1 ม.ค.  00:00\n", bounds: [0, 0, 1280, 28], anchor: 15, class: "menubar top", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -22,7 +22,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
-    ("bar.Text", "start | @mark-18:accent Phai\n>\ndrive | @disk-16:accent\nbattery | @battery-16 100%\nsound | @sound-16 50%\nlang | @lang-th-16\nclock | Sun 1 Jan  00:00\n"),
+    ("bar.Text", "start | @mark-18:own Phai\n>\ndrive | @disk-16:accent\nbattery | @battery-16 100%\nsound | @sound-16 50%\nlang | @lang-th-16\nbell | @bell-16\nclock | Sun 1 Jan  00:00\n"),
     ("form.Title", "Top bar"),
     ("menu.recent_none.none", "No programs opened yet"),
     ("menu.start.about", "About This Computer"),

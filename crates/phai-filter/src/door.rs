@@ -61,6 +61,7 @@ fn action(b: u8) -> Option<Action> {
         1 => Some(Action::Accept),
         2 => Some(Action::Drop),
         3 => Some(Action::Reject),
+        4 => Some(Action::Masquerade),
         _ => None,
     }
 }
@@ -70,6 +71,7 @@ fn action_byte(a: Action) -> u8 {
         Action::Accept => 1,
         Action::Drop => 2,
         Action::Reject => 3,
+        Action::Masquerade => 4,
     }
 }
 
@@ -98,8 +100,8 @@ pub fn decode(b: &[u8]) -> Result<RuleSet, DoorError> {
     if b.len() != HEADER + RULE * count as usize {
         return Err(DoorError::Length);
     }
-    let policy_in = action(b[12]).filter(|a| *a != Action::Reject).ok_or(DoorError::Policy)?;
-    let policy_out = action(b[13]).filter(|a| *a != Action::Reject).ok_or(DoorError::Policy)?;
+    let policy_in = action(b[12]).filter(|a| matches!(a, Action::Accept | Action::Drop)).ok_or(DoorError::Policy)?;
+    let policy_out = action(b[13]).filter(|a| matches!(a, Action::Accept | Action::Drop)).ok_or(DoorError::Policy)?;
     let mut rules = crate::room(count as usize).ok_or(DoorError::NoMemory)?;
     for (i, r) in b[HEADER..].as_chunks::<RULE>().0.iter().enumerate() {
         let rule = decode_rule(r).map_err(|why| DoorError::Rule { index: i as u32, why })?;
@@ -113,9 +115,10 @@ fn decode_rule(r: &[u8]) -> Result<Rule, &'static str> {
     let dir = match r[0] {
         1 => Dir::In,
         2 => Dir::Out,
-        _ => return Err("direction is 1 (in) or 2 (out)"),
+        3 => Dir::Forward,
+        _ => return Err("direction is 1 (in), 2 (out) or 3 (forward)"),
     };
-    let act = action(r[1]).ok_or("action is 1 (accept), 2 (drop) or 3 (reject)")?;
+    let act = action(r[1]).ok_or("action is 1 (accept), 2 (drop), 3 (reject) or 4 (masquerade)")?;
     let has = be16(r, 2);
     if has & !HAS_ALL != 0 {
         return Err("a field this version does not know");
@@ -190,7 +193,11 @@ pub fn encode(set: &RuleSet) -> Vec<u8> {
 pub fn encode_rule(r: &Rule) -> [u8; RULE] {
     let mut o = [0u8; RULE];
     let mut has = 0u16;
-    o[0] = if r.dir == Dir::In { 1 } else { 2 };
+    o[0] = match r.dir {
+        Dir::In => 1,
+        Dir::Out => 2,
+        Dir::Forward => 3,
+    };
     o[1] = action_byte(r.action);
     if let Some(f) = r.family {
         has |= HAS_FAMILY;

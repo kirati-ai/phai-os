@@ -246,8 +246,8 @@ pub fn gather() -> ServerData {
                 ("งานในเครื่อง".into(), format!("{:.2} {:.2} {:.2}", m.load[0], m.load[1], m.load[2])),
             ];
             if let Some(p) = daemon {
-                d.version = p.version.clone();
-                d.facts.push(("บริการหลักไผ่ (phaid)".into(), format!("รุ่น {} ใช้ {} MiB", p.version, p.rss_kib / 1024)));
+                d.version = crate::shell::version_shown();
+                d.facts.push(("บริการหลักไผ่ (phaid)".into(), format!("ใช้ {} MiB", p.rss_kib / 1024)));
             }
             d.ok = Some(true);
         }

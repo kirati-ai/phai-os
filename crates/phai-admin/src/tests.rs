@@ -21,6 +21,8 @@ struct Fake {
     resets: Mutex<Vec<(String, String)>>,
     /// Each admin's second step (secret, the step used last), as phaid keeps it.
     two_steps: Mutex<Vec<(String, Vec<u8>, Option<u64>)>>,
+    /// Each person's recovery codes not used yet (the fake keeps the codes themselves).
+    spares: Mutex<Vec<(String, Vec<String>)>>,
     /// How many times random was asked: each answer differs, as the kernel's.
     rolls: AtomicU64,
     /// What the site was asked, and what it answers (None: no site).
@@ -37,11 +39,14 @@ struct Fake {
 /// The owner's second step in the tests (RFC 6238's own secret).
 const SECRET: &[u8] = b"12345678901234567890";
 
+/// One of the owner's recovery codes.
+const PAPER: &str = "K7QM-4XNP";
+
 impl Fake {
     fn new(installed: bool) -> Fake {
         let accounts = vec![("rung".into(), "รุ่ง".into(), OWNER_PASSWORD.into(), true), ("noi".into(), "น้อย".into(), "password1".into(), false)];
         let two_steps = Mutex::new(vec![("rung".to_string(), SECRET.to_vec(), None)]);
-        Fake { installed, accounts: Mutex::new(accounts), two_steps, ..Fake::default() }
+        Fake { installed, accounts: Mutex::new(accounts), two_steps, spares: Mutex::new(vec![("rung".into(), vec![PAPER.into(), "ABCD-EFGH".into()])]), ..Fake::default() }
     }
 }
 
@@ -94,9 +99,7 @@ impl Work for Fake {
     }
     fn random(&self) -> [u8; 16] {
         let n = self.rolls.fetch_add(1, Ordering::SeqCst);
-        let mut r = [7; 16];
-        r[..8].copy_from_slice(&n.to_be_bytes());
-        r
+        phai_crypto::md::hmac_sha1(b"the kernel's", &n.to_be_bytes())[..16].try_into().unwrap()
     }
     fn two_step(&self, login: &str) -> Option<(Vec<u8>, Option<u64>)> {
         self.two_steps.lock().unwrap().iter().find(|t| t.0 == login).map(|t| (t.1.clone(), t.2))
@@ -111,6 +114,32 @@ impl Work for Fake {
         if let Some((secret, used)) = kept {
             t.push((login.to_string(), secret.to_vec(), Some(used)));
         }
+        Ok(())
+    }
+    fn code(&self, login: &str, typed: &str, now: u64) -> Result<phai_second::Was, String> {
+        if let Some((secret, last)) = self.two_step(login) {
+            if let Some(step) = phai_crypto::otp::check(&secret, typed, now, last) {
+                return self.two_step_keep(login, Some((&secret, step))).map(|_| phai_second::Was::Phone);
+            }
+        }
+        let mut all = self.spares.lock().unwrap();
+        let Some(mine) = all.iter_mut().find(|s| s.0 == login).map(|s| &mut s.1) else { return Ok(phai_second::Was::Wrong) };
+        let plain = phai_second::spare::plain;
+        match mine.iter().position(|c| plain(typed).is_some() && plain(c) == plain(typed)) {
+            Some(i) => {
+                mine.remove(i);
+                Ok(phai_second::Was::Spare(mine.len()))
+            }
+            None => Ok(phai_second::Was::Wrong),
+        }
+    }
+    fn spares_left(&self, login: &str) -> Option<usize> {
+        self.spares.lock().unwrap().iter().find(|s| s.0 == login).map(|s| s.1.len())
+    }
+    fn spares_keep(&self, login: &str, codes: &[String]) -> Result<(), String> {
+        let mut all = self.spares.lock().unwrap();
+        all.retain(|s| s.0 != login);
+        all.push((login.into(), codes.to_vec()));
         Ok(())
     }
     fn pause(&self, d: Duration) {
@@ -337,7 +366,7 @@ fn the_pin() {
     assert!(wrong.header("set-cookie").is_none());
     assert_eq!(a.work().pauses.load(Ordering::SeqCst), 1, "every try takes a second");
     let s = sign_in(&a);
-    assert_eq!(s, format!("{}{}", "00".repeat(8), "07".repeat(8)), "128 random bits: the first the kernel gave");
+    assert_eq!(s, hex(&Fake::default().random()), "128 random bits: the first the kernel gave");
     assert!(a.work().logged.lock().unwrap().iter().any(|l| l.contains("the PIN was used")), "every use of the PIN is in the log");
     let page = a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW);
     assert_eq!(page.status, 200);
@@ -752,7 +781,12 @@ fn the_pin_on_an_installed_machine_only_sets_a_new_password() {
     assert!(post("op=first&login=x&display=x&password=new-bamboo&again=new-bamboo").contains("มีผู้ดูแลแล้ว"), "no second first admin");
     assert!(a.work().resets.lock().unwrap().is_empty());
     // done: the PIN's session ends, the admin signs in with the new password
-    let r = a.handle(&request("POST", "/phai/recover", Some(&s), "op=reset&login=rung&password=new-bamboo&again=new-bamboo"), NOW);
+    // the PIN alone is not enough: whoever can stand in the room cannot clear the phone's code (docs/phai-security-draft.md 10)
+    for without in ["", "&spare=", "&spare=0000-0000", "&spare=000000"] {
+        assert!(post(&format!("op=reset&login=rung&password=new-bamboo&again=new-bamboo{without}")).contains("ต้องใส่รหัสกู้คืน"), "{without}");
+    }
+    assert!(a.work().resets.lock().unwrap().is_empty() && a.work().two_step("rung").is_some());
+    let r = a.handle(&request("POST", "/phai/recover", Some(&s), &format!("op=reset&login=rung&password=new-bamboo&again=new-bamboo&spare={}", PAPER.to_lowercase())), NOW);
     assert!(text(&r).contains("ตั้งรหัสผ่านแล้ว") && r.header("set-cookie").unwrap().contains("Max-Age=0"));
     assert_eq!(*a.work().resets.lock().unwrap(), vec![("rung".to_string(), "new-bamboo".to_string())]);
     assert_eq!(a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW).header("location"), Some("/phai/login?pin"));
@@ -1129,4 +1163,65 @@ fn ssh_asks_the_password_to_let_someone_in_once_in_fifteen_minutes() {
     assert_eq!(*a.work().ssh_asked.lock().unwrap(), ["ssh-on rung", "ssh-off rung", "ssh-on rung", "ssh-off rung"]);
     // no session: no page
     assert_ne!(a.handle(&request("GET", "/phai/ssh", None, ""), NOW).status, 200);
+}
+
+/// A lost phone: a recovery code lets its owner set up the new one, once; the old phone's codes end there.
+#[test]
+fn a_recovery_code_stands_for_a_lost_phone() {
+    let a = admin(true);
+    let start = || session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    let h = start();
+    let page = text(&a.handle(&request("POST", "/phai/login", Some(&h), "way=code&button=forgot"), NOW));
+    assert!(page.contains("name=\"spare\"") && page.contains("รหัสกู้คืน"), "{page}");
+    let r = a.handle(&request("POST", "/phai/login", Some(&h), "way=spare&spare=0000-0000&button=sign_in"), NOW);
+    assert!(r.status == 403 && text(&r).contains("name=\"spare\""), "said on the same page");
+    let r = a.handle(&request("POST", "/phai/login", Some(&h), &format!("way=spare&spare={PAPER}&button=sign_in")), NOW);
+    assert_eq!(r.header("location"), Some("/phai/two-step"));
+    let e = session_of(&r);
+    assert_eq!(a.handle(&request("GET", "/phai/backup", Some(&e), ""), NOW).header("location"), Some("/phai/two-step"), "the new phone first");
+    let page = text(&a.handle(&request("GET", "/phai/two-step", Some(&e), ""), NOW));
+    let grouped = page.split("class=\"phai-label mono\" dir=\"auto\">").nth(1).and_then(|r| r.split('<').next()).unwrap().to_string();
+    let secret = phai_crypto::otp::from_base32(&grouped).unwrap();
+    let r = a.handle(&request("POST", "/phai/two-step", Some(&e), &format!("code={}", phai_crypto::otp::totp(&secret, NOW))), NOW);
+    assert_eq!(r.header("location"), Some("/phai/"), "codes are left: no new ones");
+    // the same code again, and the old phone: neither
+    for old in [PAPER.to_string(), phai_crypto::otp::totp(SECRET, NOW + 60)] {
+        let h = start();
+        assert_eq!(a.handle(&request("POST", "/phai/login", Some(&h), &format!("way=code&code={old}&button=sign_in")), NOW + 60).status, 403, "{old}");
+    }
+}
+
+/// An admin with no recovery codes, or none left, writes ten down before any page opens.
+#[test]
+fn recovery_codes_are_written_down_first() {
+    let a = admin(true);
+    for before in [None, Some(Vec::new())] {
+        a.work().spares.lock().unwrap().clear();
+        if let Some(none_left) = before {
+            a.work().spares.lock().unwrap().push(("rung".into(), none_left));
+        }
+        a.work().two_step_keep("rung", Some((SECRET, 0))).unwrap();
+        let h = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+        let r = a.handle(&request("POST", "/phai/login", Some(&h), &format!("way=code&code={}&button=sign_in", phai_crypto::otp::totp(SECRET, NOW))), NOW);
+        assert_eq!(r.header("location"), Some("/phai/spare"));
+        let s = session_of(&r);
+        assert_eq!(a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW).header("location"), Some("/phai/spare"));
+        assert_eq!(a.handle(&request("POST", "/phai/power", Some(&s), "do=shutdown&sure=yes"), NOW).status, 403);
+        let r = a.handle(&request("GET", "/phai/spare", Some(&s), ""), NOW);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        let page = text(&r);
+        let codes: Vec<String> = (1..=10).map(|n| page.split(&format!(">{n}. ")).nth(1).unwrap()[..9].to_string()).collect();
+        let ask: usize = page.split("พิมพ์ชุดที่ ").nth(1).and_then(|r| r.split(' ').next()).unwrap().parse().unwrap();
+        // another of them, or nothing: not the one asked
+        for typed in [codes[ask % 10].as_str(), ""] {
+            let r = a.handle(&request("POST", "/phai/spare", Some(&s), &format!("typed={typed}")), NOW);
+            assert!(r.status == 403 && text(&r).contains("ไม่ตรงกับชุดที่") && text(&r).contains(&codes[0]), "the same codes again");
+        }
+        assert_eq!(a.work().spares_left("rung").unwrap_or(0), 0, "not kept before they are written down");
+        let r = a.handle(&request("POST", "/phai/spare", Some(&s), &format!("typed={}", codes[ask - 1])), NOW);
+        let s = session_of(&r);
+        assert_eq!(a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW).status, 200);
+        assert_eq!(a.work().spares.lock().unwrap()[0].1, codes);
+        assert_eq!(a.handle(&request("GET", "/phai/spare", Some(&s), ""), NOW).header("location"), Some("/phai/login"), "shown once");
+    }
 }

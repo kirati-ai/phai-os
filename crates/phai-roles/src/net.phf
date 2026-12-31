@@ -6,7 +6,8 @@ format = 1
 [form]
 name = "Net"
 title = "เครือข่ายไผ่ · Phai Network"
-size = [640, 600]
+size = [640, 516]
+border = "fixed_dialog"
 platform = "phai"
 
 [[control]]
@@ -36,7 +37,7 @@ bold = true
 kind = "list"
 id = "cards"
 text = "ไม่พบการ์ดเครือข่าย"
-bounds = [24, 126, 592, 196]
+bounds = [24, 126, 592, 112]
 anchor = "all"
 
 [[control]]
@@ -44,14 +45,14 @@ kind = "panel"
 id = "divider"
 text = ""
 class = "line"
-bounds = [24, 336, 592, 1]
+bounds = [24, 252, 592, 1]
 anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "l_card"
 text = "เลือกการ์ดในรายการ"
-bounds = [24, 352, 592, 26]
+bounds = [24, 268, 592, 26]
 anchor = "left right bottom"
 bold = true
 
@@ -59,49 +60,77 @@ bold = true
 kind = "label"
 id = "l_way"
 text = "รับที่อยู่"
-bounds = [24, 398, 180, 26]
+bounds = [24, 314, 96, 26]
 anchor = "left bottom"
 
 [[control]]
 kind = "combo"
 id = "way"
 text = ""
-bounds = [210, 392, 260, 38]
+bounds = [124, 308, 186, 38]
 anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_address"
 text = "ที่อยู่ IP"
-bounds = [24, 444, 180, 26]
+bounds = [24, 362, 96, 26]
 anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "address"
-text = "เช่น 192.168.1.1/24"
-bounds = [210, 438, 260, 38]
+text = "เช่น 192.168.1.10"
+bounds = [124, 356, 186, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "label"
+id = "l_mask"
+text = "Subnet"
+bounds = [334, 362, 92, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "edit"
+id = "mask"
+text = "เช่น 255.255.255.0"
+bounds = [430, 356, 186, 38]
 anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "l_gateway"
-text = "ทางออก (gateway)"
-bounds = [24, 490, 180, 26]
+text = "Gateway"
+bounds = [24, 410, 96, 26]
 anchor = "left bottom"
 
 [[control]]
 kind = "edit"
 id = "gateway"
-text = "ว่างไว้ ถ้าไม่ใช่ทางออกอินเทอร์เน็ต"
-bounds = [210, 484, 260, 38]
+text = "เช่น 192.168.1.1"
+bounds = [124, 404, 186, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "label"
+id = "l_dns"
+text = "DNS"
+bounds = [334, 410, 92, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "edit"
+id = "dns"
+text = "เช่น 192.168.1.1"
+bounds = [430, 404, 186, 38]
 anchor = "left bottom"
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 548, 430, 26]
+bounds = [24, 464, 430, 26]
 anchor = "left bottom"
 
 [[control]]
@@ -110,6 +139,6 @@ id = "save"
 text = "บันทึก"
 class = "primary"
 image = "ok"
-bounds = [466, 542, 150, 40]
+bounds = [466, 458, 150, 40]
 anchor = "right bottom"
 on_click = "save"

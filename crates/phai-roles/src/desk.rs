@@ -277,6 +277,10 @@ impl Program for Desk {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::desk_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

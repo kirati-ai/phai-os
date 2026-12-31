@@ -119,7 +119,7 @@ pub use text::{t, tf};
 pub mod taskbar;
 /// What the system gives every program, whatever its forms: keeping the screen awake (docs/events.md).
 pub mod sys;
-/// The one licence of every Phai program, for every About: its name, the signature, the whole text (ใบอนุญาตไผ่ 1.1).
+/// The one licence of every Phai program, for every About: its name, the signature, the whole text (ใบอนุญาตไผ่ 1.2).
 pub mod license;
 /// A program's place in the system's list of programs (the Start menu, a desktop entry), made and
 /// taken away by the program: a web app installed from Phai Browser (docs/webapps.md there).

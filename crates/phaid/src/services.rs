@@ -592,7 +592,7 @@ mod tests {
         let g = std::net::Ipv4Addr::new(192, 168, 1, 1);
         let fixed_text = fixed(ifs, "eth0", a, 24, Some(g)).unwrap();
         assert!(fixed_text.contains("iface eth0 inet static") && fixed_text.contains("address 192.168.1.10/24"));
-        let back = phai_sys::ifaces::set(&fixed_text, "eth0", &phai_sys::ifaces::Way::Dhcp);
+        let back = phai_sys::ifaces::set(&fixed_text, "eth0", &phai_sys::ifaces::Way::Dhcp, false);
         assert!(back.contains("iface eth0 inet dhcp"), "eth0 back on dhcp: {back}");
         assert!(!back.contains("address 192.168.1.10") && !back.contains("gateway"), "the fixed address is dropped: {back}");
     }

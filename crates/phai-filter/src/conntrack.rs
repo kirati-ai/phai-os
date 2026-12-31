@@ -589,7 +589,7 @@ impl Table {
                 tcp,
                 fin_a: false,
                 fin_b: false,
-                inbound: p.dir == Dir::In,
+                inbound: p.dir != Dir::Out,
                 order: 0,
                 last: 0,
                 packets: 0,
@@ -937,6 +937,11 @@ impl Table {
                 true
             }
         }
+    }
+
+    /// Whether there is a connection between the two of `key`, and if so whether `key` is from the side that opened it.
+    pub fn from_opener(&self, key: &Key) -> Option<bool> {
+        if self.map.contains_key(key) { Some(true) } else { self.map.contains_key(&key.reversed()).then_some(false) }
     }
 
     /// The TCP state of the connection under `key` (either way round), for tests and the counters.

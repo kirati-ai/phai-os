@@ -20,7 +20,6 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::snap;
     use phai_display::switcher;
     use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
@@ -52,6 +51,8 @@ mod desk {
     type Key = (u64, u32);
 
     struct Win {
+        /// The program it is of (its command), known while it lives: asked when it is gone (shell::stays).
+        cmd: Option<String>,
         client: u64,
         toplevel: u32,
         surface: u32,
@@ -78,6 +79,8 @@ mod desk {
         hidden_until: Option<Instant>,
         /// Snapped into a zone (shell::Zone), and where it was before (its content), to go back to.
         snap: Option<(shell::Zone, Rect)>,
+        /// The zone it was in when it was maximized or went full screen: it goes back there.
+        zone: Option<(shell::Zone, Rect)>,
     }
 
     /// An X window as phai-display knows it (ด8, XWayland): what the window manager told of it, and
@@ -87,7 +90,8 @@ mod desk {
         override_redirect: bool,
         mapped: bool,
         surface: Option<u32>,
-        /// Where X has it (the root's units, the screen's).
+        /// Where X has it (the root's units, the screen's). Its size is X's own: what the program asked, or what it was
+        /// last told here; its picture may still be of the size before.
         geo: (i32, i32, i32, i32),
         title: String,
         class: String,
@@ -97,6 +101,8 @@ mod desk {
         shown: Option<u32>,
         /// The place last told to X (to tell only changes).
         told: Option<(i32, i32, i32, i32)>,
+        /// The state last told to it: over the whole screen, maximized, minimized.
+        state: Option<(bool, bool, bool)>,
     }
 
     /// Xwayland running: its process, its Wayland client, the window manager's connection (made
@@ -252,7 +258,25 @@ mod desk {
 
     enum Drag {
         Move { key: Key, dx: i32, dy: i32 },
-        Resize { key: Key, x0: i32, y0: i32, w0: i32, h0: i32, last: Instant },
+        /// `edges`: xdg_toplevel's resize_edge (top 1, bottom 2, left 4, right 8).
+        Resize { key: Key, edges: u32, x0: i32, y0: i32, w0: i32, h0: i32, last: Instant },
+    }
+
+    /// The side of a window that stays where it is while its top or left edge is dragged: the program
+    /// answers a new size in its own time, and the window is put back against `right` or `bottom` each
+    /// time it does. Kept a moment after the button is let go, for the last answer.
+    struct Held {
+        key: Key,
+        edges: u32,
+        right: i32,
+        bottom: i32,
+        until: Option<Instant>,
+    }
+
+    /// ถอนโปรแกรม in a menu; none for a program of the system (the owner, 2026-12-29: "ต้องทำให้ remove ได้หมดทุกโปรแกรม ไม่มีข้อจำกัดใดๆ ยกเว้น
+    /// system โปรแกรม").
+    fn uninstall_row(cmd: &str, name: &str) -> Option<(String, &'static str, bool, CtxAct)> {
+        phai_display::removing::may_go(cmd).then(|| (phai_display::removing::WORDS.into(), "delete", true, CtxAct::Uninstall(cmd.into(), name.into())))
     }
 
     /// What a row of the right-click menu does; windows by their key, programs by their command.
@@ -261,7 +285,6 @@ mod desk {
         /// บังคับปิดโปรแกรม: the window's program ended (SIGKILL), Phai's own window closed.
         Kill(Key),
         Open(String),
-        Rename(String),
         Uninstall(String, String),
         Install,
         Show(Key),
@@ -332,8 +355,19 @@ mod desk {
     }
 
     /// A Wi-Fi job, on its own thread (joining takes seconds; iwd that hangs never stops the screen).
+    /// Wi-Fi's words in the language the desktop speaks.
+    fn spoken(words: String) -> String {
+        if phai_surface::words::language() == "en" { phai_wifi::english(&words) } else { words }
+    }
+
+    /// Thai or English, as the desktop speaks.
+    fn either(th: String, en: String) -> String {
+        if phai_surface::words::language() == "en" { en } else { th }
+    }
+
     fn wifi_job(job: WifiJob) -> WifiAnswer {
-        use phai_wifi::{error_words, Wifi};
+        use phai_wifi::Wifi;
+        let error_words = |e: &phai_wifi::Error| spoken(phai_wifi::error_words(e));
         let look = matches!(job, WifiJob::Look);
         let mut w = match Wifi::open() {
             Ok(w) => w,
@@ -368,7 +402,7 @@ mod desk {
                     if let Some(s) = w.look().ok().and_then(|(st, _)| st.into_iter().find(|s| s.path == n.device)) {
                         let _ = std::process::Command::new("/usr/local/bin/phai-dhcp").args(["start", &s.iface]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
                     }
-                    format!("เชื่อมต่อกับ {} แล้ว", n.name)
+                    either(format!("เชื่อมต่อกับ {} แล้ว", n.name), format!("Connected to {}", n.name))
                 }
                 Err(e) => format!("{}: {}", n.name, error_words(&e)),
             },
@@ -425,6 +459,8 @@ mod desk {
         Lang,
         Sound,
         Drive,
+        /// The bell on the top bar (bell.rs).
+        Bell,
         Bar,
         Win(usize, Part),
         Desktop,
@@ -447,6 +483,8 @@ mod desk {
     const KEY_L: u16 = 38;
     /// The A key, for Win+A.
     const KEY_A: u16 = 30;
+    /// The N key, for Win+N.
+    const KEY_N: u16 = 49;
     /// The I key, for Win+I.
     const KEY_I: u16 = 23;
     /// E, D, S and R, for Win+E (ไฟล์ไผ่), Win+D (the desktop), Win+S and Win+R (find a program),
@@ -455,8 +493,20 @@ mod desk {
     const KEY_D: u16 = 32;
     const KEY_S: u16 = 31;
     const KEY_R: u16 = 19;
+    /// Q, F and P: what a notebook's search and second screen keys send with Win.
+    const KEY_Q: u16 = 16;
+    const KEY_F: u16 = 33;
+    const KEY_P: u16 = 25;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
+    /// What the bell keeps (bell.rs), in the person's home.
+    const BELL_FILE: &str = ".local/state/phai/notices";
+    /// A pipe a program put where a file should be does not hold the desktop up (asm-generic/fcntl.h).
+    const O_NONBLOCK: i32 = 0o4000;
+    /// The sound servers' nice, as RTKit gives them elsewhere.
+    const SOUND_NICE: i32 = -11;
+    /// Where the windows of the person of this uid were (places.rs); the display's own folder, root's alone to write.
+    const PLACES: &str = "/var/lib/phai-display/windows-";
     /// The software centre at its update page.
     const UPDATES: &str = "phai-center updates";
 
@@ -479,13 +529,19 @@ mod desk {
             }
             let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{n}/{f}")).unwrap_or_default().trim().to_string();
             let bytes = read("size").parse::<u64>().unwrap_or(0) * 512;
-            if bytes < 2 * 1024 * 1024 * 1024 || mounts.lines().any(|l| l.starts_with(&format!("/dev/{n}"))) {
+            // Phai Kernel gives no file to a disk that can be pulled out; elsewhere the install stick is known by what is on it.
+            // It is no choice: pressed by mistake, it would erase what the installer itself runs from.
+            if bytes < 2 * 1024 * 1024 * 1024 || !std::path::Path::new(&format!("/dev/{n}")).exists() || mounts.lines().any(|l| l.split(' ').next().is_some_and(|s| phai_sys::medium::on_disk(s, &n))) || phai_sys::medium::install_stick(&n) {
                 continue;
             }
             let model = read("device/model");
             let gb = bytes as f64 / 1e9;
             let size = if gb >= 100.0 { format!("{gb:.0} GB") } else { format!("{gb:.1} GB") };
-            let label = if model.is_empty() { format!("/dev/{n} · {size}") } else { format!("/dev/{n} · {size} · {model}") };
+            let mut label = if model.is_empty() { format!("/dev/{n} · {size}") } else { format!("/dev/{n} · {size} · {model}") };
+            // any other that can be unplugged may be chosen, and says what it is
+            if phai_sys::medium::removable(&n) {
+                label.push_str(" · USB");
+            }
             v.push((format!("/dev/{n}"), label));
         }
         v
@@ -497,6 +553,8 @@ mod desk {
         look: Look,
         /// The other cores' painters for a large redraw (shell::draw_bands), made at the first one.
         painters: Vec<(Look, Canvas)>,
+        /// The last large redraw: a second without another, and the painters' canvases are given back (shell::rest).
+        large_at: Option<Instant>,
         /// The boot screen's last picture and when phai-display began: its first frames fade from
         /// it, 0.4 s (the owner: the boot screen then the desktop, no black between).
         fade_in: Option<(Vec<u32>, Instant)>,
@@ -504,9 +562,6 @@ mod desk {
         breeze: Option<Breeze>,
         breeze_rx: Option<std::sync::mpsc::Receiver<(phai_display::bamboo::Moving, Option<phai_display::bamboo::Card>)>>,
         breeze_off: bool,
-        /// Too slow to move behind the desktop when last tried: still there, and tried again a while
-        /// after ([`BREEZE_AGAIN`]; the machine may have been busy with something else).
-        breeze_desk_off: Option<Instant>,
         /// What the last frame drawn took to draw and show, ms.
         last_draw_ms: f32,
         clients: HashMap<u64, Client>,
@@ -523,6 +578,7 @@ mod desk {
         ptr: (f64, f64),
         drawn_ptr: (i32, i32),
         drag: Option<Drag>,
+        held: Option<Held>,
         /// The program panel, open: its form's state (programs.phf).
         menu: Option<phai_surface::Live>,
         toast: Option<(String, Instant)>,
@@ -544,14 +600,24 @@ mod desk {
         power_ask_drawn: Option<u64>,
         pointer_in: Option<(u64, u32)>,
         full: bool,
-        damage: Rect,
+        damage: phai_display::wide::Damage,
+        /// What of `damage` is a change of one program's picture and nothing else: the window, where, and whether it is solid there
+        /// ([`shell::inside`]); `mixed`: something else changed too.
+        inner: Vec<(Key, Rect, bool)>,
+        mixed: [bool; 2],
+        /// Where each surface was last drawn and which part of it: a commit there changes only its own pixels.
+        laid: HashMap<(u64, u32), (Key, Rect, Rect)>,
         last_click: (Instant, i32, i32),
         children: Vec<Child>,
+        /// To the person's side of the keys for what plays (media_key), once one was pressed.
+        media_line: Option<std::process::ChildStdin>,
         runtime: String,
         keymap: (RawFd, u32),
         machine: phai_display::about::Machine,
         frames: u64,
         draw_ms: f64,
+        /// Of those frames, the ones that were one program's picture alone, and their time.
+        alone: (u64, f64),
         /// This second's start and its frames; the most frames in one second since the last
         /// statistics (frames a second, against the screen's refresh).
         second: (Instant, u32),
@@ -559,6 +625,14 @@ mod desk {
         /// Flips that came late in a row (three: one buffer).
         late_flips: u32,
         last_draw: Instant,
+        /// When the programs' frame callbacks were last answered, with a drawing or without one.
+        last_told: Instant,
+        /// The same for minimized windows (once a second).
+        last_told_hidden: Instant,
+        /// Where the left button went down, while it is held.
+        pressed_at: Option<(i32, i32)>,
+        /// Whether the screen's flips keep the refresh's time.
+        pace: shell::Pace,
         minute: u32,
         /// The second the login page's clock shows.
         clock_second: u32,
@@ -584,6 +658,15 @@ mod desk {
         /// The water-drop springs and when they were last moved.
         springs: phai_display::spring::Springs,
         springs_at: Instant,
+        /// What was under the pointer, and where what still swells is.
+        hover: phai_display::hover::Hover,
+        /// What an icon under the resting pointer says.
+        tip: phai_display::tips::Tip,
+        /// Where each program's window was when closed (places.rs), whose they are, and the windows open now that are to be
+        /// remembered: their program and size.
+        places: phai_display::places::Places,
+        places_of: Option<u32>,
+        kept: HashMap<Key, (String, (i32, i32))>,
         /// The button a program was last opened from, and when: its first window pours out of it.
         launched_from: Option<(Rect, Instant)>,
         /// The toast the springs last dropped in.
@@ -594,12 +677,14 @@ mod desk {
         ghosts: Vec<Ghost>,
         /// The dock hiding for a maximized window on this screen, and when it last moved on.
         dock_hide: phai_display::dock::AutoHide,
+        /// The top bar's own: it comes back at the top edge.
+        bar_hide: phai_display::dock::AutoHide,
         dock_at: Instant,
         /// While windows fade: the screen as drawn without them, and the part of the screen they
         /// cover this frame. A frame where nothing else changed is this picture copied back
         /// under them and they drawn over it: no glass, shadow or window is drawn again.
         backdrop: Option<Vec<u32>>,
-        ghost_damage: Rect,
+        ghost_damage: phai_display::wide::Damage,
         /// Phai's cursors (assets/cursors) at 32 px, by name; the turning ones in frames.
         cursors: HashMap<&'static str, Vec<phai_display::cursor::Cursor>>,
         /// Since a program was started from Phai, until its first window shows (at most 30 s):
@@ -622,6 +707,10 @@ mod desk {
         /// The machine's new name to give phaid (`set-hostname`) once the password is right, in
         /// place of a command (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา).
         sudo_host: Option<String>,
+        /// A program (what starts it, its name) to be taken off once the password is right, those being taken off (the first now), and its answer.
+        sudo_remove: Option<(String, String)>,
+        removing: std::collections::VecDeque<(String, String)>,
+        removing_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
         /// แผงควบคุม's big thing to do once the password is right (the disk's encryption; confirm.rs).
         sudo_cp: Option<phai_display::control_panel::Cp>,
         /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
@@ -635,6 +724,8 @@ mod desk {
         ask_jobs: Vec<(u32, UnixStream)>,
         sudo_fails: u32,
         sudo_after: Instant,
+        /// Whose password was right on the login page, waiting for their phone's code (Step::Code), and the wrong codes so far.
+        asked: Option<(Account, u8)>,
         /// The office's answer to the login page, coming (office_ask).
         sign_rx: Option<std::sync::mpsc::Receiver<(&'static str, String, Result<phai_json::Value, String>)>>,
         /// The office's policy for the person in the session (empty for a local account): the
@@ -652,6 +743,12 @@ mod desk {
         power_read: Instant,
         power_tick_at: Instant,
         external: bool,
+        /// A second screen on the card, with the same picture or more of the desktop (main_second.rs, main_wide.rs).
+        twin: SecondHub,
+        /// Where the second screen is, in units, while the desktop goes on over it (main_wide.rs).
+        span: Option<Rect>,
+        /// A film on the card's own plane (main_film.rs).
+        film: FilmHub,
         power_clock: (Instant, std::time::SystemTime),
         backlight_dim: Option<f32>,
         backlight_saver: Option<f32>,
@@ -670,12 +767,22 @@ mod desk {
         /// The sound output's volume (wpctl), asked now and then.
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
+        /// Sound keys pressed before the sound of this session was there: done when it is (sound.rs).
+        sound_keys: phai_display::sound::Early,
         volume_rx: Option<std::sync::mpsc::Receiver<Option<(u8, bool)>>>,
+        /// A sound key pressed while the last was still at work.
+        sound_next: Option<phai_display::sound::Want>,
         /// Wi-Fi (แผงควบคุม > เครือข่าย): what iwd said last, the thread asking it, what it said of the
         /// last thing done, when it was asked.
         wifi_seen: Option<Result<(Vec<phai_wifi::Station>, Vec<phai_wifi::Net>), String>>,
         wifi_rx: Option<std::sync::mpsc::Receiver<WifiAnswer>>,
+        /// A server's address being put on its card from the installer.
+        address_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+        /// What was asked while something else was being done: next.
+        wifi_next: Option<WifiJob>,
         wifi_note: String,
+        /// What the thread does changes something (not only a look).
+        wifi_doing: bool,
         wifi_noted: Instant,
         /// ออฟฟิศ (แผงควบคุม): the Servers found last (address, name, second line), the thread asking
         /// phaid, what is being done or was just done, ออกจากออฟฟิศ pressed once (a second press leaves).
@@ -709,6 +816,8 @@ mod desk {
         bt_ask: Option<(u16, phai_bluetooth::Address, phai_bluetooth::client::Ask)>,
         bt_note: String,
         bt_scanning: Option<u16>,
+        /// Since when: it ends by itself (`BT_LOOK`).
+        bt_since: Option<Instant>,
         print_ch: (std::sync::mpsc::Sender<PrintAns>, std::sync::mpsc::Receiver<PrintAns>),
         print_busy: std::collections::HashSet<String>,
         print_asked: Instant,
@@ -719,14 +828,26 @@ mod desk {
         /// การตั้งค่าด่วน (crate::quick): open; the machine's backlight, airplane mode and battery
         /// saving as last read; a bar being dragged (0 brightness, 1 sound); the night light.
         quick_open: bool,
+        /// ระฆังแจ้งเตือน (crate::bell): what the machine told this person, and its panel; the disk nearly full; how many days the
+        /// server's backups have stopped; when these two are looked at next.
+        bell: phai_display::bell::Bell,
+        bell_full: phai_display::bell::Full,
+        /// Whose notices are in it (their uid); None: nobody's have been read since the start.
+        bell_of: Option<u32>,
+        bell_backups: Option<i64>,
+        bell_look: Instant,
         /// Alt+Tab open: each window's picture, title, icon and key, and the one chosen.
         switcher: Option<(Vec<(Option<phai_surface::Picture>, String, &'static str, Key)>, usize)>,
         /// The switcher opened by Win+Tab: it stays until a card is chosen (Enter, a click) or Esc,
         /// as Windows' Task View, rather than going when a key is let go.
         switcher_stays: bool,
-        /// Snap: where the window being dragged would go; the window whose green light's menu is
-        /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
+        /// Snap: where the window being dragged would go. Only a drag puts a window in a zone, + always fills the screen: a menu that
+        /// opened by itself over a resting pointer took the next click, the close button's too (the owner, 2026-12-28).
         snap_hint: Option<shell::Zone>,
+        /// Full screen (true) or maximized (false) asked for by windows that have no picture yet: done when they are placed.
+        early: HashMap<Key, bool>,
+        /// That is on the second screen.
+        snap_there: bool,
         /// The Phai menu open (topbar.phf's menu `start`, phai_display::phai_menu).
         phai_menu: Option<phai_surface::menu::Menu>,
         /// The Win key pressed with no other key yet (let go, it opens the program panel).
@@ -734,21 +855,30 @@ mod desk {
         /// Win+D: the windows it put down, to be brought back by Win+D again (as Windows' Show desktop).
         desktop_shown: Vec<Key>,
         recent: Vec<String>,
-        snap_menu: Option<Key>,
-        light_since: Option<(Key, Instant)>,
         quick_hw: (Option<f32>, Option<bool>, Option<bool>),
+        /// Airplane mode turned on where the kernel has no switch over the radios: what was on before (Wi-Fi, Bluetooth).
+        airplane_kept: Option<(bool, bool)>,
+        /// The keyboard's key for it was pressed: done once the Wi-Fi has said how it is.
+        airplane_asked: bool,
         quick_drag: Option<u8>,
         /// A dock tile held: which, its program's command (None: a program that is not one of the
         /// list, which does not move), where it was pressed, and whether it is being moved (a click
         /// opens its program when let go; moved, the dock's new order is kept).
         dock_held: Option<(phai_display::dock::Tile, Option<String>, (i32, i32), bool)>,
+        /// When a button of the mouse last went down.
+        down_since: Instant,
+        /// How the mouse is used, said in the log: a trial's stick alone asks for it (`mouse::Watch`).
+        mouse: Option<phai_display::mouse::Watch>,
         /// แผงควบคุม's slider being dragged, and the window's content then.
         cp_held: Option<(&'static str, Rect)>,
         night: bool,
         /// Drives Phai mounted for the person: device, where, what they call it.
         drives: Vec<(String, String, String)>,
         /// Partitions already looked at (mounted, or left alone), until they are unplugged.
-        drives_seen: Vec<String>,
+        /// each partition looked at, with its file's inode: a card put in another's place has the same name
+        drives_seen: Vec<(String, u64)>,
+        /// Those a program of ours reads (Phai Kernel).
+        sticks: Vec<phai_display::drives::Stick>,
     }
 
     struct Ghost {
@@ -763,6 +893,10 @@ mod desk {
         /// Moving from `from` to its new place `to` (maximize, restore, full screen), the window
         /// hidden under it until it ends.
         morph: bool,
+        /// Whose move it is (a morph's), the size it is asked to take, and the size it had when asked.
+        whose: Option<(Key, (i32, i32), (i32, i32))>,
+        /// Since when it melts into the window's new picture (a morph that arrived).
+        melt: Option<Instant>,
     }
 
     impl Ghost {
@@ -781,6 +915,9 @@ mod desk {
         }
         /// The step to draw: 0 the window, 1 gone into the tile.
         fn step(&self) -> f32 {
+            if let Some(m) = self.melt {
+                return 1.0 + (m.elapsed().as_millis() as f32 / shell::MELT_MS as f32).min(1.0);
+            }
             let p = (self.start.elapsed().as_millis() as f32 / self.ms() as f32).min(1.0);
             if self.out {
                 1.0 - p
@@ -804,12 +941,17 @@ mod desk {
         fn setuid(uid: u32) -> i32;
         fn kill(pid: i32, sig: i32) -> i32;
         fn umask(mask: u32) -> u32;
+        fn setpriority(which: i32, who: u32, nice: i32) -> i32;
     }
 
     /// The group of the people who sign in at the screen (docs/people-files.md 5, phai_sys::share):
     /// made the first time (a system group, as `addgroup -S`), its id.
     fn people_group() -> Option<u32> {
         let read = || phai_sys::share::gid_of(&std::fs::read_to_string("/etc/group").unwrap_or_default());
+        if let Some(g) = read() {
+            return Some(g);
+        }
+        let _users = phai_sys::account::alone();
         if let Some(g) = read() {
             return Some(g);
         }
@@ -836,6 +978,7 @@ mod desk {
             return None;
         }
         if read(account::LIVE_USER).is_none() {
+            let _users = phai_sys::account::alone();
             let ok = std::process::Command::new("adduser").args(["-D", "-g", account::LIVE_FULL_NAME, "-s", "/bin/sh", account::LIVE_USER]).status().is_ok_and(|s| s.success());
             if !ok {
                 eprintln!("phai-display: could not make the live CD's person");
@@ -874,10 +1017,11 @@ mod desk {
         due: Instant,
         /// The last frames' cost (the grove and its frost), ms: only the last few are kept.
         costs: Vec<f32>,
-        /// What drawing the desktop over each took, ms: as many.
-        draws: Vec<f32>,
         /// The log told it is slower than the wind's pace here (said again only when it changes).
         slow_said: bool,
+        /// The frost on the glass is this grove's (else made whole first), and the band of it made again next.
+        frosted: bool,
+        band: usize,
         /// The still wallpaper and its frost, put back when the wind stops.
         still: (std::sync::Arc<Vec<u32>>, std::sync::Arc<Vec<u32>>),
     }
@@ -886,12 +1030,13 @@ mod desk {
     /// is not needed). The grove moves all the time the login page shows (the owner, 2026-12-10:
     /// "มันควรจะไหวตลอดเลย"): a slow machine takes fewer frames, never none.
     const BREEZE_FRAME: Duration = Duration::from_millis(33);
-    /// On battery, a frame each 100 ms at most: still moving, a third of the work.
-    const BREEZE_BATTERY: Duration = Duration::from_millis(100);
-    /// A desktop too slow for the moving wallpaper tries it again after this long.
-    const BREEZE_AGAIN: Duration = Duration::from_secs(600);
-    /// The desktop's wallpaper rests after this long with nobody at the machine.
-    const BREEZE_IDLE: Duration = Duration::from_secs(120);
+    /// On battery, a frame each 50 ms at most (the owner, 2026-12-28, at the Dell: "จะได้ดูลื่นไหล"; 100 before the frames cost less).
+    const BREEZE_BATTERY: Duration = Duration::from_millis(50);
+    /// The processor's frost: what is no large glass (the keys at the corner, the people's names) is made again a band of the screen each
+    /// frame, so many bands in all; the large glass each frame.
+    const FROST_BANDS: usize = 16;
+    /// How long Bluetooth's page looks for devices by itself; its button looks again.
+    const BT_LOOK: Duration = Duration::from_secs(180);
     /// The card goes down again after this long with nothing typed.
     const CURTAIN_AFTER: Duration = Duration::from_secs(60);
 
@@ -923,6 +1068,17 @@ mod desk {
     }
 
     /// The disk Phai is installed on (a partition whose ext4 label is phai-root), if any.
+    /// The installer: the CD's own, or the one on the way.
+    fn installer() -> &'static str {
+        if std::path::Path::new("/usr/local/bin/phai-install").exists() { "/usr/local/bin/phai-install" } else { "phai-install" }
+    }
+
+    /// Whether the installer can put a new system on `disk` and keep its people and files. One that does not know the question says no.
+    fn can_keep(disk: &str) -> bool {
+        let said = std::process::Command::new(installer()).args(["look", disk]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+        said.is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"kept "))
+    }
+
     fn installed_disk() -> Option<String> {
         use phai_display::drives;
         let parts = drives::partitions(&std::fs::read_to_string("/proc/partitions").unwrap_or_default());
@@ -938,6 +1094,9 @@ mod desk {
     include!("main_share.rs");
     include!("main_door.rs");
     include!("main_goodbye.rs");
+    include!("main_second.rs");
+    include!("main_wide.rs");
+    include!("main_film.rs");
 
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
@@ -965,6 +1124,11 @@ mod desk {
             Ok(()) => eprintln!("phai-display: answered the program that asked: {word}"),
             Err(e) => eprintln!("phai-display: the program that asked is gone ({word}: {e})"),
         }
+    }
+
+    /// Where on a screen `n` wide (or high) an absolute pointer's `v` is, its axis going over `r`.
+    fn on_axis(v: i32, r: (i32, i32), n: f64) -> f64 {
+        ((v as f64 - r.0 as f64) / (r.1 as f64 - r.0 as f64).max(1.0) * (n - 1.0)).clamp(0.0, n - 1.0)
     }
 
     /// The uid of the program at the other end of a Unix socket (SO_PEERCRED).
@@ -1100,6 +1264,31 @@ mod desk {
         }
     }
 
+    /// The clock moved to the phone's time as the page `s` found it (setup_second.rs), and the machine's own clock with it.
+    fn clock_right(s: &mut shell::Setup) {
+        let Some(d) = s.second.drift else { return };
+        s.note = match phai_ntp::clock::step(d as f64) {
+            Ok(()) => {
+                eprintln!("phai-display: the clock was moved by {d} s, by two codes of the phone");
+                s.second.clock_right();
+                // Phai Kernel writes it itself; Linux by hwclock, in the way phai-init read it: local time where Windows is on the disk
+                let kept = "[ -e /dev/rtc0 ] || [ -e /dev/rtc ] || exit 0; if [ \"$(cat /run/phai-clock 2>/dev/null)\" = local ]; then hwclock -l -w; else hwclock -u -w; fi";
+                match std::process::Command::new("sh").args(["-c", kept]).status() {
+                    Ok(r) if r.success() => {}
+                    r => eprintln!("phai-display: hwclock -w: {r:?}"),
+                }
+                s.say("แก้นาฬิกาแล้ว พิมพ์เลขที่แอปแสดงตอนนี้", "The clock is right now. Type the number the app shows").into()
+            }
+            Err(e) => {
+                eprintln!("phai-display: the clock: {e}");
+                s.say("แก้นาฬิกาไม่สำเร็จ", "The clock could not be set").into()
+            }
+        };
+    }
+
+    /// Wrong codes of the second key before the password is asked again.
+    const CODE_TRIES: u8 = 5;
+
     fn now_unix() -> i64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
     }
@@ -1112,6 +1301,13 @@ mod desk {
 
     pub fn run() {
         let args: Vec<String> = std::env::args().collect();
+        // the person's side of the keys for what plays: no screen, no root
+        if args.get(1).is_some_and(|a| a == phai_display::media_keys::SIDE) {
+            if let Some(path) = phai_dbus::media::session() {
+                phai_display::media_keys::side(std::io::stdin().lock(), &path);
+            }
+            return;
+        }
         let mut card = String::new();
         let mut run = Vec::new();
         let mut seconds = 0u64;
@@ -1203,6 +1399,7 @@ mod desk {
         let km = phai_input::xkb::keymap(&phai_input::KEDMANEE);
         let kfd = phai_wayland::server::memory_file("phai-keymap", km.as_bytes()).expect("the keymap file");
         let mut d = Desk {
+            film: FilmHub::for_screen(&screen),
             screen,
             canvas: Canvas::scaled(w, h, sc),
             look,
@@ -1218,22 +1415,32 @@ mod desk {
             ptr: (w as f64 / 2.0, h as f64 / 2.0),
             drawn_ptr: (w as i32 / 2, h as i32 / 2),
             drag: None,
+            held: None,
             menu: None,
             toast: None,
             pointer_in: None,
             full: true,
-            damage: Rect::default(),
+            damage: Default::default(),
+            inner: vec![],
+            mixed: [false; 2],
+            laid: HashMap::new(),
             last_click: (Instant::now() - Duration::from_secs(5), 0, 0),
             children: vec![],
+            media_line: None,
             runtime,
             keymap: (kfd, km.len() as u32),
             machine: Default::default(),
             frames: 0,
             draw_ms: 0.0,
+            alone: (0, 0.0),
             second: (Instant::now(), 0),
             busiest: 0,
             late_flips: 0,
             last_draw: Instant::now() - Duration::from_secs(1),
+            last_told: Instant::now(),
+            last_told_hidden: Instant::now(),
+            pressed_at: None,
+            pace: shell::Pace::default(),
             minute: 99,
             clock_second: 99,
             quit: false,
@@ -1248,13 +1455,14 @@ mod desk {
             shot_due: None,
             ghosts: vec![],
             dock_hide: phai_display::dock::AutoHide::default(),
+            bar_hide: phai_display::dock::AutoHide::default(),
             dock_at: Instant::now(),
             backdrop: None,
             painters: Vec::new(),
+            large_at: None,
             breeze: None,
             breeze_rx: None,
             breeze_off: false,
-            breeze_desk_off: None,
             last_draw_ms: 0.0,
             notice: None,
             update: None,
@@ -1267,7 +1475,7 @@ mod desk {
             focus_before_secure: None,
             power_ask_drawn: None,
             fade_in: from_splash.map(|p| (p, Instant::now())),
-            ghost_damage: Rect::default(),
+            ghost_damage: Default::default(),
             cursors: phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect(),
             busy: None,
             drawn_cursor: String::new(),
@@ -1279,12 +1487,20 @@ mod desk {
             hotplug: phai_drm::card::Hotplug::open().map_err(|e| eprintln!("phai-display: no hotplug messages: {e}")).ok(),
             springs: Default::default(),
             springs_at: Instant::now(),
+            hover: Default::default(),
+            tip: Default::default(),
+            places: Default::default(),
+            places_of: None,
+            kept: HashMap::new(),
             launched_from: None,
             toast_seen: None,
             started_at: Instant::now(),
             sudo: Sudo::default(),
             sudo_then: Vec::new(),
             sudo_host: None,
+            sudo_remove: None,
+            removing: Default::default(),
+            removing_rx: None,
             sudo_cp: None,
             asks: None,
             share: ShareHub::default(),
@@ -1292,6 +1508,7 @@ mod desk {
             ask_jobs: Vec::new(),
             sudo_fails: 0,
             sudo_after: Instant::now(),
+            asked: None,
             sign_rx: None,
             policy: phai_directory::Policy::default(),
             last_input: Instant::now(),
@@ -1301,6 +1518,8 @@ mod desk {
             power_read: Instant::now(),
             power_tick_at: Instant::now(),
             external: false,
+            twin: SecondHub::default(),
+            span: None,
             power_clock: (Instant::now(), std::time::SystemTime::now()),
             backlight_dim: None,
             backlight_saver: None,
@@ -1315,10 +1534,15 @@ mod desk {
             focus_before_lock: None,
             volume: None,
             volume_asked: Instant::now(),
+            sound_keys: Default::default(),
             volume_rx: None,
+            sound_next: None,
             wifi_seen: None,
             wifi_rx: None,
+            address_rx: None,
+            wifi_next: None,
             wifi_note: String::new(),
+            wifi_doing: false,
             wifi_noted: Instant::now(),
             office_servers: vec![],
             office_rx: None,
@@ -1340,6 +1564,7 @@ mod desk {
             bt_ask: None,
             bt_note: String::new(),
             bt_scanning: None,
+            bt_since: None,
             print_ch: std::sync::mpsc::channel(),
             print_busy: Default::default(),
             print_asked: Instant::now(),
@@ -1348,22 +1573,32 @@ mod desk {
             wifi_asked: Instant::now(),
             battery: phai_sys::read_battery(),
             quick_open: false,
+            bell: Default::default(),
+            bell_full: Default::default(),
+            bell_of: None,
+            bell_backups: None,
+            bell_look: Instant::now(),
             switcher: None,
             switcher_stays: false,
             snap_hint: None,
+            early: HashMap::new(),
+            snap_there: false,
             phai_menu: None,
             meta_alone: false,
             desktop_shown: Vec::new(),
             recent: vec![],
-            snap_menu: None,
-            light_since: None,
             quick_hw: (None, None, None),
+            airplane_kept: None,
+            airplane_asked: false,
             quick_drag: None,
             dock_held: None,
+            down_since: Instant::now(),
+            mouse: phai_display::mouse::Watch::asked(),
             cp_held: None,
             night: false,
             drives: vec![],
             drives_seen: vec![],
+            sticks: vec![],
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
@@ -1398,13 +1633,11 @@ mod desk {
                     d.login = Some(login_page(people, &a.name));
                     eprintln!("phai-display: the login page");
                 } else {
-                    d.start_session();
-                    d.session_started = true;
                     // signed in with no password on an installed machine: the sign-in sound; never on
                     // the CD, whose installer is no sign-in (the owner, 2026-12-13: "ยังไม่ได้ login เลยได้ยินเสียงแล้ว?")
-                    if !live {
-                        d.chime("login");
-                    }
+                    let chime = if live { None } else { d.sign_in_sound() };
+                    d.start_session(chime);
+                    d.session_started = true;
                     // on the live CD the installer comes first
                     if shell::server() && !live {
                         d.open_server_manager();
@@ -1480,22 +1713,28 @@ mod desk {
                 fds.push(PollFd { fd: *fd, events: 1, revents: 0 });
             }
             let flips = d.screen.flipping();
-            if flips {
+            if flips || d.twin.on.is_some() {
                 fds.push(PollFd { fd: d.screen.fd(), events: 1, revents: 0 });
             }
-            let wants = d.full || !d.damage.is_empty();
-            let interval = shell::frame_interval(d.screen.mode.vrefresh);
-            let timeout = match (wants, flips) {
-                // the shutdown sound: the machine stops as it ends
-                (false, _) if d.goodbye.as_ref().is_some_and(|g| g.then.is_some()) => 20,
-                // the login page's wind: woken for its next frame (or to see whether its grove is made)
-                (false, _) if d.breeze.is_some() || d.breeze_rx.is_some() => d.breeze.as_ref().map_or(20, |b| b.due.saturating_duration_since(Instant::now()).as_millis() as i32),
-                (false, _) => 250,
-                // waiting for the flip's event (two refreshes at most: then the clock's way)
-                (true, true) if d.screen.flip_pending() => (interval * 2).as_millis() as i32,
-                (true, true) => 0,
-                (true, false) => interval.saturating_sub(d.last_draw.elapsed()).as_millis() as i32,
+            let dark = d.screen.is_dark();
+            let wants = !dark && (d.full || !d.damage.here.is_empty());
+            let timeout = shell::rest_ms(&shell::Rest {
+                dark,
+                wants,
+                goodbye: d.goodbye.as_ref().is_some_and(|g| g.then.is_some()),
+                wind: if d.breeze.is_some() || d.breeze_rx.is_some() { Some(d.breeze.as_ref().map_or(Duration::from_millis(20), |b| b.due.saturating_duration_since(Instant::now()))) } else { None },
+                flips,
+                flip_pending: flips && d.screen.flip_pending(),
+                by_clock: d.pace.by_clock(),
+                interval: shell::frame_interval(d.screen.mode.vrefresh),
+                since_draw: d.last_draw.elapsed(),
+            });
+            // a program waiting to draw its next frame while nothing on the screen changes
+            let timeout = match d.frames_due_in() {
+                Some(t) if !wants => timeout.min(t.as_micros().div_ceil(1000) as i32),
+                _ => timeout,
             };
+            let timeout = d.wide_timeout(timeout);
             let timeout = d.share_timeout(timeout);
             // SAFETY: `fds` is a live array of `fds.len()` pollfd records.
             unsafe { poll(fds.as_mut_ptr(), fds.len() as u64, timeout) };
@@ -1504,7 +1743,9 @@ mod desk {
                     let scr = d.wl_screen();
                     let id = d.next_client;
                     d.next_client += 1;
-                    d.clients.insert(id, Client::with(s, scr, Some(d.keymap)));
+                    let mut c = Client::with(s, scr, Some(d.keymap));
+                    d.opening(&mut c);
+                    d.clients.insert(id, c);
                     eprintln!("phai-display: client {id} came");
                 }
             }
@@ -1524,30 +1765,33 @@ mod desk {
                 if !matches!(alive, Ok(true)) {
                     let err = d.clients.get(k).and_then(|c| c.error.clone());
                     eprintln!("phai-display: client {k} left{}", err.map(|e| format!(" ({e})")).unwrap_or_default());
-                    d.clients.remove(k);
+                    let was = d.clients.remove(k).and_then(|mut c| c.program.take());
                     d.client_gone(*k);
+                    d.gather(was);
                 }
             }
             let base = 1 + ckeys.len();
             let mut gone = vec![];
+            let mut read = Vec::with_capacity(d.devices.len());
             for n in 0..d.devices.len() {
-                if fds.get(base + n).is_some_and(|f| f.revents != 0) {
-                    match d.devices[n].events() {
-                        Ok(evs) => {
-                            let kind = d.devices[n].kind;
-                            if let evdev::Kind::Touchpad { .. } = kind {
-                                // a touchpad: what its fingers mean (phai_input::touchpad)
-                                let ms = started.elapsed().as_millis() as u64;
-                                let acts: Vec<_> = evs.iter().flat_map(|e| d.devices[n].pad.event(e.kind, e.code, e.value, ms)).collect();
-                                d.pad(acts);
-                            } else {
-                                for e in evs {
-                                    d.input(kind, e);
-                                }
-                            }
-                        }
-                        Err(_) => gone.push(n),
+                let there = fds.get(base + n).is_some_and(|f| f.revents != 0);
+                read.push(if there { d.devices[n].timed() } else { Ok(vec![]) }.unwrap_or_else(|_| {
+                    gone.push(n);
+                    vec![]
+                }));
+            }
+            // a press and the keys typed after it, in the order the person did them (phai_input::evdev::in_order)
+            for (n, e) in evdev::in_order(read) {
+                let Some(dev) = d.devices.get_mut(n) else { continue };
+                let kind = dev.kind;
+                if let evdev::Kind::Touchpad { .. } = kind {
+                    // a touchpad: what its fingers mean (phai_input::touchpad)
+                    let acts = dev.pad.event(e.kind, e.code, e.value, started.elapsed().as_millis() as u64);
+                    if !acts.is_empty() {
+                        d.pad(acts);
                     }
+                } else {
+                    d.input(kind, e);
                 }
             }
             for n in gone.into_iter().rev() {
@@ -1570,9 +1814,11 @@ mod desk {
             d.print_tick();
             d.bt_tick();
             d.bounce();
+            d.tip_tick();
             d.animate();
             d.dock_tick();
             d.cursor_tick();
+            d.hold_side();
             d.follow_screen();
             d.server_tick();
             d.tick();
@@ -1593,13 +1839,22 @@ mod desk {
                         d.full = true;
                     }
                 }
-                done || !d.screen.flipping()
+                // a virtual screen's flip is done at once: the clock keeps the refresh's time (shell::Pace)
+                (done || !d.screen.flipping()) && (!d.pace.by_clock() || d.last_draw.elapsed() + Duration::from_micros(500) >= shell::frame_interval(d.screen.mode.vrefresh))
             } else {
                 d.last_draw.elapsed() + std::time::Duration::from_micros(500) >= shell::frame_interval(d.screen.mode.vrefresh)
             };
-            if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && due {
+            if (d.full || !d.damage.here.is_empty() || !d.ghost_damage.here.is_empty()) && due {
                 d.render();
             }
+            // nothing to draw: the programs waiting are answered all the same (a drawing answers them itself)
+            // (a dark screen draws nothing, however much waits to be drawn)
+            let drawing = !d.screen.is_dark() && (d.full || !d.damage.here.is_empty() || !d.ghost_damage.here.is_empty());
+            if !drawing && d.frames_due_in().is_some_and(|t| t.is_zero()) {
+                d.tell_frames();
+            }
+            d.second_tick();
+            d.wide_frames();
             d.share_send();
             // frames a second: the busiest second of each ten
             if d.second.0.elapsed().as_secs() >= 1 {
@@ -1609,12 +1864,19 @@ mod desk {
             if last_scan.elapsed().as_secs() >= 2 {
                 d.scan_devices();
                 let jobs = &mut d.ask_jobs;
+                let mut moved = None;
                 d.children.retain_mut(|c| match c.try_wait() {
                     Ok(Some(st)) => {
                         // a request run as root has ended: the program that asked is told how
                         if let Some(i) = jobs.iter().position(|(pid, _)| *pid == c.id()) {
                             let (_, mut s) = jobs.swap_remove(i);
                             tell(&mut s, if st.success() { shell::ASK_DONE } else { shell::ASK_FAILED });
+                        }
+                        // only `gather` is given a pipe: files it brought to the documents
+                        if let Some(o) = c.stdout.take() {
+                            let mut said = Vec::new();
+                            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(o, 16 << 10), &mut said);
+                            moved = phai_display::installed::moved(&String::from_utf8_lossy(&said)).or(moved.take());
                         }
                         false
                     }
@@ -1623,6 +1885,21 @@ mod desk {
                 // one whose program went away asks nothing more (kept no longer than its job)
                 jobs.retain(|(pid, _)| d.children.iter().any(|c| c.id() == *pid));
                 last_scan = Instant::now();
+                // a file's name is not for the lock screen
+                if let Some(t) = moved.filter(|_| d.login.is_none()) {
+                    d.toast(t);
+                }
+                // the login page's Wi-Fi key: only where there is Wi-Fi (its card may come a moment after the start)
+                if let Some(l) = d.login.as_mut() {
+                    let here = !phai_wifi::wireless_ifaces().is_empty();
+                    if l.wifi_here != here {
+                        l.wifi_here = here;
+                        if !here {
+                            l.wifi = None;
+                        }
+                        d.full = true;
+                    }
+                }
                 // drives plugged in or pulled out (not on the live CD: the installer needs its disks)
                 if d.person.is_some() && !d.live {
                     d.scan_drives();
@@ -1634,12 +1911,13 @@ mod desk {
                     d.full = true;
                 }
                 // the sound's volume, now and then (its session starts a few seconds after us)
-                if d.person.is_some() && std::path::Path::new("/usr/bin/wpctl").exists() && d.volume_asked.elapsed().as_secs() >= 10 {
-                    d.sound(vec![]);
+                if d.person.is_some() && std::path::Path::new("/usr/bin/wpctl").exists() && d.volume_asked.elapsed().as_secs() >= if d.volume.is_none() && d.sound_keys.waiting(Instant::now()) { 1 } else { 10 } {
+                    d.sound(Default::default());
                 }
             }
             if last_stats.elapsed().as_secs() >= 10 && d.frames > 0 {
-                eprintln!("phai-display: {} frames, {:.1} ms each to draw, at most {} a second (the screen {} Hz), {} clients, {} windows", d.frames, d.draw_ms / d.frames as f64, d.busiest, d.screen.mode.vrefresh, d.clients.len(), d.wins.len());
+                let second = d.second_said();
+                eprintln!("phai-display: {} frames, {:.1} ms each to draw ({} of a picture alone, {:.1} ms), at most {} a second (the screen {} Hz), {} clients, {} windows{second}", d.frames, d.draw_ms / d.frames as f64, d.alone.0, d.alone.1 / d.alone.0.max(1) as f64, d.busiest, d.screen.mode.vrefresh, d.clients.len(), d.wins.len());
                 d.busiest = 0;
                 last_stats = Instant::now();
             }
@@ -1668,6 +1946,9 @@ mod desk {
                 if let Ok(dev) = Device::open(&p) {
                     if dev.kind != Kind::Other {
                         eprintln!("phai-display: {} ({:?}) at {p}", dev.name, dev.kind);
+                        if let (Some((x, y)), Kind::Absolute { x: rx, y: ry }) = (dev.at(), dev.kind) {
+                            self.ptr = (on_axis(x, rx, self.w() as f64), on_axis(y, ry, self.h() as f64));
+                        }
                         self.devices.push(dev);
                     }
                 }
@@ -1786,6 +2067,7 @@ mod desk {
 
         /// Typing on the login page: Thai or English (Grave switches), Enter checks.
         fn login_key(&mut self, press: Option<Press>) {
+            let (sw, sh) = (self.w(), self.h());
             let Some(l) = self.login.as_mut() else { return };
             // the curtain: any key lifts it, and is only that (a space pressed to wake the screen
             // is not the password's first letter), as Windows' lock screen
@@ -1795,6 +2077,29 @@ mod desk {
                 return;
             }
             if l.busy {
+                return;
+            }
+            // the second key's pages open: they take every key
+            if let Some(p) = l.phone.as_mut() {
+                let r = phai_display::login::phone_place(sw, sh);
+                let ctl = phai_display::setup::key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, r, p, press, self.kb.shift, self.kb.ctrl);
+                self.full = true;
+                if let Some(c) = ctl {
+                    self.phone_click(c);
+                }
+                return;
+            }
+            // the Wi-Fi card open: what is typed is its password, the arrows choose
+            if let Some(c) = l.wifi.as_mut() {
+                match press {
+                    Some(Press::Char(k)) => c.type_char(k),
+                    Some(Press::Key(phai_input::KEY_BACKSPACE)) => c.back(),
+                    Some(Press::Key(k @ (phai_input::KEY_UP | phai_input::KEY_DOWN))) => c.step(k == phai_input::KEY_DOWN, sw, sh),
+                    Some(Press::Key(phai_input::KEY_ENTER)) if c.can_join() => self.login_wifi_do(phai_display::login_wifi::Press::Join),
+                    Some(Press::Key(phai_input::KEY_ESC)) => self.login_wifi_do(phai_display::login_wifi::Press::Close),
+                    _ => {}
+                }
+                self.full = true;
                 return;
             }
             match press {
@@ -1811,6 +2116,11 @@ mod desk {
                     l.type_char(c);
                 }
                 Some(Press::Key(phai_input::KEY_BACKSPACE)) => l.back(),
+                Some(Press::Key(phai_input::KEY_ESC)) if l.step == shell::Step::Code => {
+                    l.note.clear();
+                    l.code_left();
+                    self.asked = None;
+                }
                 // Esc: what was typed forgotten; with nothing typed, the curtain down again
                 // someone typed by name: Escape goes back to typing the name
                 Some(Press::Key(phai_input::KEY_ESC)) if l.other() && l.step == shell::Step::Password => {
@@ -1878,6 +2188,7 @@ mod desk {
                     self.full = true;
                     return;
                 }
+                Step::Code => return self.login_code(),
                 Step::Password => {}
             }
             // an office person (one typed, or one remembered here): the Server is asked, through
@@ -2045,8 +2356,135 @@ mod desk {
             }
         }
 
-        /// The password was right: the person's session.
+        /// The password was right: the person's session, or on a server the phone's code first when they have one. An admin who
+        /// has none (installed from a phone or with no one watching, or before 2026-12-31) sets it up here, and only then gets in.
         fn login_done(&mut self, a: Account) {
+            let changing = self.login.as_ref().is_some_and(|l| l.changing);
+            if shell::server() && !self.live && !changing {
+                if phai_second::Place::here().has(&a.name) {
+                    if let Some(l) = self.login.as_mut() {
+                        eprintln!("phai-display: the password of {} was right; their second key is asked", a.name);
+                        l.must_code();
+                        // digits and English letters come next: a password in Thai left the keyboard in Thai
+                        self.kb.group = 0;
+                        self.asked = Some((a, 0));
+                        self.full = true;
+                        return;
+                    }
+                }
+                let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+                if account::is_owner(&group, &a.name) {
+                    if let Some(l) = self.login.as_mut() {
+                        let machine = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+                        let p = phai_display::setup::alone(&a.name, machine.trim(), u8::from(phai_surface::words::language() == "en"));
+                        l.password.clear();
+                        if p.page != 11 {
+                            eprintln!("phai-display: the second key of {} could not be made: {}", a.name, p.note);
+                            l.note = p.note;
+                            return;
+                        }
+                        eprintln!("phai-display: {} has no second key yet: it is set up before they get in", a.name);
+                        l.phone = Some(Box::new(p));
+                        self.kb.group = 0;
+                        self.asked = Some((a, 0));
+                        self.full = true;
+                        return;
+                    }
+                }
+            }
+            self.login_in(a);
+        }
+
+        /// What was pressed on the second key's pages of the login page: the pages go on, and after the last what was set up is
+        /// kept and the person let in; back from the first, the password again.
+        fn phone_click(&mut self, ctl: Ctl) {
+            self.full = true;
+            let Some(p) = self.login.as_mut().and_then(|l| l.phone.as_mut()) else { return };
+            match ctl {
+                Ctl::Next if p.page == 11 && p.second.drift.is_some() => clock_right(p),
+                Ctl::Next | Ctl::Back => {
+                    phai_display::setup::go(p, ctl);
+                }
+                _ => return,
+            }
+            let page = p.page;
+            if matches!(page, 11 | 12) {
+                return;
+            }
+            let p = self.login.as_mut().and_then(|l| l.phone.take());
+            let (Some(p), Some((a, _))) = (p, self.asked.take()) else { return };
+            if page != 0 || !p.second.done() {
+                return;
+            }
+            let mut salt = [0u8; 16];
+            let kept = phai_sys::random::fill(&mut salt).map_err(|e| e.to_string()).and_then(|_| {
+                let here = phai_second::Place::here();
+                let spares = phai_second::spare::Spares::of(&p.second.codes, salt).ok_or("no memory for the recovery codes")?;
+                here.keep_spares(&a.name, Some(&spares))?;
+                here.keep_phone(&a.name, Some((&p.second.secret, p.second.used.unwrap_or(0))))
+            });
+            match kept {
+                Ok(()) => {
+                    eprintln!("phai-display: the second key of {} is set up", a.name);
+                    self.login_in(a);
+                }
+                Err(e) => {
+                    eprintln!("phai-display: the second key of {} could not be kept: {e}", a.name);
+                    if let Some(l) = self.login.as_mut() {
+                        l.note = p.say("บันทึกไม่สำเร็จ ดูรายละเอียดได้ใน /var/log", "It could not be saved: see /var/log").into();
+                    }
+                }
+            }
+        }
+
+        /// The code typed after the password: right, the person is let in; five wrong, the password again.
+        fn login_code(&mut self) {
+            self.full = true;
+            let en = phai_surface::words::language() == "en";
+            let wait = Instant::now() < self.sudo_after;
+            let Some(l) = self.login.as_mut() else { return };
+            let Some((a, wrong)) = self.asked.clone() else { return l.code_left() };
+            if l.code.trim().is_empty() {
+                return;
+            }
+            if wait {
+                l.note = if en { "Wait a moment, then try again" } else { "รอสักครู่ แล้วลองใหม่" }.into();
+                return;
+            }
+            let typed = std::mem::take(&mut l.code);
+            match phai_second::Place::here().check(&a.name, &typed, now_unix().max(0) as u64) {
+                Ok(phai_second::Was::Phone) => {
+                    self.asked = None;
+                    self.login_in(a);
+                }
+                Ok(phai_second::Was::Spare(left)) => {
+                    eprintln!("phai-display: {} signed in with a recovery code ({left} left)", a.name);
+                    self.asked = None;
+                    self.login_in(a);
+                    self.toast(if en { format!("{left} recovery codes left. Set up a new phone on the admin page") } else { format!("เหลือรหัสกู้คืน {left} ชุด ตั้งมือถือใหม่ได้ที่หน้าแอดมิน") });
+                }
+                Ok(phai_second::Was::Wait(s)) => l.note = if en { format!("Too many wrong. Wait {s} seconds, or use a recovery code") } else { phai_second::wait_words(s) },
+                Ok(phai_second::Was::Wrong) => {
+                    self.sudo_fails += 1;
+                    self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
+                    eprintln!("phai-display: a wrong code of {} at the login ({} in a row)", a.name, wrong + 1);
+                    l.note = if en { "Not right, or used already. Wait for the next number" } else { "รหัสไม่ตรง หรือใช้ไปแล้ว รอเลขใหม่แล้วลองอีกครั้ง" }.into();
+                    if wrong + 1 >= CODE_TRIES {
+                        l.code_left();
+                        self.asked = None;
+                    } else {
+                        self.asked = Some((a, wrong + 1));
+                    }
+                }
+                Err(e) => {
+                    eprintln!("phai-display: the second key of {} could not be kept: {e}", a.name);
+                    l.note = if en { "The code could not be saved, so nobody is let in" } else { "บันทึกรหัสที่ใช้แล้วไม่ได้ จึงยังไม่ให้เข้า" }.into();
+                }
+            }
+        }
+
+        /// Everything asked was right: the person's session.
+        fn login_in(&mut self, a: Account) {
             self.sudo_fails = 0;
             // another person than the one who locked the screen: the locked one's programs end
             // first (the card said so), as ออกจากระบบ ends them
@@ -2068,15 +2506,19 @@ mod desk {
                 let _ = std::fs::write(account::DESKTOP_USER, format!("{}\n", a.name));
                 eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
                 self.person = Some(a);
+                self.media_line = None;
             }
+            self.bell_person();
+            self.bell.open = false;
             // their look (logged out, the machine's showed)
             phai_display::personalize::for_person();
             eprintln!("phai-display: logged in");
             if !self.session_started {
                 self.session_started = true;
-                self.start_session();
-                // the sign-in sound (it waits for the PipeWire just started)
-                self.chime("login");
+                // the sign-in sound with the press itself (the owner, 2026-12-28: "อยากได้ยินพร้อมกับกดปุ่ม login"), straight to the
+                // card; the session's PipeWire waits until it ends
+                let chime = self.sign_in_sound();
+                self.start_session(chime);
                 // as Windows Server opens Server Manager at login
                 if shell::server() {
                     self.open_server_manager();
@@ -2097,7 +2539,7 @@ mod desk {
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
-                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -2108,6 +2550,7 @@ mod desk {
         /// While จัดการเซิร์ฟเวอร์ is open: the machine read again every 5 s, in a thread (phaid or a
         /// command that hangs never stops the screen), and the answers taken when they come.
         fn server_tick(&mut self) {
+            self.remove_tick();
             if let Some(rx) = &self.server_rx {
                 if let Ok(d) = rx.try_recv() {
                     self.server.data = d;
@@ -2258,7 +2701,7 @@ mod desk {
                     self.sudo_host = Some(name);
                     if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                         let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                        self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                        self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
                     }
                     self.set_focus(Some((ABOUT, SUDO_WIN)));
                 }
@@ -2280,12 +2723,13 @@ mod desk {
         /// จับภาพจอ: the screen as it is, a PNG in the person's รูปภาพ folder (theirs, not root's),
         /// a toast to say where.
         fn screenshot(&mut self) {
-            self.picture_of(Rect::new(0, 0, self.w(), self.h()));
+            self.picture_of(self.whole_of(self.beyond(self.ptr.0 as i32)));
         }
 
         /// The same of the part `r` of it (a window), at the screen's own pixels.
         fn picture_of(&mut self, r: Rect) {
-            let c = &self.canvas;
+            // the screen it is on
+            let (c, r) = self.canvas_of(r);
             let (rgba, w, h) = phai_display::about::cut(&c.px, c.w, c.h, r, c.scale);
             let png = phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba });
             let home = std::path::PathBuf::from(self.person.as_ref().map_or("/root", |a| a.home.as_str()));
@@ -2345,6 +2789,11 @@ mod desk {
             if cmd == "users" {
                 // ผู้ใช้: adding a person changes /etc/passwd, so it runs as root, after the owner
                 self.ask_owner("ผู้ใช้", "phai-users");
+                return;
+            }
+            if cmd == "phai-security-window" {
+                // หนามไผ่: the book is root's to read, for it says what everyone here opened
+                self.ask_owner(if self.english() { "Phai Security" } else { "หนามไผ่" }, cmd);
                 return;
             }
             // a Server role's own program writes its settings in /etc/phai and tells its daemon
@@ -2420,6 +2869,20 @@ mod desk {
             }
         }
 
+        /// A program of another family, `id` its entry's name, has gone and no more of it is here: what was saved in its own home, where nobody
+        /// looks, is brought to the person's documents (phai-universal's `rescue`).
+        fn gather(&mut self, id: Option<String>) {
+            let of = |id: &str| id.strip_prefix("phai-universal.").and_then(|r| r.rsplit_once('.')).map(|r| r.0.to_owned());
+            let Some(name) = id.as_deref().and_then(of) else { return };
+            if self.clients.values().any(|c| c.program.as_deref().and_then(of).as_ref() == Some(&name)) {
+                return;
+            }
+            match self.command("phai-universal").args(["gather", &name]).stdout(std::process::Stdio::piped()).spawn() {
+                Ok(c) => self.children.push(c),
+                Err(e) => eprintln!("phai-display: phai-universal gather {name}: {e}"),
+            }
+        }
+
         /// A program as the person starts it: as them (their groups, then their gid and uid, so it
         /// cannot become root again), in their home, in Phai's look, on Phai's screen.
         fn command(&self, prog: &str) -> std::process::Command {
@@ -2469,7 +2932,8 @@ mod desk {
 
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
-        fn start_session(&mut self) {
+        /// `chime`: the program playing the sign-in sound to the card itself, waited for by the session's PipeWire.
+        fn start_session(&mut self, chime: Option<u32>) {
             // the person's own look (their ~/.config/phai/look), the wallpaper made in it at the next tick
             phai_display::personalize::for_person();
             // XWayland's sockets, waited on (Xwayland itself starts when an X program connects)
@@ -2487,7 +2951,8 @@ mod desk {
                 self.bt = Some(phai_display::bt::start(phai_display::bt::SOCKET));
             }
             // the cards' own mixers: on, at 0 dB (they start muted; no udev, no alsa-utils here)
-            for l in phai_display::mixer::init_cards() {
+            // (not again while the sign-in sound plays: it set them)
+            for l in if chime.is_some() { phai_display::mixer::init_once() } else { phai_display::mixer::init_cards() } {
                 eprintln!("phai-display: sound: {l}");
             }
             // the sound cards for PipeWire, as they are at this start
@@ -2559,6 +3024,7 @@ mod desk {
                 }
                 eprintln!("phai-display: stopped {} programs of an earlier session in {} ms", old.len(), t0.elapsed().as_millis());
             }
+            phai_display::sound::clear_sockets(std::path::Path::new(&a.runtime()));
             let bus = format!("--address=unix:path={}/bus", a.runtime());
             let parts: [(&str, Vec<&str>); 4] = [
                 ("/usr/bin/dbus-daemon", vec!["--session", &bus, "--nofork", "--nopidfile"]),
@@ -2571,13 +3037,33 @@ mod desk {
                     continue;
                 }
                 // each after the one before has opened its socket (sound::session_line)
-                let script = phai_display::sound::session_line(n, prog, &args, &a.runtime());
+                let script = phai_display::sound::session_line(n, prog, &args, &a.runtime(), chime);
                 match self.command("sh").args(["-c", &script]).spawn() {
                     Ok(c) => {
                         eprintln!("phai-display: session: {prog} ({})", c.id());
+                        // the two that carry the sound go before other programs, or it breaks up while the machine is busy
+                        // (the Dell, 2026-12-28); no RTKit here to ask for it. The shell keeps it when it becomes the program
+                        // SAFETY: setpriority(2) on our own child, not yet waited for.
+                        if prog.starts_with("/usr/bin/pipewire") && unsafe { setpriority(0, c.id(), SOUND_NICE) } != 0 {
+                            eprintln!("phai-display: {prog} goes with the rest: {}", std::io::Error::last_os_error());
+                        }
                         self.children.push(c);
                     }
                     Err(e) => eprintln!("phai-display: session: {prog}: {e}"),
+                }
+            }
+            // their sound to a Bluetooth speaker while one is connected; it finds PipeWire and the Bluetooth service itself
+            // and ends with this program
+            const BLUETOOTH_SOUND: &str = "/usr/bin/phai-sound";
+            if let Some(sound) = [BLUETOOTH_SOUND, "/usr/local/bin/phai-sound"].into_iter().find(|p| std::path::Path::new(p).is_file()) {
+                match self.command(sound).arg("bluetooth").stdin(std::process::Stdio::null()).spawn() {
+                    Ok(c) => {
+                        eprintln!("phai-display: session: {sound} bluetooth ({})", c.id());
+                        // SAFETY: setpriority(2) on our own child, not yet waited for: it is part of the sound's way.
+                        unsafe { setpriority(0, c.id(), SOUND_NICE) };
+                        self.children.push(c);
+                    }
+                    Err(e) => eprintln!("phai-display: session: {sound}: {e}"),
                 }
             }
             // รีโมทไผ่'s agent, as the person (phai-desk a997fbd): this machine's ID and password beside Connect; it
@@ -2590,6 +3076,31 @@ mod desk {
                         self.children.push(c);
                     }
                     Err(e) => eprintln!("phai-display: session: {agent}: {e}"),
+                }
+            }
+        }
+
+        /// A key for what plays, to the person's side of it (media_keys.rs), started at the first one and again when it is gone (a
+        /// new person, or it died).
+        fn media_key(&mut self, code: u8) {
+            use std::io::Write;
+            for again in [false, true] {
+                if self.media_line.is_none() {
+                    let Ok(me) = std::env::current_exe() else { return };
+                    match self.command(&me.to_string_lossy()).arg(phai_display::media_keys::SIDE).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn() {
+                        Ok(mut c) => {
+                            self.media_line = c.stdin.take();
+                            self.children.push(c);
+                        }
+                        Err(e) => return eprintln!("phai-display: the keys for what plays: {e}"),
+                    }
+                }
+                if self.media_line.as_mut().is_some_and(|l| l.write_all(&[code]).is_ok()) {
+                    return;
+                }
+                self.media_line = None;
+                if again {
+                    eprintln!("phai-display: the keys for what plays: their program ends at once");
                 }
             }
         }
@@ -2635,10 +3146,11 @@ mod desk {
             self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), ..Sudo::default() };
             self.sudo_then = Vec::new();
             self.sudo_host = None;
+            self.sudo_remove = None;
             self.sudo_cp = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
             self.full = true;
@@ -2688,11 +3200,41 @@ mod desk {
                 return;
             }
             let Some(a) = self.person.clone() else { return };
+            if self.sudo.coding && self.sudo.password.trim().is_empty() {
+                return;
+            }
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
             let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-            let ok = account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(self.sudo.password.as_bytes(), h));
-            self.sudo.password = String::new();
-            if !ok {
+            let en = phai_surface::words::language() == "en";
+            let typed = std::mem::take(&mut self.sudo.password);
+            if self.sudo.coding {
+                match phai_second::Place::here().check(&a.name, &typed, now_unix().max(0) as u64) {
+                    Ok(phai_second::Was::Wait(s)) => {
+                        self.sudo.note = if en { format!("Too many wrong. Wait {s} seconds, or use a recovery code") } else { phai_second::wait_words(s) };
+                        return;
+                    }
+                    Ok(phai_second::Was::Wrong) => {
+                        self.sudo_fails += 1;
+                        self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
+                        self.sudo.note = if en { "Not right, or used already. Wait for the next number" } else { "รหัสไม่ตรง หรือใช้ไปแล้ว รอเลขใหม่แล้วลองอีกครั้ง" }.into();
+                        // as on the login page: five wrong, the password again
+                        self.sudo.coding = self.sudo_fails % u32::from(CODE_TRIES) != 0;
+                        eprintln!("phai-display: a wrong code of the owner ({} in a row)", self.sudo_fails);
+                        return;
+                    }
+                    Ok(was) => {
+                        if let phai_second::Was::Spare(left) = was {
+                            eprintln!("phai-display: {} used a recovery code ({left} left)", a.name);
+                            self.toast(if en { format!("{left} recovery codes left") } else { format!("เหลือรหัสกู้คืน {left} ชุด") });
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("phai-display: the second key of {} could not be kept: {e}", a.name);
+                        self.sudo.note = if en { "The code could not be saved" } else { "บันทึกรหัสที่ใช้แล้วไม่ได้" }.into();
+                        return;
+                    }
+                }
+            } else if !account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(typed.as_bytes(), h)) {
                 self.sudo_fails += 1;
                 self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
                 self.sudo.note = "รหัสผ่านไม่ถูกต้อง".into();
@@ -2703,6 +3245,14 @@ mod desk {
                 self.sudo.note = format!("{} ไม่ได้เป็นเจ้าของเครื่อง (กลุ่ม wheel)", a.name);
                 return;
             }
+            // both editions: a big thing takes the phone too, for one who set it up
+            if !self.sudo.coding && phai_second::Place::here().has(&a.name) {
+                (self.sudo.coding, self.sudo.show) = (true, false);
+                self.kb.group = 0;
+                self.full = true;
+                return;
+            }
+            // only now: the password alone, typed again, does not make the next wrong code quick
             self.sudo_fails = 0;
             phai_display::confirm::remember(&a.name);
             if let Some(k) = self.sudo_cp.take() {
@@ -2712,6 +3262,7 @@ mod desk {
                 return;
             }
             let host = self.sudo_host.take();
+            let program = self.sudo_remove.take();
             // the program that asked is answered by run_root, not refused as the window closes
             let asker = self.sudo_asker.take();
             self.sudo_close();
@@ -2719,6 +3270,11 @@ mod desk {
             if let Some(name) = host {
                 eprintln!("phai-display: the owner's password was right: set-hostname {name}");
                 self.rename_now(name);
+                return;
+            }
+            if let Some((cmd, name)) = program {
+                eprintln!("phai-display: the owner's password was right: {cmd} taken off");
+                self.remove_now(cmd, name);
                 return;
             }
             let argv = std::mem::take(&mut self.sudo_then);
@@ -2741,6 +3297,7 @@ mod desk {
         fn sudo_close(&mut self) {
             self.refuse_asker();
             self.sudo_cp = None;
+            self.sudo_remove = None;
             self.sudo.password = String::new();
             // the password window put away before a new name was given: หน้าแรก no longer waits
             if self.sudo_host.take().is_some() && self.cp_view.machine_note.starts_with("ใส่รหัสผ่าน") {
@@ -2783,7 +3340,7 @@ mod desk {
             self.cp_fill();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + menubar_h()) / 2).max(menubar_h() + title_h()));
-                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
@@ -2833,7 +3390,11 @@ mod desk {
                             },
                         }
                     });
-                    let here: Vec<String> = addrs.iter().map(|(d, a)| format!("{d} {a}")).collect();
+                    // (no more than fit beside the button ตั้ง IP: a machine of many cards sees them all in เครือข่ายไผ่)
+                    let mut here: Vec<String> = addrs.iter().take(2).map(|(d, a)| format!("{d} {a}")).collect();
+                    if addrs.len() > 2 {
+                        here.push(format!("อีก {}", addrs.len() - 2));
+                    }
                     lines.push(if here.is_empty() { "ไม่ได้ต่อเครือข่าย".into() } else { format!("ที่อยู่: {}", here.join(" · ")) });
                     let mut more = vec![];
                     let gw = read("/proc/net/route").lines().skip(1).find_map(|l| {
@@ -2848,7 +3409,8 @@ mod desk {
                     if !dns.is_empty() {
                         more.push(format!("DNS: {}", dns.join(", ")));
                     }
-                    lines.push(more.join(" · "));
+                    // never an empty row beside its picture (seen on the Dell, 2026-12-26)
+                    lines.push(if more.is_empty() { "เราเตอร์: ยังไม่มี".into() } else { more.join(" · ") });
                 }
                 5 => {
                     let people: Vec<String> = login_people().into_iter().map(|(_, full)| full).collect();
@@ -2890,12 +3452,16 @@ mod desk {
                 .iter()
                 .filter(|a| !matches!(a.cmd, "logout" | "lock" | "setup" | "about"))
                 .map(|a| {
+                    let mut size = None;
                     let more = if page != 4 {
                         String::new()
                     } else if let Some(id) = a.cmd.strip_prefix("phai-win run ") {
                         // installed when its menu file was written
                         let day = std::fs::metadata(format!("{home}/.local/share/phai-win/apps/{id}.app")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-                        format!("{} · ถอนได้", shell::program_line("โปรแกรม Windows", "", "", day, None))
+                        shell::program_line("โปรแกรม Windows", "", "", day)
+                    } else if let Some(p) = phai_display::installed::find(a.cmd).filter(|p| !p.family.is_empty()) {
+                        size = Some(p.size);
+                        shell::program_line("", &p.version, &p.maker, Some(p.when as i64))
                     } else {
                         let installed = phai_display::installed::find(a.cmd);
                         let first = installed.as_ref().map_or(a.cmd.split_whitespace().next().unwrap_or(""), |p| p.argv[0].as_str());
@@ -2903,15 +3469,25 @@ mod desk {
                         let installed_by_person = installed.is_some();
                         let meta = path.as_ref().and_then(|p| std::fs::metadata(p).ok());
                         let installed = meta.as_ref().and_then(|m| m.created().or_else(|_| m.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+                        // one of Phai's: all its files, a package's: all of it (below), another's: not known
+                        let own = phai_sys::own::removable(a.cmd);
+                        size = own.map(phai_display::removing::size).or_else(|| meta.as_ref().filter(|_| !installed_by_person).map(|m| m.len()));
                         match path.as_deref().and_then(|p| phai_sys::packages::owner(&packages, p)) {
-                            Some(k) => shell::program_line("", k.upstream_version(), &k.maker(), installed.or(Some(k.built)), Some(k.size)),
+                            Some(k) => {
+                                size = Some(k.size);
+                                shell::program_line("", k.upstream_version(), &k.maker(), installed.or(Some(k.built)))
+                            }
                             // Phai's own: in /usr/local/bin from the CD, or a window of phai-display itself
-                            None if installed_by_person => shell::program_line("", "", "", installed, None),
-                            None if path.as_deref().is_none_or(|p| p.starts_with("/usr/local/bin/")) => shell::program_line("", env!("CARGO_PKG_VERSION"), "ไผ่", installed, meta.map(|m| m.len())),
-                            None => shell::program_line("", "", "", installed, meta.map(|m| m.len())),
+                            None if installed_by_person => shell::program_line("", "", "", installed),
+                            None if path.as_deref().is_none_or(|p| p.starts_with("/usr/local/bin/")) => shell::program_line("", &shell::version(), "ไผ่", installed),
+                            None => shell::program_line("", "", "", installed),
                         }
                     };
-                    (a.cmd.to_string(), a.name().to_string(), more, a.icon.to_string())
+                    let size = size.filter(|&n| n > 0).map(shell::size_words).unwrap_or_default();
+                    let going = self.removing.iter().any(|r| r.0 == a.cmd);
+                    let more = if going { "กำลังถอน…".to_string() } else { more };
+                    let removable = !going && phai_display::removing::may_go(a.cmd);
+                    phai_display::control_panel::ProgramRow { id: a.cmd.into(), name: a.name().into(), more, size, icon: a.icon.into(), removable }
                 })
                 .collect();
             self.cp_view = View {
@@ -2998,6 +3574,15 @@ mod desk {
                 self.cp_held = Some((id, r));
             }
             if let Some((c, _)) = form.click_list(area, &mut self.cp, x, y) {
+                // a program's "…": the same menu as its right click
+                if c.id == "apps" {
+                    if self.cp.menu.take().is_some() {
+                        let l = self.cp.lists.get("apps");
+                        let rows: Vec<_> = l.and_then(|l| l.rows.get(l.chosen?)).and_then(|row| uninstall_row(&row.id, &row.words)).into_iter().collect();
+                        self.ctx = (!rows.is_empty()).then_some(Ctx { at: (x, y), rows });
+                    }
+                    return;
+                }
                 if c.id == "printers" {
                     self.cp_do(phai_display::control_panel::Cp::PrinterChosen);
                     return;
@@ -3026,16 +3611,12 @@ mod desk {
         }
 
         /// A key for แผงควบคุม's box with the keyboard: true when it took it. The search box goes
-        /// to the page it finds; Enter in the new name's box renames.
+        /// to the page it finds.
         fn cp_key(&mut self, k: phai_surface::EditKey) -> bool {
             if self.focus != Some((ABOUT, CONTROL_WIN)) || self.cp.focus.is_none() {
                 return false;
             }
             let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)).and_then(|w| self.content(w)) else { return false };
-            if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("new_name") {
-                self.cp_do(phai_display::control_panel::Cp::Rename);
-                return true;
-            }
             // the PIN's box: 6 digits, typed with any layout (the number row by its place)
             let k = match k {
                 phai_surface::EditKey::Enter if self.cp.focus.as_deref() == Some("office_pin") => {
@@ -3075,21 +3656,96 @@ mod desk {
                     }
                 }
             }
+            if self.cp.focus.as_deref() == Some("apps_find") {
+                // the list follows each letter, from its top
+                if let Some(l) = self.cp.lists.get_mut("apps") {
+                    l.top = 0;
+                }
+                phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
+            }
             self.full = true;
             took
         }
 
-        /// A program taken off the machine: a Windows program's box removed, as ศูนย์โปรแกรม does
-        /// (phai-win remove); Phai's own programs come with the system and are updated, not removed.
+        /// ถอนโปรแกรม pressed: taken off at once, nothing asked but an owner's password of someone who is not one (a Windows program and one in
+        /// the person's own folder are theirs: never asked). A program with a window open is not taken off under what is being written in it.
         fn uninstall(&mut self, cmd: &str, name: &str) {
-            match cmd.strip_prefix("phai-win run ") {
-                Some(id) => match self.command("phai-win").args(["remove", id]).status() {
-                    Ok(s) if s.success() => self.toast(format!("ถอน {name} แล้ว")),
-                    _ => self.toast(format!("ถอน {name} ไม่ได้")),
-                },
-                None if cmd.starts_with(phai_display::installed::CMD) => self.toast(format!("{name} ถอนด้วยตัวติดตั้งของโปรแกรม")),
-                None => self.toast("โปรแกรมของไผ่มากับเครื่อง อัปเดตได้ในศูนย์โปรแกรม".into()),
+            use phai_display::removing;
+            if self.removing.iter().any(|r| r.0 == cmd) {
+                return;
             }
+            let open = |i: usize| matches!(self.owner_of(i), shell::Owner::App(a) if shell::apps().get(a).is_some_and(|a| a.cmd == cmd));
+            if (0..self.wins.len()).any(open) {
+                self.toast(format!("ปิด {name} ก่อน แล้วกดถอนอีกครั้ง"));
+                return;
+            }
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            let theirs = cmd.starts_with("phai-win run ") || self.person.as_ref().is_some_and(|a| removing::own_entry(std::path::Path::new(&a.home), cmd).is_some());
+            match self.person.clone().filter(|_| !self.live && !theirs) {
+                Some(a) if !account::is_owner(&group, &a.name) => {
+                    self.sudo_open(&a, &format!("ถอน {name} ออกจากเครื่อง"));
+                    self.sudo_remove = Some((cmd.into(), name.into()));
+                }
+                _ => self.remove_now(cmd.into(), name.into()),
+            }
+        }
+
+        /// The program waits its turn: they go one at a time, behind, the page saying so on its row.
+        fn remove_now(&mut self, cmd: String, name: String) {
+            self.removing.push_back((cmd, name));
+            self.remove_tick();
+            self.cp_fill();
+            self.full = true;
+        }
+
+        /// The removal going on: its end told, the next one begun.
+        fn remove_tick(&mut self) {
+            use phai_display::removing;
+            if let Some(rx) = &self.removing_rx {
+                let said = match rx.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                    Ok(said) => said,
+                    Err(_) => Err("ลองอีกครั้ง".into()),
+                };
+                self.removing_rx = None;
+                if let Some((cmd, name)) = self.removing.pop_front() {
+                    eprintln!("phai-display: {cmd} taken off: {said:?}");
+                    self.toast(match said {
+                        Ok(()) => format!("ถอน {name} แล้ว"),
+                        Err(e) => format!("ถอน {name} ไม่ได้: {e}"),
+                    });
+                }
+                shell::look_again();
+                self.cp_fill();
+                self.full = true;
+            }
+            let Some((cmd, _)) = self.removing.front().cloned() else { return };
+            let home = std::path::PathBuf::from(self.person.as_ref().map_or("/root", |a| a.home.as_str()));
+            // what is to be deleted in the person's home is deleted as that person, never as root
+            let mut delete = self.command("rm");
+            delete.args(["-rf", "--"]).stdin(std::process::Stdio::null());
+            let (mut windows, mut families) = (self.command("phai-win"), self.command("phai-universal"));
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.removing_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(removing::work(&cmd, &home, windows.stdin(std::process::Stdio::null()), families.stdin(std::process::Stdio::null()), &mut delete));
+            });
+        }
+
+        /// The right button on แผงควบคุม > โปรแกรมที่ติดตั้ง: the row under the pointer chosen, and its one thing to do (the owner,
+        /// 2026-12-29: "คลิกขวามี uninstall อย่างเดียวเลย"). None anywhere else in that window.
+        fn cp_ctx_rows(&mut self, hit: &Hit, x: i32, y: i32) -> Vec<(String, &'static str, bool, CtxAct)> {
+            let Hit::Win(i, Part::Content) = *hit else { return vec![] };
+            let w = &self.wins[i];
+            if (w.client, w.toplevel) != (ABOUT, CONTROL_WIN) || self.cp.hidden.contains("apps") {
+                return vec![];
+            }
+            let Some((r, _)) = self.content(w) else { return vec![] };
+            let area = shell::to_surface(r);
+            let Some(k) = phai_display::control_panel_ui::FORM.list_row_at(area, &self.cp, "apps", x, y) else { return vec![] };
+            let Some(l) = self.cp.lists.get_mut("apps") else { return vec![] };
+            l.chosen = Some(k);
+            l.rows.get(k).and_then(|row| uninstall_row(&row.id, &row.words)).into_iter().collect()
         }
 
         /// The right-click menu's rows for what is under the pointer; none for a program's own
@@ -3106,15 +3762,6 @@ mod desk {
             };
             let app_rows = |i: usize| -> Vec<(String, &'static str, bool, CtxAct)> {
                 let a = &shell::apps()[i];
-                let windows = a.cmd.starts_with("phai-win run ");
-                // an installed Linux program is taken off by what installed it
-                let uninstall = if windows {
-                    "ถอนโปรแกรม"
-                } else if a.cmd.starts_with(phai_display::installed::CMD) {
-                    "ถอนโปรแกรม (ด้วยตัวติดตั้งของมัน)"
-                } else {
-                    "ถอนโปรแกรม (มากับเครื่อง)"
-                };
                 let mut v = vec![("เปิด".to_string(), "forward", true, CtxAct::Open(a.cmd.into()))];
                 if let Some(k) = (0..self.wins.len()).find(|&j| self.owner_of(j) == shell::Owner::App(i)).map(|j| (self.wins[j].client, self.wins[j].toplevel)) {
                     v.push(("ปิดหน้าต่าง".into(), "close", true, CtxAct::Close(k)));
@@ -3124,8 +3771,7 @@ mod desk {
                     v.push(pin_row(i));
                 }
                 if !matches!(a.cmd, "programs" | "settings" | "lock" | "logout") {
-                    v.push(("เปลี่ยนชื่อ…".into(), "edit", true, CtxAct::Rename(a.cmd.into())));
-                    v.push((uninstall.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.name().into())));
+                    v.extend(uninstall_row(a.cmd, a.name()));
                 }
                 v.push(("ติดตั้งโปรแกรม…".into(), "install", true, CtxAct::Install));
                 v
@@ -3194,16 +3840,6 @@ mod desk {
                     let pins = shell::pins_with(&cmd, pin);
                     shell::set_pins(Some(pins));
                     self.keep_dock();
-                }
-                CtxAct::Rename(cmd) => {
-                    // แผงควบคุม > โปรแกรม, the program chosen, the keyboard in its new name's box
-                    self.menu = None;
-                    self.cp_view.page = 4;
-                    self.open_settings();
-                    if let Some(l) = self.cp.lists.get_mut("apps") {
-                        l.chosen = l.rows.iter().position(|r| r.id == cmd);
-                    }
-                    self.cp.focus = Some("new_name".into());
                 }
                 CtxAct::Show(k) => {
                     if let Some(i) = self.index(k) {
@@ -3291,6 +3927,9 @@ mod desk {
                 Cp::About => self.open_machine(),
                 Cp::WifiPower => {
                     let on = self.cp_view.wifi_on != Some(true);
+                    if on {
+                        self.airplane_kept = None;
+                    }
                     self.wifi_ask(WifiJob::Power(on));
                 }
                 Cp::WifiScan => self.wifi_ask(WifiJob::Scan),
@@ -3655,7 +4294,11 @@ mod desk {
                     self.power_do(d);
                     self.cp_fill();
                 }
-                Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
+                Cp::Mute => {
+                    if let Some(now) = self.volume {
+                        self.sound(phai_display::sound::toggle_mute(now));
+                    }
+                }
                 Cp::Chimes => {
                     // the person's own switch, kept by phai-sound in their home (written as them, so
                     // the file is theirs); turned on, the unlock sound plays once, to hear it
@@ -3683,43 +4326,14 @@ mod desk {
                 }
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Keys => self.launch("phai-keys"),
-                Cp::Install => self.launch("phai-center"),
                 Cp::Fonts => self.launch("phai-font-manager"),
+                Cp::Network => self.launch("phai-roles net"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 Cp::Bios => self.ask_owner("การเริ่มใหม่เข้า BIOS", REBOOT_TO_BIOS),
                 Cp::Shutdown => self.ask_power(phai_display::power_ask::Act::Shutdown),
                 Cp::Logout => {
                     self.logout();
                     return;
-                }
-                Cp::Uninstall => {
-                    let Some(row) = self.cp.chosen("apps").cloned() else {
-                        self.toast("เลือกโปรแกรมในรายการก่อน".into());
-                        return;
-                    };
-                    self.uninstall(&row.id, &row.words);
-                }
-                Cp::Rename => {
-                    let name = self.cp.edits.get("new_name").map(|e| e.text.trim().to_string()).unwrap_or_default();
-                    let Some(row) = self.cp.chosen("apps").cloned() else {
-                        self.toast("เลือกโปรแกรมในรายการก่อน".into());
-                        return;
-                    };
-                    if name.is_empty() || name.contains('\n') {
-                        self.toast("พิมพ์ชื่อใหม่ก่อน".into());
-                        return;
-                    }
-                    if let Some(f) = shell::names_file() {
-                        let old = std::fs::read_to_string(&f).unwrap_or_default();
-                        let text = format!("{old}{} = {name}\n", row.id);
-                        match self.keep_for_person(&f, text.as_bytes()) {
-                            Ok(()) => {
-                                self.toast(format!("เปลี่ยนชื่อเป็น {name} แล้ว"));
-                                self.cp.edits.remove("new_name");
-                            }
-                            Err(e) => self.toast(format!("เปลี่ยนชื่อไม่ได้: {}", phai_sys::words::said(&e.to_string()))),
-                        }
-                    }
                 }
             }
             self.cp_fill();
@@ -3738,20 +4352,24 @@ mod desk {
         /// A Wi-Fi job on its thread, one at a time (a look asked meanwhile waits for the next tick).
         fn wifi_ask(&mut self, job: WifiJob) {
             if self.wifi_rx.is_some() {
+                // the last one asked is done as soon as this one ends (a look every few seconds was in the way of เชื่อมต่อ)
                 if !matches!(job, WifiJob::Look) {
-                    self.toast("กำลังทำอยู่ รอสักครู่".into());
+                    self.wifi_note = either("กำลังทำอยู่ รอสักครู่".into(), "Working on it, one moment".into());
+                    self.wifi_next = Some(job);
+                    self.wifi_show();
                 }
                 return;
             }
             // what it is doing, in words, while it does it
             match &job {
-                WifiJob::Join(n, _) => self.wifi_note = format!("กำลังเชื่อมต่อกับ {}…", n.name),
-                WifiJob::Scan => self.wifi_note = "กำลังค้นหาเครือข่าย…".into(),
-                WifiJob::Power(true) => self.wifi_note = "กำลังเปิด Wi-Fi…".into(),
-                WifiJob::Power(false) => self.wifi_note = "กำลังปิด Wi-Fi…".into(),
-                WifiJob::Leave => self.wifi_note = "กำลังตัดการเชื่อมต่อ…".into(),
+                WifiJob::Join(n, _) => self.wifi_note = either(format!("กำลังเชื่อมต่อกับ {}…", n.name), format!("Connecting to {}…", n.name)),
+                WifiJob::Scan => self.wifi_note = either("กำลังค้นหาเครือข่าย…".into(), "Looking for networks…".into()),
+                WifiJob::Power(true) => self.wifi_note = either("กำลังเปิด Wi-Fi…".into(), "Turning Wi-Fi on…".into()),
+                WifiJob::Power(false) => self.wifi_note = either("กำลังปิด Wi-Fi…".into(), "Turning Wi-Fi off…".into()),
+                WifiJob::Leave => self.wifi_note = either("กำลังตัดการเชื่อมต่อ…".into(), "Disconnecting…".into()),
                 _ => {}
             }
+            self.wifi_doing = !matches!(job, WifiJob::Look);
             self.wifi_asked = Instant::now();
             let (tx, rx) = std::sync::mpsc::channel();
             self.wifi_rx = Some(rx);
@@ -3760,8 +4378,126 @@ mod desk {
             });
             self.wifi_noted = Instant::now();
             if !self.wifi_note.is_empty() {
+                self.wifi_show();
+            }
+        }
+
+        /// What is known of Wi-Fi put where it shows: the installer, แผงควบคุม, or the login page's card.
+        fn wifi_show(&mut self) {
+            if self.setup_net() {
+                self.setup_net_fill();
+            } else if self.login.as_ref().is_some_and(|l| l.wifi.is_some()) {
+                self.login_wifi_fill();
+            } else {
                 self.cp_fill();
-                self.full = true;
+            }
+            self.full = true;
+        }
+
+        /// The installer is open on its network page, or a server's of its address after it.
+        fn setup_net(&self) -> bool {
+            matches!(self.setup.page, 9 | 10) && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN))
+        }
+
+        fn setup_net_fill(&mut self) {
+            let (on, nets, mut note) = self.wifi_state();
+            if matches!(self.wifi_seen, Some(Err(_))) && phai_wifi::wireless_ifaces().is_empty() {
+                note = self.setup.say("เครื่องนี้ไม่มี Wi-Fi ที่ใช้ได้", "This computer has no Wi-Fi that can be used").into();
+            }
+            // a real card with a cable's socket; down, it is as no cable
+            let cable = phai_sys::ifaces::cards().iter().filter(|c| c.device && !c.wireless).map(|c| c.link == Some(true)).reduce(|a, b| a || b);
+            let busy = self.wifi_doing || self.wifi_next.is_some();
+            if shell::server() {
+                // before `net_seen`, which goes on by itself once a network is joined
+                let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+                let ip = std::process::Command::new("ip").args(["-4", "-o", "addr"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+                let seen = phai_display::setup::on_card(&phai_sys::ifaces::cards(), &read("/proc/net/route"), &ip, &read("/etc/resolv.conf"));
+                phai_display::setup::address_seen(&mut self.setup, seen);
+            }
+            phai_display::setup::net_seen(&mut self.setup, cable, on, nets, note, busy);
+        }
+
+        /// ถัดไป on a server's address: phaid sets the card (it asks whether another machine has the address), and the
+        /// installed system gets the same setting (/etc/network/interfaces).
+        fn setup_address(&mut self) {
+            self.full = true;
+            let Some(asked) = phai_display::setup::address_asked(&mut self.setup) else { return };
+            self.setup.address.busy = true;
+            self.setup.note.clear();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.address_rx = Some(rx);
+            std::thread::spawn(move || {
+                let args = asked.into_iter().map(|(k, v)| (k.to_string(), phai_json::Value::from(v.as_str()))).collect();
+                let _ = tx.send(phai_ipc::call_with("net-set", args, Some(Duration::from_secs(60))).map(|_| ()).map_err(|e| e.to_string()));
+            });
+        }
+
+        /// A Wi-Fi network joined with the password typed for it, if it asks one.
+        fn wifi_join(&mut self, id: Option<String>, pass: Option<String>) {
+            let net = match &self.wifi_seen {
+                Some(Ok((_, nets))) => nets.iter().find(|n| Some(&n.path) == id.as_ref()).cloned(),
+                _ => None,
+            };
+            match net {
+                Some(n) if matches!(n.kind.as_str(), "open" | "psk") => self.wifi_ask(WifiJob::Join(n, pass)),
+                // a kind this card cannot join: said
+                Some(n) => {
+                    self.wifi_note = format!("{}: {}", n.name, spoken(phai_wifi::kind_words(&n.kind).into()));
+                    self.wifi_noted = Instant::now();
+                    self.wifi_show();
+                }
+                None => {}
+            }
+        }
+
+        /// Wi-Fi as a page that lists it needs it: on or off, its networks, what is said under them.
+        fn wifi_state(&self) -> (Option<bool>, Vec<phai_display::login_wifi::Net>, String) {
+            let (on, nets) = match &self.wifi_seen {
+                Some(Ok((st, nets))) => (st.first().map(|s| s.powered), nets.as_slice()),
+                _ => (None, &[][..]),
+            };
+            let nets = nets
+                .iter()
+                .map(|n| phai_display::login_wifi::Net { id: n.path.clone(), name: n.name.clone(), words: spoken(phai_wifi::net_words(n)), locked: n.kind != "open", known: n.known.is_some(), connected: n.connected })
+                .collect();
+            // what went wrong, or that it is being looked for: never an empty card without a word
+            let note = match &self.wifi_seen {
+                _ if !self.wifi_note.is_empty() => self.wifi_note.clone(),
+                None => either("กำลังค้นหาเครือข่าย…".into(), "Looking for networks…".into()),
+                Some(Err(e)) => e.clone(),
+                Some(Ok(_)) if on == Some(false) => either("Wi-Fi ปิดอยู่".into(), "Wi-Fi is off".into()),
+                _ => String::new(),
+            };
+            (on, nets, note)
+        }
+
+        fn login_wifi_fill(&mut self) {
+            let (on, nets, note) = self.wifi_state();
+            let busy = self.wifi_doing || self.wifi_next.is_some();
+            if let Some(c) = self.login.as_mut().and_then(|l| l.wifi.as_mut()) {
+                c.fill(on, nets, note, busy);
+            }
+        }
+
+        /// The login page's Wi-Fi card: what a press or a key chose, done.
+        fn login_wifi_do(&mut self, p: phai_display::login_wifi::Press) {
+            use phai_display::login_wifi::Press as P;
+            self.full = true;
+            let Some(l) = self.login.as_mut() else { return };
+            let Some(c) = l.wifi.as_mut() else { return };
+            match p {
+                P::Net(i) => c.choose(i),
+                P::Eye => c.show = !c.show,
+                P::Close => l.wifi = None,
+                P::Card => {}
+                P::Scan => self.wifi_ask(WifiJob::Scan),
+                P::PowerOn => self.wifi_ask(WifiJob::Power(true)),
+                P::Join => {
+                    let pass = c.asks().then(|| c.pass.clone());
+                    let id = c.chosen.clone();
+                    c.forget_typed();
+                    self.wifi_join(id, pass);
+                }
             }
         }
 
@@ -3774,10 +4510,8 @@ mod desk {
                 _ => None,
             };
             let battery = self.battery.map(|b| format!("{}%{}", b.percent, if b.charging { " · กำลังชาร์จ" } else if b.plugged { " · เสียบสายอยู่" } else { "" })).unwrap_or_default();
-            phai_display::quick::Quick {
-                wifi,
-                // the first adapter that is on (else the first), and what is connected through it
-                bluetooth: self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).filter(|_| matches!(self.bt_up, Some(Ok(())))).map(|a| {
+            // the first adapter that is on (else the first), and what is connected through it
+            let bluetooth = self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).filter(|_| matches!(self.bt_up, Some(Ok(())))).map(|a| {
                     let with: Vec<&str> = self.bt_devices.iter().filter(|d| d.index == a.index && d.connected).map(|d| d.label.as_str()).collect();
                     let line = match with.len() {
                         0 => String::new(),
@@ -3785,9 +4519,13 @@ mod desk {
                         n => format!("{} อุปกรณ์", n),
                     };
                     (a.power && a.rfkill == "no", line)
-                }),
+                });
+            let airplane = self.quick_hw.1.or_else(|| phai_display::quick::airplane_by_hand(self.airplane_kept, wifi.as_ref().map(|w| w.0), bluetooth.as_ref().map(|b| b.0)));
+            phai_display::quick::Quick {
+                wifi,
+                bluetooth,
                 night: self.night,
-                airplane: self.quick_hw.1,
+                airplane,
                 saver: self.quick_hw.2,
                 thai: self.kb.group == 1,
                 layout: if self.settings.thai_layout == 1 { "ปัตตะโชติ" } else { "เกษมณี" }.into(),
@@ -3809,11 +4547,12 @@ mod desk {
         fn quick_toggle(&mut self) {
             self.quick_open = !self.quick_open;
             if self.quick_open {
+                self.bell.open = false;
                 self.menu = None;
                 self.ctx = None;
                 self.quick_read();
                 self.wifi_ask(WifiJob::Look);
-                self.sound(phai_display::sound::get_volume());
+                self.sound(Default::default());
             }
             self.full = true;
         }
@@ -3824,6 +4563,9 @@ mod desk {
             match p {
                 Press::Switch(Tile::Wifi) => {
                     if let Some((on, _)) = self.quick_view().wifi {
+                        if !on {
+                            self.airplane_kept = None;
+                        }
                         self.wifi_ask(WifiJob::Power(!on));
                     }
                 }
@@ -3831,9 +4573,25 @@ mod desk {
                     self.night = !self.night;
                 }
                 Press::Switch(Tile::Airplane) => {
-                    #[cfg(target_os = "linux")]
-                    if let Some(on) = self.quick_hw.1 {
-                        phai_display::quick::machine::set_airplane(!on);
+                    let q = self.quick_view();
+                    if let Some(on) = q.airplane {
+                        if self.quick_hw.1.is_some() {
+                            #[cfg(target_os = "linux")]
+                            phai_display::quick::machine::set_airplane(!on);
+                        } else {
+                            // no switch over them all: each radio's own; off again, only those that were on come back
+                            let there = (q.wifi.as_ref().is_some_and(|w| w.0), q.bluetooth.as_ref().is_some_and(|b| b.0));
+                            let turn = self.airplane_kept.take().unwrap_or(there);
+                            if !on {
+                                self.airplane_kept = Some(there);
+                            }
+                            if turn.0 {
+                                self.wifi_ask(WifiJob::Power(on));
+                            }
+                            if let Some(i) = self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).map(|a| a.index).filter(|_| turn.1) {
+                                self.bt_send(format!("power {} hci{i}", if on { "on" } else { "off" }));
+                            }
+                        }
                         self.toast(if on { "ปิดโหมดเครื่องบินแล้ว" } else { "เปิดโหมดเครื่องบินแล้ว: ปิดวิทยุทุกตัว" }.into());
                     }
                 }
@@ -3853,6 +4611,8 @@ mod desk {
                         self.bt_send(format!("power {} hci{i}", if on { "on" } else { "off" }));
                         if !on {
                             self.bt_scanning = None;
+                        } else {
+                            self.airplane_kept = None;
                         }
                     }
                 }
@@ -3903,10 +4663,12 @@ mod desk {
                 if self.quick_hw.0.is_some() {
                     self.quick_hw.0 = Some(v.max(0.05));
                 }
-            } else if self.volume.is_some() {
+            } else if let Some(now) = self.volume {
                 let pct = (v * 100.0).round() as u8;
-                self.volume = Some((pct, false));
-                self.sound(vec!["set-volume".into(), "@DEFAULT_AUDIO_SINK@".into(), format!("{pct}%")]);
+                // moved within the same percent: nothing to ask
+                if now != (pct, false) {
+                    self.sound(phai_display::sound::set(pct, now));
+                }
             }
             self.full = true;
         }
@@ -4138,7 +4900,9 @@ mod desk {
             let scr = self.wl_screen();
             let id = self.next_client;
             self.next_client += 1;
-            self.clients.insert(id, Client::with(st.wayland, scr, Some(self.keymap)));
+            let mut c = Client::with(st.wayland, scr, Some(self.keymap));
+            self.opening(&mut c);
+            self.clients.insert(id, c);
             let fd = st.wm.as_raw_fd();
             let (tx, rx) = std::sync::mpsc::channel();
             let wm = st.wm;
@@ -4273,13 +5037,28 @@ mod desk {
                     }
                 }
                 E::Configure { window, x: wx, y, w, h } => {
+                    let shown = xw!(window).filter(|w| !w.override_redirect).and_then(|w| w.shown);
+                    let large = shown.and_then(|t| self.index((k, t))).is_some_and(|i| self.wins[i].full || self.wins[i].saved.is_some());
                     let Some(xw) = xw!(window) else { return };
+                    // one that fills the screen asked a size of its own before it was told: told where it is again
+                    if large && xw.told.is_some() {
+                        xw.told = None;
+                        return;
+                    }
                     xw.geo = (wx as i32, y as i32, w as i32, h as i32);
                     // a menu moved: its popup follows
                     if xw.override_redirect && xw.shown.is_some() {
                         self.x_hide(window);
                         self.x_show(window);
                     }
+                }
+                // a menu that became one after it was made (Tk's)
+                E::OverrideRedirect { window, on } => {
+                    self.x_hide(window);
+                    if let Some(xw) = xw!(window) {
+                        xw.override_redirect = on;
+                    }
+                    self.x_show(window);
                 }
                 E::Title { window, title } => {
                     let Some(xw) = xw!(window) else { return };
@@ -4305,6 +5084,11 @@ mod desk {
                 E::Transient { window, parent } => {
                     if let Some(xw) = xw!(window) {
                         xw.transient = parent;
+                        let shown = xw.shown;
+                        let over = self.x_run.as_ref().and_then(|x| x.windows.get(&parent?)?.shown).unwrap_or(0);
+                        if let Some(win) = self.clients.get_mut(&k).and_then(|c| c.windows.iter_mut().find(|w| Some(w.toplevel) == shown)) {
+                            (win.child, win.parent) = (parent.is_some(), over);
+                        }
                     }
                 }
                 E::Fullscreen { window, on } => self.x_ask(window, Ask::Fullscreen(on)),
@@ -4352,7 +5136,7 @@ mod desk {
             let id = phai_wayland::server::MADE_UP + x.next_id;
             x.next_id = (x.next_id + 1) % 0x0FFF_FFFF;
             if !xw.override_redirect {
-                let win = phai_wayland::server::Window { toplevel: id, surface, title: xw.title.clone(), app_id: xw.class.clone(), geometry: None, framed: true };
+                let win = phai_wayland::server::Window { toplevel: id, surface, title: xw.title.clone(), app_id: xw.class.clone(), geometry: None, framed: true, child: xw.transient.is_some(), parent: xw.transient.and_then(|t| x.windows.get(&t)?.shown).unwrap_or(0), ..Default::default() };
                 if let Some(c) = self.clients.get_mut(&k) {
                     c.windows.push(win);
                     c.changed = true;
@@ -4383,7 +5167,7 @@ mod desk {
             let k = x.client;
             let Some(id) = x.windows.get_mut(&window).and_then(|w| w.shown.take()) else { return };
             if let Some(w) = x.windows.get_mut(&window) {
-                w.told = None;
+                (w.told, w.state) = (None, None);
             }
             if let Some(c) = self.clients.get_mut(&k) {
                 c.windows.retain(|w| w.toplevel != id);
@@ -4452,11 +5236,19 @@ mod desk {
             // where each shown X window is now, and its size asked
             let mut place: Vec<(u32, (i32, i32, i32, i32))> = vec![];
             let mut close: Vec<u32> = vec![];
+            let mut state: Vec<(u32, (bool, bool, bool))> = vec![];
             for (&xid, xw) in &x.windows {
                 let Some(t) = xw.shown.filter(|_| !xw.override_redirect) else { continue };
                 let Some(i) = self.index((k, t)) else { continue };
+                let w = &self.wins[i];
+                let is = (w.full, if w.full { w.full_max } else { w.saved.is_some() }, w.minimized);
+                if w.placed && xw.state != Some(is) {
+                    state.push((xid, is));
+                }
                 let Some((r, _)) = self.content(&self.wins[i]) else { continue };
-                let mut want = (r.x, r.y, r.w, r.h);
+                // the size X has, never its picture's: a program still drawing the size it was told would be put back
+                // to the one before, and grow by itself at the next change of the window in front (seen 2026-12-30)
+                let mut want = (r.x, r.y, xw.geo.2, xw.geo.3);
                 for a in &asked {
                     match a {
                         phai_wayland::server::MadeUp::Configure(id, w, h, _) if *id == t && *w > 0 && *h > 0 => want = (r.x, r.y, *w, *h),
@@ -4471,10 +5263,18 @@ mod desk {
             let focus = self.focus.and_then(|(fk, ft)| (fk == k).then(|| x.windows.iter().find(|(_, w)| w.shown == Some(ft)).map(|(id, _)| *id)).flatten());
             let Some(x) = self.x_run.as_mut() else { return };
             let Some((conn, wm)) = x.wm.as_mut() else { return };
+            // the state before the size: a program told only the size asks for its own back (GTK 3, 2026-12-30)
+            for (xid, is) in state {
+                wm.set_state(conn, xid, is.0, is.1, is.2);
+                if let Some(w) = x.windows.get_mut(&xid) {
+                    w.state = Some(is);
+                }
+            }
             for (xid, (px, py, pw, ph)) in place {
                 wm.configure(conn, xid, px.clamp(-32768, 32767) as i16, py.clamp(-32768, 32767) as i16, pw.clamp(1, 32767) as u16, ph.clamp(1, 32767) as u16);
                 if let Some(w) = x.windows.get_mut(&xid) {
                     w.told = Some((px, py, pw, ph));
+                    (w.geo.2, w.geo.3) = (pw, ph);
                 }
             }
             for xid in close {
@@ -4629,10 +5429,15 @@ mod desk {
             let Some(link) = &self.bt else { return };
             let msgs: Vec<Msg> = link.rx.try_iter().take(500).collect();
             let open = self.cp_view.page == 12 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN));
-            if !open {
+            // A page left open would have the radio look for hours (the Dell, 2026-12-29: 4,988 times), and Wi-Fi shares it.
+            let long = self.bt_scanning.is_some() && self.bt_since.get_or_insert_with(Instant::now).elapsed() >= BT_LOOK;
+            if !open || long {
                 if let Some(i) = self.bt_scanning.take() {
                     self.bt_send(format!("scan off hci{i}"));
                 }
+            }
+            if self.bt_scanning.is_none() {
+                self.bt_since = None;
             }
             if msgs.is_empty() {
                 return;
@@ -4969,11 +5774,12 @@ mod desk {
         }
 
         fn wifi_tick(&mut self) {
-            let open = (self.cp_view.page == 2 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN))) || self.quick_open;
+            let open = (self.cp_view.page == 2 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN))) || self.quick_open || self.login.as_ref().is_some_and(|l| l.wifi.is_some()) || self.setup_net();
             if let Some(rx) = &self.wifi_rx {
                 match rx.try_recv() {
                     Ok(a) => {
                         self.wifi_rx = None;
+                        self.wifi_doing = false;
                         if !a.look {
                             self.wifi_note = a.note;
                             self.wifi_noted = Instant::now();
@@ -4982,13 +5788,30 @@ mod desk {
                             self.wifi_note.clear();
                         }
                         self.wifi_seen = Some(a.seen);
+                        if let Some(job) = self.wifi_next.take() {
+                            self.wifi_ask(job);
+                        }
+                        if std::mem::take(&mut self.airplane_asked) {
+                            self.quick_press(phai_display::quick::Press::Switch(phai_display::quick::Tile::Airplane));
+                        }
                         if open {
-                            self.cp_fill();
-                            self.full = true;
+                            self.wifi_show();
                         }
                     }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => self.wifi_rx = None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => (self.wifi_rx, self.wifi_doing) = (None, false),
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if let Some(rx) = &self.address_rx {
+                let answer = match rx.try_recv() {
+                    Ok(a) => Some(a),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(self.setup.say("ตั้งที่อยู่ไม่สำเร็จ ลองอีกครั้ง", "The address could not be set: try again").into())),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                };
+                if let Some(a) = answer {
+                    self.address_rx = None;
+                    phai_display::setup::address_answered(&mut self.setup, a);
+                    self.full = true;
                 }
             }
             if open && self.wifi_rx.is_none() && self.wifi_asked.elapsed() >= Duration::from_secs(4) {
@@ -5003,7 +5826,12 @@ mod desk {
                 if let Some(d) = f.parent() {
                     std::fs::create_dir_all(d)?;
                 }
-                std::fs::write(f, bytes)
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(O_NONBLOCK).open(f)?;
+                if !out.metadata()?.is_file() {
+                    return Err(std::io::Error::other("not a file"));
+                }
+                std::io::Write::write_all(&mut out, bytes)
             };
             match &self.person {
                 Some(a) => account::as_person(a, write),
@@ -5036,7 +5864,7 @@ mod desk {
             let idle = if busy { "progress" } else { "default" };
             match self.drag {
                 Some(Drag::Move { .. }) => return named("grabbing"),
-                Some(Drag::Resize { .. }) => return named("nwse-resize"),
+                Some(Drag::Resize { edges, .. }) => return named(shell::edge_cursor(edges)),
                 _ => {}
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
@@ -5044,10 +5872,14 @@ mod desk {
                 return named(if phai_display::login::field(self.w(), self.h(), l).contains(x, y) { "text" } else { idle });
             }
             match self.hit(x, y) {
-                Hit::Win(_, Part::Grip) => named("nwse-resize"),
+                Hit::Win(_, Part::Edge(e)) => named(shell::edge_cursor(e)),
                 Hit::Win(i, Part::Content) => {
                     let w = &self.wins[i];
                     if w.client != ABOUT {
+                        // a shape by its name (cursor-shape-v1), drawn as Phai draws it
+                        if let Some(n) = self.clients.get(&w.client).and_then(|c| c.cursor_shape) {
+                            return named(if n == "default" { idle } else { n });
+                        }
                         // the program's own, if it asked (wl_pointer.set_cursor)
                         match self.clients.get(&w.client).and_then(|c| c.cursor.map(|k| (c, k))) {
                             Some((_, None)) => return ("hidden".into(), Some(Cursor { px: vec![], w: 0, h: 0, hot: (0, 0) })),
@@ -5074,6 +5906,29 @@ mod desk {
                     named(if text { "text" } else { idle })
                 }
                 _ => named(idle),
+            }
+        }
+
+        /// The side opposite the edge dragged stays in its place ([`Held`]).
+        fn hold_side(&mut self) {
+            let Some(h) = &self.held else { return };
+            let (key, edges, right, bottom, until) = (h.key, h.edges, h.right, h.bottom, h.until);
+            let over = until.is_some_and(|t| Instant::now() >= t);
+            let Some(i) = self.index(key).filter(|_| !over) else {
+                self.held = None;
+                return;
+            };
+            if until.is_none() && !matches!(self.drag, Some(Drag::Resize { .. })) {
+                if let Some(h) = self.held.as_mut() {
+                    h.until = Some(Instant::now() + Duration::from_millis(500));
+                }
+            }
+            let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            let (dx, dy) = (if edges & 4 != 0 { right - r.right() } else { 0 }, if edges & 1 != 0 { bottom - r.bottom() } else { 0 });
+            if (dx, dy) != (0, 0) {
+                self.wins[i].x += dx;
+                self.wins[i].y += dy;
+                self.full = true;
             }
         }
 
@@ -5113,9 +5968,11 @@ mod desk {
 
         /// A screen changed (the kernel's hotplug): when no size was chosen, the screen's own.
         fn follow_screen(&mut self) {
-            if self.hotplug.as_mut().is_some_and(|h| h.happened()) && self.settings.screen.is_none() {
+            let told = self.hotplug.as_mut().is_some_and(|h| h.happened());
+            if told && self.settings.screen.is_none() {
                 self.follow_preferred();
             }
+            self.second_look(told);
         }
 
         /// The screen's preferred mode (a VM's window size with virtio-gpu, a monitor's own), if it
@@ -5163,6 +6020,15 @@ mod desk {
                         self.launch(cmd);
                     } else {
                         tell(&mut s, shell::ASK_NO);
+                    }
+                    continue;
+                }
+                if shell::restart_asked(&line) {
+                    let may = self.login.is_none() && !self.live;
+                    tell(&mut s, if may { shell::ASK_YES } else { shell::ASK_NO });
+                    // a question already up stays as it is: a program cannot change it under the hand
+                    if may && self.power_ask.is_none() {
+                        self.ask_power(phai_display::power_ask::Act::Restart);
                     }
                     continue;
                 }
@@ -5223,6 +6089,7 @@ mod desk {
         fn set_screen(&mut self, w: u16, h: u16) -> Result<(), String> {
             let modes = self.screen.modes().map_err(|e| e.to_string())?;
             let mode = phai_drm::find_mode_at(&modes, w, h, self.wanted_hz()).ok_or_else(|| format!("no {w}x{h} among {:?}", phai_drm::sizes(&modes)))?;
+            self.film.off();
             self.screen.set_mode(mode).map_err(|e| e.to_string())?;
             let (w, h) = (self.screen.width, self.screen.height);
             let (ow, oh) = (self.w().max(1), self.h().max(1));
@@ -5272,13 +6139,21 @@ mod desk {
             self.backdrop = None;
             self.ghosts.clear();
             let (sw, sh) = (self.w(), self.h());
+            // those on the second screen go on from the first one's new edge
+            let there = self.wide_relayout();
+            // the pointer stays where it stood on the glass (its place is in units: a new scale made it jump)
+            self.ptr = ((self.ptr.0 * sw as f64 / ow as f64).clamp(0.0, (sw - 1).max(0) as f64), (self.ptr.1 * sh as f64 / oh as f64).clamp(0.0, (sh - 1).max(0) as f64));
             for i in 0..self.wins.len() {
+                if there.contains(&i) {
+                    continue;
+                }
                 let key = (self.wins[i].client, self.wins[i].toplevel);
                 if self.wins[i].full {
                     // full screen: the whole new screen
                     (self.wins[i].x, self.wins[i].y) = (0, 0);
+                    let large = self.wins[i].full_max;
                     if let Some(c) = self.clients.get_mut(&key.0) {
-                        let _ = c.configure(key.1, sw, sh, &[2, 4]);
+                        let _ = c.configure(key.1, sw, sh, if large { &[1, 2, 4] } else { &[2, 4] });
                     }
                 } else if self.wins[i].saved.is_some() {
                     // maximized: fill the new screen
@@ -5312,7 +6187,7 @@ mod desk {
                 let _ = c.screen_changed(scr);
             }
             self.full = true;
-            self.damage = Rect::default();
+            self.damage = phai_display::wide::Damage::none(self.span.map(|s| s.x));
         }
 
         fn settings_click(&mut self, k: Set) {
@@ -5370,11 +6245,10 @@ mod desk {
 
         fn open_setup(&mut self) {
             if self.setup.page != 1 {
-                // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying)
-                // the language first, then the disk, then the person with the machine's name, then
-                // installing (the owner, 2026-12-21: "เลือกภาษา --> เลือก disk -> สร้าง user -> ติดตั้ง";
-                // the machine's name after the disk, 2026-12-09), the language and keyboard as the
-                // CD has them now
+                // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying); the language and keyboard as
+                // the CD has them now; the order of the pages is setup.rs's
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+                let offset = |tz: &str| std::fs::read(format!("/usr/share/zoneinfo/{tz}")).ok().and_then(|b| phai_sys::tz::offset_at(&b, now));
                 self.setup = Setup {
                     disks: disks(),
                     try_first: self.bare(),
@@ -5383,6 +6257,8 @@ mod desk {
                     field: 0,
                     lang: self.settings.language,
                     thai_layout: self.settings.thai_layout,
+                    zone_offsets: shell::ZONES.iter().map(|z| offset(z.0)).collect(),
+                    now,
                     ..Setup::default()
                 };
                 if self.setup.disks.len() == 1 {
@@ -5390,11 +6266,13 @@ mod desk {
                 }
                 // the CD left in after installing: Phai already on a disk (its root's label,
                 // read from the partition's own superblock), said after the language is chosen
-                self.setup.installed_on = installed_disk();
+                let kept = self.setup.disks.iter().find(|d| can_keep(&d.0)).map(|d| d.0.clone());
+                self.setup.can_keep = kept.is_some();
+                self.setup.installed_on = kept.or_else(installed_disk);
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -5426,19 +6304,37 @@ mod desk {
             }
             match ctl {
                 Ctl::Eye => {}
-                // the pages' order and what moves between them (setup.rs `go`: the language once, the
-                // disk, the person; back from the disk asks to cancel)
-                Ctl::Disk(_) | Ctl::Agree | Ctl::Next | Ctl::Back | Ctl::Cancel | Ctl::Stay | Ctl::Lang(_) | Ctl::Zone(_) => {
+                // the pages' order and what moves between them (setup.rs `go`)
+                Ctl::Next if self.setup.page == 10 => self.setup_address(),
+                Ctl::Next if self.setup.page == 11 && self.setup.second.drift.is_some() => self.setup_clock(),
+                Ctl::Disk(_) | Ctl::Next | Ctl::Auto(_) | Ctl::Back | Ctl::Skip | Ctl::Edit(_) | Ctl::Lang(_) | Ctl::Zones | Ctl::Zone(_) | Ctl::UseZone | Ctl::Net(_) | Ctl::Reinstall => {
+                    let was = self.setup.page;
                     phai_display::setup::go(&mut self.setup, ctl);
+                    // digits and English letters are asked there: a name typed in Thai left the keyboard in Thai
+                    if self.setup.page != was && matches!(self.setup.page, 11 | 12) {
+                        self.kb.group = 0;
+                    }
                     if matches!(ctl, Ctl::Lang(_)) {
                         self.speak_installer();
                     }
+                    // the network's page come to: what is around looked for at once
+                    if self.setup_net() && !matches!(ctl, Ctl::Net(_)) {
+                        self.wifi_note.clear();
+                        self.setup_net_fill();
+                        self.wifi_ask(WifiJob::Look);
+                    }
                 }
-                Ctl::Restart if phai_display::setup::go(&mut self.setup, ctl) == phai_display::setup::Went::Cancelled => {
-                    // cancelled: nothing was written; the machine starts again with the CD left in,
-                    // so the installer comes back at its language page
-                    eprintln!("phai-display: the install cancelled; restarting");
-                    let _ = std::process::Command::new("sh").args(["-c", "sync; reboot"]).spawn();
+                Ctl::Scan => self.wifi_ask(WifiJob::Scan),
+                Ctl::PowerOn => self.wifi_ask(WifiJob::Power(true)),
+                Ctl::Join => {
+                    let c = &mut self.setup.wifi;
+                    if self.setup.page != 9 || !c.can_join() {
+                        return;
+                    }
+                    let (id, pass) = (c.chosen.clone(), c.asks().then(|| c.pass.clone()));
+                    c.forget_typed();
+                    self.setup.net_going = true;
+                    self.wifi_join(id, pass);
                 }
                 Ctl::Layout(l) => {
                     // at once, as in ตั้งค่า: what is typed from here on is in this layout
@@ -5454,68 +6350,76 @@ mod desk {
                         self.close(i);
                     }
                 }
-                Ctl::Field(i) => self.setup.field = i,
+                Ctl::Field(i) if self.setup.page == 4 => self.setup.field = i,
+                Ctl::Field(i) if self.setup.page == 10 => self.setup.address.field = i - shell::ADDRESS_FIELD,
+                Ctl::Field(_) => {}
                 Ctl::Again => {
-                    // after a failed install: the disk again, in the language already chosen
-                    let (lang, zone, keys) = (self.setup.lang, self.setup.zone, self.setup.thai_layout);
+                    // after a failed install all that was chosen is still there, but the password, of which only
+                    // the hash was kept: typed again, then the disk's page
+                    let was = std::mem::take(&mut self.setup);
                     self.open_setup();
-                    (self.setup.lang, self.setup.zone, self.setup.thai_layout) = (lang, zone, keys);
-                    self.setup.page = if self.setup.installed_on.is_some() { 5 } else { 0 };
+                    let new = &mut self.setup;
+                    (new.lang, new.zone, new.thai_layout, new.wifi, new.cable, new.address) = (was.lang, was.zone, was.thai_layout, was.wifi, was.cable, was.address);
+                    new.second = was.second;
+                    if was.login.is_empty() {
+                        new.page = if new.installed_on.is_some() { 5 } else { 9 };
+                    } else {
+                        (new.full_name, new.login, new.machine) = (was.full_name, was.login, was.machine);
+                        (new.own_login, new.own_machine, new.summing, new.page, new.field) = (true, true, true, 4, 2);
+                    }
                 }
                 Ctl::Restart => {
                     // the CD out first, so the machine starts from its disk and not the installer
                     // again (found on the Server VM, 2026-12-03)
                     let _ = std::process::Command::new("sh").args(["-c", &format!("sync; umount -l '{}' 2>/dev/null; eject /dev/sr0 2>/dev/null || eject /dev/cdrom 2>/dev/null; reboot", phai_sys::medium::medium().unwrap_or_else(|| phai_sys::medium::CD.into()))]).spawn();
                 }
-                Ctl::Reinstall => {
-                    self.setup.installed_on = None;
-                    self.setup.page = 0;
+                Ctl::Keep => {
+                    let (true, 5, Some(disk)) = (self.setup.can_keep, self.setup.page, self.setup.installed_on.clone()) else { return };
+                    self.start_install(&disk, &format!("# written by the installer window (phai-display)\ndisk = {disk}\nkeep = yes\n"));
                 }
                 Ctl::Start => {
-                    let (Some(i), true, 4) = (self.setup.chosen, self.setup.agreed, self.setup.page) else { return };
-                    if let Some((field, why)) = self.setup.person_problem() {
-                        self.setup.field = field;
-                        self.setup.note = why.into();
+                    let (Some((disk, _)), 0) = (self.setup.chosen.and_then(|i| self.setup.disks.get(i)).cloned(), self.setup.page) else { return };
+                    // the person's page let nothing wrong by; looked at once more before the disk is erased
+                    if let Some((field, why)) = self.setup.person_problem().or(self.setup.machine_problem().map(|w| (shell::MACHINE_FIELD, w))) {
+                        (self.setup.page, self.setup.field, self.setup.summing, self.setup.note) = (4, field, true, why.into());
                         self.full = true;
                         return;
                     }
-                    if let Some(why) = self.setup.machine_problem() {
-                        self.setup.field = shell::MACHINE_FIELD;
-                        self.setup.note = why.into();
+                    // a server is not installed without its second key, whatever way led here
+                    if shell::server() && !self.setup.second.done() {
+                        (self.setup.page, self.setup.field, self.setup.summing) = (4, 0, true);
+                        self.setup.note = self.setup.say("ต้องตั้งรหัสจากมือถือก่อน", "Set up the code from your phone first").into();
                         self.full = true;
                         return;
                     }
-                    let disk = self.setup.disks[i].0.clone();
                     // only the password's hash is written down (SHA-512 crypt, a random salt)
                     // the kernel's random bytes, never a salt of zeros (the audit's CRITICAL-01)
                     let mut rnd = [0u8; 16];
-                    if let Err(e) = phai_sys::random::fill(&mut rnd) {
+                    let mut spare = [0u8; 16];
+                    if let Err(e) = phai_sys::random::fill(&mut rnd).and_then(|_| phai_sys::random::fill(&mut spare)) {
                         self.setup.note = format!("อ่านค่าสุ่มของเครื่องไม่ได้ ({e})");
                         self.full = true;
                         return;
                     }
+                    let second = match self.setup.second.answers(spare) {
+                        Ok(lines) => lines,
+                        Err(e) => {
+                            eprintln!("phai-display: {e}");
+                            self.setup.note = self.setup.say("หน่วยความจำไม่พอทำรหัสกู้คืน", "Not enough memory for the recovery codes").into();
+                            self.full = true;
+                            return;
+                        }
+                    };
                     let salt = phai_crypto::shacrypt::salt(&rnd);
                     let hash = phai_crypto::shacrypt::sha512_crypt(self.setup.password.as_bytes(), salt.as_bytes(), None);
                     self.setup.forget_password();
                     let answers = format!(
-                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = {}\ntimezone = {}\nuser = {}\nfull_name = {}\npassword = {hash}\n",
+                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = {}\ntimezone = {}\nuser = {}\nfull_name = {}\npassword = {hash}\n{second}",
                         self.setup.machine,
                         shell::ZONES[self.setup.zone.min(shell::ZONES.len() - 1)].0,
                         self.setup.login,
                         self.setup.full_name.trim()
                     );
-                    let path = "/tmp/phai-answers";
-                    let written = {
-                        use std::io::Write;
-                        use std::os::unix::fs::OpenOptionsExt;
-                        let _ = std::fs::remove_file(path);
-                        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).and_then(|mut f| f.write_all(answers.as_bytes()))
-                    };
-                    if let Err(e) = written {
-                        self.setup.page = 3;
-                        self.setup.error = vec![format!("{path}: {}", phai_sys::words::said(&e.to_string()))];
-                        return;
-                    }
                     // the language and keyboard chosen go with the system: phai-install copies /etc/phai
                     self.settings.language = self.setup.lang;
                     phai_surface::words::set_language(if self.settings.language == 1 { "en" } else { "" });
@@ -5523,44 +6427,66 @@ mod desk {
                     if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
                         eprintln!("phai-display: {SETTINGS_FILE}: {e}");
                     }
-                    let prog = if std::path::Path::new("/usr/local/bin/phai-install").exists() { "/usr/local/bin/phai-install" } else { "phai-install" };
-                    match std::process::Command::new(prog).args(["disk", path]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
-                        Ok(mut child) => {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
-                                let tx = tx.clone();
-                                std::thread::spawn(move || {
-                                    use std::io::BufRead;
-                                    for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-                                        let _ = tx.send(line);
-                                    }
-                                });
-                            }
-                            eprintln!("phai-display: installing to {disk}");
-                            self.setup.page = 1;
-                            self.setup.step = self.setup.say("เริ่มติดตั้ง", "Starting").into();
-                            self.setup.done = 0;
-                            self.setup.total = 0;
-                            self.setup.share = None;
-                            // a second try (after a failed one) starts with no part and nothing doing
-                            (self.setup.part, self.setup.part_name, self.setup.doing) = ((0, 0), String::new(), None);
-                            self.setup.error.clear();
-                            self.setup_run = Some((rx, child));
-                        }
-                        Err(e) => {
-                            self.setup.page = 3;
-                            self.setup.error = vec![format!("{prog}: {}", phai_sys::words::said(&e.to_string()))];
-                        }
-                    }
+                    self.start_install(&disk, &answers);
                 }
             }
             self.full = true;
         }
 
-        /// Typing on the installer's machine card and person page (`setup::key`): each field is
-        /// Studio's text box (the caret, Ctrl+A, Home, End, Delete), keeping what it may hold;
-        /// Tab, the arrows and Enter go between the fields, Enter on the last one installs, Esc
-        /// goes back; on the machine card the arrows step through the zones.
+        /// แก้นาฬิกา on the phone's page: the clock moved to the phone's time, and the machine's own clock with it, so the
+        /// next start has it too.
+        fn setup_clock(&mut self) {
+            clock_right(&mut self.setup);
+            self.full = true;
+        }
+
+        /// The installer started on `disk` with its answers, and its page shown.
+        fn start_install(&mut self, disk: &str, answers: &str) {
+            self.full = true;
+            let path = "/tmp/phai-answers";
+            let written = {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                let _ = std::fs::remove_file(path);
+                std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).and_then(|mut f| f.write_all(answers.as_bytes()))
+            };
+            if let Err(e) = written {
+                self.setup.page = 3;
+                self.setup.error = vec![format!("{path}: {}", phai_sys::words::said(&e.to_string()))];
+                return;
+            }
+            let prog = installer();
+            match std::process::Command::new(prog).args(["disk", path]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+                Ok(mut child) => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                        let tx = tx.clone();
+                        std::thread::spawn(move || {
+                            use std::io::BufRead;
+                            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                                let _ = tx.send(line);
+                            }
+                        });
+                    }
+                    eprintln!("phai-display: installing to {disk}");
+                    self.setup.page = 1;
+                    self.setup.step = self.setup.say("เริ่มติดตั้ง", "Starting").into();
+                    self.setup.done = 0;
+                    self.setup.total = 0;
+                    self.setup.share = None;
+                    // a second try (after a failed one) starts with no part and nothing doing
+                    (self.setup.part, self.setup.part_name, self.setup.doing) = ((0, 0), String::new(), None);
+                    self.setup.error.clear();
+                    self.setup_run = Some((rx, child));
+                }
+                Err(e) => {
+                    self.setup.page = 3;
+                    self.setup.error = vec![format!("{prog}: {}", phai_sys::words::said(&e.to_string()))];
+                }
+            }
+        }
+
+        /// A key on the installer's pages (`setup::key`), and what it pressed done.
         fn person_key(&mut self, press: Option<Press>) {
             let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)).and_then(|w| self.content(w)) else { return };
             let ctl = phai_display::setup::key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, r, &mut self.setup, press, self.kb.shift, self.kb.ctrl);
@@ -5643,7 +6569,7 @@ mod desk {
         fn open_about(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -5663,7 +6589,7 @@ mod desk {
                 self.wins[i].minimized = false;
             } else {
                 let (x, y) = ((self.w() - W) / 2, ((self.h() - H + menubar_h()) / 2).max(menubar_h() + title_h()));
-                self.wins.push(Win { client: ABOUT, toplevel: MACHINE_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: MACHINE_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
             self.raise(key);
             self.set_focus(Some(key));
@@ -5696,6 +6622,184 @@ mod desk {
             self.x_offer();
         }
 
+        /// Something the machine itself has to tell: kept in the bell, and `up` said over the work too, unless ห้ามรบกวน is on.
+        /// (What answers a press of the person's own is a toast alone.)
+        fn tell(&mut self, kind: phai_display::bell::Kind, title: &str, line: &str, up: Option<String>) {
+            self.bell.tell(now_unix(), kind, title, line);
+            self.bell_keep();
+            if let Some(t) = up.filter(|_| !self.bell.quiet) {
+                self.toast(t);
+            }
+            self.full = true;
+        }
+
+        /// What was told is over: its notice goes.
+        fn bell_over(&mut self, kind: phai_display::bell::Kind) {
+            if self.bell.over(&kind) {
+                self.bell_keep();
+                self.full = true;
+            }
+        }
+
+        /// The person's notices written down; not on the CD, whose person is nobody.
+        fn bell_keep(&self) {
+            // told at the login page, before their file is read: written with it (`bell_read`), never over it
+            let Some(a) = self.person.as_ref().filter(|a| !self.live && self.bell_of == Some(a.uid)) else { return };
+            let f = std::path::PathBuf::from(format!("{}/{}", a.home, BELL_FILE));
+            if let Err(e) = self.keep_for_person(&f, self.bell.text().as_bytes()) {
+                eprintln!("phai-display: {}: {e}", f.display());
+            }
+        }
+
+        /// The bell is the person's who is signed in: by the login page (the last one's name is known before they sign in), or by none.
+        fn bell_person(&mut self) {
+            if self.login.is_none() && self.person.as_ref().is_some_and(|a| self.bell_of != Some(a.uid)) {
+                self.bell_read();
+            }
+        }
+
+        /// The notices of the person who has just signed in, with what was told since the machine's start, and none of the last one's.
+        fn bell_read(&mut self) {
+            use std::os::unix::fs::OpenOptionsExt;
+            let was = std::mem::take(&mut self.bell);
+            let early = if self.bell_of.is_none() { was.notices } else { vec![] };
+            self.bell_of = self.person.as_ref().map(|a| a.uid);
+            self.bell_backups = None;
+            self.bell_full = Default::default();
+            self.bell_look = Instant::now() + Duration::from_secs(20);
+            let Some(a) = self.person.as_ref().filter(|_| !self.live) else {
+                self.bell.notices = early;
+                return;
+            };
+            let f = format!("{}/{}", a.home, BELL_FILE);
+            // theirs to change: a pipe in its place must not hold the desktop up, nor a file without end fill it
+            let text = account::as_person(a, || {
+                let f = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(&f)?;
+                if !f.metadata()?.is_file() {
+                    return Err(std::io::Error::other("not a file"));
+                }
+                let mut b = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::Read::take(f, phai_display::bell::FILE_MOST), &mut b)?;
+                Ok(String::from_utf8_lossy(&b).into_owned())
+            });
+            match text {
+                Ok(t) => {
+                    self.bell = phai_display::bell::Bell::parse(&t, now_unix());
+                    eprintln!("phai-display: {} notices kept from before", self.bell.notices.len());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => eprintln!("phai-display: {f}: {e}"),
+            }
+            if !early.is_empty() {
+                for n in early.into_iter().rev() {
+                    self.bell.tell(n.at, n.kind, &n.title, &n.line);
+                }
+                self.bell_keep();
+            }
+        }
+
+        fn bell_toggle(&mut self) {
+            if self.bell.open {
+                self.bell.open = false;
+            } else {
+                self.menu = None;
+                self.ctx = None;
+                self.phai_menu = None;
+                self.quick_open = false;
+                self.update_shown = false;
+                if self.bell.show() {
+                    self.bell_keep();
+                }
+            }
+            self.full = true;
+        }
+
+        /// A press inside the bell's panel.
+        fn bell_press(&mut self, p: phai_display::bell::Press) {
+            use phai_display::bell::{Kind as K, Press};
+            match p {
+                Press::Panel => return,
+                Press::Clear => self.bell.clear(),
+                Press::Quiet => self.bell.quiet = !self.bell.quiet,
+                Press::Go(i) => {
+                    self.bell.open = false;
+                    match self.bell.notices.get(i).map(|n| n.kind.clone()) {
+                        Some(K::Update(_)) => self.update_answer(true),
+                        Some(K::Backup) => {
+                            self.open_server_manager();
+                            if let Some(i) = phai_display::server_manager::PAGES.iter().position(|p| *p == "backup") {
+                                self.server_click(shell::SrvCtl::Page(i));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Press::Later(_) => {
+                    self.update_answer(false);
+                    self.bell.no_update();
+                }
+            }
+            self.bell_keep();
+            self.full = true;
+        }
+
+        /// มีรุ่นใหม่ answered, on its card or in the bell: seen in the software centre, or put off for a week.
+        fn update_answer(&mut self, see: bool) {
+            self.update_shown = false;
+            self.full = true;
+            if see {
+                self.launch(UPDATES);
+            } else if let Some(v) = self.update.as_ref().map(|n| n.version.clone()) {
+                self.bell_over(phai_display::bell::Kind::Update(String::new()));
+                // kept in the person's home by a program of theirs: no card for it for a week
+                match self.command("phai-update").args(["later", &v]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+                    Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
+                    Err(e) => eprintln!("phai-display: phai-update later: {e}"),
+                }
+            }
+        }
+
+        /// The disk and the server's backups looked at, every five minutes while someone is signed in.
+        fn bell_tick(&mut self) {
+            use phai_display::bell::Kind as K;
+            self.bell_person();
+            if self.live || self.person.is_none() || self.login.is_some() || Instant::now() < self.bell_look {
+                return;
+            }
+            self.bell_look = Instant::now() + Duration::from_secs(300);
+            let en = self.english();
+            if let Some((all, free)) = phai_sys::space(std::path::Path::new("/")) {
+                match self.bell_full.look((all, free)) {
+                    Some(true) => {
+                        let left = if free < 1_000_000_000 { format!("{} MB", free / 1_000_000) } else { format!("{:.1} GB", free as f64 / 1e9) };
+                        let (t, l) = if en { ("The disk is nearly full".to_string(), format!("{left} left: remove what is not needed")) } else { ("พื้นที่ใกล้เต็ม".to_string(), format!("เหลือ {left} ลบไฟล์ที่ไม่ใช้ออกบ้าง")) };
+                        self.tell(K::DiskFull, &t, &l, Some(format!("{t}: {l}")));
+                    }
+                    Some(false) => self.bell_over(K::DiskFull),
+                    None => {}
+                }
+            }
+            if shell::server() {
+                let newest = std::fs::read_dir("/var/backups/phai")
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| phai_display::server::backup_listed(&e.file_name().to_string_lossy()))
+                    .filter_map(|e| e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64))
+                    .max();
+                let days = phai_display::bell::backups_stopped(newest, now_unix());
+                match (days, self.bell_backups) {
+                    (Some(d), None) => {
+                        let (t, l) = if en { ("Backups have stopped".to_string(), format!("The newest one is {d} days old")) } else { ("ไม่ได้สำรองข้อมูล".to_string(), format!("ไฟล์สำรองล่าสุดเก่า {d} วันแล้ว")) };
+                        self.tell(K::Backup, &t, &l, Some(format!("{t} {l}")));
+                    }
+                    (None, Some(_)) => self.bell_over(K::Backup),
+                    _ => {}
+                }
+                self.bell_backups = days;
+            }
+        }
+
         fn toast(&mut self, t: String) {
             self.toast = Some((t, Instant::now()));
             self.full = true;
@@ -5719,7 +6823,7 @@ mod desk {
                 };
                 // maximized, a window whose layout stretches fills what every maximized window fills
                 let (cw, ch) = if w.saved.is_some() && stretches(w.toplevel) {
-                    let m = shell::maximized(self.w(), self.h());
+                    let m = self.max_of(self.beyond(w.x));
                     (m.w, m.h)
                 } else {
                     (cw, ch)
@@ -5860,12 +6964,24 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, full: false, full_max: false, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, full: false, full_max: false, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
                         // a program's window: what was started is here, the pointer stops turning
                         self.busy = None;
                     }
                 }
                 let before = self.wins.len();
+                for i in 0..self.wins.len() {
+                    if self.wins[i].client == k && self.wins[i].cmd.is_none() && self.wins[i].placed {
+                        if let shell::Owner::App(a) = self.owner_of(i) {
+                            self.wins[i].cmd = Some(shell::apps()[a].cmd.to_string());
+                        }
+                    }
+                }
+                for i in 0..self.wins.len() {
+                    if self.wins[i].client == k && !tops.iter().any(|(t, _)| *t == self.wins[i].toplevel) {
+                        self.remember_place(i);
+                    }
+                }
                 // a window its program closed shrinks away, as on a Mac
                 let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k && !tops.iter().any(|(t, _)| *t == self.wins[i].toplevel)).collect();
                 for i in going {
@@ -5873,6 +6989,7 @@ mod desk {
                     self.ghost(i, tile);
                 }
                 self.wins.retain(|w| w.client != k || tops.iter().any(|(t, _)| *t == w.toplevel));
+                self.early.retain(|e, _| e.0 != k || tops.iter().any(|(t, _)| *t == e.1));
                 changed |= before != self.wins.len();
                 // place a window when its first picture comes
                 for i in 0..self.wins.len() {
@@ -5882,6 +6999,12 @@ mod desk {
                             let top = menubar_h() + title_h() + 8;
                             let x = ((self.w() - r.w) / 2 + (n - 2) * 28).clamp(8, (self.w() - r.w - 8).max(8));
                             let y = ((self.h() - BOTTOM - r.h + menubar_h()) / 2 + (n - 2) * 24).clamp(top, (self.h() - BOTTOM - r.h - 8).max(top));
+                            // a dialog: over the middle of the window it belongs to
+                            let of = self.over(i).and_then(|p| self.index(p)).filter(|&p| self.wins[p].placed && !self.wins[p].minimized && !self.there(p));
+                            let (x, y) = of.and_then(|p| self.content(&self.wins[p])).map_or((x, y), |(o, _)| {
+                                let (left, down) = (self.w() - r.w - 8, self.h() - BOTTOM - r.h - 8);
+                                ((o.x + (o.w - r.w) / 2).clamp(8, left.max(8)), (o.y + (o.h - r.h) / 2).clamp(top, down.max(top)))
+                            });
                             let key = (k, self.wins[i].toplevel);
                             self.wins[i].x = x;
                             self.wins[i].y = y;
@@ -5891,14 +7014,37 @@ mod desk {
                             // "เล็กและเหมาะสม")
                             let (room_w, room_h) = shell::window_room(self.w(), self.h());
                             if k != ABOUT && (r.w > room_w || r.h > room_h) {
-                                self.wins[i].x = 8;
+                                self.wins[i].x = ((self.w() - r.w) / 2).max(8);
                                 self.wins[i].y = top;
                                 if let Some(c) = self.clients.get_mut(&k) {
                                     let _ = c.configure(key.1, r.w.min(room_w), r.h.min(room_h), &[4]);
                                 }
                             }
-                            self.set_focus(Some(key));
+                            self.open_place(i, r);
+                            // a program's next window opens on the screen of the one it was opened from
+                            let from = self.focus.filter(|f| f.0 == k).and_then(|f| self.index(f));
+                            if from.is_some_and(|f| self.there(f)) {
+                                self.carry(i, self.max_of(false), self.max_of(true), true);
+                            }
+                            self.set_focus(Some(self.asked_by(key)));
+                            let i = self.index(key).unwrap_or(i);
+                            match self.early.remove(&key) {
+                                Some(true) => self.set_full(i, true),
+                                Some(false) if self.wins[i].saved.is_none() => self.toggle_max(i),
+                                _ => {}
+                            }
                             changed = true;
+                        }
+                    }
+                }
+                // the size of those to be remembered, while their pictures are here
+                for w in self.wins.iter().filter(|w| w.client == k && w.placed && w.saved.is_none() && !w.full && w.snap.is_none()) {
+                    if self.kept.contains_key(&(k, w.toplevel)) {
+                        if let (Some((r, _)), Some(e)) = (self.content(w), self.kept.get(&(k, w.toplevel))) {
+                            if e.1 != (r.w, r.h) {
+                                let e = (e.0.clone(), (r.w, r.h));
+                                self.kept.insert((k, w.toplevel), e);
+                            }
                         }
                     }
                 }
@@ -5908,6 +7054,13 @@ mod desk {
                 }
                 let fresh: Vec<u32> = self.clients.get_mut(&k).map(|c| std::mem::take(&mut c.committed)).unwrap_or_default();
                 for s in fresh {
+                    if self.film_came(k, s) || self.changed_inside(k, s) {
+                        continue;
+                    }
+                    match self.wins.iter().position(|w| w.client == k && w.surface == s).filter(|_| self.span.is_some()) {
+                        Some(i) => self.mixed[self.there(i) as usize] = true,
+                        None => self.mixed = [true; 2],
+                    }
                     if let Some(i) = self.wins.iter().position(|w| w.client == k && w.surface == s && w.placed && !w.minimized) {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
                             self.damage = self.damage.union(&shell::outline(r, self.framed(&self.wins[i])).grow(32)).union(&self.wins[i].last);
@@ -5930,8 +7083,55 @@ mod desk {
                 self.set_focus(top);
             }
             if changed {
+                self.order(None);
                 self.full = true;
             }
+        }
+
+        /// Where each surface of the open windows stands now: its window, its place on the screen, the part of it shown.
+        fn places(&self) -> HashMap<(u64, u32), (Key, Rect, Rect)> {
+            let mut out = HashMap::new();
+            for w in self.wins.iter().filter(|w| w.placed && !w.minimized && w.client != ABOUT) {
+                if let Some((r, src)) = self.content(w) {
+                    out.insert((w.client, w.surface), ((w.client, w.toplevel), r, src));
+                    for (s, x, y, uw, uh, _) in self.layers(w) {
+                        out.insert((w.client, s), ((w.client, w.toplevel), Rect::new(x, y, uw as i32, uh as i32), Rect::new(0, 0, uw as i32, uh as i32)));
+                    }
+                }
+            }
+            out
+        }
+
+        /// A commit of program `k`'s surface `s` whose changed rows are known and which stands where it was drawn: only those rows are
+        /// drawn again. False: the caller draws all of it.
+        fn changed_inside(&mut self, k: u64, s: u32) -> bool {
+            let Some(parts) = self.clients.get_mut(&k).and_then(|c| c.parts.remove(&s)) else { return false };
+            let Some(&(win, r, src)) = self.laid.get(&(k, s)) else { return false };
+            let here = self.wins.iter().find(|w| (w.client, w.toplevel) == win && w.placed && !w.minimized).and_then(|w| {
+                if w.surface == s {
+                    self.content(w)
+                } else {
+                    self.layers(w).iter().find(|l| l.0 == s).map(|l| (Rect::new(l.1, l.2, l.3 as i32, l.4 as i32), Rect::new(0, 0, l.3 as i32, l.4 as i32)))
+                }
+            });
+            if here != Some((r, src)) {
+                return false;
+            }
+            let Some(p) = self.clients.get(&k).and_then(|c| c.pictures.get(&s)) else { return false };
+            let (_, uh) = p.units();
+            // a buffer's row is a row of the screen: else a row at the edge is drawn from its neighbours too
+            let exact = uh == p.h && self.canvas.scale == 1.0;
+            let ky = uh as f32 / p.h.max(1) as f32;
+            for part in parts {
+                let (a, b) = ((part.y as f32 * ky).floor() as i32, ((part.y + part.h) as f32 * ky).ceil() as i32);
+                let (a, b) = if exact { (a, b) } else { (a - 1, b + 1) };
+                let on = Rect::new(r.x, r.y - src.y + a, r.w, b - a).intersect(&r);
+                if !on.is_empty() {
+                    self.damage = self.damage.union(&on);
+                    self.inner.push((win, on, if exact { part.solid } else { !p.see_through }));
+                }
+            }
+            true
         }
 
         /// The clipboard between programs: who set it, who reads it (wl_data_device).
@@ -6013,7 +7213,109 @@ mod desk {
             }
         }
 
+        /// Where the person's windows were, read once they are in; told to every program there is.
+        fn places_ready(&mut self) {
+            let who = self.person.as_ref().map(|p| p.uid);
+            if self.places_of != who {
+                self.places_of = who;
+                self.places = who.and_then(|u| std::fs::read_to_string(format!("{PLACES}{u}")).ok()).map(|t| phai_display::places::Places::parse(&t)).unwrap_or_default();
+            }
+        }
+
+        /// A program that comes is told how its first window opens.
+        fn opening(&mut self, c: &mut Client) {
+            self.places_ready();
+            // PHAI_FILMS_DRAWN: for trials, films given as they are where no plane is, drawn by the processor
+            c.films = self.film.plane.is_some() || std::env::var_os("PHAI_FILMS_DRAWN").is_some();
+            // a program's dialogs come by connections of their own (phai-ui: a thread each): the start window of สตูดิโอไผ่
+            // filled the screen as a main window does (the owner, 2026-12-29: "หน้าปูเข้ามาก็เต็มหน้าเลย")
+            if let Some(pid) = c.pid() {
+                let mut its = Vec::new();
+                let _ = std::fs::File::open(format!("/proc/{pid}/environ")).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 64 << 10), &mut its));
+                c.program = phai_display::installed::of_environment(&its);
+                c.open_already = self.clients.values().filter(|o| o.pid() == Some(pid)).flat_map(|o| o.windows.iter().map(|w| w.app_id.clone())).filter(|a| !a.is_empty()).collect();
+            }
+            if !self.bare() && self.login.is_none() {
+                let m = shell::maximized(self.w(), self.h());
+                c.open_large = Some((m.w, m.h));
+                c.open_sizes = std::sync::Arc::new(self.places.sizes((m.w, shell::work_area(self.w(), self.h()).h)));
+            }
+        }
+
+        /// Window `i`, its first picture just come with its content at `r`: put where its program's was when closed, or
+        /// filling the screen when it never was.
+        fn open_place(&mut self, i: usize, r: Rect) {
+            let key = (self.wins[i].client, self.wins[i].toplevel);
+            let app = self.clients.get(&key.0).and_then(|c| c.windows.iter().find(|w| w.toplevel == key.1)).map(|w| w.app_id.clone()).unwrap_or_default();
+            let Some((_, _, large)) = self.clients.get(&key.0).and_then(|c| c.opens(key.1)) else { return };
+            let room = shell::work_area(self.w(), self.h());
+            let was = self.places.get(&app);
+            let (to, states) = if large {
+                let m = shell::maximized(self.w(), self.h());
+                let own = Rect::new(self.wins[i].x, self.wins[i].y, r.w, r.h);
+                let back = was.map(|p| p.at).unwrap_or(if (r.w, r.h) == (m.w, m.h) { phai_display::places::middle(room) } else { own });
+                self.wins[i].saved = Some(phai_display::places::fitted(back, room));
+                (m, &[1u32, 4][..])
+            } else {
+                let Some(p) = was else {
+                    // a tool the first time: at its own size where it was just put, and remembered from here on
+                    self.kept.insert(key, (app, (r.w, r.h)));
+                    return;
+                };
+                (phai_display::places::fitted(p.at, room), &[4u32][..])
+            };
+            (self.wins[i].x, self.wins[i].y) = (to.x, to.y);
+            if (r.w, r.h) != (to.w, to.h) {
+                if let Some(c) = self.clients.get_mut(&key.0) {
+                    let _ = c.configure(key.1, to.w, to.h, states);
+                }
+            }
+            self.kept.insert(key, (app, (to.w, to.h)));
+        }
+
+        /// Window `i` closes: its place kept for the next time.
+        fn remember_place(&mut self, i: usize) {
+            // closed by the person, not by the session's end: its tile stays on the dock
+            if self.login.is_none() && (self.session_started || self.live) {
+                if let Some(cmd) = &self.wins[i].cmd {
+                    shell::stays(cmd);
+                }
+            }
+            let w = &self.wins[i];
+            let Some((app, size)) = self.kept.remove(&(w.client, w.toplevel)) else { return };
+            // a film over the whole screen: as it was before
+            let at = w.saved.or(w.snap.as_ref().map(|s| s.1)).unwrap_or(Rect::new(w.x, w.y, size.0, size.1));
+            // kept for the first screen: the second may not be there the next time
+            let at = if self.there(i) { phai_display::wide::over(at, self.max_of(true), shell::work_area(self.w(), self.h())) } else { at };
+            let place = phai_display::places::Place { large: w.saved.is_some(), at };
+            let full = w.full;
+            if full || self.places_of.is_none() || !self.places.closed(&app, place) {
+                return;
+            }
+            // those running already (all of X's programs are one) hear of it too
+            let m = shell::maximized(self.w(), self.h());
+            let sizes = std::sync::Arc::new(self.places.sizes((m.w, shell::work_area(self.w(), self.h()).h)));
+            for c in self.clients.values_mut() {
+                c.open_sizes = sizes.clone();
+            }
+            let (Some(uid), text) = (self.places_of, self.places.text()) else { return };
+            let to = format!("{PLACES}{uid}");
+            let new = format!("{to}.new");
+            let wrote = std::fs::create_dir_all("/var/lib/phai-display")
+                .and_then(|()| std::fs::write(&new, text))
+                .and_then(|()| std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o600)))
+                .and_then(|()| std::fs::rename(&new, &to));
+            if let Err(e) = wrote {
+                eprintln!("phai-display: where the windows were is not kept: {e}");
+            }
+        }
+
         fn client_gone(&mut self, k: u64) {
+            for i in 0..self.wins.len() {
+                if self.wins[i].client == k {
+                    self.remember_place(i);
+                }
+            }
             if self.x_run.as_ref().is_some_and(|x| x.client == k) {
                 self.x_stop("its Wayland connection closed");
             }
@@ -6026,6 +7328,7 @@ mod desk {
                 self.ghost(i, tile);
             }
             self.wins.retain(|w| w.client != k);
+            self.early.retain(|e, _| e.0 != k);
             if self.pointer_in.is_some_and(|p| p.0 == k) {
                 self.pointer_in = None;
             }
@@ -6038,15 +7341,30 @@ mod desk {
         }
 
         fn ask(&mut self, key: Key, a: Ask) {
+            // before its first picture there is nothing to grow yet: kept till it is placed
+            if !self.index(key).is_some_and(|i| self.wins[i].placed) {
+                match a {
+                    Ask::Fullscreen(true) => drop(self.early.insert(key, true)),
+                    Ask::Maximize(true) => drop(self.early.entry(key).or_insert(false)),
+                    Ask::Fullscreen(false) if self.early.get(&key) == Some(&true) => drop(self.early.remove(&key)),
+                    Ask::Maximize(false) if self.early.get(&key) == Some(&false) => drop(self.early.remove(&key)),
+                    _ => {}
+                }
+            }
             let Some(i) = self.index(key) else { return };
             match a {
                 Ask::Move => {
-                    let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                    // held where it was pressed: the pointer has gone on while the program was asking
+                    let now = (self.ptr.0 as i32, self.ptr.1 as i32);
+                    let inside = |p: &(i32, i32)| self.content(&self.wins[i]).is_some_and(|(r, _)| r.contains(p.0, p.1));
+                    let (x, y) = self.pressed_at.filter(inside).unwrap_or(now);
                     self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y });
                 }
-                Ask::Resize(_) => {
-                    if let Some((r, _)) = self.content(&self.wins[i]) {
-                        self.drag = Some(Drag::Resize { key, x0: self.ptr.0 as i32, y0: self.ptr.1 as i32, w0: r.w, h0: r.h, last: Instant::now() });
+                Ask::Resize(edges) => {
+                    if let Some((r, _)) = self.content(&self.wins[i]).filter(|_| edges != 0) {
+                        self.held = Some(Held { key, edges, right: r.right(), bottom: r.bottom(), until: None });
+                        let (x0, y0) = self.pressed_at.unwrap_or((self.ptr.0 as i32, self.ptr.1 as i32));
+                        self.drag = Some(Drag::Resize { key, edges, x0, y0, w0: r.w, h0: r.h, last: Instant::now() });
                     }
                 }
                 Ask::Maximize(on) => {
@@ -6063,6 +7381,12 @@ mod desk {
         fn told(&self, i: usize, active: bool) -> (i32, i32, Vec<u32>) {
             let w = &self.wins[i];
             let snapped = w.snap.as_ref().and_then(|_| self.content(w)).map(|(r, _)| (r.w, r.h));
+            if self.there(i) && (w.full || w.saved.is_some()) {
+                let r = if w.full { self.whole_of(true) } else { self.max_of(true) };
+                let mut states = vec![if w.full { 2 } else { 1 }];
+                states.extend(active.then_some(4));
+                return (r.w, r.h, states);
+            }
             shell::told((self.w(), self.h()), w.full, w.saved.is_some(), snapped, active)
         }
 
@@ -6102,11 +7426,39 @@ mod desk {
         }
 
         fn raise(&mut self, key: Key) {
-            if let Some(i) = self.index(key) {
-                let w = self.wins.remove(i);
-                self.wins.push(w);
+            if self.index(key).is_some() {
+                self.order(Some(key));
                 self.full = true;
             }
+        }
+
+        /// The window `i` belongs to, when it says one.
+        fn over(&self, i: usize) -> Option<Key> {
+            let w = &self.wins[i];
+            let v = self.clients.get(&w.client)?.windows.iter().find(|v| v.toplevel == w.toplevel)?;
+            (v.parent != 0).then_some((w.client, v.parent))
+        }
+
+        /// Windows in their order, dialogs over what they belong to, `up` with its family in front.
+        fn order(&mut self, up: Option<Key>) {
+            let said: Vec<_> = (0..self.wins.len()).map(|i| ((self.wins[i].client, self.wins[i].toplevel), self.over(i))).collect();
+            let to = phai_display::order::order(&said, up);
+            if to.iter().enumerate().any(|(i, &t)| i != t) {
+                let mut old: Vec<_> = std::mem::take(&mut self.wins).into_iter().map(Some).collect();
+                self.wins = to.into_iter().filter_map(|i| old[i].take()).collect();
+            }
+        }
+
+        /// The dialog in front of a window that has just opened, or the window itself: a question that came before its program is the one answered.
+        fn asked_by(&self, key: Key) -> Key {
+            let mut at = key;
+            for i in 0..self.wins.len() {
+                let w = &self.wins[i];
+                if w.placed && !w.minimized && self.over(i) == Some(at) {
+                    at = (w.client, w.toplevel);
+                }
+            }
+            at
         }
 
         /// A window's picture from the screen, flying from where it is to `to` (its dock tile) or
@@ -6122,28 +7474,35 @@ mod desk {
                 None if self.wins[i].last.w > 0 && self.wins[i].last.h > 0 => self.wins[i].last,
                 None => return,
             };
-            let (pic, w, h) = self.canvas.snapshot(from, shell::FRAME_R);
+            self.film_to_canvas();
+            let (pic, w, h, from) = self.snap_of(from, shell::FRAME_R);
             if w == 0 || h == 0 {
                 return;
             }
-            let from = Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32);
             self.wins[i].shot = Some((pic.clone(), w, h));
-            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false, morph: false });
+            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false, morph: false, whose: None, melt: None });
         }
 
         /// A window's picture as it stands now, before it changes place and size (maximize, restore,
         /// full screen), for [`morph`]; None when nothing is to move.
-        fn shot_now(&self, i: usize) -> Option<(Vec<u32>, usize, usize, Rect)> {
+        fn shot_now(&mut self, i: usize) -> Option<(Vec<u32>, usize, usize, Rect)> {
             if self.login.is_some() || self.wins[i].minimized || !self.wins[i].placed || shell::anim_ms(shell::Anim::Morph) == 0 {
                 return None;
             }
             let (r, _) = self.content(&self.wins[i])?;
             let from = shell::outline(r, self.framed(&self.wins[i]));
-            let (pic, w, h) = self.canvas.snapshot(from, shell::FRAME_R);
+            self.film_to_canvas();
+            // the pointer taken out of the picture (while something else moves, it stays: those are drawn over all)
+            if self.ghosts.is_empty() && !self.drawn_cursor_rect.intersect(&from).is_empty() {
+                self.damage = self.damage.union(&self.drawn_cursor_rect);
+                self.draw_without_pointer();
+                self.full = true;
+            }
+            let (pic, w, h, from) = self.snap_of(from, shell::FRAME_R);
             if w == 0 || h == 0 {
                 return None;
             }
-            Some((pic, w, h, Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32)))
+            Some((pic, w, h, from))
         }
 
         /// The picture `shot` (shot_now, before the change) moves to the window's new place `to` (its
@@ -6151,9 +7510,15 @@ mod desk {
         /// hidden under it until it ends, then its new picture shows at its new size.
         fn morph(&mut self, i: usize, shot: Option<(Vec<u32>, usize, usize, Rect)>, to: Rect) {
             let Some((pic, w, h, from)) = shot else { return };
+            let wanted = (to.w, to.h);
             let to = shell::outline(to, self.framed(&self.wins[i]));
-            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: false, morph: true };
-            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
+            let key = (self.wins[i].client, self.wins[i].toplevel);
+            let was = self.content(&self.wins[i]).map_or(wanted, |(r, _)| (r.w, r.h));
+            // asked again before the last move ended: this one takes its place
+            self.ghosts.retain(|g| g.whose.is_none_or(|(k, ..)| k != key));
+            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: false, morph: true, whose: Some((key, wanted, was)), melt: None };
+            // `animate` shows it once it has its new size; this is for a move that is dropped on the way
+            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64 + shell::MORPH_WAIT_MS + 50));
             self.ghosts.push(g);
         }
 
@@ -6172,8 +7537,8 @@ mod desk {
             let Some((pic, w, h)) = self.wins[i].shot.clone() else { return };
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let o = shell::outline(r, self.framed(&self.wins[i]));
-            let from = Rect::new(o.x.max(0), o.y.max(0), w as i32, h as i32);
-            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false };
+            let from = Rect::new(o.x.max(self.whole_of(self.there(i)).x), o.y.max(0), w as i32, h as i32);
+            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false, whose: None, melt: None };
             self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
             self.ghosts.push(g);
         }
@@ -6188,16 +7553,11 @@ mod desk {
             phai_display::dock::place(&self.dock(), self.w(), self.h(), tile)
         }
 
-        /// The content of the window whose Snap menu is open.
-        fn snap_menu_win(&self) -> Option<Rect> {
-            self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r)
-        }
-
         /// The desktop form's state with the right-click menu open (desktop.phf), if it is.
         fn ctx_live(&self) -> Option<phai_surface::Live> {
             let c = self.ctx.as_ref()?;
             let rows: Vec<(String, &'static str, bool)> = c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect();
-            Some(phai_display::desktop::live(&rows, c.at))
+            Some(phai_display::desktop::live(&rows, (c.at.0 - self.ctx_from().0, c.at.1)))
         }
 
         /// The dock's state (dock.phf): the pinned programs, then the others with windows open.
@@ -6225,45 +7585,50 @@ mod desk {
         fn bounce(&mut self) {
             let dt = self.springs_at.elapsed().as_secs_f32().min(0.05);
             self.springs_at = Instant::now();
-            let on: Vec<String> = if self.login.is_some() {
-                vec![]
+            // what is under the pointer, and the place that is drawn again while it swells (hover.rs)
+            let (w, h) = (self.w(), self.h());
+            let screen = Rect::new(0, 0, w, h);
+            let (on, area): (Vec<String>, Rect) = if self.login.is_some() {
+                (vec![], screen)
             } else if let Some(l) = self.ctx_live() {
                 // the right-click menu (desktop.phf) is over everything: only its rows light
-                phai_display::desktop::hover_keys(&l, self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32)
+                let (dx, w, h) = self.ctx_from();
+                (phai_display::desktop::hover_keys(&l, w, h, self.ptr.0 as i32 - dx, self.ptr.1 as i32), phai_display::desktop::paper(&l, w, h).map_or(screen, |r| Rect::new(r.x + dx, r.y, r.w, r.h).grow(4)))
             } else if self.quick_open && phai_display::quick::panel(self.w(), menubar_h()).contains(self.ptr.0 as i32, self.ptr.1 as i32) {
                 // การตั้งค่าด่วน (quick.phf): its switch, arrow or round key under the pointer lights
-                phai_display::quick::hover_keys(&self.quick_view(), self.w(), menubar_h(), self.ptr.0 as i32, self.ptr.1 as i32)
+                (phai_display::quick::hover_keys(&self.quick_view(), w, menubar_h(), self.ptr.0 as i32, self.ptr.1 as i32), phai_display::quick::panel(w, menubar_h()).grow(4))
+            } else if self.bell.open && self.bell.area(self.w(), self.h(), now_unix()).contains(self.ptr.0 as i32, self.ptr.1 as i32) {
+                // ระฆังแจ้งเตือน (bell.phf): its button or its notice's under the pointer lights
+                let now = now_unix();
+                (self.bell.hover_keys(w, h, now, self.ptr.0 as i32, self.ptr.1 as i32), self.bell.area(w, h, now).grow(4))
             } else if let Some(m) = &self.phai_menu {
                 // the Phai menu (topbar.phf's menu `start`) is over the desktop: only its rows light
-                phai_display::phai_menu::hover_keys(m, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
-            } else if let Some(r) = self.snap_menu_win().filter(|r| snap::area(*r, self.w()).contains(self.ptr.0 as i32, self.ptr.1 as i32)) {
-                // Snap's menu (snap.phf): its tile under the pointer lights
-                snap::hover_keys(r, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
+                (phai_display::phai_menu::hover_keys(m, w, self.ptr.0 as i32, self.ptr.1 as i32), phai_display::phai_menu::covers(m, w))
             } else if let Some(l) = &self.menu {
-                let r = shell::to_surface(phai_display::programs::area(l, self.w(), self.h()));
-                phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
+                let area = phai_display::programs::area(l, w, h);
+                (phai_display::programs_ui::FORM.hover_keys(shell::to_surface(area), l, self.ptr.0 as i32, self.ptr.1 as i32), area.grow(12))
             } else {
                 match self.hit(self.ptr.0 as i32, self.ptr.1 as i32) {
                     // the top bar's titles and tabs light as the form lights them
-                    Hit::Start | Hit::Lang | Hit::Sound | Hit::Drive | Hit::Tab(_) | Hit::Bar => {
+                    Hit::Start | Hit::Lang | Hit::Sound | Hit::Drive | Hit::Bell | Hit::Tab(_) | Hit::Bar => {
                         let area = shell::to_surface(phai_display::topbar::area(self.w()));
-                        phai_display::topbar_ui::FORM.hover_keys(area, &self.bar(), self.ptr.0 as i32, self.ptr.1 as i32)
+                        (phai_display::topbar_ui::FORM.hover_keys(area, &self.bar(), self.ptr.0 as i32, self.ptr.1 as i32), Rect::new(0, 0, w, menubar_h() + 60))
                     }
                     // the dock's tiles swell as the form swells them
                     Hit::DockApp(_) | Hit::DockWin(_) => {
                         let area = shell::to_surface(phai_display::dock::area(self.w(), self.h()));
-                        phai_display::dock_ui::FORM.hover_keys(area, &self.dock(), self.ptr.0 as i32, self.ptr.1 as i32)
+                        (phai_display::dock_ui::FORM.hover_keys(area, &self.dock(), self.ptr.0 as i32, self.ptr.1 as i32), Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200))
                     }
                     // the desktop's icons (desktop.phf) swell as the form swells them
-                    Hit::DeskIcon(_) => phai_display::desktop::icon_hover_keys(&phai_display::desktop::icons(self.live, self.settings.icon_px), self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32),
+                    Hit::DeskIcon(_) => (phai_display::desktop::icon_hover_keys(&phai_display::desktop::icons(self.live, self.settings.icon_px), w, h, self.ptr.0 as i32, self.ptr.1 as i32), Rect::new(0, menubar_h(), 140, h - menubar_h())),
                     // the notice's buttons (notice.phf) light as the form lights them
-                    Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
-                    Hit::Update(_) => self.update_card().map(|n| phai_display::update_card::hover_keys(self.w(), self.notice.is_some(), n, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
-                    Hit::PowerAsk(_) => self.power_ask.as_ref().map(|a| phai_display::power_ask::hover_keys(self.w(), self.h(), a, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
-                    Hit::Secure => self.secure.as_ref().map(|p| phai_display::secure::hover_keys(self.w(), self.h(), p, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
-                    Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
-                    Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
-                    Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
+                    Hit::Notice(_) => (phai_display::notice::hover_keys(w, self.ptr.0 as i32, self.ptr.1 as i32), phai_display::notice::area(w).grow(24)),
+                    Hit::Update(_) => (self.update_card().map(|n| phai_display::update_card::hover_keys(w, self.notice.is_some(), n, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(), phai_display::update_card::area(w, self.notice.is_some()).grow(24)),
+                    Hit::PowerAsk(_) => (self.power_ask.as_ref().map(|a| phai_display::power_ask::hover_keys(w, h, a, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(), screen),
+                    Hit::Secure => (self.secure.as_ref().map(|p| phai_display::secure::hover_keys(w, h, p, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(), screen),
+                    Hit::Win(i, Part::Close) => (vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))], self.content(&self.wins[i]).map_or(screen, |(r, _)| Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()))),
+                    Hit::Win(i, Part::Maximize) => (vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))], self.content(&self.wins[i]).map_or(screen, |(r, _)| Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()))),
+                    Hit::Win(i, Part::Minimize) => (vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))], self.content(&self.wins[i]).map_or(screen, |(r, _)| Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()))),
                     Hit::Win(i, Part::Content) if self.wins[i].client == ABOUT => {
                         // a button or a row of Phai's own windows
                         let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
@@ -6282,9 +7647,9 @@ mod desk {
                         if let (Some((r, _)), SERVER_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::server_manager_ui::FORM.hover_keys(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y));
                         }
-                        keys
+                        (keys, self.content(&self.wins[i]).map_or(screen, |(r, _)| r.grow(8)))
                     }
-                    _ => vec![],
+                    _ => (vec![], screen),
                 }
             };
             // the server manager's pill follows the page; a toast drops in when it appears
@@ -6298,45 +7663,35 @@ mod desk {
                 None => self.toast_seen = None,
                 _ => {}
             }
-            for k in &on {
-                self.springs.aim(k, 1.0);
+            if let Some(r) = self.hover.step(&mut self.springs, on, area, dt, screen) {
+                self.damage = self.damage.union(&r);
             }
-            self.springs.rest_all_but(&on);
-            if self.springs.step(dt) || !on.is_empty() {
-                // the dock and the desktop icons' column, every window's lights, Phai's own
-                // windows (their buttons), the toast
-                let (w, h) = (self.w(), self.h());
-                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, menubar_h(), 140, h - menubar_h())).union(&Rect::new(0, 0, w, menubar_h() + 60));
-                if let Some(l) = &self.menu {
-                    d = d.union(&phai_display::programs::area(l, w, h).grow(12));
+        }
+
+        /// The words of an icon the pointer rests on (tips.rs): the top bar's titles, a window's lights.
+        fn tip_tick(&mut self) {
+            let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            let busy = self.login.is_some() || self.menu.is_some() || self.ctx.is_some() || self.phai_menu.is_some() || self.quick_open || self.bell.open || self.switcher.is_some() || self.drag.is_some() || self.power_ask.is_some() || self.secure.is_some();
+            let on = if busy {
+                None
+            } else {
+                match self.hit(x, y) {
+                    Hit::Start | Hit::Lang | Hit::Sound | Hit::Drive | Hit::Bell => phai_display::topbar::hit(&self.bar(), self.w(), x, y),
+                    Hit::Win(i, p @ (Part::Close | Part::Maximize | Part::Minimize)) => self.content(&self.wins[i]).map(|(r, _)| match p {
+                        Part::Close => ("close".to_string(), shell::button(r, 0)),
+                        Part::Maximize if self.wins[i].saved.is_some() => ("restore".to_string(), shell::button(r, 1)),
+                        Part::Maximize => ("maximize".to_string(), shell::button(r, 1)),
+                        _ => ("minimize".to_string(), shell::button(r, 2)),
+                    }),
+                    _ => None,
                 }
-                if let Some(r) = self.ctx_live().and_then(|l| phai_display::desktop::paper(&l, w, h)) {
-                    d = d.union(&r.grow(4));
+            };
+            let on = on.and_then(|(name, r)| Some((phai_display::tips::words(&name, self.english())?, r)));
+            let was = self.tip.now();
+            if self.tip.step(on, self.pressed_at.is_some(), Instant::now()) {
+                if let Some((_, near)) = was.or(self.tip.now()) {
+                    self.damage = self.damage.union(&shell::tip_area(near, self.whole_of(self.beyond(near.x))));
                 }
-                if let Some(r) = self.snap_menu_win() {
-                    d = d.union(&snap::area(r, w).grow(4));
-                }
-                if self.quick_open {
-                    d = d.union(&phai_display::quick::panel(w, menubar_h()).grow(4));
-                }
-                if let Some(m) = &self.phai_menu {
-                    d = d.union(&phai_display::phai_menu::covers(m, w));
-                }
-                if self.notice.is_some() {
-                    d = d.union(&phai_display::notice::area(w).grow(24));
-                }
-                if self.update_card().is_some() {
-                    d = d.union(&phai_display::update_card::area(w, self.notice.is_some()).grow(24));
-                }
-                for i in self.shown() {
-                    if let Some((r, _)) = self.content(&self.wins[i]) {
-                        d = d.union(&Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()));
-                        if self.wins[i].client == ABOUT {
-                            d = d.union(&r.grow(8));
-                        }
-                    }
-                }
-                self.damage = d;
             }
         }
 
@@ -6347,8 +7702,21 @@ mod desk {
             let ms = (self.dock_at.elapsed().as_millis() as u64).min(100);
             self.dock_at = Instant::now();
             let (h, y) = (self.h(), self.ptr.1 as i32);
-            let front = self.focus.and_then(|k| self.index(k)).filter(|&i| !self.wins[i].minimized && self.wins[i].placed);
-            let maximized = self.login.is_none() && front.is_some_and(|i| self.wins[i].saved.is_some() || self.wins[i].full);
+            // of the windows on this screen: the bar and the dock are its alone
+            let front = match self.span {
+                None => self.focus.and_then(|k| self.index(k)).filter(|&i| !self.wins[i].minimized && self.wins[i].placed),
+                Some(_) => (0..self.wins.len()).rev().find(|&i| !self.wins[i].minimized && self.wins[i].placed && !self.there(i)),
+            };
+            let y = if self.beyond(self.ptr.0 as i32) { h / 2 } else { y };
+            // a dialog of a maximized program is in front of it, not in its place
+            let large = |i: usize| self.wins[i].saved.is_some() || self.wins[i].full;
+            let dialog = |i: usize| {
+                let w = &self.wins[i];
+                let child = self.clients.get(&w.client).is_some_and(|c| c.windows.iter().any(|v| v.toplevel == w.toplevel && v.child));
+                child && (0..self.wins.len()).any(|j| self.wins[j].client == w.client && !self.wins[j].minimized && large(j))
+            };
+            let maximized = self.login.is_none() && front.is_some_and(|i| large(i) || dialog(i));
+            let full = self.full_front();
             let top = phai_display::dock::area(self.w(), h).y - 8;
             let seen = phai_display::dock::Seen {
                 maximized,
@@ -6361,13 +7729,35 @@ mod desk {
                 phai_display::dock::set_dropped(self.dock_hide.offset());
                 self.full = true;
             }
+            // the top bar the same way, at the top edge; a film over the whole screen has none to bring, and the corner of
+            // the window's lights calls none: they would slide away from under the pointer that came to press them
+            let lights = front.is_some_and(|i| self.wins[i].saved.is_some()) && shell::by_lights(self.w(), self.ptr.0 as i32);
+            let seen = phai_display::dock::Seen {
+                maximized,
+                at_edge: !full && !lights && y < phai_display::dock::EDGE_BAND,
+                on_dock: !full && self.bar_hide.hidden < 1.0 && y < menubar_h() + 8,
+                dragging: false,
+                asked: !full && (self.menu.is_some() || self.phai_menu.is_some() || self.quick_open || self.bell.open || self.switcher.is_some()),
+            };
+            if self.bar_hide.step(ms, self.settings.dock_hide, seen, shell::anim_ms(shell::Anim::DockSlide)) {
+                phai_display::topbar::set_up(self.bar_hide.offset_of(menubar_h()));
+                self.full = true;
+            }
+            if self.settings.dock_hide {
+                let at = phai_display::topbar::pushed(shell::maximized(self.w(), h).y, phai_display::topbar::up());
+                let split = self.span.map_or(i32::MAX, |s| s.x);
+                for w in self.wins.iter_mut().filter(|w| w.saved.is_some() && !w.full && w.y != at && w.x < split) {
+                    w.y = at;
+                    self.full = true;
+                }
+            }
         }
 
         /// The maximized windows told their place again (the dock's setting changed it).
         fn remaximize(&mut self) {
             let m = shell::maximized(self.w(), self.h());
             for i in 0..self.wins.len() {
-                if self.wins[i].saved.is_none() || self.wins[i].full {
+                if self.wins[i].saved.is_none() || self.wins[i].full || self.there(i) {
                     continue;
                 }
                 (self.wins[i].x, self.wins[i].y) = (m.x, m.y);
@@ -6391,8 +7781,28 @@ mod desk {
             for g in &self.ghosts {
                 area = area.union(&g.area());
             }
+            // a move that arrived melts into the window once the program has drawn it at its new size, never into its old
+            // picture (the owner, 2026-12-28: "ภาพมันจะ refresh แล้ว set ใหม่ กระพริบแป๊บนึง")
+            for k in 0..self.ghosts.len() {
+                let g = &self.ghosts[k];
+                let Some((key, wanted, was)) = g.whose.filter(|_| g.melt.is_none()) else { continue };
+                let Some(over) = g.start.elapsed().as_millis().checked_sub(g.ms()) else { continue };
+                let i = self.index(key);
+                let now = i.and_then(|i| self.content(&self.wins[i])).map(|(r, _)| (r.w, r.h));
+                if shell::morph_arrived(now, was, wanted, over as u64) {
+                    self.ghosts[k].melt = Some(Instant::now());
+                    if let Some(i) = i {
+                        self.wins[i].hidden_until = None;
+                    }
+                    self.full = true;
+                }
+            }
             let before = self.ghosts.len();
-            self.ghosts.retain(|g| g.start.elapsed().as_millis() < g.ms() + 20);
+            self.ghosts.retain(|g| match (g.whose, g.melt) {
+                (Some(_), None) => true,
+                (_, Some(m)) => m.elapsed().as_millis() < u128::from(shell::MELT_MS),
+                _ => g.start.elapsed().as_millis() < g.ms() + 20,
+            });
             if self.ghosts.len() != before {
                 // a window that came out shows now
                 self.full = true;
@@ -6454,31 +7864,35 @@ mod desk {
                 return;
             }
             let shot = self.shot_now(i);
+            let there = self.there(i);
+            let whole = self.whole_of(there);
             if on {
                 let Some((r, _)) = self.content(&self.wins[i]) else { return };
                 self.wins[i].full_max = self.wins[i].saved.is_some();
                 if self.wins[i].saved.is_none() {
-                    // a snapped one comes back to its own size, as from maximize
-                    self.wins[i].saved = Some(self.wins[i].snap.take().map(|(_, b)| b).unwrap_or(r));
+                    self.wins[i].zone = self.wins[i].snap.take();
+                    self.wins[i].saved = Some(self.wins[i].zone.map(|(_, b)| b).unwrap_or(r));
                 }
                 self.wins[i].full = true;
-                (self.wins[i].x, self.wins[i].y) = (0, 0);
-                let (sw, sh) = (self.w(), self.h());
+                (self.wins[i].x, self.wins[i].y) = (whole.x, whole.y);
+                let (sw, sh) = (whole.w, whole.h);
+                // a maximized one is told it still is: it asks for nothing else as it comes back
+                let large = self.wins[i].full_max;
                 if let Some(c) = self.clients.get_mut(&key.0) {
-                    let _ = c.configure(key.1, sw, sh, &[2, 4]);
+                    let _ = c.configure(key.1, sw, sh, if large { &[1, 2, 4] } else { &[2, 4] });
                 }
-                self.morph(i, shot, Rect::new(0, 0, sw, sh));
+                self.morph(i, shot, whole);
                 self.wins[i].minimized = false;
                 self.raise(key);
                 self.set_focus(Some(key));
             } else {
                 self.wins[i].full = false;
                 let (cw, ch, states) = if self.wins[i].full_max {
-                    let m = shell::maximized(self.w(), self.h());
+                    let m = self.max_of(there);
                     (self.wins[i].x, self.wins[i].y) = (m.x, m.y);
                     (m.w, m.h, vec![1u32, 4])
                 } else {
-                    let s = self.wins[i].saved.take().unwrap_or_else(|| shell::maximized(self.w(), self.h()));
+                    let s = self.back_to(i).unwrap_or_else(|| self.max_of(there));
                     (self.wins[i].x, self.wins[i].y) = (s.x, s.y);
                     (s.w, s.h, vec![4u32])
                 };
@@ -6495,7 +7909,18 @@ mod desk {
 
         /// The window in front is full screen (the menu bar and the dock stand aside for it).
         fn full_front(&self) -> bool {
-            self.wins.iter().rev().find(|w| !w.minimized && w.placed).is_some_and(|w| w.full)
+            (0..self.wins.len()).rev().find(|&i| !self.wins[i].minimized && self.wins[i].placed && !self.there(i)).is_some_and(|i| self.wins[i].full)
+        }
+
+        /// Where window `i` goes back to from maximized or full screen: the zone it was in, or its own place (the owner,
+        /// 2026-12-28: "อยากให้คืน state เก่า").
+        fn back_to(&mut self, i: usize) -> Option<Rect> {
+            let there = self.there(i);
+            let win = &mut self.wins[i];
+            let own = win.saved.take()?;
+            win.snap = win.zone.take();
+            let zone = win.snap.map(|(z, _)| z);
+            Some(zone.map_or(own, |z| self.zone_of(there, z)))
         }
 
         fn toggle_max(&mut self, i: usize) {
@@ -6512,19 +7937,23 @@ mod desk {
             if key.0 == ABOUT && !stretches(key.1) {
                 return;
             }
+            // nor does a dialog, which says it has one size
+            if self.clients.get(&key.0).is_some_and(|c| c.one_size(key.1)) {
+                return;
+            }
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let shot = self.shot_now(i);
-            let (cw, ch, states) = match self.wins[i].saved.take() {
+            let there = self.there(i);
+            let (cw, ch, states) = match self.back_to(i) {
                 Some(s) => {
                     self.wins[i].x = s.x;
                     self.wins[i].y = s.y;
                     (s.w, s.h, vec![4u32])
                 }
                 None => {
-                    // a snapped window maximized comes back to its own size, not its zone's
-                    let r = self.wins[i].snap.take().map(|(_, b)| b).unwrap_or(r);
-                    self.wins[i].saved = Some(r);
-                    let m = shell::maximized(self.w(), self.h());
+                    self.wins[i].zone = self.wins[i].snap.take();
+                    self.wins[i].saved = Some(self.wins[i].zone.map(|(_, b)| b).unwrap_or(r));
+                    let m = self.max_of(there);
                     self.wins[i].x = m.x;
                     self.wins[i].y = m.y;
                     (m.w, m.h, vec![1u32, 4])
@@ -6605,7 +8034,11 @@ mod desk {
             let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
             match win {
                 Some(x) if !x.title.is_empty() => x.title.clone(),
-                Some(x) if !x.app_id.is_empty() => x.app_id.clone(),
+                // a dialog that says no name: its program's, never the name its windows are known by
+                Some(x) if !x.app_id.is_empty() => match self.owner_of(i) {
+                    shell::Owner::App(a) => shell::apps()[a].full(),
+                    _ => x.app_id.clone(),
+                },
                 _ => "โปรแกรม".into(),
             }
         }
@@ -6671,6 +8104,7 @@ mod desk {
             }
             self.menu = None;
             self.quick_open = false;
+            self.bell.open = false;
             self.ctx = Some(Ctx { at, rows });
             self.full = true;
         }
@@ -6718,7 +8152,7 @@ mod desk {
                 let pic = if w.client == ABOUT {
                     match self.content(w) {
                         Some((r, _)) if shown.contains(&i) => {
-                            let (px, pw, ph) = self.canvas.snapshot(shell::outline(r, true), 0.0);
+                            let (px, pw, ph, _) = self.snap_of(shell::outline(r, true), 0.0);
                             switcher::picture(&px, pw, ph, scale)
                         }
                         _ => None,
@@ -6742,12 +8176,14 @@ mod desk {
             self.menu = None;
             self.ctx = None;
             self.quick_open = false;
+            self.bell.open = false;
             self.full = true;
         }
 
-        /// Whether a window can be put in a zone: a program's, or Phai's own that stretch.
+        /// Whether a window can be put in a zone: a program's (but a dialog, of one size), or Phai's own that stretch.
         fn snappable(&self, i: usize) -> bool {
-            self.wins[i].client != ABOUT || stretches(self.wins[i].toplevel)
+            let w = &self.wins[i];
+            if w.client == ABOUT { stretches(w.toplevel) } else { !self.clients.get(&w.client).is_some_and(|c| c.one_size(w.toplevel)) }
         }
 
         /// A window put in a zone; the whole area is maximizing.
@@ -6762,11 +8198,14 @@ mod desk {
                 return;
             }
             let Some((now, _)) = self.content(&self.wins[i]) else { return };
-            if self.wins[i].saved.is_some() {
+            let there = self.there(i);
+            // its own size, not the whole screen's it may have now
+            let own = self.wins[i].saved;
+            if own.is_some() {
                 self.toggle_max(i);
             }
-            let before = self.wins[i].snap.map(|s| s.1).unwrap_or(now);
-            let r = shell::zone_rect(self.w(), self.h(), z);
+            let before = self.wins[i].snap.map(|s| s.1).or(own).unwrap_or(now);
+            let r = self.zone_of(there, z);
             let key = (self.wins[i].client, self.wins[i].toplevel);
             self.wins[i].snap = Some((z, before));
             self.wins[i].x = r.x;
@@ -6838,6 +8277,7 @@ mod desk {
                     MACHINE_WIN => "phai-machine",
                     // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
                     SUDO_WIN if self.sudo_host.is_some() => "server-manager",
+                    SUDO_WIN if self.sudo_remove.is_some() => "settings",
                     SUDO_WIN => {
                         // the program that will run (phai-font-manager --for-all FILE is ฟอนต์'s)
                         let asked = self.sudo_then.first().map(String::as_str).unwrap_or("");
@@ -6908,12 +8348,14 @@ mod desk {
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
+                unread: self.bell.unread(),
+                bell_open: self.bell.open,
             })
         }
 
         /// What on the top bar is at (x, y), if the bar is there.
         fn bar_hit(&self, x: i32, y: i32) -> Option<Hit> {
-            if y < 0 || y >= menubar_h() {
+            if y < 0 || y >= menubar_h() - phai_display::topbar::up() {
                 return None;
             }
             let hit = phai_display::topbar::hit(&self.bar(), self.w(), x, y);
@@ -6923,6 +8365,7 @@ mod desk {
                 // the battery and the sound both open การตั้งค่าด่วน; the wheel over either changes the volume
                 Some("sound" | "battery") => Hit::Sound,
                 Some("drive") => Hit::Drive,
+                Some("bell") => Hit::Bell,
                 Some(n) => phai_display::topbar::tab_of(n).map_or(Hit::Bar, Hit::Tab),
                 None => Hit::Bar,
             })
@@ -6943,6 +8386,21 @@ mod desk {
             self.full = true;
         }
 
+        /// Whether window `i` may be made larger or smaller by its edges: not while it fills the screen, nor Phai's own of
+        /// one size, nor a program's that says it has only one.
+        fn sizable(&self, i: usize) -> bool {
+            let w = &self.wins[i];
+            w.client != ABOUT && w.saved.is_none() && !w.full && !self.clients.get(&w.client).is_some_and(|c| c.one_size(w.toplevel))
+        }
+
+        /// The window at (x, y), and which part of it.
+        fn window_hit(&self, x: i32, y: i32) -> Option<Hit> {
+            self.shown().iter().rev().find_map(|&i| {
+                let (r, _) = self.content(&self.wins[i])?;
+                shell::part_of(r, self.framed(&self.wins[i]), self.sizable(i), x, y).map(|p| Hit::Win(i, p))
+            })
+        }
+
         fn hit(&self, x: i32, y: i32) -> Hit {
             // installing from the CD: only the windows (the installer) and the language button
             if self.bare() {
@@ -6951,7 +8409,7 @@ mod desk {
                 }
                 for &i in self.shown().iter().rev() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
-                        if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), x, y) {
+                        if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), false, x, y) {
                             // the installer is locked: its page alone (no lights, title or grip)
                             if self.locked(i) {
                                 return shell::locked_part(p).map_or(Hit::Desktop, |p| Hit::Win(i, p));
@@ -6982,6 +8440,10 @@ mod desk {
                         })
                     }
                 }
+            }
+            // the second screen: windows and the desktop alone
+            if self.beyond(x) {
+                return self.window_hit(x, y).unwrap_or(Hit::Desktop);
             }
             if let Some(l) = &self.menu {
                 match phai_display::programs::hit(l, self.w(), self.h(), x, y) {
@@ -7020,12 +8482,8 @@ mod desk {
                 None if !full && phai_display::dock::bar(&dock, self.w(), self.h()).contains(x, y) => return Hit::Dock,
                 None => {}
             }
-            for &i in self.shown().iter().rev() {
-                if let Some((r, _)) = self.content(&self.wins[i]) {
-                    if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), x, y) {
-                        return Hit::Win(i, p);
-                    }
-                }
+            if let Some(h) = self.window_hit(x, y) {
+                return h;
             }
             // the desktop's icons (desktop.phf; hidden while shell::DESK_ICONS_SHOWN says so)
             let icons = phai_display::desktop::icons(self.live, self.settings.icon_px);
@@ -7060,20 +8518,67 @@ mod desk {
                 return;
             }
             self.touched();
+            // a laptop's keys for the light: on the login page and the lock too, or a screen left dark stays so
+            if e.kind == EV_KEY && [phai_input::events::KEY_BRIGHTNESSDOWN, phai_input::events::KEY_BRIGHTNESSUP].contains(&e.code) {
+                #[cfg(target_os = "linux")]
+                if let Some(v) = phai_display::quick::machine::backlight().and_then(|now| phai_display::quick::light_key(e.code, e.value, now)) {
+                    self.quick_hw.0 = Some(v);
+                    self.quick_bar(0, v);
+                }
+                return;
+            }
+            // every radio off, or those that were on again: what there is asked first, as it may never have been
+            if e.kind == EV_KEY && e.code == phai_input::events::KEY_RFKILL {
+                if e.value == 1 && self.login.is_none() && self.person.is_some() {
+                    self.airplane_asked = true;
+                    self.wifi_ask(WifiJob::Look);
+                }
+                return;
+            }
+            // what plays, whatever window is in front and on the lock screen too; not the window's as well, or a browser plays and stops at once
+            if e.kind == EV_KEY && phai_display::media_keys::of(e.code).is_some() {
+                if e.value == 1 && self.person.is_some() {
+                    self.media_key(e.code as u8);
+                }
+                return;
+            }
+            if kind == Kind::HotKeys {
+                if e.kind == EV_KEY && e.value == 1 && e.code == phai_input::events::KEY_SWITCHVIDEOMODE && self.login.is_none() {
+                    self.second_key();
+                }
+                return;
+            }
+            // the keyboard's own sound keys, whatever window is in front and on the lock screen too; nobody signed in has no sound yet
+            if e.kind == EV_KEY && phai_display::sound::is_key(e.code) {
+                match self.volume.filter(|_| self.person.is_some()) {
+                    Some(now) => {
+                        if let Some(ask) = phai_display::sound::key(e.code, e.value, now) {
+                            self.sound(ask);
+                        }
+                    }
+                    None if self.person.is_some() && std::path::Path::new("/usr/bin/wpctl").exists() => {
+                        self.sound_keys.keep(e.code, e.value, Instant::now());
+                        if self.volume_rx.is_none() {
+                            self.sound(Default::default());
+                        }
+                    }
+                    None => {}
+                }
+                return;
+            }
             let (w, h) = (self.w() as f64, self.h() as f64);
             match (e.kind, kind) {
                 (EV_REL, _) => match e.code {
                     // the mouse moves as far on the glass at every scale
-                    REL_X => self.ptr.0 = (self.ptr.0 + e.value as f64 / self.canvas.scale as f64).clamp(0.0, w - 1.0),
-                    REL_Y => self.ptr.1 = (self.ptr.1 + e.value as f64 / self.canvas.scale as f64).clamp(0.0, h - 1.0),
+                    REL_X => self.point_by(e.value as f64, 0.0),
+                    REL_Y => self.point_by(0.0, e.value as f64),
                     REL_WHEEL => self.wheel(-(e.value as f64) * 15.0),
                     _ => {}
                 },
                 (EV_ABS, Kind::Absolute { x, y }) => {
-                    let scale = |v: i32, r: (i32, i32), n: f64| ((v - r.0) as f64 / (r.1 - r.0).max(1) as f64 * (n - 1.0)).clamp(0.0, n - 1.0);
                     match e.code {
-                        ABS_X => self.ptr.0 = scale(e.value, x, w),
-                        ABS_Y => self.ptr.1 = scale(e.value, y, h),
+                        ABS_X => self.ptr.0 = on_axis(e.value, x, w),
+                        ABS_Y => self.ptr.1 = on_axis(e.value, y, h),
                         _ => {}
                     }
                 }
@@ -7093,12 +8598,10 @@ mod desk {
         fn pad(&mut self, acts: Vec<phai_input::touchpad::Act>) {
             self.touched();
             use phai_input::touchpad::Act;
-            let (w, h) = (self.w() as f64, self.h() as f64);
             for a in acts {
                 match a {
                     Act::Move(dx, dy) => {
-                        self.ptr.0 = (self.ptr.0 + dx / self.canvas.scale as f64).clamp(0.0, w - 1.0);
-                        self.ptr.1 = (self.ptr.1 + dy / self.canvas.scale as f64).clamp(0.0, h - 1.0);
+                        self.point_by(dx, dy);
                         self.moved();
                     }
                     // by the mouse's own path: ให้ช่างเข้าดูแล's card and the helper's bar take a press first (on the
@@ -7142,7 +8645,7 @@ mod desk {
             // where, on the dock as it stood (the tile still in its place)
             let Some((before, at)) = phai_display::dock::drop_at(&self.dock_at_rest(), self.w(), self.h(), x, cmd, open) else { return };
             let cmds = |v: &[usize]| v.iter().map(|&i| shell::apps()[i].cmd.to_string()).collect::<Vec<_>>();
-            let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), cmd, before, at);
+            let (p, k) = shell::dropped(&cmds(&pins), &shell::kept_cmds(), cmd, before, if before { at } else { shell::kept_place(at) });
             eprintln!("dock: {cmd} let go at x {x}: {} {at}; main {p:?}, after the line {k:?}", if before { "before the line" } else { "after it" });
             shell::set_pins(Some(p));
             shell::set_kept(k);
@@ -7164,6 +8667,9 @@ mod desk {
 
         fn moved(&mut self) {
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            if let Some(m) = self.mouse.as_mut() {
+                m.moved((x, y));
+            }
             if (x, y) != self.drawn_ptr {
                 // where it was and where it is, the cursor drawn last as large as it was
                 let r = self.drawn_cursor_rect;
@@ -7173,28 +8679,6 @@ mod desk {
             if self.login.is_some() {
                 // the pointer moves on the login page, and no window under it hears of it
                 return;
-            }
-            // resting on a window's green light: its menu of layouts after 500 ms (dock_tick-like in tick)
-            match self.hit(x, y) {
-                Hit::Win(i, Part::Maximize) if self.drag.is_none() && self.snappable(i) => {
-                    let k = (self.wins[i].client, self.wins[i].toplevel);
-                    if self.light_since.is_none_or(|(lk, _)| lk != k) {
-                        self.light_since = Some((k, Instant::now()));
-                    }
-                }
-                _ => {
-                    self.light_since = None;
-                    // the menu stays while the pointer is on it
-                    if let Some(k) = self.snap_menu {
-                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| snap::area(r, self.w()).grow(12).contains(x, y));
-                        if !keep {
-                            self.snap_menu = None;
-                            self.full = true;
-                        } else {
-                            self.full = true;
-                        }
-                    }
-                }
             }
             // the lock screen's power menu: the row under the pointer lit
             let (sw, sh) = (self.w(), self.h());
@@ -7217,11 +8701,11 @@ mod desk {
                 self.full = true;
                 return;
             }
-            // a dock tile held and dragged: past 6 pixels it moves, the others making room (ไผ่ stays)
+            // a dock tile held and dragged (`dock::carried`): it moves, the others making room (ไผ่ stays)
             // carried along the dock (the owner, 2026-12-14: "เหมือน freeze ตอนหยิบ ให้เห็น ว่าหยิบออกมา แล้ววาง"):
             // the dock stands still, the tile's icon follows the pointer, and where it goes is decided when let go
             if let Some((tile, Some(cmd), from, moving)) = self.dock_held.clone() {
-                let moving = moving || (cmd != "programs" && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
+                let moving = moving || (cmd != "programs" && phai_display::dock::carried(x - from.0, y - from.1, self.down_since.elapsed().as_millis() as u64));
                 if moving {
                     self.dock_held = Some((tile, Some(cmd), from, true));
                     self.full = true;
@@ -7236,30 +8720,50 @@ mod desk {
             match self.drag {
                 Some(Drag::Move { key, mut dx, dy }) => {
                     if let Some(i) = self.index(key) {
+                        // out of the whole screen: a finger that slips a little as it presses is no drag
+                        if self.wins[i].saved.is_some() && !self.wins[i].full {
+                            if self.pressed_at.is_some_and(|p| (p.0 - x).abs().max((p.1 - y).abs()) < 8) {
+                                return;
+                            }
+                            if let Some(own) = self.wins[i].saved.take() {
+                                self.wins[i].zone = None;
+                                let _ = self.clients.get_mut(&key.0).map(|c| c.configure(key.1, own.w, own.h, &[4]));
+                                // the title bar under the pointer, as far along it as it was
+                                dx = (dx * own.w / self.whole_of(self.beyond(self.pressed_at.map_or(x, |p| p.0))).w.max(1)).min(own.w - 60).max(40);
+                                self.drag = Some(Drag::Move { key, dx, dy });
+                            }
+                        }
                         // out of its zone: back to its own size, the title bar under the pointer
                         if let Some(w) = self.unsnap(i) {
                             dx = dx.min(w - 60).max(40);
                             self.drag = Some(Drag::Move { key, dx, dy });
                         }
                         self.wins[i].x = x - dx;
-                        self.wins[i].y = (y - dy).max(menubar_h() + title_h());
+                        // under the menu bar, where there is one
+                        let there = self.beyond(x);
+                        self.wins[i].y = (y - dy).max(if there { title_h() } else { menubar_h() + title_h() });
                         self.wins[i].saved = None;
                         // at an edge: where it would go, shown
-                        let hint = if self.snappable(i) { shell::edge_zone(x, y, self.w(), self.h()) } else { None };
-                        if hint != self.snap_hint {
-                            self.snap_hint = hint;
-                        }
+                        let edge = || match self.span {
+                            Some(s) => phai_display::wide::edge_zone(x, y, (self.w(), self.h()), s),
+                            None => shell::edge_zone(x, y, self.w(), self.h()),
+                        };
+                        let hint = if self.snappable(i) { edge() } else { None };
+                        (self.snap_hint, self.snap_there) = (hint, there);
                         self.full = true;
                     }
                     return;
                 }
-                Some(Drag::Resize { key, x0, y0, w0, h0, last }) => {
+                Some(Drag::Resize { key, edges, x0, y0, w0, h0, last }) => {
                     if last.elapsed().as_millis() >= 40 {
-                        let (nw, nh) = ((w0 + x - x0).max(160), (h0 + y - y0).max(100));
+                        // the title never goes under the menu bar
+                        let top = self.max_of(self.index(key).is_some_and(|i| self.there(i))).y;
+                        let up = self.held.as_ref().filter(|h| h.key == key && edges & 1 != 0).map_or(i32::MIN, |h| (top - (h.bottom - h0)).min(0));
+                        let (nw, nh) = shell::pulled(edges, (w0, h0), (x - x0, (y - y0).max(up)));
                         if let Some(c) = self.clients.get_mut(&key.0) {
                             let _ = c.configure(key.1, nw, nh, &[3, 4]);
                         }
-                        self.drag = Some(Drag::Resize { key, x0, y0, w0, h0, last: Instant::now() });
+                        self.drag = Some(Drag::Resize { key, edges, x0, y0, w0, h0, last: Instant::now() });
                     }
                     return;
                 }
@@ -7305,15 +8809,30 @@ mod desk {
         /// Asks `wpctl` (as the person, in their session) to do `args`, then reads the volume again.
         /// In a thread of its own: the screen never waits on the sound. A wpctl that hangs (PipeWire
         /// starting or stopping) froze the whole desktop when it was asked here (2026-12-03); each
-        /// one now has 2 s, then it is killed. One question at a time; a change asked meanwhile
-        /// waits for the next.
-        fn sound(&mut self, args: Vec<String>) {
+        /// one now has 2 s, then it is killed. One question at a time; what is asked meanwhile waits
+        /// for the next, the newest word only (a bar dragged lost its last place here and went back: 2026-12-28).
+        fn sound(&mut self, ask: phai_display::sound::Want) {
             self.volume_asked = Instant::now();
+            let shown = self.volume.map(|now| ask.shown(now));
+            if shown != self.volume {
+                self.volume = shown;
+                self.full = true;
+            }
             if self.volume_rx.is_some() {
+                if ask != Default::default() {
+                    self.sound_next = Some(self.sound_next.unwrap_or_default().then(ask));
+                }
                 return;
             }
-            let mut set = self.command("wpctl");
-            set.args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let sets: Vec<_> = ask
+                .runs()
+                .into_iter()
+                .map(|args| {
+                    let mut c = self.command("wpctl");
+                    c.args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                    c
+                })
+                .collect();
             let mut get = self.command("wpctl");
             get.args(phai_display::sound::get_volume()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
             let (tx, rx) = std::sync::mpsc::channel();
@@ -7340,29 +8859,42 @@ mod desk {
                     }
                     Some(out)
                 };
-                if !args.is_empty() {
-                    run(set);
+                for c in sets {
+                    run(c);
                 }
                 let v = run(get).and_then(|o| phai_display::sound::parse_volume(&o));
                 let _ = tx.send(v);
             });
         }
 
-        /// A system sound (phai-sound's chime.rs: "login", "lock", "unlock"...), played as the person
-        /// by a program of its own: the screen never waits on it, and it waits itself for a PipeWire
-        /// still starting, respects the person's switch (ตั้งค่า > เสียง) and the menu bar's mute.
-        /// Nothing when the CD has no phai-sound (an older one).
-        fn chime(&mut self, id: &str) {
+        /// The sign-in sound (phai-sound's), begun now and played to the card itself at the volume the person left: the program playing
+        /// it, which respects their switches (ตั้งค่า > เสียง) itself. Nothing on a CD without phai-sound.
+        fn sign_in_sound(&mut self) -> Option<u32> {
             const SOUND: &str = "/usr/local/bin/phai-sound";
             if self.person.is_none() || !std::path::Path::new(SOUND).exists() {
-                return;
+                return None;
+            }
+            // what an ended session left would look like a PipeWire that runs
+            if let Some(a) = &self.person {
+                phai_display::sound::clear_sockets(std::path::Path::new(&a.runtime()));
+            }
+            for l in phai_display::mixer::init_cards() {
+                eprintln!("phai-display: sound: {l}");
             }
             let mut c = self.command(SOUND);
-            c.args(["play", id]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            c.args(["play", "login", "--card"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
             match c.spawn() {
-                // reaped by a thread of its own (it ends by itself within 10 s)
-                Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-                Err(e) => eprintln!("phai-display: phai-sound play {id}: {e}"),
+                Ok(mut child) => {
+                    let pid = child.id();
+                    // SAFETY: setpriority(2) on our own child, not yet waited for: it plays while the whole session starts.
+                    unsafe { setpriority(0, pid, SOUND_NICE) };
+                    drop(std::thread::spawn(move || child.wait()));
+                    Some(pid)
+                }
+                Err(e) => {
+                    eprintln!("phai-display: phai-sound play login: {e}");
+                    None
+                }
             }
         }
 
@@ -7393,6 +8925,19 @@ mod desk {
                             self.update_shown = true;
                         }
                         self.update_shown &= found.is_some();
+                        match &found {
+                            // once: cleared away by the person, it does not come back at the next look
+                            Some(n) if !n.later && !self.bell.told(&n.version) && self.update.as_ref().map(|o| &o.version) != Some(&n.version) => {
+                                let title = if self.english() { format!("New version {}", n.version) } else { format!("มีรุ่นใหม่ {}", n.version) };
+                                self.tell(phai_display::bell::Kind::Update(n.version.clone()), &title, &n.titles.join(" · "), None);
+                            }
+                            // put off, or installed since: nothing to press there any more
+                            Some(n) if n.later => self.bell_over(phai_display::bell::Kind::Update(String::new())),
+                            None => self.bell_over(phai_display::bell::Kind::Update(String::new())),
+                            _ => {}
+                        }
+                        // ห้ามรบกวน: the bell alone says it
+                        self.update_shown &= !self.bell.quiet;
                         self.update = found;
                         self.cp_fill();
                         self.full = true;
@@ -7432,12 +8977,27 @@ mod desk {
             match rx.try_recv() {
                 Ok(v) => {
                     self.volume_rx = None;
-                    if v != self.volume {
+                    // something newer was asked: what this one read is old, and showing it would pull the bar back
+                    if let Some(ask) = self.sound_next.take() {
+                        self.sound(ask);
+                    } else if v != self.volume {
                         self.volume = v;
                         self.full = true;
                     }
+                    if self.volume.is_some() && self.person.is_some() {
+                        for (code, value) in self.sound_keys.take(Instant::now()) {
+                            if let Some(ask) = self.volume.and_then(|now| phai_display::sound::key(code, value, now)) {
+                                self.sound(ask);
+                            }
+                        }
+                    }
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.volume_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.volume_rx = None;
+                    if let Some(ask) = self.sound_next.take() {
+                        self.sound(ask);
+                    }
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -7448,31 +9008,99 @@ mod desk {
         fn scan_drives(&mut self) {
             use phai_display::drives;
             let Some(a) = self.person.clone() else { return };
-            let parts = drives::partitions(&std::fs::read_to_string("/proc/partitions").unwrap_or_default());
+            let parts: Vec<(String, u64)> = drives::partitions(&std::fs::read_to_string("/proc/partitions").unwrap_or_default())
+                .into_iter()
+                .map(|p| {
+                    let made = std::fs::metadata(format!("/dev/{p}")).map_or(0, |m| std::os::unix::fs::MetadataExt::ino(&m));
+                    (p, made)
+                })
+                .collect();
             let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-            // pulled out without "ถอด": let go of the mount, so nothing points at a missing disk
-            let gone: Vec<(String, String, String)> = self.drives.iter().filter(|(dev, _, _)| !parts.iter().any(|p| format!("/dev/{p}") == *dev)).cloned().collect();
+            // pulled out without "ถอด" (another may be in its place already, between two looks): let go of the mount, so
+            // nothing points at a missing disk
+            let still = |dev: &str| parts.iter().any(|p| dev.strip_prefix("/dev/") == Some(&p.0) && self.drives_seen.contains(p));
+            let gone: Vec<(String, String, String)> = self.drives.iter().filter(|d| !still(&d.0)).cloned().collect();
             for (dev, at, name) in gone {
                 let _ = std::process::Command::new("umount").args(["-l", &at]).status();
                 let _ = std::fs::remove_dir(&at);
                 self.drives.retain(|d| d.0 != dev);
-                self.toast(format!("ดึง {name} ออกแล้ว ครั้งหน้ากดปุ่มถอดบนแถบก่อนนะ"));
+                if let Some(k) = self.sticks.iter().position(|s| s.dev == dev) {
+                    // its program ends by itself, now that its folder is gone
+                    let mut s = self.sticks.remove(k);
+                    std::thread::spawn(move || s.put_away(std::time::Duration::from_secs(600)));
+                }
+                let t = format!("ดึง {name} ออกแล้ว ครั้งหน้ากดปุ่มถอดบนแถบก่อนนะ");
+                self.tell(phai_display::bell::Kind::DriveTrouble, &format!("ดึง {name} ออกก่อนกดถอด"), "ไฟล์ที่กำลังเขียนอยู่อาจไม่ครบ", Some(t));
                 eprintln!("phai-display: {dev} pulled out while mounted at {at}");
             }
             self.drives_seen.retain(|p| parts.contains(p));
+            for mut s in std::mem::take(&mut self.sticks) {
+                match s.ready() {
+                    Some(true) => {
+                        eprintln!("phai-display: {} shown at {} by phai-stickfs", s.dev, s.at);
+                        self.drive_ready(s.dev.clone(), s.at.clone(), s.name.clone());
+                    }
+                    Some(false) => {
+                        eprintln!("phai-display: {} could not be read", s.dev);
+                        let _ = std::process::Command::new("umount").args(["-l", &s.at]).status();
+                        let _ = std::fs::remove_dir(&s.at);
+                        let t = format!("เปิด {} ไม่ได้", s.name);
+                        self.tell(phai_display::bell::Kind::DriveTrouble, &t, "ไดรฟ์อาจเสีย หรือเป็นแบบที่ระบบนี้ยังอ่านไม่ได้", Some(t.clone()));
+                    }
+                    None => {}
+                }
+                match (s.over(), s.leaving) {
+                    (None, _) => self.sticks.push(s),
+                    (Some(true), true) => self.toast(format!("ถอด {} ได้อย่างปลอดภัยแล้ว", s.name)),
+                    // it ended by itself, or could not write its last: its folder answers nothing any more
+                    (Some(well), leaving) => {
+                        eprintln!("phai-display: {}: phai-stickfs ended ({})", s.dev, if well { "unmounted by somebody else" } else { "with an error" });
+                        if !well && (leaving || self.drives.iter().any(|d| d.0 == s.dev)) {
+                            let t = format!("{} มีปัญหา ไฟล์ล่าสุดอาจบันทึกไม่ครบ", s.name);
+                            self.tell(phai_display::bell::Kind::DriveTrouble, &format!("{} มีปัญหา", s.name), "ไฟล์ล่าสุดอาจบันทึกไม่ครบ", Some(t));
+                        }
+                        self.drives.retain(|d| d.0 != s.dev);
+                        let _ = std::process::Command::new("umount").args(["-l", &s.at]).status();
+                        let _ = std::fs::remove_dir(&s.at);
+                    }
+                }
+            }
             let system = drives::system_disks(&mounts, &std::fs::read_to_string("/proc/swaps").unwrap_or_default(), phai_sys::medium::medium().as_deref());
-            for p in parts {
-                if self.drives_seen.contains(&p) || system.contains(&drives::disk_of(&p)) {
+            for part in parts {
+                if self.drives_seen.contains(&part) || system.contains(&drives::disk_of(&part.0)) {
                     continue;
                 }
-                self.drives_seen.push(p.clone());
+                self.drives_seen.push(part.clone());
+                let p = part.0;
                 let dev = format!("/dev/{p}");
-                if drives::mounted_at(&mounts, &dev).is_some() {
-                    continue;
+                if let Some(at) = drives::mounted_at(&mounts, &dev) {
+                    if !drives::by_stickfs(&mounts, &dev) {
+                        continue;
+                    }
+                    // left by the desktop before this one: the program that shows it ends with its desktop, and its folder answers
+                    // nothing then. Still writing its last: looked at again, never opened by two at once.
+                    if drives::stickfs_runs(&dev) {
+                        self.drives_seen.pop();
+                        continue;
+                    }
+                    eprintln!("phai-display: {dev}: the program that showed it at {at} is gone; shown again");
+                    let _ = std::process::Command::new("umount").args(["-l", &at]).status();
+                    let _ = std::fs::remove_dir(&at);
                 }
                 let mut head = vec![0u8; 2048];
                 let ok = std::fs::File::open(&dev).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok();
                 let Some((fs, label)) = ok.then(|| drives::identify(&head)).flatten() else { continue };
+                let label = if fs == drives::Fs::ExFat {
+                    let mut e = vec![0u8; 2048];
+                    let read = drives::exfat_root(&head).and_then(|at| {
+                        let mut f = std::fs::File::open(&dev).ok()?;
+                        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(at)).ok()?;
+                        std::io::Read::read_exact(&mut f, &mut e).ok()
+                    });
+                    read.map_or(String::new(), |()| drives::exfat_label(&e))
+                } else {
+                    label
+                };
                 let name = drives::folder(&label, &dev);
                 let base = format!("/media/{}", a.name);
                 let _ = std::fs::create_dir_all(&base);
@@ -7486,21 +9114,53 @@ mod desk {
                     n += 1;
                 }
                 let _ = std::fs::create_dir_all(&at);
+                if std::path::Path::new(drives::STICK).exists() {
+                    if fs == drives::Fs::Ntfs {
+                        let _ = std::fs::remove_dir(&at);
+                        eprintln!("phai-display: {dev} ({}): not read on this system yet", fs.kernel());
+                        let t = format!("{name} เป็นแบบ NTFS ระบบนี้ยังเปิดไม่ได้");
+                        self.tell(phai_display::bell::Kind::DriveTrouble, &format!("เปิด {name} ไม่ได้"), "เป็นแบบ NTFS ระบบนี้ยังเปิดไม่ได้", Some(t));
+                        continue;
+                    }
+                    match drives::Stick::start(drives::STICK, &dev, &at, &name, a.uid, a.gid) {
+                        Ok(s) => self.sticks.push(s),
+                        Err(e) => {
+                            eprintln!("phai-display: phai-stickfs: {e}");
+                            let _ = std::fs::remove_dir(&at);
+                            let t = format!("เปิด {name} ไม่ได้");
+                            self.tell(phai_display::bell::Kind::DriveTrouble, &t, "ไดรฟ์อาจเสีย หรือเป็นแบบที่ระบบนี้ยังอ่านไม่ได้", Some(t.clone()));
+                        }
+                    }
+                    continue;
+                }
                 let r = std::process::Command::new("mount").args(["-t", fs.kernel(), "-o", &fs.options(a.uid, a.gid), &dev, &at]).status();
                 if r.is_ok_and(|s| s.success()) {
                     eprintln!("phai-display: {dev} ({}) mounted at {at}", fs.kernel());
-                    self.drives.push((dev, at.clone(), name.clone()));
-                    self.toast(format!("{name} พร้อมใช้แล้ว"));
-                    // shown at once in the file manager, as the person
-                    if let Ok(c) = self.command("phai-files").arg(&at).spawn() {
-                        self.children.push(c);
-                    }
-                    self.full = true;
+                    self.drive_ready(dev, at, name);
                 } else {
                     eprintln!("phai-display: {dev} ({}) could not be mounted", fs.kernel());
                     let _ = std::fs::remove_dir(&at);
+                    let t = format!("เปิด {name} ไม่ได้");
+                    self.tell(phai_display::bell::Kind::DriveTrouble, &t, "ไดรฟ์อาจเสีย หรือเป็นแบบที่ระบบนี้ยังอ่านไม่ได้", Some(t.clone()));
                 }
             }
+        }
+
+        fn drive_ready(&mut self, dev: String, at: String, name: String) {
+            // its size, as disks are sold by
+            let size = phai_display::drives::size(&std::fs::read_to_string("/proc/partitions").unwrap_or_default(), &dev);
+            let line = match size {
+                0 => "เปิดดูได้ในไฟล์ไผ่".to_string(),
+                s if s < 1_000_000_000 => format!("{} MB · เปิดดูได้ในไฟล์ไผ่", s / 1_000_000),
+                s => format!("{} GB · เปิดดูได้ในไฟล์ไผ่", s / 1_000_000_000),
+            };
+            self.tell(phai_display::bell::Kind::Drive, &format!("เสียบ {name} แล้ว"), &line, Some(format!("{name} พร้อมใช้แล้ว")));
+            // shown at once in the file manager, as the person
+            if let Ok(c) = self.command("phai-files").arg(&at).spawn() {
+                self.children.push(c);
+            }
+            self.drives.push((dev, at, name));
+            self.full = true;
         }
 
         /// "ถอด": every mounted drive written out and let go, so it may be pulled out.
@@ -7508,9 +9168,31 @@ mod desk {
             let _ = std::process::Command::new("sync").status();
             let mut left = vec![];
             let mut names = vec![];
+            let mut writing = None;
             for (dev, at, name) in std::mem::take(&mut self.drives) {
-                if std::process::Command::new("umount").arg(&at).status().is_ok_and(|s| s.success()) {
+                // The file manager looks at the folder every second: one that is busy for that moment is asked again, for a second.
+                let mut tries = 0;
+                let gone = loop {
+                    if std::process::Command::new("umount").arg(&at).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
+                        break true;
+                    }
+                    tries += 1;
+                    if tries == 10 {
+                        break false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                };
+                if gone {
                     let _ = std::fs::remove_dir(&at);
+                    // its program marks the stick as put away last
+                    if let Some(k) = self.sticks.iter().position(|s| s.dev == dev) {
+                        if self.sticks[k].put_away(std::time::Duration::from_secs(1)) != Some(true) {
+                            // scan_drives says when it may be pulled out, or that it went wrong
+                            writing = Some(name);
+                            continue;
+                        }
+                        self.sticks.remove(k);
+                    }
                     eprintln!("phai-display: {dev} taken off from {at}");
                     names.push(name);
                 } else {
@@ -7519,6 +9201,8 @@ mod desk {
             }
             if !left.is_empty() {
                 self.toast(format!("{} ยังมีโปรแกรมเปิดไฟล์อยู่ ปิดก่อนแล้วกดถอดอีกครั้ง", left[0].2));
+            } else if let Some(name) = writing {
+                self.toast(format!("กำลังเขียนลง {name} อย่าเพิ่งดึงออก"));
             } else if !names.is_empty() {
                 self.toast(format!("ถอด {} ได้อย่างปลอดภัยแล้ว", names.join(", ")));
             }
@@ -7528,11 +9212,30 @@ mod desk {
 
         fn wheel(&mut self, v: f64) {
             if self.login.is_some() {
+                let (w, h) = (self.w(), self.h());
+                if let Some(c) = self.login.as_mut().and_then(|l| l.wifi.as_mut()) {
+                    c.scroll(w, h, (v / 15.0).round() as i32);
+                    self.full = true;
+                }
+                return;
+            }
+            // ระฆังแจ้งเตือน: a notice a notch
+            if self.bell.open {
+                let (w, h) = (self.w(), self.h());
+                self.full |= self.bell.wheel(w, h, now_unix(), (v / 15.0).round() as i32);
                 return;
             }
             // แผงควบคุม's list of programs scrolls
             let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if let Hit::Win(i, Part::Content) = self.hit(px, py) {
+                // the installer's lists: time zones, networks, disks
+                if (self.wins[i].client, self.wins[i].toplevel) == (ABOUT, SETUP_WIN) {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        phai_display::setup::scroll(r, &mut self.setup, (v / 15.0).round() as i32);
+                        self.full = true;
+                    }
+                    return;
+                }
                 if (self.wins[i].client, self.wins[i].toplevel) == (ABOUT, CONTROL_WIN) {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         let notches = (v / 15.0).round() as i32;
@@ -7565,7 +9268,9 @@ mod desk {
             }
             // the wheel over the sound in the menu bar: louder (up) or softer
             if matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Sound) {
-                self.sound(phai_display::sound::louder(v < 0.0));
+                if let Some(now) = self.volume {
+                    self.sound(phai_display::sound::louder(v < 0.0, now));
+                }
                 return;
             }
             // Ctrl + the wheel on the desktop: the icons bigger (up) or smaller, as on Windows
@@ -7586,7 +9291,56 @@ mod desk {
             }
         }
 
+        /// What lies at a place, in words for the log: a program's command, never a window's title (it may name a file).
+        fn on_what(&self, x: i32, y: i32) -> String {
+            if self.login.is_some() {
+                return "the login page".into();
+            }
+            let owner = |i: usize| match self.owner_of(i) {
+                shell::Owner::App(a) => shell::apps().get(a).map_or("a program", |a| a.cmd).to_string(),
+                shell::Owner::Other(_) => "a program".into(),
+            };
+            match self.hit(x, y) {
+                Hit::DockApp(k) => format!("the dock's {}", shell::pinned().get(k).and_then(|&i| shell::apps().get(i)).map_or("tile", |a| a.cmd)),
+                Hit::DockWin(k) => format!("the dock's tile {k} after the line"),
+                Hit::Tab(k) => format!("the tab of {}", self.listed().get(k).map_or("nothing".into(), |&i| owner(i))),
+                Hit::Win(i, part) => format!("{part:?} of {}", owner(i)),
+                other => format!("{other:?}"),
+            }
+        }
+
+        /// A button of the mouse, and what became of it when the log asks for that.
         fn button(&mut self, code: u16, pressed: bool) {
+            if pressed {
+                self.down_since = Instant::now();
+            }
+            let Some(mut m) = self.mouse.take() else { return self.pressed(code, pressed) };
+            let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            let on = self.on_what(x, y);
+            let held = self.dock_held.as_ref().is_some_and(|d| d.3);
+            let before = (self.wins.len(), self.focus, self.children.len());
+            self.pressed(code, pressed);
+            let mut then = Vec::new();
+            if held && !pressed {
+                then.push("a dock tile was being carried".to_string());
+            }
+            if self.children.len() > before.2 {
+                then.push("a program started".into());
+            }
+            if self.wins.len() != before.0 {
+                then.push(format!("windows {} -> {}", before.0, self.wins.len()));
+            }
+            if self.focus != before.1 {
+                then.push("another window in front".into());
+            }
+            m.button(code, pressed, (x, y), &on, &then.join(", "));
+            self.mouse = Some(m);
+        }
+
+        fn pressed(&mut self, code: u16, pressed: bool) {
+            if code == phai_input::BTN_LEFT {
+                self.pressed_at = pressed.then_some((self.ptr.0 as i32, self.ptr.1 as i32));
+            }
             let (sw, sh) = (self.w(), self.h());
             // ปิดเครื่องตอนนี้ไหม over the login page: it alone takes a press
             if self.login.is_some() {
@@ -7625,6 +9379,29 @@ mod desk {
                 // nothing under the login page may be clicked (login.phf's form): the password's eye
                 // shows or hides it, a person under the card is chosen
                 let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                // the second key's pages open: they alone take a press
+                if let Some(p) = l.phone.as_mut() {
+                    if pressed {
+                        let r = phai_display::login::phone_place(sw, sh);
+                        match phai_display::setup::controls(r, p).iter().find(|(b, _)| b.contains(x, y)).map(|(_, c)| *c) {
+                            Some(Ctl::Field(_)) => {
+                                phai_display::setup::click_field(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, r, p, x, y);
+                                self.full = true;
+                            }
+                            Some(c) => self.phone_click(c),
+                            None => {}
+                        }
+                    }
+                    return;
+                }
+                // the Wi-Fi card open: it alone takes a press
+                if let Some(c) = &l.wifi {
+                    if pressed {
+                        let p = c.hit(sw, sh, x, y);
+                        self.login_wifi_do(p);
+                    }
+                    return;
+                }
                 match phai_display::login::hit(sw, sh, l, x, y) {
                     Some(phai_display::login::Press::Eye) if pressed => {
                         l.show = !l.show;
@@ -7641,6 +9418,14 @@ mod desk {
                             Some(_) => None,
                             None => phai_display::login::power_menu(sw, sh, l, self.power.caps.sleep.is_some() && !shell::server()),
                         };
+                        self.full = true;
+                    }
+                    Some(phai_display::login::Press::Wifi) if pressed && !l.busy => {
+                        l.wifi = Some(Default::default());
+                        l.show = false;
+                        self.wifi_note.clear();
+                        self.login_wifi_fill();
+                        self.wifi_ask(WifiJob::Scan);
                         self.full = true;
                     }
                     Some(phai_display::login::Press::MenuOff) if pressed => {
@@ -7667,6 +9452,8 @@ mod desk {
                         l.curtain = true;
                         l.show = false;
                         l.password.clear();
+                        l.code_left();
+                        self.asked = None;
                         self.full = true;
                     }
                     _ => {}
@@ -7747,25 +9534,6 @@ mod desk {
                     return;
                 }
             }
-            // the green light's menu open: a zone puts the window there; anywhere else closes it
-            if pressed && code != phai_input::BTN_RIGHT {
-                if let Some(k) = self.snap_menu.take() {
-                    if let Some(i) = self.index(k) {
-                        if let Some((r, _)) = self.content(&self.wins[i]) {
-                            // snap.phf: a tile puts the window in its zone
-                            let on = snap::hit(r, sw, x, y);
-                            if let Some(Some(z)) = on {
-                                self.snap_to(i, z);
-                                return;
-                            }
-                            self.full = true;
-                            if on.is_some() {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
             // การตั้งค่าด่วน open: a press inside it is its own; outside, it closes (and the press
             // goes nowhere else, as on Windows)
             if pressed && self.quick_open && code != phai_input::BTN_RIGHT {
@@ -7775,10 +9543,20 @@ mod desk {
                 }
                 return;
             }
+            // ระฆังแจ้งเตือน open: as การตั้งค่าด่วน
+            if pressed && self.bell.open && code != phai_input::BTN_RIGHT {
+                match self.bell.press(sw, self.h(), now_unix(), x, y) {
+                    Some(p) => self.bell_press(p),
+                    None => self.bell_toggle(),
+                }
+                return;
+            }
             if !pressed {
                 if let Some(d) = self.drag.take() {
                     if let (Drag::Move { key, .. }, Some(z)) = (d, self.snap_hint.take()) {
                         if let Some(i) = self.index(key) {
+                            // on the screen the pointer is on, whichever most of it is on
+                            self.on_screen(i, self.snap_there);
                             self.snap_to(i, z);
                         }
                     }
@@ -7825,9 +9603,10 @@ mod desk {
             }
             // the right-click menu open: a row acts, a press anywhere else closes it
             if let Some(l) = self.ctx_live() {
+                let (dx, w, h) = self.ctx_from();
                 let ctx = self.ctx.take().expect("open");
                 self.full = true;
-                if let Some(row) = phai_display::desktop::hit(&l, self.w(), self.h(), x, y) {
+                if let Some(row) = phai_display::desktop::hit(&l, w, h, x - dx, y) {
                     if let Some((_, _, true, act)) = row.and_then(|k| ctx.rows.get(k)).cloned() {
                         self.ctx_act(act);
                     }
@@ -7843,7 +9622,10 @@ mod desk {
             // installing from the CD: no menus (the owner, 2026-12-21: "คือจะทำอะไรไม่ได้เลย")
             if code == phai_input::BTN_RIGHT && !self.bare() {
                 let hit = self.hit(x, y);
-                let rows = self.ctx_rows(&hit);
+                let mut rows = self.ctx_rows(&hit);
+                if rows.is_empty() {
+                    rows = self.cp_ctx_rows(&hit, x, y);
+                }
                 if !rows.is_empty() {
                     self.ctx = Some(Ctx { at: (x, y), rows });
                     self.full = true;
@@ -7905,17 +9687,7 @@ mod desk {
                     _ => Answer::Cancel,
                 }),
                 Hit::Update(k) => {
-                    self.update_shown = false;
-                    self.full = true;
-                    if k == 0 {
-                        self.launch(UPDATES);
-                    } else if let Some(v) = self.update.as_ref().map(|n| n.version.clone()) {
-                        // kept in the person's home by a program of theirs: no card for it for a week
-                        match self.command("phai-update").args(["later", &v]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
-                            Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
-                            Err(e) => eprintln!("phai-display: phai-update later: {e}"),
-                        }
-                    }
+                    self.update_answer(k == 0);
                 }
                 Hit::Notice(k) => {
                     // the details: phai-init's log in the notes; either way the card goes
@@ -7945,6 +9717,7 @@ mod desk {
                 // the sound and the battery on the menu bar open การตั้งค่าด่วน, as Windows' do
                 Hit::Sound => self.quick_toggle(),
                 Hit::Drive => self.eject(),
+                Hit::Bell => self.bell_toggle(),
                 // a program of the list after the line is held as the main ones are (it may be moved
                 // before the line); another program's windows come forward at once
                 Hit::DockWin(k) => {
@@ -7986,7 +9759,7 @@ mod desk {
                         Part::Minimize => self.minimize(i),
                         Part::Title if double => self.toggle_max(i),
                         Part::Title => self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y }),
-                        Part::Grip => self.ask(key, Ask::Resize(8)),
+                        Part::Edge(e) => self.ask(key, Ask::Resize(e)),
                         Part::Content if (key.0, key.1) == (ABOUT, CONTROL_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 self.cp_click(r, x, y);
@@ -8106,6 +9879,7 @@ mod desk {
                 idle_ms: self.last_input.elapsed().as_millis() as u64,
                 battery: self.power_battery,
                 full_screen: i.is_some_and(|i| self.wins[i].full && !self.wins[i].minimized),
+                playing: self.wins.iter().any(|w| !w.minimized && self.clients.get(&w.client).is_some_and(|c| c.keeps_on(w.surface))),
                 installing: self.live,
                 external: self.external,
             }
@@ -8173,6 +9947,7 @@ mod desk {
                 if let Err(e) = self.screen.set_again() {
                     eprintln!("phai-display: the screen's mode again after the wake: {e}");
                 }
+                self.second_again();
                 self.full = true;
                 self.last_input = Instant::now();
                 self.power_read = Instant::now() - Duration::from_secs(60);
@@ -8229,6 +10004,7 @@ mod desk {
                         if let Err(e) = self.screen.dark(!on) {
                             eprintln!("phai-display: the screen {}: {e}", if on { "on" } else { "off" });
                         }
+                        self.second_dark(!on);
                         if on {
                             self.full = true;
                         }
@@ -8248,9 +10024,15 @@ mod desk {
                             self.lock_quietly();
                         }
                     }
-                    Do::Ask => {
+                    // the menu is of a person's session: over the login page and the lock, the question alone
+                    Do::Ask if self.login.is_none() => {
                         self.phai_menu = Some(self.open_phai_menu());
                         self.full = true;
+                    }
+                    Do::Ask | Do::AskOff => {
+                        if self.power_ask.is_none() {
+                            self.ask_power(phai_display::power_ask::Act::Shutdown);
+                        }
                     }
                     Do::Saver(on) => {
                         if self.power.set.saver_dim {
@@ -8274,6 +10056,14 @@ mod desk {
                         self.apply_refresh();
                     }
                     Do::Note(t) => self.toast(t),
+                    Do::Low(t, empty) => {
+                        // nearly empty comes up through ห้ามรบกวน: the work is about to be lost
+                        let line = if self.english() { "Plug in the charger" } else { "เสียบสายชาร์จก่อนเครื่องดับ" };
+                        if self.bell.quiet && empty {
+                            self.toast(t.clone());
+                        }
+                        self.tell(phai_display::bell::Kind::Battery, &t, line, Some(t.clone()));
+                    }
                 }
             }
         }
@@ -8303,6 +10093,7 @@ mod desk {
             self.menu = None;
             self.phai_menu = None;
             self.quick_open = false;
+            self.bell.open = false;
             self.full = true;
         }
 
@@ -8352,6 +10143,7 @@ mod desk {
             self.ctx = None;
             self.phai_menu = None;
             self.quick_open = false;
+            self.bell.open = false;
             self.switcher = None;
             let keep = self.focus;
             self.set_focus(None);
@@ -8509,6 +10301,7 @@ mod desk {
             const ABC: &[u8] = b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
             let salt: String = salt.iter().map(|b| ABC[(*b as usize) % 64] as char).collect();
             let hash = phai_crypto::shacrypt::sha512_crypt(new.as_bytes(), salt.as_bytes(), None);
+            let _users = phai_sys::account::alone();
             let child = std::process::Command::new("chpasswd").arg("-e").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
             let Ok(mut child) = child else { return false };
             if let Some(mut i) = child.stdin.take() {
@@ -8653,7 +10446,12 @@ mod desk {
             }
             // Win+arrows: Snap (left and right halves, up the whole area, down back)
             if value == 1 && self.kb.meta && !self.bare() && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT | phai_input::KEY_UP | phai_input::KEY_DOWN) {
-                self.snap_key(code);
+                // with Shift, to the other screen, as Windows'
+                if self.span.is_some() && self.kb.shift && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT) {
+                    self.send_key();
+                } else {
+                    self.snap_key(code);
+                }
                 return;
             }
             // Ctrl+Alt+Esc: บังคับปิดโปรแกรม (as the Mac's Force Quit), in the middle of the screen; Ctrl+Shift+Esc
@@ -8665,17 +10463,26 @@ mod desk {
             }
             // Windows' keys with Win (the owner, 2026-12-15: "อยากได้ shortcut หรือกดปุ่มต่างๆ เหมือน windows เลย"):
             // Win+E ไฟล์ไผ่, Win+D the desktop and back, Win+S / Win+R the program panel to type a name,
-            // Win+Shift+S a picture of the screen
-            if value == 1 && self.kb.meta && !self.bare() && matches!(code, KEY_E | KEY_D | KEY_S | KEY_R) {
+            // Win+Shift+S a picture of the screen. Notebooks send Win+S, Win+Q or Win+F for the key with the glass under Fn, and
+            // Win+P for the one with two screens
+            if value == 1 && self.kb.meta && !self.bare() && matches!(code, KEY_E | KEY_D | KEY_S | KEY_R | KEY_Q | KEY_F | KEY_P) {
                 match code {
                     KEY_E => self.launch("phai-files"),
                     KEY_D => self.show_desktop(),
                     KEY_S if self.kb.shift => self.screenshot(),
+                    KEY_P => self.second_key(),
                     _ => {
                         if self.menu.is_none() {
                             self.toggle_menu();
                         }
                     }
+                }
+                return;
+            }
+            // the search key of its own
+            if code == phai_input::events::KEY_SEARCH {
+                if value == 1 && !self.bare() && self.menu.is_none() {
+                    self.toggle_menu();
                 }
                 return;
             }
@@ -8707,6 +10514,11 @@ mod desk {
                 self.quick_toggle();
                 return;
             }
+            // Win+N: ระฆังแจ้งเตือน, as on Windows; Escape closes it
+            if value == 1 && (code == KEY_N && self.kb.meta && !self.bare() || code == phai_input::KEY_ESC && self.bell.open) {
+                self.bell_toggle();
+                return;
+            }
             // Escape closes การตั้งค่าด่วน
             if value == 1 && code == phai_input::KEY_ESC && self.quick_open {
                 self.quick_toggle();
@@ -8728,18 +10540,9 @@ mod desk {
                 self.toggle_menu();
                 self.full = true;
             }
-            // the installer works from the keyboard too: arrows pick a disk, Space agrees, Enter goes on
+            // the installer's end, from the keyboard too (its pages before: setup.rs `key`)
             if value == 1 && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) {
-                let n = self.setup.disks.len();
                 let ctl = match (self.setup.page, code) {
-                    (0, phai_input::KEY_DOWN) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| (c + 1).min(n - 1)).unwrap_or(0))),
-                    (0, phai_input::KEY_UP) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| c.saturating_sub(1)).unwrap_or(0))),
-                    (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
-                    (0 | 6, phai_input::KEY_ENTER) => Some(Ctl::Next),
-                    // Esc on the disk page asks to cancel (never back to the language); asked, Esc stays
-                    (0, phai_input::KEY_ESC) => Some(Ctl::Cancel),
-                    (7, phai_input::KEY_ESC) => Some(Ctl::Stay),
-                    (7, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (5, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (3, phai_input::KEY_ENTER) => Some(Ctl::Again),
@@ -8811,21 +10614,15 @@ mod desk {
                     return;
                 }
             }
-            // แผงควบคุม's boxes (search, a program's new name), in Studio's own way of typing
+            // แผงควบคุม's boxes (the searches, the passwords), in Studio's own way of typing
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, CONTROL_WIN)) {
                 use phai_surface::EditKey as E;
                 let k = match press {
-                    Some(Press::Char(c)) if !c.is_control() => Some(E::Char(c)),
-                    Some(Press::Key(phai_input::KEY_BACKSPACE)) => Some(E::Backspace),
-                    Some(Press::Key(phai_input::KEY_DELETE)) => Some(E::Delete),
-                    Some(Press::Key(phai_input::KEY_LEFT)) => Some(E::Left),
-                    Some(Press::Key(phai_input::KEY_RIGHT)) => Some(E::Right),
                     Some(Press::Key(phai_input::KEY_UP)) => Some(E::Up),
                     Some(Press::Key(phai_input::KEY_DOWN)) => Some(E::Down),
-                    Some(Press::Key(phai_input::KEY_HOME)) => Some(E::Home),
-                    Some(Press::Key(phai_input::KEY_END)) => Some(E::End),
                     Some(Press::Key(phai_input::KEY_ENTER)) => Some(E::Enter),
-                    _ => None,
+                    // the rest as every box of the desktop's own takes them, Ctrl+A too
+                    p => phai_display::setup::edit_key(p, self.kb.ctrl),
                 };
                 if let Some(k) = k {
                     if self.cp_key(k) {
@@ -8833,8 +10630,11 @@ mod desk {
                     }
                 }
             }
-            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && matches!(self.setup.page, 4 | 6) {
-                self.person_key(press);
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && matches!(self.setup.page, 0 | 4 | 6 | 8 | 9 | 10 | 11 | 12) {
+                // a key held down goes no further by itself: Enter held on one page must never reach the disk's erasing
+                if value != 2 || !matches!(press, Some(Press::Key(phai_input::KEY_ENTER | phai_input::KEY_ESC))) {
+                    self.person_key(press);
+                }
                 return;
             }
             let (w, h) = (self.w(), self.h());
@@ -8898,30 +10698,12 @@ mod desk {
             }
         }
 
-        /// Whether the grove moves now: always while the login page shows, unless turned off
+        /// Whether the grove moves now: while the login page shows, never behind a person's desktop (the owner,
+        /// 2026-12-27: "desktop ไผ่ไม่ต้องโยกนะ ลายตา"), unless turned off
         /// (`PHAI_WIND=off` in phai-display's environment, the look's wind off or no grove:
         /// แผงควบคุม › ปรับแต่ง › พื้นหลัง) or its parts could not be made.
         fn breeze_wanted(&self) -> bool {
-            (self.login.is_some() || self.breeze_desk()) && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off") && phai_display::personalize::wind()
-        }
-
-        /// Whether it moves behind a person's desktop too (the owner, 2026-12-22: "ฉันยังอยากจะได้ ป่าไผ่ที่มัน
-        /// โยกๆ อยู่ ส่วนทะเลสาบ ให้ผิวน้ำกระเพรื่อมๆ"): on mains power, where the machine is quick enough.
-        fn breeze_desk(&self) -> bool {
-            self.session_started && self.person.is_some() && !self.breeze_desk_off.is_some_and(|t| t.elapsed() < BREEZE_AGAIN) && !self.battery.is_some_and(|b| !b.plugged && !b.charging)
-        }
-
-        /// The desktop's wallpaper stands still for now, as it is: nobody at the machine for two minutes
-        /// (a server's desk is empty all day), the screen dark, a window over all of it, or something of
-        /// its own moving (a window coming or going has the machine to itself).
-        fn breeze_rests(&self) -> bool {
-            self.login.is_none()
-                && (self.last_input.elapsed() >= BREEZE_IDLE
-                    || self.power.screen_off()
-                    || self.power.dimmed()
-                    || !self.ghosts.is_empty()
-                    || self.goodbye.is_some()
-                    || self.wins.iter().any(|w| !w.minimized && w.placed && (w.full || w.saved.is_some())))
+            self.login.is_some() && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off") && phai_display::personalize::wind()
         }
 
         /// The look changed (แผงควบคุม › ปรับแต่ง, the person's file written by another program, the
@@ -8942,6 +10724,7 @@ mod desk {
                 self.breeze_rx = None;
                 (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
                 eprintln!("phai-display: the look's wallpaper made again in {} ms", t.elapsed().as_millis());
+                self.wide_wall();
             }
             if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 self.cp_fill();
@@ -8953,6 +10736,10 @@ mod desk {
         fn breeze_tick(&mut self) {
             if !self.breeze_wanted() {
                 self.calm();
+                return;
+            }
+            // nobody sees it: the bamboo rests until the screen is on again
+            if self.screen.is_dark() {
                 return;
             }
             let (w, h) = (self.screen.width as usize, self.screen.height as usize);
@@ -8991,20 +10778,11 @@ mod desk {
                     Some(c) => eprintln!("phai-display: the login page's grove in the wind, laid by the graphics card {}", phai_display::bamboo::card_name(c)),
                     None => eprintln!("phai-display: the login page's moving wallpaper, drawn by the processor"),
                 }
-                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), draws: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
+                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, frosted: false, band: 0, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
             }
-            let rests = self.breeze_rests();
-            let desk = self.login.is_none();
-            let (scale, draw_ms) = (self.canvas.scale, self.last_draw_ms);
-            // where a frame is felt (over a screen's refresh or so), none while the hand moves or types
-            let busy = desk && self.last_input.elapsed() < Duration::from_millis(300);
             let Some(b) = self.breeze.as_mut() else { return };
             let now = Instant::now();
             if now < b.due {
-                return;
-            }
-            if rests || (busy && draw_ms + b.costs.last().copied().unwrap_or(0.0) > 25.0) {
-                b.due = now + Duration::from_millis(250);
                 return;
             }
             let t = b.born.elapsed().as_secs_f32();
@@ -9027,8 +10805,26 @@ mod desk {
                 }
                 None => {
                     let wall = b.grove.frame(t, wind);
-                    let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
-                    (wall, frost)
+                    // the frost only where glass is; whole the first time, and when the card has just come up
+                    if card && b.frosted {
+                        let sc = self.canvas.scale;
+                        let (lw, lh) = (self.canvas.logical().w, self.canvas.logical().h);
+                        let mut parts: Vec<_> = self.login.iter().flat_map(|l| phai_display::login::glass(lw, lh, l)).map(|r| {
+                            let at = |v: i32| (v.max(0) as f32 * sc) as usize;
+                            let (x, y) = (at(r.x), at(r.y));
+                            (x, y, at(r.right()) + 2 - x.min(at(r.right())), at(r.bottom()) + 2 - y.min(at(r.bottom())))
+                        }).collect();
+                        let band = h.div_ceil(FROST_BANDS).max(1);
+                        parts.push((0, b.band * band, w, band));
+                        b.band = (b.band + 1) % FROST_BANDS;
+                        let frosted = std::sync::Arc::make_mut(&mut self.look.frosted);
+                        for p in parts {
+                            phai_display::bamboo::frost_part(&wall, w, h, p, frosted);
+                        }
+                    }
+                    let whole = (card && !b.frosted).then(|| phai_display::bamboo::frost(&wall, w, h));
+                    b.frosted = card;
+                    (wall, whole)
                 }
             };
             let cost = now.elapsed().as_secs_f32() * 1000.0;
@@ -9041,31 +10837,6 @@ mod desk {
             let mut c = b.costs.clone();
             c.sort_by(f32::total_cmp);
             let typical = Duration::from_secs_f32(c[c.len() / 2] * 2.0 / 1000.0);
-            if desk {
-                // behind the desktop: only what moves drawn again, the glass keeping its still frost
-                if b.draws.len() == 12 {
-                    b.draws.remove(0);
-                }
-                b.draws.push(draw_ms);
-                let mut d = b.draws.clone();
-                d.sort_by(f32::total_cmp);
-                let (ms, top) = (c[c.len() / 2] + d[d.len() / 2], b.grove.top());
-                let still = b.still.1.clone();
-                let pace = phai_display::bamboo::desk_pace(ms);
-                // (judged once the first frames' warming up is over)
-                if pace.is_none() && b.draws.len() == 12 {
-                    eprintln!("phai-display: the wallpaper takes {ms:.0} ms a frame behind the desktop: still there, moving at the login page only");
-                    self.breeze_desk_off = Some(now);
-                    self.calm();
-                    return;
-                }
-                b.due = now + pace.unwrap_or(Duration::from_millis(450));
-                self.look.wallpaper = wall.into();
-                self.look.frosted = still;
-                let y = (top as f32 / scale) as i32;
-                self.damage = self.damage.union(&Rect::new(0, y, self.w(), self.h() - y));
-                return;
-            }
             let pace = if self.battery.is_some_and(|b| !b.plugged && !b.charging) { BREEZE_BATTERY } else { BREEZE_FRAME };
             b.due = now + pace.max(typical);
             if b.costs.len() == 12 && b.slow_said != (typical > BREEZE_FRAME) {
@@ -9099,13 +10870,17 @@ mod desk {
             self.goodbye_tick();
             self.look_tick();
             self.power_tick();
+            self.bell_tick();
             self.login_tick();
             self.breeze_tick();
             // the card down again after a minute with nothing typed (what was typed forgotten)
             if let Some(l) = self.login.as_mut() {
-                if !l.curtain && !l.busy && self.last_input.elapsed() >= CURTAIN_AFTER {
+                // (not while a phone is taken out and codes are written on paper: that takes longer than a minute)
+                let after = if l.phone.is_some() { CURTAIN_AFTER * 15 } else { CURTAIN_AFTER };
+                if !l.curtain && !l.busy && self.last_input.elapsed() >= after {
                     l.curtain = true;
                     l.power_menu = None;
+                    l.wifi = None;
                     // เปลี่ยนรหัสผ่าน left a minute: the lock screen itself (Escape no longer goes back
                     // to the desktop without the password)
                     if l.changing {
@@ -9117,14 +10892,16 @@ mod desk {
                     }
                     l.show = false;
                     l.password.clear();
+                    // the password typed a minute ago lets nobody else go on from the code
+                    l.code_left();
+                    l.phone = None;
+                    self.asked = None;
                     self.full = true;
                 }
             }
-            if let Some((k, t)) = self.light_since {
-                if self.snap_menu != Some(k) && t.elapsed() >= Duration::from_millis(500) {
-                    self.snap_menu = Some(k);
-                    self.full = true;
-                }
+            if self.large_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
+                self.large_at = None;
+                shell::rest(&mut self.painters);
             }
             if self.fade_in.is_some() {
                 // every frame of the fade from the boot screen
@@ -9149,6 +10926,7 @@ mod desk {
             let when = shell::when(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;
+                self.setup.now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
                 // how long it has been up, the disk's space: as they are now
                 if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, MACHINE_WIN) && !w.minimized) {
                     self.machine = self.read_machine();
@@ -9170,6 +10948,7 @@ mod desk {
         fn render(&mut self) {
             // the screen off (power.rs): nothing drawn until it is on again (then all of it)
             if self.screen.is_dark() {
+                self.film.off();
                 self.full = true;
                 return;
             }
@@ -9180,7 +10959,7 @@ mod desk {
                 let quiet = self.bare() || self.login.is_some();
                 if !quiet {
                     self.full = true;
-                    self.draw(false);
+                    self.draw_without_pointer();
                 }
                 for i in fresh {
                     self.wins[i].appearing = false;
@@ -9189,7 +10968,8 @@ mod desk {
                     }
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         let o = shell::outline(r, self.framed(&self.wins[i]));
-                        let shot = self.canvas.snapshot(o, shell::FRAME_R);
+                        let (pic, pw, ph, _) = self.snap_of(o, shell::FRAME_R);
+                        let shot = (pic, pw, ph);
                         if shot.1 > 0 && shot.2 > 0 {
                             self.wins[i].shot = Some(shot);
                             self.come_out(i);
@@ -9201,20 +10981,31 @@ mod desk {
             self.draw(true);
         }
 
+        /// Draws what has changed, not shown and without the pointer, for a picture of a window that then moves: a second pointer
+        /// went along with it (seen 2026-12-28).
+        fn draw_without_pointer(&mut self) {
+            let at = std::mem::replace(&mut self.ptr, (-4096.0, -4096.0));
+            self.wide_draw(false);
+            self.draw(false);
+            self.ptr = at;
+        }
+
         /// Draws what has changed; to the screen when `show`.
         fn draw(&mut self, show: bool) {
             let t = Instant::now();
+            self.film_before(!show);
             let ghosting = !self.ghosts.is_empty();
             let (ckey, cur) = self.cursor_now();
             let crect = cur.as_ref().map(|c| shell::cursor_rect(c, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_else(|| shell::pointer_rect(self.ptr.0 as i32, self.ptr.1 as i32));
-            if show {
+            // the other screen says so of the pointer on it
+            if show && !self.beyond(self.ptr.0 as i32) {
                 (self.drawn_cursor, self.drawn_cursor_rect) = (ckey, crect);
             }
             // a frame where only the fading windows changed: the screen kept from before, copied
             // back under them, and they drawn over it
-            if ghosting && show && !self.full && self.damage.is_empty() && self.backdrop.is_some() {
-                let clip = self.ghost_damage.intersect(&self.canvas.logical());
-                self.ghost_damage = Rect::default();
+            if ghosting && show && !self.full && self.damage.here.is_empty() && self.backdrop.is_some() {
+                let clip = self.ghost_damage.here.intersect(&self.canvas.logical());
+                self.ghost_damage.here = Rect::default();
                 if clip.is_empty() {
                     return;
                 }
@@ -9235,10 +11026,20 @@ mod desk {
                 self.show(clip, t);
                 return;
             }
-            let clip = if self.full { self.canvas.logical() } else { self.damage.union(&self.ghost_damage).intersect(&self.canvas.logical()) };
-            self.full = false;
-            self.damage = Rect::default();
-            self.ghost_damage = Rect::default();
+            let clip = if self.full { self.canvas.logical() } else { self.damage.here.union(&self.ghost_damage.here).intersect(&self.canvas.logical()) };
+            // one program's picture changed, solid where it did, and nothing else did
+            let split = self.span.map_or(i32::MAX, |s| s.x);
+            let (inner, there): (Vec<_>, Vec<_>) = std::mem::take(&mut self.inner).into_iter().partition(|p| p.1.x < split);
+            self.inner = there;
+            let alone = inner.first().map(|f| f.0).filter(|w| {
+                !std::mem::take(&mut self.mixed[0]) && !self.full && !ghosting && self.fade_in.is_none() && inner.iter().all(|p| p.0 == *w && p.2) && inner.iter().fold(Rect::default(), |a, p| a.union(&p.1)).intersect(&self.canvas.logical()) == clip
+            });
+            self.mixed[0] = false;
+            if std::mem::take(&mut self.full) {
+                self.wide_full();
+            }
+            self.damage.here = Rect::default();
+            self.ghost_damage.here = Rect::default();
             if clip.is_empty() {
                 return;
             }
@@ -9256,27 +11057,14 @@ mod desk {
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
             let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
             let quick_view = self.quick_open.then(|| self.quick_view());
-            let snap_target = self.snap_hint;
-            let snap_menu_win = self.snap_menu_win();
+            let snap_target = self.snap_hint.filter(|_| !self.snap_there).map(|z| shell::zone_outer(self.w(), self.h(), z));
+            let ctx_here = !self.ctx.as_ref().is_some_and(|c| self.beyond(c.at.0));
             let full_screen = self.full_front();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let update_card = self.update_card().cloned();
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, machine, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
-            let mut views = Vec::new();
-            for &i in &shown {
-                let w = &wins[i];
-                let Some((rect, src)) = geos[i] else { continue };
-                let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| {
-                    // the window's part in the buffer's own pixels
-                    let (uw, uh) = p.units();
-                    let (kx, ky) = (p.w as f32 / uw.max(1) as f32, p.h as f32 / uh.max(1) as f32);
-                    let b = Rect::new((src.x as f32 * kx).round() as i32, (src.y as f32 * ky).round() as i32, (src.w as f32 * kx).round() as i32, (src.h as f32 * ky).round() as i32);
-                    (&p.px[..], p.w, src, b)
-                }) };
-                let clear = w.client != ABOUT && clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).is_some_and(|p| p.see_through);
-                let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup, p.units()))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: &[], setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), machine: if (w.client, w.toplevel) == (ABOUT, MACHINE_WIN) { Some(&*machine) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
-            }
+            let own = Own { setup: &*setup, machine: &*machine, control: &*cp, sudo: &*sudo, server: &*server };
+            let views = win_views(0, &shown, &geos, &layers, &framed, &titles, *focus, wins, clients, own);
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
             // the menu bar names the program in front, Thai then English when Phai knows it
             // (ไฟล์ไผ่ · Phai Files, not "File System - Thunar")
@@ -9302,7 +11090,7 @@ mod desk {
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),
                 programs: menu.as_ref(),
-                ctx: ctx_view.as_ref().map(|(r, at)| (&r[..], *at)),
+                ctx: ctx_view.as_ref().filter(|_| ctx_here).map(|(r, at)| (&r[..], *at)),
                 person: self.person.as_ref().map(|a| a.full_name.as_str()).unwrap_or(""),
                 thai: kb.group == 1,
                 caps: kb.caps,
@@ -9319,13 +11107,32 @@ mod desk {
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
+                bell: (self.bell.open && self.login.is_none()).then(|| (&self.bell, now_unix())),
+                unread: self.bell.unread(),
                 login: self.login.as_ref(),
                 quick: quick_view.as_ref(),
                 switcher: switch_view.as_ref().map(|(v, c)| (&v[..], *c)),
-                snap_target: snap_target,
-                snap_menu: snap_menu_win,
+                snap_target,
                 phai_menu: self.phai_menu.as_ref(),
             };
+            let alone = alone.and_then(|a| shown.iter().position(|&i| (wins[i].client, wins[i].toplevel) == a)).filter(|&n| shell::inside(&scene, n, clip, canvas.logical(), canvas.scale));
+            if let Some(n) = alone {
+                canvas.clip = clip;
+                shell::draw_inside(canvas, look, &scene, n);
+                drop(scene);
+                if let Some((words, near)) = self.tip.now().filter(|t| show && t.1.x < split) {
+                    let screen = self.canvas.logical();
+                    shell::draw_tip(&mut self.canvas, &mut self.look, words, near, screen);
+                }
+                self.share_overlay(cur.as_ref());
+                self.door_overlay(cur.as_ref());
+                if show {
+                    self.show(clip, t);
+                    self.last_draw_ms = t.elapsed().as_secs_f32() * 1000.0;
+                    self.alone = (self.alone.0 + 1, self.alone.1 + f64::from(self.last_draw_ms));
+                }
+                return;
+            }
             // glass over a window shows it: a change under it is a change of the glass, blurred wider
             let glass = shell::glass_over(&scene, canvas.logical(), canvas.scale);
             look.behind.wake(glass.is_empty(), Instant::now());
@@ -9334,7 +11141,8 @@ mod desk {
             let began = Instant::now();
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
             let lg = canvas.logical();
-            if clip.w as i64 * clip.h as i64 * 3 >= lg.w as i64 * lg.h as i64 {
+            let large = clip.w as i64 * clip.h as i64 * 3 >= lg.w as i64 * lg.h as i64;
+            if large {
                 if painters.is_empty() {
                     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
                     let n = std::env::var("PHAI_PAINTERS").ok().and_then(|v| v.parse().ok()).unwrap_or(cores.min(4)).max(1);
@@ -9347,6 +11155,14 @@ mod desk {
                 shell::draw(canvas, look, &scene);
             }
             drop(scene);
+            if let Some((words, near)) = self.tip.now().filter(|t| show && t.1.x < split) {
+                self.canvas.clip = clip;
+                let screen = self.canvas.logical();
+                shell::draw_tip(&mut self.canvas, &mut self.look, words, near, screen);
+            }
+            if large {
+                self.large_at = Some(Instant::now());
+            }
             if let Some((glass, all)) = self.look.behind.judge(began.elapsed(), Instant::now()) {
                 eprintln!("phai-display: the glass over windows was too slow here ({glass:.0} of {all:.0} ms); the wallpaper alone behind it for a while");
                 self.full = true;
@@ -9392,6 +11208,39 @@ mod desk {
             self.last_draw_ms = t.elapsed().as_secs_f32() * 1000.0;
         }
 
+        /// How long until the programs waiting for a frame callback are answered though nothing is
+        /// drawn; None: none waits.
+        fn frames_due_in(&self) -> Option<Duration> {
+            let hidden = self.unseen(false);
+            let waits = self.clients.iter().any(|(k, c)| c.wants_frame_except(&hidden.iter().filter(|h| h.0 == *k).map(|h| h.1).collect::<Vec<_>>()));
+            let seen = shell::frames_due_in(waits, self.last_told.elapsed(), self.screen.mode.vrefresh, self.power.screen_off());
+            // only minimized windows wait: once a second, as on a dark screen
+            let unseen = shell::frames_due_in(self.clients.values().any(|c| c.wants_frame()), self.last_told_hidden.elapsed(), 0, true);
+            match (seen, unseen) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        }
+
+        /// The surfaces of minimized windows: nobody sees what their programs draw.
+        fn hidden(&self) -> Vec<(u64, u32)> {
+            self.wins.iter().filter(|w| w.minimized).map(|w| (w.client, w.surface)).collect()
+        }
+
+        /// Every program waiting for its frame callback may draw its next frame.
+        fn tell_frames(&mut self) {
+            let mut hidden = self.unseen(false);
+            if self.last_told_hidden.elapsed() >= Duration::from_secs(1) {
+                hidden.clear();
+                self.last_told_hidden = Instant::now();
+            }
+            for (k, c) in self.clients.iter_mut() {
+                let of: Vec<u32> = hidden.iter().filter(|h| h.0 == *k).map(|h| h.1).collect();
+                let _ = c.frame_done_except(&of);
+            }
+            self.last_told = Instant::now();
+        }
+
         /// The canvas's `clip` to the screen; the frame counted. With two buffers: into the one not
         /// shown (once the last flip is done), with the last frame's change too, then flipped.
         fn show(&mut self, clip: Rect, t: Instant) {
@@ -9428,23 +11277,28 @@ mod desk {
                 }
             }
             self.share_damage(changed);
+            self.second_changed(changed);
             if let Err(e) = self.screen.present((changed.x, changed.y, changed.w, changed.h)) {
                 // the driver cannot flip: the picture is in the buffer shown, one buffer from now on
                 eprintln!("phai-display: no flipping on this screen ({e}); one buffer");
                 self.full = true;
             }
-            self.drawn_ptr = (px, py);
+            self.film_after();
+            self.second_tick();
+            if !self.beyond(px) {
+                self.drawn_ptr = (px, py);
+            }
             for i in 0..self.wins.len() {
                 let r = self.content(&self.wins[i]).map(|(r, _)| shell::outline(r, self.framed(&self.wins[i])).grow(32)).unwrap_or_default();
                 self.wins[i].last = r;
             }
-            for c in self.clients.values_mut() {
-                let _ = c.frame_done();
-            }
+            self.laid = self.places();
+            self.tell_frames();
             self.frames += 1;
             self.second.1 += 1;
             self.draw_ms += t.elapsed().as_secs_f64() * 1000.0;
             // the next frame counted from this one's start, so a frame's own work does not slow the rate
+            self.pace.drew(t.saturating_duration_since(self.last_draw), self.screen.mode.vrefresh);
             self.last_draw = t;
         }
     }

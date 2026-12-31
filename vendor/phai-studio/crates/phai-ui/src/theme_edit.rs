@@ -235,7 +235,7 @@ mod tests {
         // The standard theme opens with a comment that shows `@import` and `:root { }`.
         let css = crate::theme::LIGHT_CSS;
         assert_eq!(base(css), None, "the @import in its comment is an example");
-        assert!(vars(css).iter().any(|(k, v)| k == "--brand" && v == "#12855f"), "its own :root, after the comment");
+        assert!(vars(css).iter().any(|(k, v)| k == "--brand" && v == "#c2410c"), "its own :root, after the comment");
         let s = set_var(css, "--accent", "#4f9cf5");
         assert!(crate::theme::Theme::parse(&s).unwrap().var_color("--accent") == crate::theme::parse_color("#4f9cf5"), "changed where it is");
         let s = set_base(css, "phai:dark");

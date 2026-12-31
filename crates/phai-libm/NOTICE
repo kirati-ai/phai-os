@@ -1,0 +1,55 @@
+Phai Libm (`phai-libm`)
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
+
+Algorithms, tables, and mathematical constants are carried over from
+FreeBSD `lib/msun/src` (SunPro / fdlibm and David Schultz), preserving every
+file's original copyright notice below.
+
+Files carried over from `freebsd/lib/msun/src`:
+
+1. Sun Microsystems (freely granted notice):
+   `e_rem_pio2.c`, `k_rem_pio2.c`, `k_sin.c`, `k_cos.c`, `k_tan.c`,
+   `s_sin.c`, `s_cos.c`, `s_tan.c`,
+   `e_asin.c`, `e_acos.c`, `s_atan.c`, `e_atan2.c`,
+   `e_exp.c`, `s_expm1.c`, `e_log.c`, `e_log2.c`, `e_log10.c`, `k_log.h`,
+   `s_log1p.c`, `e_pow.c`,
+   `e_acosh.c`, `s_asinh.c`, `e_atanh.c`, `e_sinh.c`, `e_cosh.c`, `s_tanh.c`, `e_hypot.c`, `s_cbrt.c`, `e_fmod.c`.
+
+   Copyright (C) 1993, 2004 by Sun Microsystems, Inc. All rights reserved.
+   Developed at SunPro / SunSoft, a Sun Microsystems, Inc. business.
+   Permission to use, copy, modify, and distribute this software is freely
+   granted, provided that this notice is preserved.
+
+   (`s_cbrt.c`: Optimized by Bruce D. Evans.)
+
+2. BSD-2-Clause (David Schultz):
+   `s_exp2.c` (Copyright (c) 2005 David Schultz <das@FreeBSD.ORG>),
+   `k_exp.c` (Copyright (c) 2011 David Schultz <das@FreeBSD.ORG>),
+   `s_fma.c` (Copyright (c) 2005-2011 David Schultz <das@FreeBSD.ORG>).
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions
+   are met:
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+
+   THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+   ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+   ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+   FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+   DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+   OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+   HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+   LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+   OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+   SUCH DAMAGE.
+
+   The same licence and disclaimer, with "notice unmodified" in condition 1:
+   `s_round.c` (Copyright (c) 2003, Steven G. Kargl).
+
+Ours: `cosh` below 2 and `tanh` below 1 (`expm1_dd` and a division in two words),
+`fmaf`, `floor`, `ceil`, `trunc`, `rint`.

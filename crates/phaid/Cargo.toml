@@ -18,6 +18,8 @@ phai-admin = { path = "../phai-admin" }
 phai-discover = { path = "../phai-discover" }
 phai-update = { path = "../phai-update" }
 phai-crypto = { path = "../phai-crypto" }
+# the admins' second key: the phone's code and the recovery codes (web.rs, dir.rs)
+phai-second = { path = "../phai-second" }
 # SSH access: root's keys, phai-ssh turned on and off, keys made (ssh_access.rs)
 phai-ssh = { path = "../phai-ssh" }
 phai-link = { path = "../phai-link" }

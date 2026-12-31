@@ -61,6 +61,9 @@ pub struct Row {
     /// The icon is one of the colour icons (the ribbon's set, `crate::ribbon::icon_names`), drawn
     /// in its own colours: a mail list's flag, attachment and folders (สารไผ่, 2026-12-09).
     pub colour: bool,
+    /// The icon is a program's own picture ([`Painter::app_icon`]), as in a dock: a line icon of that name only where the
+    /// painter has no picture of it.
+    pub program: bool,
     /// How deep the row is in a tree (a details view indents its words 16 a step; 0: not in one).
     /// รากไผ่'s folders, 2026-12-09.
     pub depth: u16,
@@ -265,6 +268,12 @@ impl Row {
     pub fn colour_icon(mut self, name: impl Into<String>) -> Row {
         self.icon = name.into();
         self.colour = true;
+        self
+    }
+    /// With program icon `name`: the program's own picture where the painter has it (its dock's), Phai's line icon else.
+    pub fn program_icon(mut self, name: impl Into<String>) -> Row {
+        self.icon = name.into();
+        self.program = true;
         self
     }
     /// With cells on its right (a version, a date, a size).
@@ -1242,6 +1251,10 @@ fn draw_picture_only(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &The
         let side = sq.w.min(sq.h).min(32);
         crate::ribbon::draw_icon(p, &row.icon, sq.x + (sq.w - side) / 2, sq.y + (sq.h - side) / 2, side, t.text, false);
         true
+    } else if !row.icon.is_empty() && row.program {
+        let side = sq.w.min(sq.h);
+        p.app_icon(&row.icon, Rect::new(sq.x + (sq.w - side) / 2, sq.y + (sq.h - side) / 2, side, side), if on { t.accent } else { t.text });
+        true
     } else if !row.icon.is_empty() {
         let c = if on { t.accent } else { t.text };
         if sq.w <= 18 {
@@ -1833,6 +1846,11 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             // a colour icon: 20 in a compact row, 24 in a two-line one, 16 otherwise
             let px = if compact { 20 } else if two { 24 } else { 16 };
             crate::ribbon::draw_icon(p, &row.icon, square.x + (side - px) / 2, square.y + (side - px) / 2, px, t.text, false);
+            x += side + inset;
+        } else if !row.icon.is_empty() && row.program {
+            // a program's picture: 32 in a two-line row, else the room there is
+            let px = if two { 32 } else { side };
+            p.app_icon(&row.icon, Rect::new(square.x + (side - px) / 2, square.y + (side - px) / 2, px, px), if on { t.accent } else { t.text });
             x += side + inset;
         } else if !row.icon.is_empty() {
             if compact {
@@ -2602,6 +2620,49 @@ mod tests {
         let a = action_rect(Rect::new(0, 64, 200, 32), 200);
         assert_eq!(hit_part(r, &l, a.x + 4, a.y + 4), Some(ListHit::Action(2)));
         assert_eq!(l.rows[1].meter, Some(0.18));
+    }
+
+    /// A program's row is drawn with the program's own picture, never with a line icon of its name that may not be there
+    /// (Phai's list of programs had empty places, 2026-12-29); any other row's icon stays Phai's line icon.
+    #[test]
+    fn a_programs_own_picture_in_a_row() {
+        #[derive(Default)]
+        struct Seen {
+            own: Vec<(String, Rect)>,
+            line: Vec<String>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, name: &str, _: i32, _: i32, _: crate::Rgb) {
+                self.line.push(name.into());
+            }
+            fn app_icon(&mut self, name: &str, r: Rect, _: crate::Rgb) {
+                self.own.push((name.into(), r));
+            }
+        }
+        let rows = |two: bool| {
+            let more = if two { "รุ่น 1.5.4" } else { "" };
+            List::new(vec![Row::new("photos", "ดูรูปไผ่").more(more).program_icon("photos"), Row::new("lan", "เครือข่าย").more(more).icon("network")])
+        };
+        for (two, side) in [(true, 32), (false, 20)] {
+            let mut p = Seen::default();
+            draw(&mut p, Rect::new(0, 0, 400, 300), &rows(two), false, "", &Theme::PHAI);
+            assert_eq!(p.own.len(), 1, "one a program: {:?}", p.own);
+            assert_eq!((p.own[0].0.as_str(), p.own[0].1.w, p.own[0].1.h), ("photos", side, side));
+            assert_eq!(p.line.len(), 1, "the other a line icon: {:?}", p.line);
+            assert!(p.line[0].starts_with("network"));
+        }
+        let mut p = Seen::default();
+        assert!(draw_picture_only(&mut p, &rows(true).rows[0], Rect::new(0, 0, 48, 48), false, &Theme::PHAI));
+        assert_eq!((p.own.len(), p.line.len()), (1, 0));
     }
 
     /// Icons on a desktop (class `desktop`): a colour icon a cell, no band behind the one chosen, the

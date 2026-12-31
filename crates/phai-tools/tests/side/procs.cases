@@ -1,0 +1,105 @@
+kill term	exec 2>/dev/null; /bb/sleep 9 & /t/kill $!; wait $!; echo $?; /bb/sleep 9 & /t/kill -s HUP $!; wait $!; echo $?; /bb/sleep 9 & /t/kill -9 $!; wait $!; echo $?; /bb/sleep 9 & /t/kill -SIGINT $!; /t/kill -KILL $!; wait $!; echo $?
+kill 0	/t/kill -0 $$; echo $?; /t/kill -0 1 999999; echo $?
+kill none	/t/kill 999999; echo $?; /t/kill abc; echo $?; /t/kill -- 999999; echo $?
+kill several	exec 2>/dev/null; /bb/sleep 9 & a=$!; /bb/sleep 9 & b=$!; /t/kill $a 999999 $b; echo $?; wait $a; echo $?; wait $b; echo $?
+kill group	exec 2>/dev/null; /bb/setsid /bb/sh -c 'echo $$ > p; /bb/sleep 9 & wait' & /bb/sleep 0.3; /t/kill -TERM -$(cat p); echo $?; /bb/sleep 0.2; /bb/pgrep -s $(cat p); echo $?; rm p
+kill -l	/t/kill -l; /t/kill -l 9 15 137; /t/kill -l TERM; /t/kill -l sigusr1; /t/kill -l HUP 3
+kill -l bad	/t/kill -l FOO; echo $?
+kill -l 200	/t/kill -l 200
+kill nobody	/t/kill
+kill nobody 9	/t/kill -s 1
+kill bad name	/t/kill -XX 1; echo $?
+kill rt	/t/kill -l RTMIN; /t/kill -l RTMAX
+kill rt 40	/t/kill -l 40
+kill stop	exec 2>/dev/null; /bb/sleep 9 & p=$!; /t/kill -STOP $p; /bb/sleep 0.1; /bb/ps -o pid,stat | grep "^ *$p " | cut -c7; /t/kill -CONT $p; /t/kill $p; wait $p; echo $?
+killall	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 77 & /bb/sleep 0.3; /t/killall -0 sleep; echo $?; /t/killall -KILL sleep; echo $?; /bb/sleep 0.2; /t/killall -q sleep; echo $?; /t/killall sleep; echo $?
+killall two	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.3; /t/killall nosuch sleep; echo $?; wait $!; echo $?
+killall -s	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.3; /t/killall -s KILL sleep; echo $?; wait $!; echo $?
+killall none	/t/killall
+killall bad	/t/killall -XX a; echo $?
+killall -l	/t/killall -l
+killall script	exec 2>/dev/null; /bb/cp /bb/busybox avery_long_name_of_a_program 2>/dev/null; printf '#!/bin/sh\n/bb/sleep 5; :\n' > a_long_script_name.sh; chmod 755 a_long_script_name.sh; ./a_long_script_name.sh & /bb/sleep 0.3; /t/pidof a_long_script_name.sh | wc -w; /t/killall a_long_script_name.sh; echo $?; rm -f avery_long_name_of_a_program; /bb/killall sleep
+pidof	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 78 & a=$!; /bb/sleep 0.3; [ "$(/t/pidof -s sleep)" = "$a" ] && echo newest; /t/pidof -o $a sleep | wc -w; /t/pidof sleep nosuch | wc -w; /bb/killall sleep
+pidof path	/bb/sleep 77 & /bb/sleep 0.2; /t/pidof /bb/sleep | wc -w; /bb/killall sleep
+pidof none	/t/pidof nosuch; echo $?; /t/pidof; echo $?; /t/pidof -s nosuch; echo $?
+pidof init	/t/pidof init; /t/pidof init init
+pidof kernel	/t/pidof kthreadd; echo $?
+pidof -x	/t/pidof -x init
+pgrep	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 78 & /bb/sleep 0.3; /t/pgrep sleep | wc -l; /t/pgrep '^sl(ee|x)p$' | wc -l; /t/pgrep -x slee; echo $?; /t/pgrep -u root sleep | wc -l; /t/pgrep -u 1000 sleep; echo $?; /t/pgrep -U 0 sleep | wc -l; /bb/killall sleep
+pgrep -f	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 78 & /bb/sleep 0.2; /t/pgrep -f '^/bb/sleep 7[78]$' | wc -l; /bb/killall sleep
+pgrep -x re	/bb/sleep 77 & /bb/sleep 0.2; /t/pgrep -x 'sle.*' | wc -l; /bb/killall sleep
+pgrep -l	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.3; /t/pgrep -l sleep | cut -d' ' -f2; /bb/killall sleep
+pgrep -a	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.3; /t/pgrep -a sleep | cut -d' ' -f2-; /bb/killall sleep
+pgrep -n -o	exec 2>/dev/null; /bb/sleep 77 & a=$!; /bb/sleep 0.2; /bb/sleep 78 & b=$!; /bb/sleep 0.2; [ $(/t/pgrep -n sleep) = $b ] && echo n; [ $(/t/pgrep -o sleep) = $a ] && echo o; /bb/killall sleep
+pgrep -P	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 78 & /bb/sleep 0.2; /t/pgrep -P $$ sleep | wc -l; /t/pgrep -P 999999; echo $?; /bb/killall sleep
+pgrep -s	exec 2>/dev/null; /bb/setsid /bb/sleep 77 & /bb/sleep 0.2; p=$(/bb/pidof sleep); /t/pgrep -s $p | wc -l; /t/pgrep -s 0 sleep; echo $?; /bb/killall sleep
+pgrep -v	/t/pgrep -v . | wc -l; /t/pgrep -v -f 'init|\[|k|r' | wc -w | grep -c .
+pgrep none	/t/pgrep
+pgrep nosuch	/t/pgrep nosuch; echo $?
+pgrep bad re	/t/pgrep '(' ; echo $?
+pgrep self	/t/pgrep -f 'pgrep -f [p]grep'; echo $?
+pkill	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.2; /t/pkill sleep; echo $?; wait $!; echo $?; /t/pkill sleep; echo $?
+pkill -9	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.2; /t/pkill -9 sleep; wait $!; echo $?; /bb/sleep 77 & /bb/sleep 0.2; /t/pkill -HUP -f '^/bb/sleep 77$'; wait $!; echo $?; /bb/sleep 77 & /bb/sleep 0.2; /t/pkill -SIGUSR1 -x sleep; wait $!; echo $?
+pkill -e	exec 2>/dev/null; /bb/sleep 77 & /bb/sleep 0.2; /t/pkill -e sleep | sed 's/[0-9][0-9]*/N/'
+pkill -o	exec 2>/dev/null; /bb/sleep 77 & a=$!; /bb/sleep 0.2; /bb/sleep 78 & b=$!; /bb/sleep 0.2; /t/pkill -o sleep; wait $a; echo $?; /t/pkill -n sleep; wait $b; echo $?
+ps	/t/ps | head -3; /t/ps | tail -n +5 | grep '\[kswapd0\]' | sed 's/^ *[0-9]*/N/'
+ps -o	/t/ps -o pid,comm | head -3; /t/ps -o ppid,pid,pgid,sid | head -4; /t/ps -o user,ruser,group,rgroup,tty,comm | head -3
+ps long name	/t/ps -o comm | grep pool_work
+ps -o named	/t/ps -o pid=X,comm=NAME,stat | head -4
+ps -o heads	/t/ps -o pid=,comm= | head -2; /t/ps -o pid -o comm | head -2
+ps -o last	/t/ps -o comm,pid | head -3; /t/ps -o pid,nice | head -3; /t/ps -o user | head -2
+ps vsz	/t/ps -o pid,vsz,rss,args | head -2; /t/ps -o pid,time,nice,args | head -3
+ps nice	exec 2>/dev/null; /bb/nice -n 5 /bb/sleep 5 & /bb/sleep 0.2; /t/ps -o stat,nice,comm | grep 'sleep$'; /bb/killall sleep
+ps -T	/t/ps -T | head -3
+ps args	exec 2>/dev/null; /bb/sh -c 'exec -a "odd name" /bb/sleep 5' 2>/dev/null & /bb/sleep 5.5 & /bb/sleep 0.2; /t/ps -o args | grep '^/bb/sleep'; /bb/killall sleep
+ps user	exec 2>/dev/null; /bb/su -s /bin/sh somchai -c '/bb/sleep 5' 2>/dev/null & /bb/sleep 0.2; /t/ps -o user,comm | grep somchai | head -2; /bb/killall sleep 2>/dev/null
+ps bad col	/t/ps -o zz; echo $?
+ps aux	/t/ps aux | head -2; /t/ps w | head -2; /t/ps ax | head -1
+ps -ef	/t/ps -ef | head -2
+ps bad opt	/t/ps -Z
+nohup	/t/nohup echo hi; echo $?; /t/nohup /bb/sh -c 'kill -HUP $$; echo alive'; ls nohup.out 2>/dev/null
+nohup bad	/t/nohup nocmd; echo $?; /t/nohup 2>/dev/null; echo $?; /t/nohup ./a.txt; echo $?
+nohup opts	/t/nohup echo -n x
+nohup --	/t/nohup -- echo y
+setsid	/t/setsid echo x; /t/setsid /bb/sh -c 'exit 5'; echo $?; /t/setsid nocmd; echo $?; /t/setsid -c echo z
+setsid leader	/bb/setsid /t/setsid /bb/sh -c 'echo q > l; exit 3'; echo $?; /bb/sleep 0.3; cat l
+setsid own	/t/setsid /bb/sh -c '[ $(cut -d" " -f6 /proc/$$/stat) = $$ ] && echo own'
+setsid none	/t/setsid
+nice	/t/nice; /t/nice -n 5 /bb/nice; /t/nice -n 3 /t/nice; /t/nice -5 /bb/nice; /t/nice -n -5 /bb/nice; /t/nice -n 99 /bb/nice; /t/nice /bb/nice
+nice bad	/t/nice nocmd; echo $?; /t/nice -n x true; echo $?; /t/nice ./a.txt; echo $?
+nice code	/t/nice -n 1 /bb/sh -c 'exit 9'; echo $?
+renice	/t/renice 7 $$; echo $?; /bb/nice; /t/renice -n 3 -p $$; /bb/nice; /t/renice -n -4 $$; /bb/nice; /t/renice 2 -p $$; /bb/nice; /t/renice -3 $$; /bb/nice
+renice group	/bb/setsid /bb/sh -c '/t/renice 6 -g $$; /bb/nice'
+renice user	exec 2>/dev/null; /bb/sleep 5 & /t/renice 1 -u 1000; echo $?; /t/renice -n 0 -u root; echo $?; /bb/killall sleep
+renice bad	/t/renice 5 999999; echo $?; /t/renice x 1; echo $?; /t/renice 3 -u nosuch; echo $?; /t/renice 1 999999 $$; echo $?; /bb/nice
+renice none	/t/renice
+renice prio only	/t/renice 5
+time	/t/time -p true 2>&1; /t/time /bb/sh -c 'echo out; exit 4' 2>/dev/null; echo $?
+time long	/t/time /bb/sleep 1.2 2>&1 | cut -c1-10
+time words	/t/time true 2>&1
+time bad	/t/time nocmd 2>/dev/null; echo $?
+time none	/t/time
+time -o	/t/time -p -o o true; /t/time -a -p -o o true; cat o; rm o
+time stdin	echo in | /t/time cat 2>/dev/null
+free	/t/free | sed 's/[0-9][0-9]*/9/g; s/  */ /g'; /t/free | awk 'NR==2{print length($0), ($2-$3-$4-$6)}'; /t/free -h | sed 's/[0-9.][0-9.]*[KMG]*/9/g; s/  */ /g'
+free units	a=$(/bb/free -m | awk 'NR==2{print $2}'); b=$(/t/free -m | awk 'NR==2{print $2}'); echo $((a-b)); /t/free -g | awk 'NR==2{print $2}'; /t/free -b | awk 'NR==2{print ($2>1000000)}'
+uptime	/t/uptime | sed 's/[0-9][0-9]*/9/g; s/,  9 users//; s/  */ /g'
+sleep	/t/sleep 0; echo $?; /t/sleep 0.1; echo $?; /t/sleep 0.05s 0.05; echo $?; /t/sleep 0m 0h 0d; echo $?
+sleep bad	/t/sleep x; echo $?; /t/sleep 1x; echo $?; /t/sleep ''; echo $?
+sleep none	/t/sleep
+sleep minus	/t/sleep -1
+sleep time	a=$(cut -d. -f1 /proc/uptime); /t/sleep 1.5; b=$(cut -d. -f1 /proc/uptime); [ $((b-a)) -ge 1 ] && [ $((b-a)) -le 3 ] && echo ok
+usleep	/t/usleep 100; echo $?; /t/usleep x; echo $?
+timeout	exec 2>/dev/null; /t/timeout 1 true; echo $?; /t/timeout 5 /bb/sh -c 'exit 7'; echo $?; /t/timeout 5 echo out; echo in | /t/timeout 5 cat
+timeout over	exec 2>/dev/null; /t/timeout 0.3 /bb/sleep 5; echo $?
+timeout term kept	exec 2>/dev/null; /t/timeout -s KILL 0.3 /bb/sleep 5; echo $?
+timeout group	exec 2>/dev/null; /t/timeout -s KILL 0.3 /bb/sh -c '/bb/sleep 7; :'; echo $?; /bb/killall -q sleep; :
+timeout children	exec 2>/dev/null; /t/timeout 0.3 /bb/sh -c '/bb/sleep 7 & wait' > /dev/null; /bb/sleep 0.2; /bb/pgrep -f '^/bb/sleep 7' | wc -l; /bb/killall -q sleep; :
+timeout -k	exec 2>/dev/null; /t/timeout -k 0.3 0.3 /bb/sh -c 'trap "" TERM; /bb/sleep 5; echo no' ; echo $?; /bb/killall -q sleep; :
+timeout -k long	exec 2>/dev/null; /t/timeout -k 1 5 echo ok
+timeout bad	exec 2>/dev/null; /t/timeout 1 nocmd; echo $?; /t/timeout 1 ./a.txt; echo $?
+timeout bad time	exec 2>/dev/null; /t/timeout x true
+timeout none	/t/timeout 1
+timeout told	exec 2>/dev/null; /t/timeout 9 /bb/sleep 8 & /bb/sleep 0.3; /bb/kill $!; wait $!; echo $?; /bb/sleep 0.1; /bb/pgrep -f '^/bb/sleep 8' | wc -l
+timeout 0	/t/timeout 0 /bb/sleep 0.3 2>/dev/null; echo $?
+timeout suffix	exec 2>/dev/null; /t/timeout 1m echo m; /t/timeout 1h echo h

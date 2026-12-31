@@ -46,10 +46,16 @@ pub const RT_SCOPE_HOST: u8 = 254;
 pub const RTN_UNSPEC: u8 = 0;
 pub const RTN_UNICAST: u8 = 1;
 pub const RTN_LOCAL: u8 = 2;
+pub const RTN_BROADCAST: u8 = 3;
+/// rtm_flags: one way that was asked for, no entry of the table; ask for the entry itself.
+pub const RTM_F_CLONED: u32 = 0x200;
+pub const RTM_F_FIB_MATCH: u32 = 0x2000;
 pub const IFF_UP: u32 = 0x1;
 pub const IFF_BROADCAST: u32 = 0x2;
 pub const IFF_LOOPBACK: u32 = 0x8;
+pub const IFF_POINTOPOINT: u32 = 0x10;
 pub const IFF_RUNNING: u32 = 0x40;
+pub const IFF_NOARP: u32 = 0x80;
 pub const IFF_MULTICAST: u32 = 0x1000;
 pub const IFF_LOWER_UP: u32 = 0x10000;
 

@@ -8,6 +8,7 @@ format = 1
 name = "Cron"
 title = "ตั้งเวลาไผ่ · Phai Schedule"
 size = [640, 662]
+opens = "own"
 platform = "phai"
 
 [[control]]

@@ -1,0 +1,16 @@
+[package]
+name = "phai-bundle"
+description = "Programs of other Linux families (.deb), looked into and unpacked into a folder of their own; and started there in a room of their own (phai-box); it runs no install script and asks no network"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-beneath = { path = "../phai-beneath" }
+phai-box = { path = "../phai-box" }
+phai-crypto = { path = "../phai-crypto" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
+phai-sys = { path = "../phai-sys" }
+phai-tar = { path = "../phai-tar" }

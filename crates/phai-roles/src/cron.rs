@@ -491,6 +491,10 @@ impl Program for Cron {
         &FORM
     }
 
+    fn own_size(&self) -> bool {
+        crate::cron_ui::OWN_SIZE
+    }
+
     fn live(&self) -> &Live {
         &self.live
     }

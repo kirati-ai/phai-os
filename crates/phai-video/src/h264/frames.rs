@@ -12,7 +12,7 @@ use super::deblock;
 use super::dpb::RefPic;
 use super::mb::MbInfo;
 use super::params::{Pps, Sps};
-use super::pic::{Coding, Picture, SharedPic};
+use super::pic::{Coding, Picture, Pool, SharedPic};
 use super::prof;
 use super::slice::SliceHeader;
 use super::slicedec::{self, MbDone};
@@ -41,6 +41,8 @@ pub struct Start {
     pub cur_poc: [i32; 2],
     pub store_id: u32,
     pub n_mbs: usize,
+    /// Sample buffers of pictures no one needs any more.
+    pub pool: Arc<Pool>,
     /// Threads for deblocking a field picture whole.
     pub threads: usize,
     /// Macroblock records of pictures done, to be used again.
@@ -84,7 +86,7 @@ impl MbDone for Hook<'_> {
             let n = r.w * r.per_unit;
             if self.shared.motion_chunk() == n {
                 if let Some(row) = mbs.get(r.next * n..(r.next + 1) * n) {
-                    self.shared.give_motion(r.next, row.iter().map(slicedec::motion_kept).collect());
+                    self.shared.give_motion(r.next, self.shared.pool().motion(n, row.iter().map(slicedec::motion_kept)));
                 }
             }
             r.next += 1;
@@ -99,8 +101,10 @@ impl MbDone for Hook<'_> {
             }
             r.deblocked += 1;
             if k >= 1 {
-                for b in (k - 1) * r.per_unit..k * r.per_unit {
-                    self.shared.give_band(pic, b);
+                // a frame's macroblock rows are its bands, an MBAFF frame's rows of pairs
+                let n = if pic.coding == Coding::Frame { 1 } else { 2 };
+                if n == r.per_unit {
+                    self.shared.give_band(pic, k - 1);
                 }
             }
         }
@@ -119,11 +123,10 @@ pub struct Work {
 impl Work {
     pub fn new(st: Start) -> Work {
         let sh = &st.shared;
-        let mut pic = match &st.first_field {
-            Some(f) => f.to_picture(),
-            None => Picture::blank(sh.width_mbs, sh.height_mbs, sh.cw / sh.width_mbs.max(1), sh.ch / sh.height_mbs.max(1)),
+        let pic = match &st.first_field {
+            Some(f) => f.to_picture(&st.pool),
+            None => Picture::blank(&st.pool, sh.width_mbs, sh.height_mbs, sh.cw / sh.width_mbs.max(1), sh.ch / sh.height_mbs.max(1), st.coding),
         };
-        pic.coding = st.coding;
         let n = st.n_mbs;
         let mbs = {
             let mut pool = st.spare.lock().unwrap_or_else(|e| e.into_inner());
@@ -175,6 +178,12 @@ impl Work {
     /// Ends the picture: what is left deblocked, its motion kept, all of it given.
     pub fn finish(mut self) {
         let st = &self.st;
+        if self.pic.coding == Coding::Frame {
+            let w = self.pic.width_mbs.max(1);
+            for (a, _) in self.mbs.iter().enumerate().filter(|(_, m)| m.slice == 0) {
+                self.pic.blacken(a % w, a / w);
+            }
+        }
         {
             prof::stage!(6);
             match &self.rows {
@@ -184,7 +193,15 @@ impl Work {
         }
         {
             prof::stage!(8);
-            slicedec::keep_motion(&mut self.pic, &self.mbs, st.structure);
+            match &self.rows {
+                Some(r) => {
+                    let n = r.w * r.per_unit;
+                    for (k, row) in self.mbs.chunks(n).enumerate().skip(r.next) {
+                        st.shared.give_motion(k, st.pool.motion(row.len(), row.iter().map(slicedec::motion_kept)));
+                    }
+                }
+                None => slicedec::keep_motion(&mut self.pic, &self.mbs, st.structure),
+            }
         }
         st.shared.give_all(&mut self.pic);
         let mut pool = st.spare.lock().unwrap_or_else(|e| e.into_inner());

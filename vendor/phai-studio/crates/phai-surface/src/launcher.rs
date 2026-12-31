@@ -464,6 +464,26 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
         }
         p.icon(ic, ir.x + (ir.w - 16) / 2, ir.y + (ir.h - 16) / 2, col);
     }
+    // icons alone do not say what they do: a tip while one is pointed at, over all the rest
+    let pointed = m.items.iter().filter_map(|(ir, it)| Some((lit(it), ir, tip(it, english)?))).filter(|x| x.0 > 0.5);
+    if let Some((_, ir, words)) = pointed.max_by(|a, b| a.0.total_cmp(&b.0)) {
+        crate::menu::draw_tip(p, words, *ir, m.panel, t);
+    }
+}
+
+/// What a button that is only an icon says while it is pointed at: its name, then what a press brings.
+pub fn tip(it: &Item, english: bool) -> Option<&'static str> {
+    Some(match (it, english) {
+        (Item::Lock, false) => "ล็อกหน้าจอ\nโปรแกรมที่เปิดไว้ยังอยู่",
+        (Item::Lock, true) => "Lock\nOpen programs stay open",
+        (Item::Logout, false) => "ออกจากระบบ\nปิดโปรแกรมที่เปิดไว้ กลับไปหน้าเข้าระบบ",
+        (Item::Logout, true) => "Log out\nCloses open programs, back to sign-in",
+        (Item::Power, false) => "ปิดเครื่อง\nถามก่อนปิด",
+        (Item::Power, true) => "Shut down\nAsks first",
+        (Item::Back, false) => "กลับไปทุกหมวด",
+        (Item::Back, true) => "Back to all groups",
+        _ => return None,
+    })
 }
 
 /// A program's own picture, or Phai's icon, filling `place`.
@@ -530,6 +550,40 @@ mod tests {
         // the grid has room for both lines under the icon
         let l = Launcher::default();
         assert!(44 + tx(&l, 14) + tx(&l, 16) + 4 <= CELL.1 - 4, "the second line inside its cell");
+    }
+
+    /// Pointed at, a button of the foot says what it does, inside the panel; not pointed at, nothing is said.
+    #[test]
+    fn the_foot_s_icons_say_what_they_do() {
+        #[derive(Default)]
+        struct Words(Vec<(String, i32, i32)>);
+        impl Painter for Words {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, x: i32, y: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.0.push((s.to_string(), x, y));
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 6.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let (l, r) = (desktop(), panel(1366, 768));
+        for (it, name) in [(Item::Lock, "ล็อกหน้าจอ"), (Item::Logout, "ออกจากระบบ"), (Item::Power, "ปิดเครื่อง")] {
+            let mut p = Words::default();
+            draw(&mut p, r, &l, &Theme::default(), false, &|i| if *i == it { 1.0 } else { 0.0 });
+            let button = places(r, &l, false).items.iter().find(|(_, i)| *i == it).unwrap().0;
+            let (_, x, y) = p.0.iter().find(|(s, ..)| s == name).unwrap_or_else(|| panic!("{name}: {:?}", p.0));
+            assert!(r.contains(*x, *y) && *y < button.y, "{name} at {x},{y}, its button {button:?}");
+            for (en, lines) in [(false, 2), (true, 2)] {
+                assert_eq!(tip(&it, en).unwrap().lines().count(), lines);
+            }
+        }
+        let mut p = Words::default();
+        draw(&mut p, r, &l, &Theme::default(), false, &|_| 0.0);
+        assert!(!p.0.iter().any(|(s, ..)| s == "ปิดเครื่อง"));
     }
 
     #[test]

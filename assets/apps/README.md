@@ -27,6 +27,7 @@ used before drawing a new one: docs/programs.md. Each file is drawn to be seen o
 | server.svg | จัดการเซิร์ฟเวอร์ (Phai Server, decision 42) |
 | music.svg | เพลงไผ่ · Phai Music (2026-12-12) |
 | center.svg | ศูนย์โปรแกรมไผ่ · Phai Software (2026-12-12) |
+| universal.svg | ป่าไผ่ · Phai Universal (2026-12-30) |
 | dhcp.svg | แจกที่อยู่ไผ่ · Phai DHCP (2026-12-12) |
 | dns.svg | ชื่อเครื่องไผ่ · Phai DNS (2026-12-12) |
 | net.svg | เครือข่ายไผ่ · Phai Network (2026-12-12) |
@@ -41,5 +42,4 @@ used before drawing a new one: docs/programs.md. Each file is drawn to be seen o
 
 The `*-logo.svg` files are the family's own icons, kept as they are (gradients), read as logos (docs/icons.md 5).
 
-ไผ่มีอะไรให้ uses the bamboo mark itself in its own colours: in 3D (`assets/mark/phai-os-logo.svg`)
-at 40 px and up, flat (`assets/mark/bamboo.svg`) below.
+ไผ่มีอะไรให้ uses the bamboo mark itself in its own colours (`assets/mark/phai-os-mark.svg`), at every size.

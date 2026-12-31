@@ -1,6 +1,6 @@
 //! The rules on Phai's own kernel: the same [`Ruleset`] turned into Phai's set and written whole to
-//! `/dev/phai-filter`, the door that stands there in place of nf_tables. That kernel starts closed; what it does not do
-//! (forwarding, NAT, MSS clamping) is refused whole, so the rules from before stay.
+//! `/dev/phai-filter`, the door that stands there in place of nf_tables. That kernel starts closed; what it cannot
+//! do is refused whole, so the rules from before stay.
 
 use crate::seen::Standing;
 use crate::{Base, Match, Ruleset, Verdict};
@@ -35,13 +35,39 @@ fn once<T>(field: &mut Option<T>, what: &str, v: T) -> Result<(), String> {
     }
 }
 
+/// The forward and NAT chains as Phai's kernel says them: one rule an interface. The rest of those chains (replies let back, what is invalid
+/// dropped, the largest segment made to fit, all else dropped) that kernel does by itself, so chains that are anything but just what
+/// `forward` and `masquerade` lines make are refused.
+fn through(rs: &Ruleset) -> Result<Vec<Rule>, String> {
+    let of = |rules: &[crate::Rule], v: Verdict| -> Vec<String> {
+        rules.iter().filter(|r| r.verdict == v).filter_map(|r| if let Some(Match::IifName(n)) = r.matches.first() { Some(n.clone()) } else { None }).collect()
+    };
+    let links = crate::conf::Links { forward: of(&rs.forward, Verdict::Accept), masquerade: of(&rs.nat, Verdict::Masquerade) };
+    let same = |a: &[crate::Rule], b: &[crate::Rule]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches == b.matches && a.verdict == b.verdict);
+    let closed = |r: &crate::Rule| r.matches.is_empty() && r.verdict == Verdict::Drop;
+    let forward = match rs.forward.split_last() {
+        Some((last, rest)) if closed(last) => rest,
+        // The chain's own policy is a drop too.
+        _ => &rs.forward,
+    };
+    if !same(forward, &crate::forward_rules(&links)) || !same(&rs.nat, &crate::nat_rules(&links)) {
+        return Err("forward and NAT rules that Phai's kernel does not know".into());
+    }
+    links
+        .forward
+        .iter()
+        .map(|n| {
+            // One that is masqueraded and not forwarded sends nothing on, so it needs no word.
+            let action = if links.masquerade.contains(n) { Action::Masquerade } else { Action::Accept };
+            let r = Rule { iface: Some(ifname(n.as_bytes()).ok_or("interface name")?), ..Rule::new(Dir::Forward, action) };
+            r.check().map(|()| r).map_err(|e| format!("forward {n}: {e}"))
+        })
+        .collect()
+}
+
 /// Phai's set for these rules, or why its kernel cannot do them: whole, never half of them.
 pub fn set(rs: &Ruleset) -> Result<RuleSet, String> {
-    // the forward chain always ends in a drop of everything (Ruleset::with_links): that alone forwards nothing
-    let closed = |r: &crate::Rule| r.matches.is_empty() && r.verdict == Verdict::Drop;
-    if !rs.forward.iter().all(closed) || !rs.nat.is_empty() {
-        return Err("forward and masquerade are not in Phai's kernel yet".into());
-    }
+    let through = through(rs)?;
     let mut rules = Vec::new();
     for r in &rs.input {
         let action = match r.verdict {
@@ -112,6 +138,7 @@ pub fn set(rs: &Ruleset) -> Result<RuleSet, String> {
         p.check().map_err(|e| format!("{}: {e}", r.comment))?;
         rules.push(p);
     }
+    rules.extend(through);
     Ok(RuleSet { rules, policy_in: Action::Drop, policy_out: Action::Accept })
 }
 

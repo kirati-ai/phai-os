@@ -377,6 +377,24 @@ impl Canvas {
         for y in c.y..c.bottom() {
             let sy = (y - dy + src.y) as usize;
             let corner_row = y >= dst.bottom() - radius as i32 - 1;
+            if !corner_row && c.w > 0 {
+                // a film or a browser over the whole screen comes this way: what is opaque is copied, sixteen at a time
+                let from = sy * pw + (c.x - dx + src.x) as usize;
+                let line = pic.get(from..).unwrap_or(&[]);
+                let line = &line[..line.len().min(c.w as usize)];
+                let at = y as usize * self.w + c.x as usize;
+                let out = &mut self.px[at..at + line.len()];
+                for (o, l) in out.chunks_mut(16).zip(line.chunks(16)) {
+                    if l.iter().fold(u32::MAX, |a, v| a & v) >> 24 == 255 {
+                        o.copy_from_slice(l);
+                    } else {
+                        for (d, &p) in o.iter_mut().zip(l) {
+                            *d = over(*d, p);
+                        }
+                    }
+                }
+                continue;
+            }
             for x in c.x..c.right() {
                 let sx = (x - dx + src.x) as usize;
                 let Some(&p) = pic.get(sy * pw + sx) else { continue };
@@ -1167,6 +1185,41 @@ mod buffer_scale_tests {
         a.picture_into(&pic, 4, Rect::new(0, 0, 4, 2), Rect::new(3, 3, 4, 2), 0.0);
         b.picture(&pic, 4, Rect::new(0, 0, 4, 2), 3, 3, 0.0);
         assert_eq!(a.px, b.px, "1x at 100 %: the old way exactly");
+    }
+
+    /// Rows copied sixteen at a time: every pixel as one by one, opaque or not, cut by the screen and the clip, a picture
+    /// shorter than it says.
+    #[test]
+    fn a_picture_is_drawn_as_pixel_by_pixel() {
+        let mut n = 7u32;
+        let mut next = || {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            n >> 8
+        };
+        let pic: Vec<u32> = (0..70 * 30 - 25)
+            .map(|i| {
+                let v = next();
+                // whole runs opaque, others mixed, clear and half clear
+                if (i / 40) % 3 > 0 || v % 5 > 2 { 0xFF00_0000 | v } else if v % 5 == 0 { 0 } else { 0x8000_0000 | (v & 0x7F_7F7F) }
+            })
+            .collect();
+        for (dx, dy, clip) in [(0, 0, Rect::new(0, 0, 90, 40)), (-7, -3, Rect::new(0, 0, 90, 40)), (33, 21, Rect::new(5, 5, 60, 30)), (3, 2, Rect::new(20, 4, 17, 9)), (200, 2, Rect::new(0, 0, 90, 40))] {
+            let mut c = Canvas::new(90, 40);
+            c.px.iter_mut().for_each(|p| *p = 0xFF00_0000 | next());
+            c.clip = clip;
+            let mut want = c.px.clone();
+            let (src, r) = (Rect::new(2, 1, 66, 29), clip.intersect(&Rect::new(dx, dy, 66, 29)).intersect(&Rect::new(0, 0, 90, 40)));
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    if let Some(&p) = pic.get((y - dy + 1) as usize * 70 + (x - dx + 2) as usize) {
+                        let i = y as usize * 90 + x as usize;
+                        want[i] = over(want[i], p);
+                    }
+                }
+            }
+            c.picture(&pic, 70, src, dx, dy, 0.0);
+            assert!(c.px == want, "at {dx},{dy}");
+        }
     }
 }
 

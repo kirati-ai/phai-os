@@ -1,0 +1,208 @@
+# A server's installer, page 2 of 4 after its network: the address the office finds it at. Fixed is the main way, filled in with what
+# the network gives now (the owner, 2026-12-29: "อย่าง server มันจะต้อง เปลี่ยน ip ไม่ได้"). setup.rs fills it.
+format = 1
+
+[form]
+name = "SetupAddress"
+title = "ติดตั้งระบบปฏิบัติการไผ่"
+size = [640, 450]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "label"
+id = "step1"
+text = "1 ภาษา"
+font_size = 10
+bounds = [48, 16, 64, 24]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "step_now"
+class = "group step"
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step2"
+text = "2 เครือข่าย"
+class = "center"
+font_size = 10
+bold = true
+bounds = [116, 16, 104, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step3"
+text = "3 ผู้ใช้"
+class = "center dim"
+font_size = 10
+bounds = [224, 16, 92, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step4"
+text = "4 ดิสก์"
+class = "center dim"
+font_size = 10
+bounds = [320, 16, 80, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "tick1"
+class = "success"
+image = "yes-16"
+bounds = [28, 20, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "logo"
+class = "app"
+image = "logo"
+bounds = [550, 14, 70, 70]
+anchor = "right top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ที่อยู่ของเครื่องนี้"
+font_size = 15
+bold = true
+bounds = [24, 48, 510, 30]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "เครื่องอื่นหาเซิร์ฟเวอร์จากที่อยู่นี้ จึงไม่ควรเปลี่ยน"
+class = "dim"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "note"
+text = ""
+class = "warning"
+font_size = 10
+bounds = [24, 78, 510, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "fixed"
+text = "IP คงที่ (แนะนำ)"
+class = "choice"
+bounds = [24, 112, 290, 46]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "auto"
+text = "อัตโนมัติ (DHCP)"
+class = "choice"
+bounds = [326, 112, 290, 46]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "address_label"
+text = "IP"
+class = "dim secondary"
+font_size = 11
+bounds = [24, 189, 76, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "address"
+text = "เช่น 192.168.1.10"
+bounds = [104, 182, 210, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "mask_label"
+text = "Subnet"
+class = "dim secondary"
+font_size = 11
+bounds = [326, 189, 76, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "mask"
+text = "เช่น 255.255.255.0"
+bounds = [406, 182, 210, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "gateway_label"
+text = "Gateway"
+class = "dim secondary"
+font_size = 11
+bounds = [24, 235, 76, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "gateway"
+text = "เช่น 192.168.1.1"
+bounds = [104, 228, 210, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "dns_label"
+text = "DNS"
+class = "dim secondary"
+font_size = 11
+bounds = [326, 235, 76, 20]
+anchor = "left top"
+
+[[control]]
+kind = "edit"
+id = "dns"
+text = "เช่น 192.168.1.1"
+bounds = [406, 228, 210, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "card"
+text = "ใช้กับ{card}"
+class = "dim"
+font_size = 10
+bounds = [24, 280, 592, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+font_size = 11
+bounds = [24, 350, 592, 24]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "back"
+text = "ย้อนกลับ"
+bounds = [20, 396, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "next"
+text = "ถัดไป"
+class = "primary"
+bounds = [456, 396, 164, 34]
+anchor = "right bottom"

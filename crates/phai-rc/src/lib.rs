@@ -240,7 +240,7 @@ pub fn parse_checkpath(args: &[String]) -> Result<CheckPath, String> {
 }
 
 /// Alpine's own OpenRC program for a name phai-rc answers to (links in /usr/local/sbin, first in
-/// PATH): used when phai-init is not PID 1 (the way back, OpenRC booted), where Phai's answers
+/// PATH): used when no phai-init runs (the way back, OpenRC booted), where Phai's answers
 /// would ask a phai-init that is not there.
 pub fn openrc_own(name: &str) -> Option<&'static str> {
     match name {

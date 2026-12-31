@@ -37,16 +37,10 @@ wifi_forget.Text = Forget
 lbl_often.Text = Often used
 # หน้าต่างเปิดและปิด
 lbl_win.Text = Windows opening and closing
-# ไม่มีโปรแกรม
-apps.Text = No programs
-# ติดตั้งโปรแกรม
-install_new.Text = Install a program
-# ถอนโปรแกรม
-uninstall.Text = Uninstall
-# ชื่อใหม่
-new_name.Text = New name
-# เปลี่ยนชื่อ
-rename.Text = Rename
+# ไม่มีโปรแกรมชื่อนี้
+apps.Text = No program of that name
+# ค้นหาโปรแกรม
+apps_find.Text = Search programs
 # จัดการผู้ใช้ของเครื่อง
 open_users.Text = Manage this computer's users
 # กุญแจ SSH
@@ -109,6 +103,8 @@ sec_kb.Text = Keyboard
 kb_layout.Text = Kedmanee\nPattachote
 # ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก
 lbl_fonts.Text = See, install and remove fonts
+# ตั้ง IP
+open_net.Text = Set IP
 # เปิดฟอนต์
 open_fonts.Text = Open Fonts
 # ค่อยๆ จาง\nไหลเข้า dock
@@ -299,8 +295,8 @@ p_users.Text = Accounts and security
 p_update.Text = Phai Update
 # บลูทูธและอุปกรณ์
 p_devices.Text = Bluetooth & devices
-# โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ
-go_programs.Text = Installed programs\nInstall, remove and rename
+# โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน
+go_programs.Text = Installed programs\nSee, find and remove
 # จอ\nความละเอียด ขนาด และตัวอักษร
 go_display.Text = Display\nResolution, scale and text
 # ผู้ใช้\nคนที่ใช้เครื่องนี้และรหัสผ่าน
@@ -336,8 +332,8 @@ r_about.Text = About\nName, model, memory and system version
 r_bt.Text = Bluetooth\nHeadphones, speakers, mice, keyboards and phones
 # เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์
 r_print.Text = Printers\nAdd printers, test pages and print jobs
-# โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ
-r_apps.Text = Installed programs\nInstall, remove and rename
+# โปรแกรมที่ติดตั้ง\nดู ค้นหา และถอน
+r_apps.Text = Installed programs\nSee, find and remove
 # โปรแกรม Windows\nเปิดโปรแกรม .exe บนไผ่ด้วยสะพานไผ่
 r_windows.Text = Windows programs\nRun .exe programs on Phai with Saphan Phai
 # ผู้ใช้\nคนที่ใช้เครื่องนี้และรหัสผ่าน
@@ -369,8 +365,8 @@ disk_go.Text = Start encrypting
 disk_back.Text = Back
 # Dock
 sec_dock.Text = Dock
-# ซ่อน Dock เมื่อหน้าต่างเต็มจอ
-lbl_dock_hide.Text = Hide the Dock when a window is maximized
+# ซ่อนแถบบนและ Dock เมื่อหน้าต่างเต็มจอ
+lbl_dock_hide.Text = Hide the top bar and the Dock when a window is maximized
 # การเข้าดูแลเครื่องทาง SSH
 r_ssh.Text = Let a helper in\nThey ask, and you press Allow on this screen
 # ปิดอยู่ ไม่มีใครเข้าเครื่องนี้ทาง SSH ได้

@@ -7,6 +7,7 @@ format = 1
 name = "Keys"
 title = "กุญแจ SSH ไผ่ · Phai SSH Keys"
 size = [720, 560]
+opens = "own"
 platform = "phai"
 
 [[control]]

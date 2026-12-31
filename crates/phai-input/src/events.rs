@@ -10,6 +10,18 @@ pub const EV_ABS: u16 = 3;
 pub const EV_SW: u16 = 5;
 /// The lid: 1 closed, 0 open.
 pub const SW_LID: u16 = 0;
+/// The sound's keys (a laptop's Fn+F1 to F3).
+pub const KEY_MUTE: u16 = 113;
+pub const KEY_VOLUMEDOWN: u16 = 114;
+pub const KEY_VOLUMEUP: u16 = 115;
+/// The light of the screen, and every radio off or on: many laptops tell of these by a device of their own, not by the keyboard.
+pub const KEY_BRIGHTNESSDOWN: u16 = 224;
+pub const KEY_BRIGHTNESSUP: u16 = 225;
+pub const KEY_RFKILL: u16 = 247;
+/// The key with a magnifying glass, where it is a key of its own.
+pub const KEY_SEARCH: u16 = 217;
+/// The key with two screens, where the firmware tells of it.
+pub const KEY_SWITCHVIDEOMODE: u16 = 227;
 /// The power button, and the sleep keys some keyboards and machines have.
 pub const KEY_POWER: u16 = 116;
 pub const KEY_SLEEP: u16 = 142;
@@ -36,6 +48,29 @@ pub fn parse(bytes: &[u8]) -> Vec<Event> {
         .collect()
 }
 
+/// Events from the bytes of a read, each with the microsecond the kernel says it happened at.
+pub fn parse_timed(bytes: &[u8]) -> Vec<(u64, Event)> {
+    let word = |r: &[u8], at: usize| u64::from_ne_bytes(r[at..at + 8].try_into().unwrap_or_default());
+    bytes.chunks_exact(24).zip(parse(bytes)).map(|(r, e)| (word(r, 0).saturating_mul(1_000_000).saturating_add(word(r, 8)), e)).collect()
+}
+
+/// What several devices said since they were last read, in the order it happened, each with its device's place in `read`. A program
+/// kept busy for a moment finds a press of the mouse and the keys typed after it waiting together: read one device after the other, the
+/// keys would come first and go to what was there before the press. Each device's own order is always kept, whatever its clock says (a
+/// clock set back, or an event with no time).
+pub fn in_order(read: Vec<Vec<(u64, Event)>>) -> Vec<(usize, Event)> {
+    let mut all: Vec<(u64, usize, Event)> = Vec::with_capacity(read.iter().map(Vec::len).sum());
+    for (n, evs) in read.into_iter().enumerate() {
+        let mut last = 0;
+        for (t, e) in evs {
+            last = t.max(last);
+            all.push((last, n, e));
+        }
+    }
+    all.sort_by_key(|&(t, ..)| t);
+    all.into_iter().map(|(_, n, e)| (n, e)).collect()
+}
+
 /// What kind of device it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -53,6 +88,8 @@ pub enum Kind {
     /// A device of power keys alone (the ACPI "Power Button" and "Sleep Button"): KEY_POWER,
     /// KEY_SLEEP or KEY_SUSPEND and no letters.
     PowerKeys,
+    /// A laptop's keys under Fn that its firmware tells of ("Video Bus", "Laptop Hot Keys"): the light, the radios; no letters.
+    HotKeys,
     Other,
 }
 
@@ -78,6 +115,8 @@ pub fn kind_of(ev: &[u8], keys: &[u8], sw: &[u8], props: &[u8]) -> Kind {
         Kind::Keyboard
     } else if bit(ev, EV_KEY as usize) && [KEY_POWER, KEY_SLEEP, KEY_SUSPEND].iter().any(|&k| bit(keys, k as usize)) {
         Kind::PowerKeys
+    } else if bit(ev, EV_KEY as usize) && [KEY_BRIGHTNESSDOWN, KEY_BRIGHTNESSUP, KEY_RFKILL].iter().any(|&k| bit(keys, k as usize)) {
+        Kind::HotKeys
     } else {
         Kind::Other
     }

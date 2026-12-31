@@ -223,7 +223,8 @@ pub struct Look {
     pub fit: Fit,
     /// The plain wallpaper's colour (and round a picture that does not cover); None: the theme's.
     pub plain: Option<Color>,
-    /// Whether the lake's light or the grove moves on the login page.
+    /// Whether the lake's light or the grove moves on the login page: on until a person turns it off (the
+    /// owner, 2026-12-28: "ตอนรอ login ป่าไผ่ต้องโยก"); the desktop never moves.
     pub wind: bool,
     /// How see-through the glass is, 0 to 100.
     pub glass: u8,
@@ -836,7 +837,7 @@ mod tests {
         l.plain = Some(Color::rgb(9, 9, 9));
         l.glass = 40;
         l.window = Some(Color::rgb(7, 8, 9));
-        l.wind = false;
+        l.wind = true;
         l.mode = Mode::Auto;
         l.accent_from_picture = true;
         assert_eq!(Look::parse(&l.to_text()), l);

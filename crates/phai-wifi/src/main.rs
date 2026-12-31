@@ -34,7 +34,9 @@ fn run(_: &[String]) -> Result<(), String> {
 /// `phai-wifi watch`: runs until stopped (supervise-daemon), one look every 2 s.
 #[cfg(unix)]
 fn watch() -> Result<(), String> {
+    use phai_wifi::kernel::{Auto, Do, Door};
     use phai_wifi::{cabled, wireless_ifaces, Act, Watch, Wifi};
+    let mut auto = Auto::default();
     let started = std::time::Instant::now();
     let mut w = Watch::default();
     let server = phai_sys::edition(std::fs::read_to_string("/etc/phai-release").ok().as_deref()) == "server";
@@ -59,7 +61,18 @@ fn watch() -> Result<(), String> {
                 None
             }
         };
-        for a in w.look(&sys, &wired, iwd.as_deref(), running, started.elapsed().as_secs()) {
+        let number = |i: &String| Some((i.clone(), std::fs::read_to_string(format!("/sys/class/net/{i}/ifindex")).ok()?.trim().parse().ok()?));
+        w.numbers(sys.iter().chain(&wired).filter_map(number).collect());
+        // a Wi-Fi card with a fixed address has no client to run: its setting must be on it
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+        let settled = |i: &str| match file.iter().find(|s| s.card == i).and_then(|s| s.way.as_ref()) {
+            Some(way @ phai_sys::ifaces::Way::Fixed { .. }) => {
+                let index = number(&i.to_string()).map_or(0, |n| n.1);
+                phai_sys::ifaces::in_place(way, i, index, &std::fs::read_to_string(phai_sys::ifaces::fixed_note(i)).unwrap_or_default(), &routes)
+            }
+            _ => running(i),
+        };
+        for a in w.look(&sys, &wired, iwd.as_deref(), settled, started.elapsed().as_secs()) {
             match a {
                 Act::Dhcp(i) => {
                     println!("phai-wifi: phai-dhcp on {i}");
@@ -73,6 +86,25 @@ fn watch() -> Result<(), String> {
                     let _ = std::process::Command::new("/usr/local/bin/phai-rc").args(["run", "/etc/init.d/iwd", "restart"]).stdout(std::process::Stdio::null()).status();
                     bus = None;
                 }
+            }
+        }
+        // Phai Kernel's own: a remembered network joined once the machine is on (iwd does so itself)
+        if Door::there() {
+            if Door::was_turned_on() {
+                auto.again();
+            }
+            match Door::state().map(|s| auto.look(&s, Door::known, started.elapsed().as_secs())) {
+                Ok(Do::Scan) => _ = Door::order(b"scan\n"),
+                Ok(Do::Join(name)) => {
+                    println!("phai-wifi: joining a remembered network");
+                    // joining takes seconds: the cables are watched meanwhile
+                    std::thread::spawn(move || {
+                        if let Err(e) = Door::join(&name, "psk", None) {
+                            println!("phai-wifi: not joined: {e}");
+                        }
+                    });
+                }
+                _ => {}
             }
         }
         // the children phai-dhcp start leaves behind are reaped (it forks its own daemon)

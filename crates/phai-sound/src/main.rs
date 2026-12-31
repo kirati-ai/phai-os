@@ -6,6 +6,8 @@
 //!   phai-sound state        "on" or "off"
 //!   phai-sound startup off | on | state    เสียงตอนเปิดเครื่อง: the sign-in sound's own switch (on unless turned off)
 //!   phai-sound shutdown off | on | state   เสียงตอนปิดเครื่อง: the shutdown sound's own switch (on unless turned off)
+//!   phai-sound bluetooth    what the person's programs play, sent to a Bluetooth speaker while one is connected (speaker.rs);
+//!                           started with the session, runs until it ends
 //!   phai-sound list         the sounds' ids and Thai names
 //!
 //! What if, for `play`:
@@ -39,7 +41,7 @@ fn main() -> ExitCode {
             None => Err("usage: phai-sound make DIR".into()),
         },
         Some("play") => match arg(1).and_then(chime::event) {
-            Some(e) => play(e),
+            Some(e) => play(e, arg(2) == Some("--card")),
             None => Err(format!("no such sound: {} (phai-sound list)", arg(1).unwrap_or(""))),
         },
         Some("off") => set(false),
@@ -66,7 +68,9 @@ fn main() -> ExitCode {
             }
             Ok(())
         }
-        _ => Err("usage: phai-sound make DIR | play ID | on | off | state | list".into()),
+        #[cfg(unix)]
+        Some("bluetooth") => phai_sound::speaker::run(),
+        _ => Err("usage: phai-sound make DIR | play ID | bluetooth | on | off | state | list".into()),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -139,17 +143,19 @@ fn set_in(file: Option<PathBuf>, on: bool) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn play(_: chime::Event) -> Result<(), String> {
+fn play(_: chime::Event, _: bool) -> Result<(), String> {
     Err("plays on Phai OS only".into())
 }
 
 #[cfg(unix)]
-fn play(e: chime::Event) -> Result<(), String> {
+/// `card`: to the sound card itself, whose PipeWire is not started yet (the sign-in sound, begun with the press), at the volume the
+/// person left there; a card that cannot be had is no matter: PipeWire is waited for as always.
+fn play(e: chime::Event, card: bool) -> Result<(), String> {
     use std::time::{Duration, Instant};
     let t0 = Instant::now();
-    // a watchdog: whatever happens, the program ends 10 s after it started
+    // a watchdog: whatever happens, the program ends 15 s after it started (6 for PipeWire, 6 for the card, the sound)
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(15));
         std::process::exit(0);
     });
     if !allowed(e.id, on(), switched_on(own_file("startup")), switched_on(own_file("shutdown"))) {
@@ -177,12 +183,21 @@ fn play(e: chime::Event) -> Result<(), String> {
     // PipeWire where the machine has it (waited for while the session starts), else the card
     // (shutting down from the login page there is no session, so no PipeWire to wait for: the card)
     let running = phai_sound::pulse::socket().is_some();
-    let has_server = running || (e.id != "shutdown" && Path::new("/usr/bin/pipewire-pulse").exists());
-    let mut sink = if has_server {
+    let has_server = running || (e.id != "shutdown" && phai_sound::server_installed());
+    let direct = if card { phai_sound::open(phai_sound::Out::Card, chime::RATE, e.thai).map_err(|why| eprintln!("phai-sound: {why}")).ok() } else { None };
+    if card && direct.is_none() {
+        // whoever starts PipeWire waits for this program: another waits for PipeWire
+        let me = std::env::current_exe().map_err(|x| x.to_string())?;
+        return std::process::Command::new(me).args(["play", e.id]).spawn().map(drop).map_err(|x| x.to_string());
+    }
+    let (played_direct, gain) = (direct.is_some(), if direct.is_some() { phai_sound::mix::left_at(&left_volumes(), &first_output()) } else { 1.0 });
+    let mut sink = if let Some(s) = direct {
+        s
+    } else if has_server {
         loop {
             match phai_sound::open(phai_sound::Out::Server, chime::RATE, e.thai) {
                 Ok(s) => break s,
-                Err(why) if t0.elapsed() > wait_server => return Err(format!("PipeWire did not come: {why}")),
+                Err(why) if t0.elapsed() > wait_server => return Err(format!("the sound server did not come: {why}")),
                 Err(_) => std::thread::sleep(Duration::from_millis(150)),
             }
         }
@@ -190,12 +205,32 @@ fn play(e: chime::Event) -> Result<(), String> {
         phai_sound::open(phai_sound::Out::Card, chime::RATE, e.thai)?
     };
     let mut rate = phai_sound::mix::Rate::new(chime::RATE, sink.rate());
+    // the first sound of a session wakes the card and its amplifier: a moment of silence first, so no note is lost to it
+    if e.id == "login" {
+        let part = if played_direct { 20 } else { 5 };
+        sink.write(&vec![0.0; sink.rate() as usize / part * 2])?;
+    }
     for block in frames.chunks(2 * 2400) {
-        sink.write(&rate.run(block))?;
+        let block: Vec<f32> = block.iter().map(|x| x * gain).collect();
+        sink.write(&rate.run(&block))?;
     }
     // what was written is heard before the program (and its stream) ends
-    std::thread::sleep(Duration::from_secs_f64(sink.delay().clamp(0.0, 2.0) + 0.05));
+    sink.finish(Duration::from_secs(if e.id == "shutdown" { 2 } else { 8 }));
     Ok(())
+}
+
+/// The output [`phai_sound::Out::Card`] plays to, by its name in the session's PipeWire (phai-display's sound.rs).
+#[cfg(unix)]
+fn first_output() -> String {
+    let outs = phai_sound::alsa::abi::outputs(&std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default());
+    outs.first().map(|(c, d, _)| format!("phai.card{c}.dev{d}")).unwrap_or_default()
+}
+
+/// phai-mixer's record of each output's volume as the person left it, else WirePlumber's (empty when there is none yet).
+#[cfg(unix)]
+fn left_volumes() -> String {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/state")));
+    state.and_then(|d| std::fs::read(d.join("phai-mixer/kept")).or_else(|_| std::fs::read(d.join("wireplumber/stream-properties"))).ok()).filter(|b| b.len() < 1 << 20).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]

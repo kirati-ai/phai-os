@@ -1,0 +1,117 @@
+# echo printf true false test [ basename dirname seq expr yes tee
+echo plain	/t/echo a b  c
+echo none	/t/echo
+echo -n	/t/echo -n a b
+echo -e	/t/echo -e 'a\tb\nc\\d\0101\x41'
+echo -e octal	/t/echo -e '\101\1012\0141'
+echo -e c	/t/echo -e 'abc\cdef' more
+echo -ne	/t/echo -ne 'x\n'
+echo -E	/t/echo -eE 'x\n'
+echo not option	/t/echo -x -n
+echo -nx	/t/echo -nx a
+echo --	/t/echo -- a
+echo --help	/t/echo --help
+echo backslash	/t/echo 'a\nb'
+echo -e bad	/t/echo -e 'a\qb\'
+echo thai	/t/echo ที่นี่
+echo dash	/t/echo -
+printf s	/t/printf '%s\n' a b c
+printf two	/t/printf '%s-%s\n' a b c
+printf no arg	/t/printf 'x\n'
+printf extra	/t/printf 'x\n' a b
+printf d	/t/printf '%d %i\n' 42 -7
+printf width	/t/printf '[%5d][%-5d][%05d][%+d][% d]\n' 42 42 42 42 42
+printf prec	/t/printf '[%.3d][%8.3d][%.0d]\n' 5 5 0
+printf hex	/t/printf '%x %X %#x %o %#o %u\n' 255 255 255 8 8 7
+printf inputs	/t/printf '%d %d %d\n' 0x1f 017 "'A"
+printf neg hex	/t/printf '%x %u\n' -1 -1
+printf s width	/t/printf '[%5s][%-5s][%.2s][%5.1s]\n' abc abc abc abc
+printf star	/t/printf '[%*d][%-*d][%.*s]\n' 5 42 5 42 2 abcdef
+printf star neg	/t/printf '[%*d]\n' -5 42
+printf c	/t/printf '%c%c%c\n' abc d ''
+printf b	/t/printf '%b|\n' 'a\tb\0101\n'
+printf b c	/t/printf '%b%s\n' 'ab\ccd' x
+printf escapes	/t/printf 'a\tb\101\x42\\\n'
+printf octal	/t/printf '\1012 \0101\n'
+printf c end	/t/printf 'ab\cde\n'
+printf percent	/t/printf '100%%\n'
+printf f	/t/printf '%f %.2f %e %g %G\n' 3.14159 2.5 12345.678 0.0001 1e10
+printf f width	/t/printf '[%8.2f][%-8.1f][%08.2f]\n' 3.14159 3.14159 -3.14159
+printf g	/t/printf '%g %g %g %g\n' 100000 1000000 1e-5 0.5
+printf bad num	/t/printf '%d\n' abc
+printf half num	/t/printf '%d\n' 12abc
+printf empty num	/t/printf '%d\n' ''
+printf no num	/t/printf '%d %s|\n'
+printf bad conv	/t/printf '%q\n' a
+printf bad end	/t/printf '%' a
+printf none	/t/printf
+printf dashdash	/t/printf -- '%s\n' a
+printf big	/t/printf '%d %u\n' 9223372036854775807 18446744073709551615
+printf over	/t/printf '%d\n' 99999999999999999999
+printf thai	/t/printf '[%10s]\n' ไผ่
+printf ld	/t/printf '%ld %llu\n' 5 6
+printf newline end	/t/printf '%s\n%s\n' a
+printf spaces num	/t/printf '%d\n' ' 5'
+printf plus	/t/printf '%d\n' +5
+true	/t/true; echo $?; /t/true --help; echo $?
+false	/t/false; echo $?
+test none	/t/test; echo $?
+test one	/t/test a; echo $?; /t/test ''; echo $?
+test eq	/t/test a = a; echo $?; /t/test a = b; echo $?; /t/test a == a; echo $?
+test ne	/t/test a != b; echo $?
+test num	/t/test 5 -gt 3; echo $?; /t/test 5 -lt 3; echo $?; /t/test 05 -eq 5; echo $?
+test num neg	/t/test -5 -lt 3; echo $?
+test bad num	/t/test a -eq 5; echo $?
+test empty num	/t/test '' -eq 0; echo $?
+test files	for o in e f d L h p S b c r w x s u g k; do for f in a.txt dir sym symdir dangling fifo nope empty.txt run.sh suid sticky; do /t/test -$o $f; echo "$o $f $?"; done; done
+test nt	/t/test a.txt -nt b.txt; echo $?; /t/test b.txt -nt a.txt; echo $?; /t/test a.txt -ot b.txt; echo $?
+test nt missing	/t/test a.txt -nt nope; echo $?; /t/test nope -nt a.txt; echo $?
+test ef	/t/test a.txt -ef hard; echo $?; /t/test a.txt -ef b.txt; echo $?
+test not	/t/test ! a; echo $?; /t/test ! ''; echo $?; /t/test ! -f nope; echo $?
+test and	/t/test -f a.txt -a -d dir; echo $?; /t/test -f nope -a -d dir; echo $?
+test or	/t/test -f nope -o -d dir; echo $?
+test paren	/t/test '(' -f a.txt ')'; echo $?; /t/test '(' a = b -o c = c ')' -a x; echo $?
+test prec	/t/test a -o '' -a ''; echo $?
+test bang eq	/t/test ! = !; echo $?; /t/test ! a = b; echo $?
+test paren str	/t/test '(' = '('; echo $?
+test z op	/t/test -z ''; echo $?; /t/test -z = -z; echo $?; /t/test -n a; echo $?
+test lone op	/t/test -f; echo $?; /t/test -z; echo $?
+test lt	/t/test a '<' b; echo $?; /t/test b '>' a; echo $?
+test bad	/t/test a b; echo $?
+test bad3	/t/test a -foo b; echo $?
+test t	/t/test -t 0; echo $?
+bracket	/t/[ a = a ]; echo $?
+bracket open	/t/[ a = a; echo $?
+bracket empty	/t/[ ]; echo $?
+basename	/t/basename /a/b/c.txt; /t/basename /a/b/c.txt .txt; /t/basename a/; /t/basename /; /t/basename //
+basename suffix all	/t/basename .txt .txt; /t/basename a.txt txt
+basename empty	/t/basename ''
+basename -a	/t/basename -a a/b c/d; /t/basename -s .c a/b.c d.c
+basename none	/t/basename
+basename three	/t/basename a b c
+dirname	for f in /a/b/c a / // /a a/b/ a//b '' . ..; do /t/dirname "$f"; done
+dirname two	/t/dirname a/b
+seq	/t/seq 3; /t/seq 2 4; /t/seq 1 2 7; /t/seq 5 -1 3
+seq none	/t/seq 5 3; echo $?
+seq real	/t/seq 0 0.1 0.5; /t/seq 1.5 3
+seq -w	/t/seq -w 8 11; /t/seq -w -5 5 5
+seq -s	/t/seq -s , 3
+seq neg	/t/seq -2 1
+seq zero	/t/seq 1 0 3 | /bb/head -n 2
+seq bad	/t/seq x
+seq noargs	/t/seq
+expr	/t/expr 1 + 2; /t/expr 2 '*' 3; /t/expr 7 / 2; /t/expr 7 % 4; /t/expr 1 - 5
+expr prec	/t/expr 1 + 2 '*' 3; /t/expr '(' 1 + 2 ')' '*' 3
+expr zero	/t/expr 0; echo $?; /t/expr 1 - 1; echo $?; /t/expr ''; echo $?
+expr cmp	/t/expr 1 = 1; /t/expr a '<' b; /t/expr 10 '<' 9; /t/expr abc '!=' abd
+expr or and	/t/expr '' '|' b; /t/expr a '|' b; /t/expr a '&' 0; /t/expr a '&' b
+expr match	/t/expr abc : 'a\(.\)c'; /t/expr abc : 'ab'; /t/expr abc : 'x'; echo $?; /t/expr abc : '\(x\)'; echo $?
+expr func	/t/expr length abc; /t/expr substr abcdef 2 3; /t/expr index abcdef dc; /t/expr match abc 'a.'
+expr div0	/t/expr 1 / 0; echo $?
+expr bad	/t/expr 1 +; echo $?; /t/expr a + 1; echo $?
+expr none	/t/expr
+expr big	/t/expr 9223372036854775806 + 1
+yes	/t/yes | /bb/head -n 2; /t/yes a b | /bb/head -n 2
+tee	echo hi | /t/tee new1 new2; cat new1 new2
+tee -a	echo hi | /t/tee -a a.txt >/dev/null
+tee bad	echo hi | /t/tee nodir/x

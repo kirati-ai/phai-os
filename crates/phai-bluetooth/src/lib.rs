@@ -12,11 +12,14 @@
 //! - [`rfkill`]: blocked by software or by a switch, said plainly; unblocked to power on.
 //! - [`core::Core`]: the state (adapters, a bounded table of devices, pairings and their
 //!   questions, timeouts) with no socket, so every path is tested with bytes.
+//! - [`hid::Hid`], [`audio::Audio`]: what paired devices are for: keyboards and mice, and speakers (A2DP), kept
+//!   connected, without their sockets; `serve` has those.
 //! - `Bluetooth` (Linux): the core on the socket, for a settings page's main loop or the
 //!   `phai-bluetooth` command.
 
 pub mod addr;
 pub mod att;
+pub mod audio;
 pub mod client;
 #[cfg(unix)]
 mod bluetooth;

@@ -266,3 +266,27 @@ fn shrink_gives_clean_blocks_back_and_keeps_the_dirty() {
     }
     assert_eq!(c.cached(), 16);
 }
+
+/// A read of many blocks at a place no read was before: one device read, not one for each block (2026-12-27: 16 for 64 KiB), and as much again.
+#[test]
+fn a_long_read_after_a_jump_is_one_device_read() {
+    let mut c = Cache::new(Synth::new(100_000), 1024).unwrap();
+    c.set_read_ahead(1, 128);
+    let mut b = [0u8; 16 * 512];
+    for (k, at) in [5_000u64, 90_000, 200, 41_000].into_iter().enumerate() {
+        c.read_bytes(at * 512, &mut b).unwrap();
+        assert!((0..16).all(|n| b[n * 512..][..512] == pattern(at + n as u64)[..]));
+        assert_eq!((c.stats().device_reads, c.stats().read_ahead_blocks), (k as u64 + 1, 31 * (k as u64 + 1)));
+    }
+    // From the middle of one block to the middle of another; the disk's end; more than half the cache.
+    c.read_bytes(60_000 * 512 + 100, &mut b[..1000]).unwrap();
+    assert_eq!(c.stats().device_reads, 5);
+    assert_eq!((c.cached(), &b[..412]), (4 * 32 + 6, &pattern(60_000)[100..]));
+    c.read_bytes((100_000 - 16) * 512, &mut b).unwrap();
+    assert_eq!((c.stats().device_reads, c.read_bytes((100_000 - 15) * 512, &mut b)), (6, Err(Error::OutOfRange)));
+    let mut few = Cache::new(Synth::new(1000), 3).unwrap();
+    few.read_bytes(0, &mut b).unwrap();
+    assert!((0..16).all(|n| b[n * 512..][..512] == pattern(n as u64)[..]) && few.cached() <= 3);
+    c.check().unwrap();
+    few.check().unwrap();
+}

@@ -7,6 +7,7 @@ format = 1
 name = "Dns"
 title = "ชื่อเครื่องไผ่ · Phai DNS"
 size = [640, 600]
+opens = "own"
 platform = "phai"
 
 [[control]]

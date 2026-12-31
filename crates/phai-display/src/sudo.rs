@@ -33,8 +33,16 @@ pub fn live(s: &shell::Sudo) -> Live {
     if s.only {
         live.text.insert("warn".into(), "ทำเพียงเท่านี้ ด้วยสิทธิ์ของเจ้าของเครื่อง".into());
     }
-    live.edits.insert("password".into(), Edit::new(s.password.as_str()));
-    live.focus = Some("password".into());
+    let field = if s.coding { "code" } else { "password" };
+    if s.coding {
+        live.text.insert("line".into(), if phai_surface::words::language() == "en" { "Type the 6 digits on your phone, or a recovery code".into() } else { format!("พิมพ์เลข 6 หลักจากมือถือของ {} หรือรหัสกู้คืน", s.who) });
+        live.hidden.insert("password".into());
+        live.hidden.remove("code");
+    } else {
+        live.hidden.insert("code".into());
+    }
+    live.edits.insert(field.into(), Edit::new(s.password.as_str()));
+    live.focus = Some(field.into());
     if s.show {
         live.shown.insert("password".into());
     }
@@ -113,6 +121,11 @@ mod tests {
         let l = live(&s);
         assert!(!l.off.contains("ok") && !l.hidden.contains("note") && l.shown.contains("password"));
         assert_eq!(l.edits["password"].text, "ไผ่");
+        // the password was right: the phone's code in the same place, shown as typed
+        let c = live(&shell::Sudo { coding: true, password: "123".into(), who: "รุ่ง".into(), ..Default::default() });
+        assert!(c.hidden.contains("password") && !c.hidden.contains("code") && c.edits["code"].text == "123" && c.text["line"].contains("6 หลัก"));
+        let of = |id: &str| FORM.controls.iter().find(|x| x.id == id).unwrap().bounds;
+        assert_eq!(of("code"), of("password"), "where a press lands");
         // the buttons light under the pointer
         let ok = at(SudoCtl::Ok);
         assert!(!hover_keys(r, &s, ok.x + 10, ok.y + 10).is_empty());

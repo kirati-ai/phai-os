@@ -22,6 +22,12 @@ pub mod pulse;
 
 pub mod mix;
 
+/// The PulseAudio protocol's values and packets, for its two sides: [`pulse`] asks, phai-mixer answers.
+pub mod tags;
+
+/// Sound to a Bluetooth speaker, from the person's PipeWire to the Bluetooth service.
+pub mod speaker;
+
 /// The card's own mixer, for a sound before anybody signs in.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -54,6 +60,12 @@ pub trait Sink: Send {
     fn flush(&mut self);
     /// How many seconds of what was written are not yet heard.
     fn delay(&self) -> f64;
+    /// Waits until all that was written is heard, `at_most` that long: only then may the program end, for its stream ends
+    /// with it. A device that cannot say when is waited for by its [`Sink::delay`].
+    fn finish(&mut self, at_most: std::time::Duration) {
+        let left = std::time::Duration::from_secs_f64(self.delay().clamp(0.0, 2.0) + 0.05);
+        std::thread::sleep(left.min(at_most));
+    }
     /// Its name, for people: "PipeWire", "การ์ดเสียง HDA Intel PCH".
     fn name(&self) -> String;
 }
@@ -77,6 +89,11 @@ pub fn program() -> (&'static str, &'static str) {
     })
 }
 
+/// Whether this machine has a sound server for its people, running yet or not.
+pub fn server_installed() -> bool {
+    cfg!(unix) && ["/usr/local/bin/phai-mixer", "/usr/bin/pipewire-pulse"].iter().any(|p| std::path::Path::new(p).exists())
+}
+
 pub fn open(out: Out, rate: u32, song: &str) -> Result<Box<dyn Sink>, String> {
     let server = || pulse::Pulse::open(rate, song).map(|p| Box::new(p) as Box<dyn Sink>);
     let card = || alsa::Card::open(rate).map(|c| Box::new(c) as Box<dyn Sink>);
@@ -85,9 +102,19 @@ pub fn open(out: Out, rate: u32, song: &str) -> Result<Box<dyn Sink>, String> {
         Out::Card => card(),
         Out::Auto => match server() {
             Ok(s) => Ok(s),
-            // no PipeWire: the card itself (on Phai Desktop PipeWire holds it, so this is only
-            // for machines without a sound server)
-            Err(why) => card().map_err(|c| if pulse::socket().is_some() { why } else { c }),
+            // no sound server: the card itself (on Phai Desktop the server holds it, so this is only
+            // for machines without one)
+            Err(why) => card().or_else(|c| {
+                // the session's sound server not come yet (it waits for the sign-in sound to end): waited for, 5 s at most
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while server_installed() && std::time::Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if let Ok(s) = server() {
+                        return Ok(s);
+                    }
+                }
+                Err(if pulse::socket().is_some() { why } else { c })
+            }),
         },
     }
 }

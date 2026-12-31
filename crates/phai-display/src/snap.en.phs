@@ -1,7 +1,0 @@
-# Snap (จัดหน้าต่าง) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
-# An empty one shows the form's own words. \n is a new line.
-
-# จัดหน้าต่าง
-form.Title = Snap windows
-# จัดหน้าต่าง
-heading.Text = Snap windows

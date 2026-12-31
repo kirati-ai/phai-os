@@ -25,7 +25,7 @@ fn refused(en: &str, th: &str) -> Fault {
 }
 
 /// The request's words as a setting; `bad-args` for words that are not one.
-pub fn way_of(way: &str, address: Option<&str>, gateway: Option<&str>) -> Result<Way, Fault> {
+pub fn way_of(way: &str, address: Option<&str>, gateway: Option<&str>, dns: Option<&str>) -> Result<Way, Fault> {
     match way {
         "dhcp" => Ok(Way::Dhcp),
         "fixed" => {
@@ -36,7 +36,9 @@ pub fn way_of(way: &str, address: Option<&str>, gateway: Option<&str>) -> Result
                 None => None,
                 Some(g) => Some(g.parse::<Ipv4Addr>().map_err(|_| Fault::new(Code::BadArgs, format!("net-set: gateway {g:?} is not an address")))?),
             };
-            Ok(Way::Fixed { address, prefix, gateway })
+            let words = dns.unwrap_or("").split([' ', ',']).filter(|d| !d.is_empty());
+            let dns = words.take(ifaces::MAX_DNS + 1).map(|d| d.parse::<Ipv4Addr>().map_err(|_| Fault::new(Code::BadArgs, format!("net-set: name server {d:?} is not an address")))).collect::<Result<Vec<_>, _>>()?;
+            Ok(Way::Fixed { address, prefix, gateway, dns })
         }
         other => Err(Fault::new(Code::BadArgs, format!("net-set: way is dhcp or fixed, not {other:?}"))),
     }
@@ -45,7 +47,7 @@ pub fn way_of(way: &str, address: Option<&str>, gateway: Option<&str>) -> Result
 pub fn command(req: &Request) -> Result<Value, Fault> {
     let arg = |k: &str| req.args.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_str());
     let card = arg("card").unwrap_or("");
-    let way = way_of(arg("way").unwrap_or(""), arg("address"), arg("gateway"))?;
+    let way = way_of(arg("way").unwrap_or(""), arg("address"), arg("gateway"), arg("dns"))?;
     if !ifaces::card_name_ok(card) || card == "lo" {
         return Err(Fault::new(Code::BadArgs, format!("net-set: no card {card:?}")));
     }
@@ -58,9 +60,9 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
 fn set(card: &str, way: &Way) -> Result<Value, Fault> {
     use std::process::Command;
     const FILE: &str = "/etc/network/interfaces";
-    if !ifaces::cards().iter().any(|c| c.name == card) {
+    let Some(wireless) = ifaces::cards().iter().find(|c| c.name == card).map(|c| c.wireless) else {
         return Err(refused(&format!("no card {card}"), &format!("ไม่มีการ์ด {card} ในเครื่องนี้")));
-    }
+    };
     let here = phai_discover::net::here();
     let others: Vec<(String, Ipv4Addr, u8)> = here.v4.iter().filter(|v| v.3 != card && !v.0.is_loopback()).map(|v| (v.3.clone(), v.0, v.2)).collect();
     ifaces::check(card, way, &others).map_err(|th| refused("bad setting", &th))?;
@@ -93,8 +95,12 @@ fn set(card: &str, way: &Way) -> Result<Value, Fault> {
     }
     // the file first: if it cannot be written, the card is left as it was
     let before = std::fs::read_to_string(FILE).unwrap_or_else(|_| "auto lo\niface lo inet loopback\n".into());
-    let after = ifaces::set(&before, card, way);
+    let after = ifaces::set(&before, card, way, wireless);
     if after != before {
+        // a disc's system, whose cards are started without the file, has not even the folder
+        if let Some(folder) = std::path::Path::new(FILE).parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
         let w = std::fs::write(format!("{FILE}.phai-old"), &before).and_then(|_| std::fs::write(format!("{FILE}.phaid"), &after)).and_then(|_| std::fs::rename(format!("{FILE}.phaid"), FILE));
         w.map_err(|e| refused(&format!("{FILE}: {e}"), &format!("เขียน {FILE} ไม่ได้: {e}")))?;
     }
@@ -105,12 +111,20 @@ fn set(card: &str, way: &Way) -> Result<Value, Fault> {
     }
     steps.push(run(&["ip", "-4", "addr", "flush", "dev", card]));
     steps.push(run(&["ip", "link", "set", card, "up"]));
+    let _ = std::fs::remove_file(ifaces::fixed_note(card));
     let address = match way {
-        Way::Fixed { address, prefix, gateway } => {
+        // phai-dhcp puts a Wi-Fi card's setting on, as phai-wifi's watcher has it do at every start: its way out
+        // counts after a cable's
+        Way::Fixed { address, prefix, .. } if wireless => {
+            steps.push(run(&["phai-dhcp", "start", card]));
+            format!("{address}/{prefix}")
+        }
+        Way::Fixed { address, prefix, gateway, .. } => {
             steps.push(run(&["ip", "addr", "add", &format!("{address}/{prefix}"), "broadcast", "+", "dev", card]));
             if let Some(g) = gateway {
                 steps.push(run(&["ip", "route", "replace", "default", "via", &g.to_string(), "dev", card]));
             }
+            steps.push(phai_dhcp::net::resolv_again().map_err(|e| format!("resolv.conf: {e}")));
             format!("{address}/{prefix}")
         }
         Way::Dhcp => {
@@ -158,11 +172,12 @@ mod tests {
 
     #[test]
     fn the_request_s_words() {
-        assert_eq!(way_of("dhcp", None, None).unwrap(), Way::Dhcp);
-        assert_eq!(way_of("fixed", Some("192.168.50.1/24"), Some("")).unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: None });
-        assert_eq!(way_of("fixed", Some("192.168.50.1/24"), Some("192.168.50.254")).unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: Some(Ipv4Addr::new(192, 168, 50, 254)) });
+        assert_eq!(way_of("dhcp", None, None, None).unwrap(), Way::Dhcp);
+        assert_eq!(way_of("fixed", Some("192.168.50.1/24"), Some(""), None).unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: None, dns: vec![] });
+        assert_eq!(way_of("fixed", Some("192.168.50.1/24"), Some("192.168.50.254"), Some("192.168.50.254, 9.9.9.9")).unwrap(), Way::Fixed { address: Ipv4Addr::new(192, 168, 50, 1), prefix: 24, gateway: Some(Ipv4Addr::new(192, 168, 50, 254)), dns: vec![Ipv4Addr::new(192, 168, 50, 254), Ipv4Addr::new(9, 9, 9, 9)] });
+        assert_eq!(way_of("fixed", Some("192.168.50.1/24"), None, Some("router")).unwrap_err().code, Code::BadArgs);
         for (w, a, g) in [("fixed", None, None), ("fixed", Some("192.168.50.1"), None), ("fixed", Some("192.168.50.1/24"), Some("router")), ("static", Some("192.168.50.1/24"), None), ("", None, None)] {
-            assert_eq!(way_of(w, a, g).unwrap_err().code, Code::BadArgs, "{w} {a:?} {g:?}");
+            assert_eq!(way_of(w, a, g, None).unwrap_err().code, Code::BadArgs, "{w} {a:?} {g:?}");
         }
     }
 

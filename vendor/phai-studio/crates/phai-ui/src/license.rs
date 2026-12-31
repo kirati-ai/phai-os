@@ -1,15 +1,15 @@
-//! The one licence of every Phai program: ใบอนุญาตไผ่ 1.1 · Phai License 1.1.
+//! The one licence of every Phai program: ใบอนุญาตไผ่ 1.2 · Phai License 1.2.
 //!
 //! Every Phai program's About reads the licence from here, not from words of its own: it shows [`NAME`]
 //! and [`COPYRIGHT`], and a link or button "ใบอนุญาต · Licence" calls [`open`], which shows [`TEXT`] in
-//! the system's text viewer. [`TEXT`] is the one text, `LICENSES/Phai-License-1.1.md` in Phai Studio's
+//! the system's text viewer. [`TEXT`] is the one text, `LICENSES/Phai-License-1.2.md` in Phai Studio's
 //! repository, taken in when the program is built: it changes there and nowhere else.
 //!
 //! ไทย: ใบอนุญาตฉบับเดียวของทุกโปรแกรมไผ่ หน้า About ของทุกโปรแกรมอ่านจากที่นี่ แสดง NAME และ COPYRIGHT
 //! และปุ่ม "ใบอนุญาต · Licence" เรียก open() เปิดข้อความเต็ม
 //!
 //! One exception: Phai OS is under the GNU GPL version 2 or any later version (GPL-2.0-or-later, the owner,
-//! 2026-12-21), and the crates it compiles in are the Phai License 1.1 or GPL-2.0-or-later. A program says which
+//! 2026-12-21), and the crates it compiles in are the Phai License 1.2 or GPL-2.0-or-later. A program says which
 //! licence it is under by its Cargo.toml's `license` and shows it through [`of`]:
 //! `phai_ui::license::of(env!("CARGO_PKG_LICENSE"))` gives [`PHAI`] for a Phai project (`license-file`, so the
 //! variable is empty), [`GPL2_PLUS`] for `license = "GPL-2.0-or-later"` and [`GPL2`] for `"GPL-2.0-only"`; its [`License::name`]
@@ -23,13 +23,13 @@
 use std::path::PathBuf;
 
 /// The whole licence, Thai first then English, as the one file holds it: the crate's own LICENSE, a copy
-/// of LICENSES/Phai-License-1.1.md that the garden check keeps the same. Not the file above the crate: phai-ui
+/// of LICENSES/Phai-License-1.2.md that the garden check keeps the same. Not the file above the crate: phai-ui
 /// is installed beside Phai Studio alone (its setup packs crates, not the repository), where
 /// `../../../LICENSES` is outside it and a project built with the installed Studio did not compile.
 pub const TEXT: &str = include_str!("../LICENSE");
 
 /// The licence's name, Thai first.
-pub const NAME: &str = "ใบอนุญาตไผ่ 1.1 · Phai License 1.1";
+pub const NAME: &str = "ใบอนุญาตไผ่ 1.2 · Phai License 1.2";
 
 /// The owner's signature, which every Phai program carries.
 pub const COPYRIGHT: &str = "Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)";
@@ -43,7 +43,7 @@ pub const LINK: &str = "ใบอนุญาต · Licence";
 pub struct License {
     /// The name for an About page, Thai first.
     pub name: &'static str,
-    /// The SPDX identifier Cargo.toml's `license` gives it (`LicenseRef-Phai-1.1` for the Phai License).
+    /// The SPDX identifier Cargo.toml's `license` gives it (`LicenseRef-Phai-1.2` for the Phai License).
     pub spdx: &'static str,
     /// The whole text, as its one file holds it.
     pub text: &'static str,
@@ -51,8 +51,8 @@ pub struct License {
     pub file_name: &'static str,
 }
 
-/// The Phai License 1.1: every Phai project but Phai OS.
-pub const PHAI: License = License { name: NAME, spdx: "LicenseRef-Phai-1.1", text: TEXT, file_name: "Phai-License-1.1.txt" };
+/// The Phai License 1.2: every Phai project but Phai OS.
+pub const PHAI: License = License { name: NAME, spdx: "LicenseRef-Phai-1.2", text: TEXT, file_name: "Phai-License-1.2.txt" };
 
 /// The GNU General Public License version 2 only: Phai OS (the owner, 2026-12-21). The text is the FSF's, the crate's
 /// own `GPL-2.0-only.txt`, a copy of LICENSES/GPL-2.0-only.txt (checked by a test).
@@ -76,7 +76,7 @@ pub const GPL2_PLUS: License = License {
 /// The licence a program is under, from its Cargo.toml's `license` (pass `env!("CARGO_PKG_LICENSE")`): GPL-2.0
 /// when the words are `GPL-2.0-only` (or the older `GPL-2.0`), GPL-2.0-or-later for `GPL-2.0-or-later` (or the older
 /// `GPL-2.0+`), the Phai License for anything else - the Phai
-/// projects' `license-file` (empty words), and a dual `LicenseRef-Phai-1.1 OR GPL-2.0-or-later`, whose first choice is
+/// projects' `license-file` (empty words), and a dual `LicenseRef-Phai-1.2 OR GPL-2.0-or-later`, whose first choice is
 /// shown. Spaces and case do not matter; unknown words fall to the Phai License, never to nothing.
 pub fn of(cargo_license: &str) -> &'static License {
     let w = cargo_license.trim().to_ascii_uppercase();
@@ -129,7 +129,7 @@ fn show(path: &std::path::Path) -> bool {
     true
 }
 
-/// The Phai License written as a text file in the temporary folder (`Phai-License-1.1.txt`), for a viewer to
+/// The Phai License written as a text file in the temporary folder (`Phai-License-1.2.txt`), for a viewer to
 /// show; `None` when it cannot be written and no copy of it is there.
 pub fn file() -> Option<PathBuf> {
     PHAI.file()
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_text_is_the_one_file() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSES/Phai-License-1.1.md");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSES/Phai-License-1.2.md");
         let file = std::fs::read_to_string(path).unwrap();
         // CRLF and LF are one: a checkout with core.autocrlf writes this crate's LICENSE with CRLF
         assert_eq!(TEXT.replace('\r', ""), file.replace('\r', ""));
@@ -171,10 +171,10 @@ mod tests {
         assert_eq!(of("GPL-2.0-or-later"), &GPL2_PLUS, "Phai OS from 2026-12-21");
         assert_eq!(of(" gpl-2.0-OR-later "), &GPL2_PLUS, "case and spaces");
         assert_eq!(of("GPL-2.0+"), &GPL2_PLUS, "the older SPDX word for it");
-        assert_eq!(of("LicenseRef-Phai-1.1 OR GPL-2.0-or-later"), &PHAI, "a dual crate shows its first choice");
+        assert_eq!(of("LicenseRef-Phai-1.2 OR GPL-2.0-or-later"), &PHAI, "a dual crate shows its first choice");
         assert_eq!(GPL2_PLUS.text, GPL2.text, "one text: version 2's own section 9 lets a later version be chosen");
         assert!(GPL2_PLUS.name.starts_with("GNU GPL") && GPL2_PLUS.name.contains("GPL-2.0-or-later"));
-        assert_eq!(of("LicenseRef-Phai-1.1 OR GPL-2.0-only"), &PHAI, "a dual crate shows its first choice");
+        assert_eq!(of("LicenseRef-Phai-1.2 OR GPL-2.0-only"), &PHAI, "a dual crate shows its first choice");
         assert_eq!(of("GPL-3.0-only"), &PHAI, "words it does not know: the Phai License, never nothing");
         assert_eq!(of("MIT"), &PHAI);
         // this crate itself is dual

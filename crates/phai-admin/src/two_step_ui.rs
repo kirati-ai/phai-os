@@ -27,7 +27,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "step3", text: "3. พิมพ์เลข 6 หลักที่แอปแสดง (เปลี่ยนทุก 30 วินาที ไม่ทันใช้เลขใหม่ได้)", bounds: [16, 602, 388, 40], anchor: 3, class: "wrap", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "code", text: "", bounds: [16, 648, 388, 32], anchor: 3, class: "numeric one-time-code", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "confirm", text: "ยืนยัน", bounds: [16, 692, 180, 40], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "confirm" },
-        Control { kind: Kind::Label, id: "note", text: "มือถือหาย: ตั้งรหัสผ่านใหม่ด้วย PIN ที่จอของเครื่อง แล้วตั้งรหัส 6 หลักใหม่", bounds: [16, 740, 388, 40], anchor: 3, class: "muted note wrap", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "note", text: "ต่อจากนี้จะให้รหัสกู้คืน 10 ชุดไว้ใช้เมื่อมือถือหาย เตรียมกระดาษไว้จด", bounds: [16, 740, 388, 40], anchor: 3, class: "muted note wrap", image: "", font_size: 9, bold: false, on_click: "" },
     ],
 };
 

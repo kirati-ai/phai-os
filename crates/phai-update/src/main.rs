@@ -32,6 +32,7 @@ Usage:
                                     then stop as a power cut would)
   phai-update resume [--root DIR] [--state DIR]
                                     finish an update the journal says was being applied
+  phai-update bios-next             the next start stops at the machine's own setup, once (Phai Kernel; root)
 ";
 
 fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -251,6 +252,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        #[cfg(unix)]
+        Some("bios-next") if args.len() == 1 => phai_update::kernel::ask_setup(Path::new(phai_update::STATE_DIR)).map_err(|e| e.to_string()),
         _ => Err(USAGE.trim_end().into()),
     }
 }

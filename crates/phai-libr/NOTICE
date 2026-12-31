@@ -1,0 +1,7 @@
+phai-libr is Phai's own, GPL-2.0-or-later as the rest of Phai OS.
+
+The words of errors in src/words.rs are those musl prints (src/errno/__strerror.h), kept so that what scripts read does not change:
+musl as a whole is licensed under the MIT license, Copyright (c) 2005-2020 Rich Felker, et al.
+
+The heap's ideas (metadata apart from the pieces, random places, freed pieces that rest, closed pages) were first made known by
+OpenBSD's malloc (Otto Moerbeek, Poul-Henning Kamp and others); no code of it is here.

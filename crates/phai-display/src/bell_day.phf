@@ -1,0 +1,18 @@
+# The day over its notices in ระฆังแจ้งเตือน (bell.phf): วันนี้, เมื่อวาน, or the date. bell.rs says which; Studio writes bell_day_ui.rs.
+format = 1
+
+[form]
+name = "BellDay"
+title = "วันของแจ้งเตือน"
+size = [392, 24]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "label"
+id = "day"
+text = "วันนี้"
+class = "dim"
+font_size = 9
+bounds = [16, 4, 360, 18]
+anchor = "left top right"

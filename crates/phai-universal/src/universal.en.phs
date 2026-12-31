@@ -1,0 +1,19 @@
+# Universal (ป่าไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+form.Title = Phai Universal
+find.Text = Find programs
+here.Text = Installed
+updates.Text = Updates
+refresh.Text = Get the lists
+of.Text = Family
+words.Text = A name, or what it is for
+found.Text = Nothing matches these words
+mine.Text = No program of another family yet
+new.Text = Everything is up to date
+network.Text = Let this program use the internet
+open.Text = Open
+remove.Text = Remove
+install.Text = Install
+update_all.Text = Update all
+stop.Text = Stop

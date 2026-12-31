@@ -1,0 +1,42 @@
+tar c	/t/tar cf o.tar a.txt dir sym symdir fifo; echo $?; /t/tar tvf o.tar | sed '/ dir/s/ 20[0-9-]* [0-9:]*//'; rm o.tar
+tar c v	/t/tar cvf o.tar a.txt dir; echo $?; /t/tar cv a.txt dir 2>&1 >/dev/null; /t/tar cf - a.txt b.txt | wc -c; rm o.tar
+tar c abs	/t/tar cf o.tar /w/T/a.txt ./b.txt ../T/c.csv dir/../a.txt; echo $?; /t/tar tf o.tar; rm o.tar
+tar c hard	/t/tar cf o.tar a.txt hard; /t/tar tvf o.tar; rm o.tar
+tar c none	/t/tar cf o.tar nope a.txt; echo $?; /t/tar tf o.tar; /t/tar cf o2.tar; echo $?; ls -l o2.tar; rm o.tar
+tar t bad	/t/tar tf a.txt; echo $?; /t/tar tf empty.txt; echo $?; /t/tar tf nope; echo $?; head -c 700 /dev/zero | /t/tar t; echo $?
+tar x	mkdir o; /t/tar cf o.tar a.txt dir sym suid fifo ro_dir sticky; umask 077; /t/tar xvf o.tar -C o; echo $?; umask 022; find o | sort | xargs ls -ld; rm o.tar
+tar x some	mkdir o; /t/tar cf o.tar a.txt dir b.txt; /t/tar xf o.tar -C o dir/sub b.txt; echo $?; find o|sort; /t/tar xf o.tar -C o nope; echo $?; /t/tar tf o.tar 'dir/*.c'; echo $?; /t/tar tf o.tar dir/; rm o.tar
+tar k	mkdir o; /t/tar cf o.tar a.txt b.txt; echo mine > o/a.txt; /t/tar xkf o.tar -C o; echo $?; cat o/a.txt; /t/tar xf o.tar -C o; cat o/a.txt; rm o.tar
+tar x over dir	mkdir -p o/a.txt o/b.txt/x; /t/tar cf o.tar a.txt b.txt; /t/tar xf o.tar -C o; echo $?; ls -l o; rm o.tar
+tar z	/t/tar czf o.tgz a.txt dir; /t/tar tf o.tgz | sort; /t/gunzip -c o.tgz | /t/tar t | wc -l; /t/tar tzf - < o.tgz | wc -l; /t/tar tf - < o.tgz; echo $?; /t/tar xzOf o.tgz a.txt; rm o.tgz
+tar O	/t/tar cf o.tar a.txt b.txt; /t/tar xOf o.tar b.txt; /t/tar xOvf o.tar a.txt; rm o.tar
+tar exclude	/t/tar cf o.tar --exclude=sub --exclude='*.c' dir; /t/tar tf o.tar; /t/tar cf o.tar --exclude dir/sub/n.txt dir; /t/tar tf o.tar; /t/tar tf o.tar --exclude 'dir/sub'; printf 'sub\n' > x; /t/tar cf o.tar -X x dir;  /t/tar tf o.tar; rm o.tar
+tar T	printf 'a.txt\nb.txt\n' > l; /t/tar cf o.tar -T l; /t/tar tf o.tar; /t/tar cf o.tar -T l c.csv; /t/tar tf o.tar; rm o.tar
+tar strip	mkdir o; /t/tar cf o.tar dir; /t/tar xvf o.tar -C o --strip-components=1; find o | sort; rm o.tar
+tar h	/t/tar chf o.tar sym symdir; /t/tar tvf o.tar; rm o.tar
+tar long	d=0123456789012345678901234567890123456789012345678901234567890123456789; mkdir -p $d/$d/$d/$d; echo x > $d/$d/$d/$d/f; ln -s $d/$d l; /t/tar cf o.tar $d l; echo $?; /t/tar tf o.tar | tail -2 | wc -c; mkdir o; /t/tar xf o.tar -C o; cat o/$d/$d/$d/$d/f; rm -r $d o o.tar l
+tar m	mkdir o; /t/tar cf o.tar a.txt; /t/tar xmf o.tar -C o; /t/tar xpf o.tar -C o; rm o.tar
+tar norec	/t/tar cf o.tar --no-recursion dir a.txt; /t/tar tf o.tar; rm o.tar
+tar self	/t/tar cf dir/o.tar dir; echo $?; /t/tar tf dir/o.tar | grep -c o.tar; rm dir/o.tar
+tar two	/t/tar cxf o.tar a.txt; echo $?; /t/tar f o.tar; echo $?; /t/tar; echo $?
+tar owner	mkdir o; /t/tar cf o.tar b.txt; /bb/su somchai -c 'cd /tmp; /t/tar xf /w/T/o.tar; ls -l /tmp/b.txt'; rm -f /tmp/b.txt; /t/tar xof o.tar; ls -l b.txt; rm o.tar
+tar cut	/t/tar cf o.tar big.txt a.txt; head -c 5000 o.tar > c.tar; mkdir o; /t/tar xf c.tar -C o; echo $?; ls -l o; /t/tar tf c.tar; echo $?; rm o.tar c.tar
+gzip	/t/gzip a.txt; echo $?; ls -l a.txt.gz; /t/gunzip a.txt.gz; echo $?; ls -l a.txt
+gzip c	/t/gzip -c a.txt | /t/gunzip; /t/gzip < a.txt | /t/zcat; /t/gzip -c a.txt b.txt | /t/zcat; /t/gzip -k a.txt; ls a.txt*; /t/zcat a.txt.gz; /t/gunzip -k a.txt.gz; echo $?; rm a.txt.gz
+gzip bad	/t/gzip nope; echo $?; /t/gzip dir; echo $?; /t/gunzip a.txt; echo $?; cp a.txt x.gz; /t/gunzip x.gz; echo $?; ls x*; /t/zcat a.txt; echo $?; /t/gzip -t x.gz; echo $?; /t/gzip -c a.txt > y.gz; /t/gzip -t y.gz; echo $?; /t/gzip y.gz; echo $?; ls y*
+gzip over	/t/gzip -k b.txt; /t/gzip b.txt; echo $?; ls b.txt*; /t/gzip -f b.txt; echo $?; ls b.txt*; rm b.txt.gz
+gzip v	/t/gzip -v big.txt; /t/gunzip -v big.txt.gz; /t/gzip -9n big.txt; echo $?; /t/zcat big.txt.gz | cmp - /dev/null; rm big.txt.gz
+gzip link	/t/gzip sym; echo $?; ls -l sym*; /t/gzip hard; echo $?; ls hard* a.txt*
+gunzip tgz	/t/gzip -c a.txt > q.tgz; /t/gunzip q.tgz; ls q*; /t/gzip -c a.txt > r.z; /t/gunzip r.z; echo $?; ls r*; rm r.z
+gzip tail	(/t/gzip -c a.txt; echo junk) > j.gz; /t/gunzip -c j.gz; echo $?; /t/gzip -c a.txt | head -c 30 > k.gz; /t/gunzip k.gz; echo $?; ls k*; rm j.gz k.gz
+tar x bb	mkdir o p; /bb/tar cf o.tar a.txt hard dir sym suid fifo ro_dir sticky thai.txt ro.txt; /t/tar xf o.tar -C o; /t/tar cf - -C o . | /bb/tar xf - -C p; ls -lR p; rm o.tar
+tar c bb	mkdir o; d=0123456789012345678901234567890123456789012345678901234567890123456789; mkdir -p $d/$d/$d/$d; echo x > $d/$d/$d/$d/f; ln -s $d/$d/$d l; ln $d/$d/$d/$d/f h; /t/tar cf - $d l h thai.txt | /bb/tar xf - -C o; (cd o; find . | sort; cat h; ls -l l); rm -r $d o l h
+tar dev	/t/tar cf o.tar /dev/null /dev/zero 2>/dev/null; /t/tar tvf o.tar | cut -c1-42; mkdir o; /t/tar xf o.tar -C o; ls -l o/dev; rm -r o o.tar
+tar apkovl	mkdir -p r/etc/x; echo a > r/etc/x/f; echo b > r/etc/g; /t/tar -c -C r etc | /t/gzip -9n > h.tar.gz; mkdir o; /t/tar -C o -zxv < h.tar.gz | sort; /t/tar -C o --numeric-owner -zxvf h.tar.gz | sort; cat o/etc/g; rm h.tar.gz
+tar pipe	/t/tar cf - dir | /t/tar tf - | sort; mkdir o; /t/tar cf - dir a.txt | (cd o && /t/tar xf -); cmp o/a.txt a.txt && echo same
+tar over link	mkdir o; ln -s ../b.txt o/a.txt; /t/tar cf o.tar a.txt; /t/tar xf o.tar -C o; ls -l o | grep -c '^l'; head -1 b.txt; rm o.tar
+tar into link	mkdir -p o/usr/lib; ln -s usr/lib o/lib; mkdir -p s/lib; echo l > s/lib/x; /t/tar cf o.tar -C s lib; /t/tar xf o.tar -C o; ls -l o | grep -c 'lib -> usr/lib'; cat o/usr/lib/x; rm o.tar
+tar hostile	mkdir -p s/l s2/l o; ln -s /etc k; rm -r s/l; mv k s/l; echo bad > s2/l/zz; /bb/tar cf 1.tar -C s l; /bb/tar cf 2.tar -C s2 l/zz; (head -c 512 1.tar; cat 2.tar) > o.tar; /t/tar xf o.tar -C o 2>/dev/null; echo $?; ls /etc/zz 2>/dev/null; rm -f /etc/zz *.tar
+tar unknown	/t/tar cJf x a.txt; echo $?
+gzip stdin	echo hi | /t/gzip | /bb/gunzip; echo hi | /bb/gzip | /t/gunzip; /t/gzip -c big.txt | /bb/zcat | cmp - big.txt && echo same; for l in 1 3 9; do /t/gzip -$l -c big.txt | /bb/gunzip -c | cmp - big.txt; done; /bb/seq 300000 | /t/gzip | /bb/gunzip | md5sum; /bb/seq 300000 | /bb/gzip | /t/gunzip | md5sum; : | /t/gzip | /bb/gunzip | wc -c
+gzip -t none	/t/gzip -t < /dev/null; echo $?

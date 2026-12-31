@@ -1,26 +1,36 @@
 # SetupMachine (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
-# ติดตั้งไผ่
+# ติดตั้งระบบปฏิบัติการไผ่
 form.Title = Install Phai
+# 1 ภาษา
+step1.Text = 1 Language
+# 2 เครือข่าย
+step2.Text = 2 Network
+# 3 ผู้ใช้
+step3.Text = 3 Person
+# 4 ดิสก์
+step4.Text = 4 Disk
 # เลือกภาษา · Choose your language
 title.Text = Choose your language · เลือกภาษา
-# ภาษาที่เครื่องนี้ใช้ แป้นพิมพ์ไทย และเขตเวลา
-line.Text = The language this computer uses, its Thai keyboard and time zone
-# ภาษา · Language
-lang_label.Text = Language · ภาษา
+# กดเลือกแล้วไปต่อได้เลย ที่เหลือตั้งให้แล้ว
+line.Text = Choose, then go on: the rest is set for you
+# ไทย
+lang_th.Text = ไทย
+# English
+lang_en.Text = English
+# เวลา
+zone_label.Text = Time
+# ประเทศไทย · ตอนนี้ 06:45 น.
+zone_name.Text = Thailand · now 06:45
+# เปลี่ยน
+zone_change.Text = Change
 # แป้นพิมพ์ไทย
 keys_label.Text = Thai keyboard
-# เขตเวลา
-zone_label.Text = Time zone
-# ไทย\nEnglish
-lang.Text = ไทย\nEnglish
 # เกษมณี\nปัตตะโชติ
-keys.Text = Kedmanee\nPattachote
-# ประเทศไทย
-zone_name.Text = Thailand
-# Asia/Bangkok
-zone_tz.Text = Asia/Bangkok
+keys_name.Text = Kedmanee\nPattachote
+# เปลี่ยน
+keys_change.Text = Change
 # ลองใช้ก่อน
 try_first.Text = Try it first
 # ถัดไป

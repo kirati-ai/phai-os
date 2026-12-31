@@ -1,0 +1,283 @@
+# name<TAB>script, run by sh -c in the tree; PATH holds only the side's own commands; /t is that side, /bb always BusyBox
+ls plain	ls
+ls -a	ls -a
+ls -A	ls -A
+ls -1	ls -1
+ls -l	ls -l
+ls -la	ls -la
+ls -ln	ls -ln
+ls -ld dir	ls -ld dir sym symdir
+ls -g	ls -g
+ls -gn	ls -gn dir
+ls -lg	ls -lg dir
+ls -l one file	ls -l a.txt
+ls -l old year	ls -l b.txt dir/x.txt
+ls -d dir	ls -d dir
+ls dir	ls dir
+ls two dirs	ls dir empty
+ls file and dir	ls dir a.txt b.txt
+ls empty	ls empty
+ls -r	ls -r
+ls -S	ls -S
+ls -t	ls -t
+ls -tr	ls -tr
+ls -lt	ls -lt dir
+ls -F	ls -F
+ls -p	ls -p
+ls -R	ls -R dir
+ls -lR	ls -lR dir
+ls -i code	ls -i a.txt >/dev/null
+ls -s	ls -s a.txt big.txt
+ls -L	ls -lL sym
+ls -H	ls -lH symdir
+ls symdir	ls symdir
+ls -l symdir	ls -l symdir
+ls -l symdir slash	ls -l symdir/
+ls -h	ls -lh big.txt
+ls missing	ls nope
+ls mixed	ls a.txt nope
+ls dashdash	ls -- -dash
+ls bad option	ls -Z
+ls dangling	ls dangling
+ls --full-time	ls --full-time a.txt b.txt
+ls -C piped	ls -C dir
+ls -x	ls -x dir
+ls -m wide	ls -w 40 -C
+ls thai	mkdir ไทย; touch ไทย/ที่นี่ ไทย/ไผ่; ls ไทย
+ls newline name	touch $'empty/a\nb'; ls empty
+ls --color=never	ls --color=never dir
+ls -lc	ls -lc a.txt | /bb/wc -l
+ls -lu	ls -lu a.txt
+ls -X	ls -X dir
+ls --group	ls --group-directories-first
+ls device	ls -l /dev/null | /bb/cut -c1-10,25-45
+ls -ll	ls -ll a.txt
+ls -nd	ls -nd .
+cat one	cat a.txt
+cat two	cat a.txt b.txt
+cat stdin	cat < a.txt
+cat dash	printf 'mid\n' | cat a.txt - b.txt
+cat missing	cat nope
+cat mixed	cat a.txt nope b.txt
+cat -n	cat -n b.txt
+cat -b	cat -b b.txt
+cat -n two	cat -n a.txt b.txt
+cat -n nonl	cat -n nonl.txt a.txt
+cat -v	cat -v bin.dat
+cat -e	cat -e ws.txt
+cat -t	cat -t ws.txt
+cat -A	cat -A bin.dat ws.txt crlf.txt
+cat -u	cat -u a.txt
+cat bad	cat -Q a.txt
+cat dir	cat dir
+cat binary	cat bin.dat
+cat dashdash	cat -- -dash
+cat empty	cat empty.txt
+head default	head big.txt
+head -n 3	head -n 3 a.txt
+head -n3	head -n3 a.txt
+head -3	head -3 a.txt
+head -n 0	head -n 0 a.txt
+head -n -2	head -n -2 a.txt
+head -n -9	head -n -9 a.txt
+head -c 7	head -c 7 a.txt
+head -c -4	head -c -4 a.txt
+head -c 1k	head -c 1k big.txt
+head two	head -n 1 a.txt b.txt
+head -q	head -q -n 1 a.txt b.txt
+head -v	head -v -n 1 a.txt
+head missing	head nope
+head mixed	head -n 1 nope a.txt
+head stdin	head -n 2 < a.txt
+head dash	head -n 1 a.txt - < b.txt
+head bad count	head -n x a.txt
+head nonl	head -n 5 nonl.txt
+head pipe closed	/bb/seq 1 100000 | head -n 2
+head leaves the rest	(head -n 1 >/dev/null; /bb/cat) < a.txt
+tail default	tail big.txt
+tail -n 2	tail -n 2 a.txt
+tail -2	tail -2 a.txt
+tail -n +4	tail -n +4 a.txt
+tail +4	tail +4 a.txt
+tail -c 6	tail -c 6 a.txt
+tail -c +20	tail -c +20 a.txt
+tail -c 2k	tail -c 2k big.txt
+tail -n 0	tail -n 0 a.txt
+tail -n +0	tail -n +0 a.txt
+tail two	tail -n 1 a.txt b.txt
+tail -q	tail -q -n 1 a.txt b.txt
+tail -v	tail -v -n 1 a.txt
+tail missing	tail nope
+tail mixed	tail -n 1 a.txt nope b.txt
+tail stdin	tail -n 2 < a.txt
+tail pipe	/bb/cat a.txt | tail -n 2
+tail nonl	tail -n 1 nonl.txt
+tail many	tail -n 2900 big.txt | /bb/md5sum
+tail pipe many	/bb/cat big.txt | tail -c 9000 | /bb/md5sum
+tail bad count	tail -n x a.txt
+wc default	wc a.txt
+wc two	wc a.txt b.txt
+wc -l	wc -l a.txt
+wc -w	wc -w b.txt
+wc -c	wc -c b.txt
+wc -m	wc -m thai.txt
+wc -L	wc -L b.txt
+wc -lw	wc -lw b.txt
+wc -cl	wc -cl b.txt
+wc -l two	wc -l a.txt b.txt
+wc stdin	wc < b.txt
+wc -l stdin	wc -l < b.txt
+wc dash	wc - < b.txt
+wc missing	wc nope
+wc mixed	wc -l a.txt nope
+wc binary	wc bin.dat
+wc thai	wc thai.txt
+wc empty	wc empty.txt
+wc nonl	wc -l nonl.txt
+wc dir	wc dir
+mkdir one	mkdir new
+mkdir two	mkdir n1 n2
+mkdir there	mkdir dir
+mkdir -p there	mkdir -p dir
+mkdir -p deep	mkdir -p n/o/p
+mkdir no parent	mkdir n/o
+mkdir -m	mkdir -m 700 n
+mkdir -m sym	mkdir -m u=rwx,go= n
+mkdir -m g+s	mkdir -m g+s n
+mkdir -m +t	mkdir -m +t n
+mkdir -p -m	mkdir -p -m 700 n/o
+mkdir -p -m there	mkdir -p -m 700 dir
+mkdir umask	umask 077; mkdir n; mkdir -p q/r
+mkdir umask 777	umask 0777; mkdir -p q/r; /bb/ls -ld q q/r >/dev/null
+mkdir none	mkdir
+mkdir over file	mkdir a.txt
+mkdir -p over file	mkdir -p a.txt
+mkdir -p through file	mkdir -p a.txt/x
+mkdir -p over link	mkdir -p symdir/new
+mkdir mixed	mkdir n1 dir n2
+mkdir slash	mkdir n/
+mkdir -v	mkdir -v n
+mkdir bad mode	mkdir -m 9 n
+rmdir	rmdir empty
+rmdir full	rmdir dir
+rmdir missing	rmdir nope
+rmdir file	rmdir a.txt
+rmdir -p	/bb/mkdir -p q/r/s; rmdir -p q/r/s
+rmdir -p full parent	/bb/mkdir -p dir/e; rmdir -p dir/e
+rmdir mixed	rmdir dir empty
+rmdir link	/bb/ln -s empty le; rmdir le
+rmdir slash	rmdir empty/
+rmdir ignore	rmdir --ignore-fail-on-non-empty dir
+touch new	touch new
+touch there	touch a.txt
+touch -c	touch -c nope
+touch -d epoch	touch -d @1234567890 new
+touch -d date	touch -d '2020-02-29 12:34:56' new
+touch -d date2	touch -d '2020-02-29 12:34' new
+touch -d date only	touch -d '2020-02-29' new
+touch -d bad	touch -d 'yesterdayish' new
+touch -t	touch -t 202002291234.56 new
+touch -t short	touch -t 200102030405 new
+touch -t yy	touch -t 9902030405 new; touch -t 1202030405 new2
+touch -a	touch -a -d @1234567890 a.txt; /bb/stat -c '%X %Y' a.txt
+touch -m	touch -m -d @1234567890 a.txt; /bb/stat -c '%X %Y' a.txt
+touch -r	touch -r b.txt a.txt
+touch -r missing	touch -r nope a.txt
+touch -h	touch -h -d @1234567890 sym
+touch through link	touch -d @1234567890 sym
+touch dangling	touch dangling
+touch dir	touch -d @1234567890 dir
+touch no parent	touch n/o
+touch none	touch
+touch umask	umask 077; touch new
+touch many	touch n1 n/o n2
+ln hard	ln a.txt new
+ln -s	ln -s a.txt new
+ln -s missing	ln -s nope new
+ln over	ln a.txt b.txt
+ln -f	ln -f a.txt b.txt
+ln -sf	ln -sf b.txt sym
+ln -s over	ln -s b.txt sym
+ln into dir	ln a.txt b.txt empty
+ln -s into dir	ln -s a.txt b.txt empty
+ln -s to link dir	ln -s a.txt symdir
+ln -sf to link dir	ln -sf empty symdir
+ln -sfn to link dir	ln -sfn empty symdir
+ln -sfT	ln -sfT empty symdir
+ln one	ln -s dir/x.txt
+ln missing	ln nope new
+ln -f missing	ln -f nope b.txt
+ln -f self	ln -f a.txt a.txt
+ln -f same file	ln -f a.txt hard
+ln dir	ln dir new
+ln not a dir	ln a.txt b.txt c.csv
+ln of link	ln sym new
+ln -v	ln -sv a.txt new
+ln none	ln
+ln -s dangling	ln -s a.txt dangling
+chmod 600	chmod 600 a.txt
+chmod 4 digits	chmod 4755 a.txt
+chmod 0	chmod 0 a.txt
+chmod u+x	chmod u+x a.txt
+chmod +x	chmod +x a.txt
+chmod +x umask	umask 077; chmod +x a.txt
+chmod +w umask	umask 022; chmod +w ro.txt
+chmod =r umask	umask 027; chmod =rwx a.txt
+chmod -x	chmod -x run.sh
+chmod go-r	chmod go-r a.txt
+chmod a=	chmod a= a.txt
+chmod u=g	chmod u=g run.sh
+chmod g=u	chmod g=u priv
+chmod o+u	chmod o+u,g-u priv
+chmod list	chmod u+x,g+w,o= a.txt
+chmod chained	chmod u+x-w,g=rw a.txt
+chmod X file	chmod a+X a.txt
+chmod X dir	chmod go-rx,a+X dir
+chmod X exec	chmod a-x,u+x,a+X a.txt
+chmod u+s	chmod u+s run.sh
+chmod g+s	chmod g+s empty
+chmod +s	chmod +s run.sh
+chmod o+s	chmod o+s run.sh
+chmod +t	chmod +t empty
+chmod u-s	chmod u-s suid
+chmod octal clears	chmod 755 suid
+chmod octal dir	/bb/chmod g+s empty; chmod 755 empty
+chmod = keeps s on dir	/bb/chmod g+s empty; chmod g=rx empty
+chmod -R	chmod -R go= dir
+chmod -R X	chmod -R u=rwX,go=rX dir
+chmod -R locks itself	chmod -R a-x dir
+chmod through link	chmod 600 sym
+chmod -R link inside	/bb/ln -s ../b.txt dir/lb; chmod -R 700 dir
+chmod dangling	chmod 600 dangling
+chmod missing	chmod 600 nope
+chmod mixed	chmod 600 nope a.txt
+chmod bad	chmod 999 a.txt
+chmod bad sym	chmod u+q a.txt
+chmod none	chmod
+chmod no file	chmod 644
+chmod -v	chmod -v 600 a.txt
+chmod -c same	chmod -c 644 a.txt
+chmod dash after	chmod 644 -- -dash
+chown num	chown 5:6 a.txt
+chown user	chown somchai a.txt
+chown user:group	chown somchai:staff a.txt
+chown :group	chown :staff a.txt
+chown user:	chown malee: a.txt
+chown dot	chown malee.staff a.txt
+chown unknown	chown nobodyhere a.txt
+chown unknown group	chown root:nogroup a.txt
+chown -R	chown -R 7:8 dir
+chown through link	chown 7:8 sym
+chown -h	chown -h 7:8 sym
+chown -R link inside	/bb/ln -s ../b.txt dir/lb; chown -R 7:8 dir
+chown -R link itself	chown -R 7:8 symdir
+chown -RH	chown -RH 7:8 symdir
+chown -RL	/bb/ln -s ../empty dir/le; chown -RL 7:8 dir
+chown dangling	chown 7:8 dangling
+chown missing	chown 7 nope
+chown clears suid	chown 7 suid
+chown none	chown
+chown -v	chown -v 7:8 a.txt
+chgrp	chgrp staff a.txt
+chgrp num -R	chgrp -R 8 dir
+chgrp bad	chgrp nogroup a.txt

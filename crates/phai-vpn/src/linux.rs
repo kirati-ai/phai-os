@@ -779,9 +779,8 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
 
     // the office's own LANs first: a branch's LAN that overlaps one of them gets no route through the
     // tunnel (the office's own route stays; routes are only added, never replaced), and says why
-    let office_lans = parse_proc_net_route(
-        &std::fs::read_to_string("/proc/net/route").unwrap_or_default(),
-    );
+    let read_lans = || parse_proc_net_route(&std::fs::read_to_string("/proc/net/route").unwrap_or_default());
+    let mut office_lans = read_lans();
     let mut branch_routes: Vec<Ipv4Net> = Vec::new();
     let mut overlapping: Vec<String> = Vec::new();
     for d in &cfg.devices {
@@ -830,7 +829,7 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
         server_priv,
         cookie_secret,
         cfg.clone(),
-        office_lans,
+        office_lans.clone(),
         dir.allowed.clone(),
         now,
     );
@@ -991,6 +990,16 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
 
         if now_s.saturating_sub(last_watch) >= 2 {
             last_watch = now_s;
+            // a card that came up after this service (DHCP answered late, a cable put in) is the office's too
+            let lans = read_lans();
+            if lans != office_lans {
+                shared.engine.lock().unwrap_or_else(|e| e.into_inner()).set_office_lans(lans.clone());
+                let branches: Vec<Ipv4Net> = shared.cfg.lock().unwrap_or_else(|e| e.into_inner()).devices.iter().filter_map(|d| d.lan).collect();
+                for b in branches.iter().filter(|b| lans.iter().any(|l| l.overlaps(**b)) && !office_lans.iter().any(|l| l.overlaps(**b))) {
+                    shared.log_line(&format!("เครือข่ายสาขา {b} ซ้อนกับ LAN ของออฟฟิศที่เพิ่งต่อ ต้องเริ่ม phai-vpn ใหม่"));
+                }
+                office_lans = lans;
+            }
             let cur_seen = mtimes(&watched);
             // read again when a file changed, and once a minute anyway: an account's expiry day
             // comes without any file changing

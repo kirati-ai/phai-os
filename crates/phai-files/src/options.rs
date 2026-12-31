@@ -86,6 +86,10 @@ impl Program for Options {
     fn form(&self) -> &Form<'static> {
         &FORM
     }
+
+    fn one_size(&self) -> bool {
+        crate::options_ui::ONE_SIZE
+    }
     fn live(&self) -> &Live {
         &self.live
     }

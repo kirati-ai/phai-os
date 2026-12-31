@@ -6,3 +6,7 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 license.workspace = true
+
+[dependencies]
+# the coder for Bluetooth speakers, pure bytes
+phai-a2dp = { path = "../phai-a2dp" }

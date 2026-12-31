@@ -12,9 +12,12 @@
 //! Rule 5: Phai's programs, built for musl, together under 1 GB (when they are built; the owner,
 //! 2026-12-10: "ปรับเพดาน เป็น 1Gb. น้อยกว่า usb drive นิดหน่อย"; 50 MB until then).
 //! Rule 6: `unsafe` counted per crate, each with its reason (`// SAFETY:` above it, or `# Safety`
-//!         for an `unsafe fn`); the text and file readers forbid it (`#![forbid(unsafe_code)]`).
+//!         for an `unsafe fn`, or a `//! # Safety` at the head of a file whose functions all have the one contract, as a C
+//!         library's have); the text and file readers forbid it (`#![forbid(unsafe_code)]`).
 //! Rules 7 and 8, with `--packages` (a CD's `apk list` text): each piece's level and licence
 //!         (phai_sys::clean), and how many are under a GPL.
+//! Parts: docs/parts.md, the one list of our crates that people and every AI work from (the owner, 2026-12-26), names each crate
+//!         once, with a link to it, what it does and a note; and no crate that is gone.
 //! Rule 4 (nothing sent home) is measured on a running machine, not here.
 //!
 //! Prints a line a rule (console English); exits 1 when one fails.
@@ -192,6 +195,8 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn unsafe_in(text: &str) -> (usize, Vec<usize>) {
     let lines: Vec<&str> = text.lines().collect();
     let (mut n, mut bare) = (0, Vec::new());
+    // Said once for all the functions of the file; a block or an impl in it still says its own.
+    let whole = lines.iter().take_while(|l| l.starts_with("//!")).any(|l| l.trim_end() == "//! # Safety");
     for (i, l) in lines.iter().enumerate() {
         let code = l.split("//").next().unwrap_or("");
         let found = ["unsafe {", "unsafe fn", "unsafe impl", "unsafe extern"].iter().map(|k| code.matches(k).count()).sum::<usize>();
@@ -199,12 +204,60 @@ fn unsafe_in(text: &str) -> (usize, Vec<usize>) {
             continue;
         }
         n += found;
+        if whole && code.matches("unsafe fn").count() + code.matches("unsafe extern \"C\" fn").count() == found {
+            continue;
+        }
         let above = lines[i.saturating_sub(6)..=i].join("\n");
         if !above.contains("SAFETY") && !above.contains("# Safety") {
             bare.push(i + 1);
         }
     }
     (n, bare)
+}
+
+#[test]
+fn a_file_may_say_its_reason_once_for_its_functions() {
+    let one = "pub unsafe fn a() {}\nunsafe extern \"C\" fn b() {}\nfn c() { unsafe { a() } }\n";
+    assert_eq!(unsafe_in(one), (3, vec![1, 2, 3]));
+    assert_eq!(unsafe_in(&format!("//! x\n//! # Safety\n//! why\n{}{one}", "\n".repeat(9))), (3, vec![15]));
+    assert_eq!(unsafe_in(&format!("use x;\n//! # Safety\n{}{one}", "\n".repeat(9))).1.len(), 3);
+}
+
+/// What is wrong in docs/parts.md: its rows are `| [`NAME`](../crates/NAME/) | what it does | a note, or - |`.
+fn parts_wrong(crates: &[String], text: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for l in text.lines().map(str::trim).filter(|l| l.starts_with("| [`")) {
+        let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+        let name = cells[0].trim_start_matches("[`").split('`').next().unwrap_or("");
+        if cells[0] != format!("[`{name}`](../crates/{name}/)") {
+            wrong.push(format!("{name}: its link is another's"));
+        }
+        if cells.len() != 3 || cells[1..].iter().any(|c| c.is_empty()) {
+            wrong.push(format!("{name}: a row is a link, what it does, and a note (or -)"));
+        }
+        if seen.contains(&name) {
+            wrong.push(format!("{name}: twice"));
+        } else if !crates.iter().any(|c| c == name) {
+            wrong.push(format!("{name}: no such crate"));
+        }
+        seen.push(name);
+    }
+    wrong.extend(crates.iter().filter(|c| !seen.contains(&c.as_str())).map(|c| format!("{c}: not in the list")));
+    wrong
+}
+
+#[test]
+fn the_list_of_parts_is_the_crates() {
+    let crates = ["phai-a".to_string(), "phai-b".to_string()];
+    let row = |n: &str| format!("| [`{n}`](../crates/{n}/) | ทำงาน | - |\n");
+    assert!(parts_wrong(&crates, &format!("# หัว\n| ชิ้น | ทำอะไร | หมายเหตุ |\n|---|---|---|\n{}{}", row("phai-a"), row("phai-b"))).is_empty());
+    assert_eq!(parts_wrong(&crates, &row("phai-a")), ["phai-b: not in the list"]);
+    assert_eq!(parts_wrong(&crates[..1], &(row("phai-a") + &row("phai-old"))), ["phai-old: no such crate"]);
+    assert_eq!(parts_wrong(&crates[..1], &(row("phai-a") + &row("phai-a"))), ["phai-a: twice"]);
+    assert_eq!(parts_wrong(&crates[..1], "| [`phai-a`](../crates/phai-b/) | ทำงาน | - |"), ["phai-a: its link is another's"]);
+    assert_eq!(parts_wrong(&crates[..1], "| [`phai-a`](../crates/phai-a/) | ทำงาน | |").len(), 1);
+    assert_eq!(parts_wrong(&crates[..1], "").len(), 1);
 }
 
 fn main() {
@@ -234,6 +287,11 @@ fn main() {
         .map(|(n, _)| n.as_str())
         .collect();
     say(undocumented.is_empty(), "1", if undocumented.is_empty() { format!("all {} crates say what they are and what they follow", crates.len()) } else { format!("no opening documentation: {}", undocumented.join(", ")) });
+
+    // the list of parts
+    let names: Vec<String> = crates.iter().map(|(n, _)| n.clone()).collect();
+    let wrong = parts_wrong(&names, &std::fs::read_to_string(root.join("docs/parts.md")).unwrap_or_default());
+    say(wrong.is_empty(), "parts", if wrong.is_empty() { format!("docs/parts.md names all {} crates", names.len()) } else { format!("docs/parts.md: {}", wrong.join("; ")) });
 
     // rule 2
     let mut c_code: Vec<String> = Vec::new();

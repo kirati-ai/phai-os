@@ -20,10 +20,10 @@ What came out before keeps the licence it came with: earlier on 2026-12-21, GPL-
 
 ส่วนของโครงการไผ่อื่นที่ Phai OS compile เข้ามา / Parts of other Phai projects compiled into Phai OS
 -------------------------------------------------------------------------------------------------
-ส่วนเหล่านี้อยู่ภายใต้ใบอนุญาตไผ่ 1.1 หรือ GPL-2.0-or-later แล้วแต่ผู้รับเลือก (ใช้ใน Phai OS และที่อื่นได้) ตามที่เจ้าของลิขสิทธิ์
-ให้ไว้ใน NOTICE ของแต่ละที่เก็บ; ส่วนอื่นของโครงการเหล่านั้นยังเป็นใบอนุญาตไผ่ 1.1
-These are under the Phai License 1.1 or GPL-2.0-or-later, at your choice (for use in Phai OS and anywhere else), as
-the copyright holder grants in each repository's NOTICE; the rest of those projects stays under the Phai License 1.1.
+ส่วนเหล่านี้อยู่ภายใต้ใบอนุญาตไผ่ 1.2 หรือ GPL-2.0-or-later แล้วแต่ผู้รับเลือก (ใช้ใน Phai OS และที่อื่นได้) ตามที่เจ้าของลิขสิทธิ์
+ให้ไว้ใน NOTICE ของแต่ละที่เก็บ; ส่วนอื่นของโครงการเหล่านั้นยังเป็นใบอนุญาตไผ่ 1.2
+These are under the Phai License 1.2 or GPL-2.0-or-later, at your choice (for use in Phai OS and anywhere else), as
+the copyright holder grants in each repository's NOTICE; the rest of those projects stays under the Phai License 1.2.
 - Phai Studio (สตูดิโอไผ่, phai-studio): the crates phai-av1, phai-chart, phai-counter, phai-data, phai-gpu, phai-gzip,
   phai-hevc, phai-icon, phai-image, phai-surface, phai-theme, phai-ui, phai-webview.
 - Phai SQL (ฐานข้อมูลไผ่, phai-sql): the crate phai-sql.
@@ -79,6 +79,10 @@ Data and code by others
 - crates/phai-font/src/morx.rs, FEATURE_MAP: OpenType feature tags and the AAT feature types and settings they map to,
   HarfBuzz's table by way of HarfRust 0.15, MIT (Copyright (c) HarfBuzz developers, Copyright (c) 2020 Yevhenii Reizner;
   LICENSES/MIT.txt).
+- crates/phai-drm (libdrm's numbers and shapes, MIT), crates/phai-xserver (MIT), crates/phai-libm (FreeBSD's msun, SunPro and
+  BSD-2-Clause) and crates/phai-libr (the words of musl's errors, MIT): each crate's own NOTICE says whose and how.
+- LICENSES/firmware: the terms of the makers whose firmware the discs carry inside Alpine's packages (LICENSES/firmware/MAKERS).
+  On a disc all of these are in /usr/share/licenses/phai-os/parts and /firmware.
 
 Test data (read only by tests: separate files, never compiled into a program, so their licences, Apache-2.0 among
 them, sit beside the GPL code and are not joined to it)

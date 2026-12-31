@@ -2,8 +2,8 @@
 # Phai OS designed in Phai Studio; Studio writes player_ui.rs. Laid out as Windows' players are (the
 # owner, 2026-12-11: "เขียนโปรแกรม ยากๆ สวยๆ มี option เยอะๆ ตามแบบฉบับของ windows"): a menu bar
 # (ไฟล์, เล่น, เสียง, คำบรรยาย, มุมมอง), the picture in the middle (drawn by the program, black
-# around the film), and the bar at the foot: where the film is (a slider the width of the window),
-# the time, the buttons to play, the sound, the subtitles and full screen. With no film: a card to
+# around the film), and one low row at the foot: the buttons to play, the time, where the film is (a slider), the
+# sound, the subtitles and full screen. With no film: a card to
 # open one. In full screen the menu bar and the foot hide until the pointer moves.
 format = 1
 
@@ -18,7 +18,7 @@ label = "file"
 items = [
   { id = "open_file", label = "เปิดไฟล์...", key = "Ctrl+O", glyph = "folder" },
   { id = "open_subs", label = "เปิดไฟล์คำบรรยาย...", glyph = "subtitles" },
-  { id = "recent", label = "เปิดล่าสุด", glyph = "clock" },
+  { id = "recent", label = "ดูต่อจากที่ค้างไว้", glyph = "clock" },
   { separator = true },
   { id = "info", label = "ข้อมูลไฟล์", key = "Ctrl+I", glyph = "help" },
   { id = "about", label = "เกี่ยวกับวิดีโอไผ่", glyph = "video" },
@@ -52,6 +52,11 @@ items = [
   { id = "volume_down", label = "ลดเสียง", key = "F8", glyph = "sound-1" },
   { id = "volume_up", label = "เพิ่มเสียง", key = "F9", glyph = "sound-3" },
   { separator = true },
+  { id = "loud_50", label = "ความดัง 50%" },
+  { id = "loud_100", label = "ความดัง 100% (เสียงเดิมของหนัง)" },
+  { id = "loud_150", label = "ความดัง 150%" },
+  { id = "loud_200", label = "ความดัง 200% (ดังสุด)" },
+  { separator = true },
   { id = "audio_next", label = "ช่องเสียงถัดไป", key = "A", glyph = "headphones" },
 ]
 
@@ -81,6 +86,53 @@ items = [
   { id = "show_bar", label = "แสดงแถบควบคุมตลอด" },
 ]
 
+# the right button on the picture (the owner, 2026-12-28): what is done most, the rest in groups; a row `in_NAME` opens the
+# menu NAME beside it
+[[menu]]
+label = "picture"
+items = [
+  { id = "play_pause", label = "เล่น", key = "Space", glyph = "play" },
+  { id = "stop_menu", label = "หยุด", key = "Ctrl+S", glyph = "stop" },
+  { id = "back_10", label = "ย้อนหลัง 10 วินาที", key = "Left", glyph = "back-10" },
+  { id = "ahead_10", label = "ข้ามไป 10 วินาที", key = "Right", glyph = "ahead-10" },
+  { id = "recent", label = "ดูต่อจากที่ค้างไว้", glyph = "clock" },
+  { separator = true },
+  { id = "fullscreen_menu", label = "เต็มจอ", key = "F11", glyph = "fullscreen" },
+  { separator = true },
+  { id = "in_audio", label = "เสียง", glyph = "sound" },
+  { id = "in_shape", label = "ภาพ", glyph = "video" },
+  { id = "in_subs", label = "คำบรรยาย", glyph = "subtitles" },
+  { id = "in_pace", label = "การเล่น", glyph = "clock" },
+  { separator = true },
+  { id = "open_file", label = "เปิดไฟล์...", key = "Ctrl+O", glyph = "folder" },
+  { id = "info", label = "ข้อมูลไฟล์", key = "Ctrl+I", glyph = "help" },
+  { id = "quit", label = "ปิดหน้าต่าง", key = "Ctrl+W" },
+]
+
+[[menu]]
+label = "shape"
+items = [
+  { id = "fit_window", label = "พอดีหน้าต่าง" },
+  { id = "fill_window", label = "เต็มหน้าต่าง (ตัดขอบ)" },
+  { separator = true },
+  { id = "aspect_16_9", label = "สัดส่วน 16:9" },
+  { id = "aspect_4_3", label = "สัดส่วน 4:3" },
+]
+
+[[menu]]
+label = "pace"
+items = [
+  { id = "back_60", label = "ย้อนหลัง 1 นาที", key = "Down" },
+  { id = "ahead_60", label = "ข้ามไป 1 นาที", key = "Up" },
+  { id = "frame_step", label = "ทีละภาพ", key = "." },
+  { separator = true },
+  { id = "speed_slower", label = "ช้าลง", key = "[" },
+  { id = "speed_normal", label = "ความเร็วปกติ", key = "Backspace" },
+  { id = "speed_faster", label = "เร็วขึ้น", key = "]" },
+  { separator = true },
+  { id = "repeat_menu", label = "เล่นซ้ำ", glyph = "repeat" },
+]
+
 [[control]]
 kind = "panel"
 id = "menubar"
@@ -99,7 +151,7 @@ anchor = "left top right"
 [[control]]
 kind = "panel"
 id = "screen"
-bounds = [0, 32, 960, 488]
+bounds = [0, 32, 960, 528]
 anchor = "all"
 
 # no film yet: what to do
@@ -136,19 +188,20 @@ bounds = [400, 304, 160, 40]
 anchor = "none"
 on_click = "open_file"
 
-# the foot
+# the foot: one low row (the owner, 2026-12-28: "แถบด้านล่าง ไม่น่าจะสูงมาก ตัดอะไรออกได้ ก็ตัดออก"); what is said for a while is at the right
+# of the menu bar
 [[control]]
 kind = "slider"
 id = "seek"
-bounds = [12, 524, 936, 24]
+bounds = [198, 568, 426, 24]
 anchor = "left right bottom"
 
 [[control]]
 kind = "label"
 id = "time_at"
 text = "0:00"
-class = "dim"
-bounds = [16, 562, 70, 24]
+class = "dim right"
+bounds = [134, 568, 60, 24]
 anchor = "left bottom"
 
 [[control]]
@@ -156,25 +209,16 @@ kind = "label"
 id = "time_len"
 text = "0:00"
 class = "dim"
-bounds = [88, 562, 90, 24]
-anchor = "left bottom"
-
-[[control]]
-kind = "button"
-id = "stop"
-class = "flat"
-image = "stop"
-bounds = [366, 556, 34, 34]
-anchor = "bottom"
-on_click = "stop"
+bounds = [632, 568, 64, 24]
+anchor = "right bottom"
 
 [[control]]
 kind = "button"
 id = "back"
 class = "flat"
 image = "back-10"
-bounds = [406, 556, 34, 34]
-anchor = "bottom"
+bounds = [8, 563, 34, 34]
+anchor = "left bottom"
 on_click = "back"
 
 [[control]]
@@ -182,8 +226,8 @@ kind = "button"
 id = "play"
 class = "primary"
 image = "play"
-bounds = [446, 552, 44, 42]
-anchor = "bottom"
+bounds = [46, 563, 42, 34]
+anchor = "left bottom"
 on_click = "play"
 
 [[control]]
@@ -191,8 +235,8 @@ kind = "button"
 id = "pause"
 class = "primary"
 image = "pause"
-bounds = [446, 552, 44, 42]
-anchor = "bottom"
+bounds = [46, 563, 42, 34]
+anchor = "left bottom"
 on_click = "play"
 
 [[control]]
@@ -200,30 +244,30 @@ kind = "button"
 id = "ahead"
 class = "flat"
 image = "ahead-10"
-bounds = [496, 556, 34, 34]
-anchor = "bottom"
+bounds = [92, 563, 34, 34]
+anchor = "left bottom"
 on_click = "ahead"
 
 [[control]]
 kind = "label"
 id = "status"
-class = "dim"
-bounds = [186, 562, 170, 24]
-anchor = "left bottom"
+class = "dim right"
+bounds = [500, 4, 310, 24]
+anchor = "top right"
 
 [[control]]
 kind = "label"
 id = "speed"
 class = "dim right"
-bounds = [540, 562, 150, 24]
-anchor = "right bottom"
+bounds = [420, 4, 76, 24]
+anchor = "top right"
 
 [[control]]
 kind = "button"
 id = "subs"
 class = "flat"
 image = "subtitles"
-bounds = [696, 556, 34, 34]
+bounds = [700, 563, 34, 34]
 anchor = "right bottom"
 on_click = "subs"
 
@@ -232,7 +276,7 @@ kind = "button"
 id = "mute"
 class = "flat"
 image = "sound"
-bounds = [736, 556, 34, 34]
+bounds = [736, 563, 34, 34]
 anchor = "right bottom"
 on_click = "mute"
 
@@ -241,14 +285,23 @@ kind = "button"
 id = "muted"
 class = "flat"
 image = "mute"
-bounds = [736, 556, 34, 34]
+bounds = [736, 563, 34, 34]
 anchor = "right bottom"
 on_click = "mute"
 
 [[control]]
 kind = "slider"
 id = "volume"
-bounds = [774, 558, 130, 30]
+bounds = [774, 565, 94, 30]
+anchor = "right bottom"
+
+# how loud, always beside its slider (the owner, 2026-12-30: "% เสียง ไม่มีที่ให้ปรับ แต่เห็น 200%")
+[[control]]
+kind = "label"
+id = "volume_at"
+text = "100%"
+class = "dim"
+bounds = [870, 568, 46, 24]
 anchor = "right bottom"
 
 [[control]]
@@ -256,7 +309,7 @@ kind = "button"
 id = "full"
 class = "flat"
 image = "fullscreen"
-bounds = [914, 556, 34, 34]
+bounds = [918, 563, 34, 34]
 anchor = "right bottom"
 on_click = "full"
 
@@ -265,6 +318,6 @@ kind = "button"
 id = "unfull"
 class = "flat"
 image = "fullscreen-exit"
-bounds = [914, 556, 34, 34]
+bounds = [918, 563, 34, 34]
 anchor = "right bottom"
 on_click = "full"

@@ -15,7 +15,7 @@ pub fn body(admins: &[(String, String)], said: Option<(bool, &str)>, typed: &[(S
     let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
     let mut live: Live = FORM.live();
     let op = if admins.is_empty() {
-        for id in ["l_admins", "admins", "reset", "note"] {
+        for id in ["l_admins", "admins", "reset", "note", "l_spare", "spare"] {
             live.hidden.insert(id.into());
         }
         for id in ["first", "l_display", "display", "l_login", "login", "make_first"] {

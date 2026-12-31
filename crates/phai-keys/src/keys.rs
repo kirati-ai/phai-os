@@ -171,6 +171,10 @@ impl Program for Keys {
     fn form(&self) -> &Form<'static> {
         &FORM
     }
+
+    fn own_size(&self) -> bool {
+        crate::keys_ui::OWN_SIZE
+    }
     fn live(&self) -> &Live {
         &self.live
     }

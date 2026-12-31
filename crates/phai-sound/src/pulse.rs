@@ -27,15 +27,17 @@ pub const CREATE_PLAYBACK_STREAM: u32 = 3;
 pub const DELETE_PLAYBACK_STREAM: u32 = 4;
 pub const AUTH: u32 = 8;
 pub const SET_CLIENT_NAME: u32 = 9;
+pub const DRAIN_PLAYBACK_STREAM: u32 = 12;
 pub const CORK_PLAYBACK_STREAM: u32 = 41;
 pub const FLUSH_PLAYBACK_STREAM: u32 = 42;
+pub const SET_DEFAULT_SINK: u32 = 44;
+pub const LOAD_MODULE: u32 = 51;
+pub const UNLOAD_MODULE: u32 = 52;
 pub const REQUEST: u32 = 61;
 pub const PLAYBACK_STREAM_KILLED: u32 = 64;
 
 /// The protocol version asked for.
 pub const VERSION: u32 = 13;
-/// No channel: a command.
-const COMMAND: u32 = 0xFFFF_FFFF;
 /// PA_SAMPLE_FLOAT32LE.
 const FLOAT32LE: u8 = 5;
 /// Positions: front left, front right.
@@ -48,113 +50,7 @@ const DEFAULT: u32 = 0xFFFF_FFFF;
 /// The largest sound packet sent.
 const MOST_DATA: usize = 64 << 10;
 
-/// A tagstruct being written.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct Tags(pub Vec<u8>);
-
-impl Tags {
-    pub fn command(cmd: u32, tag: u32) -> Tags {
-        let mut t = Tags::default();
-        t.u32(cmd).u32(tag);
-        t
-    }
-    pub fn u32(&mut self, v: u32) -> &mut Tags {
-        self.0.push(b'L');
-        self.0.extend_from_slice(&v.to_be_bytes());
-        self
-    }
-    #[cfg(test)]
-    pub fn u8(&mut self, v: u8) -> &mut Tags {
-        self.0.extend_from_slice(&[b'B', v]);
-        self
-    }
-    pub fn bool(&mut self, v: bool) -> &mut Tags {
-        self.0.push(if v { b'1' } else { b'0' });
-        self
-    }
-    pub fn string(&mut self, s: Option<&str>) -> &mut Tags {
-        match s {
-            Some(s) => {
-                self.0.push(b't');
-                // a NUL inside would end it early: none is let in
-                self.0.extend(s.bytes().filter(|b| *b != 0));
-                self.0.push(0);
-            }
-            None => self.0.push(b'N'),
-        }
-        self
-    }
-    pub fn bytes(&mut self, b: &[u8]) -> &mut Tags {
-        self.0.push(b'x');
-        self.0.extend_from_slice(&(b.len() as u32).to_be_bytes());
-        self.0.extend_from_slice(b);
-        self
-    }
-    pub fn sample_spec(&mut self, format: u8, channels: u8, rate: u32) -> &mut Tags {
-        self.0.extend_from_slice(&[b'a', format, channels]);
-        self.0.extend_from_slice(&rate.to_be_bytes());
-        self
-    }
-    pub fn channel_map(&mut self, map: &[u8]) -> &mut Tags {
-        self.0.extend_from_slice(&[b'm', map.len() as u8]);
-        self.0.extend_from_slice(map);
-        self
-    }
-    pub fn volume(&mut self, vols: &[u32]) -> &mut Tags {
-        self.0.extend_from_slice(&[b'v', vols.len() as u8]);
-        for v in vols {
-            self.0.extend_from_slice(&v.to_be_bytes());
-        }
-        self
-    }
-    /// A property list: each key, its value's length (with its NUL) and the value.
-    pub fn props(&mut self, p: &[(&str, &str)]) -> &mut Tags {
-        self.0.push(b'P');
-        for (k, v) in p {
-            self.string(Some(k));
-            let mut val: Vec<u8> = v.bytes().filter(|b| *b != 0).collect();
-            val.push(0);
-            self.u32(val.len() as u32);
-            self.bytes(&val);
-        }
-        self.0.push(b'N');
-        self
-    }
-    /// The packet: descriptor and payload.
-    pub fn packet(&self) -> Vec<u8> {
-        packet(COMMAND, &self.0)
-    }
-}
-
-/// A packet on `channel` with `payload`.
-pub fn packet(channel: u32, payload: &[u8]) -> Vec<u8> {
-    let mut p = Vec::with_capacity(20 + payload.len());
-    for v in [payload.len() as u32, channel, 0, 0, 0] {
-        p.extend_from_slice(&v.to_be_bytes());
-    }
-    p.extend_from_slice(payload);
-    p
-}
-
-/// A tagstruct being read.
-pub struct Reader<'a> {
-    b: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    pub fn new(b: &'a [u8]) -> Reader<'a> {
-        Reader { b, at: 0 }
-    }
-    pub fn u32(&mut self) -> Option<u32> {
-        if *self.b.get(self.at)? != b'L' {
-            return None;
-        }
-        let v = u32::from_be_bytes(self.b.get(self.at + 1..self.at + 5)?.try_into().ok()?);
-        self.at += 5;
-        Some(v)
-    }
-}
+pub use crate::tags::{packet, Reader, Tags, COMMAND};
 
 /// The socket of the person's sound server: `$PULSE_SERVER` (`unix:/path`), else
 /// `$XDG_RUNTIME_DIR/pulse/native`; None when it is not there.
@@ -208,21 +104,8 @@ const FRAME: usize = 8;
 
 impl<W: Wire> Client<W> {
     /// The talk until the stream is made (each answer waited for at most two seconds).
-    pub fn start(mut w: W, rate: u32, song: &str, cookie: &[u8]) -> Result<Client<W>, String> {
-        w.wait_at_most(Some(Duration::from_millis(100)));
-        let mut c = Client { w, inbox: Vec::new(), tag: 0, channel: 0, rate, credit: 0, asked_at: Instant::now(), seen_request: false, held: false, target: rate as usize / 4 * FRAME, written: 0, killed: false };
-        // AUTH: the version and the cookie (pipewire-pulse lets the person's own programs in)
-        let mut cookie = cookie.to_vec();
-        cookie.resize(256, 0);
-        let tag = c.send(AUTH, |t| {
-            t.u32(VERSION).bytes(&cookie);
-        })?;
-        c.reply(tag)?;
-        let tag = c.send(SET_CLIENT_NAME, |t| {
-            let (name, id) = crate::program();
-            t.props(&[("application.name", name), ("application.id", id), ("application.icon_name", id), ("application.process.binary", id), ("application.language", "th_TH.UTF-8")]);
-        })?;
-        c.reply(tag)?;
+    pub fn start(w: W, rate: u32, song: &str, cookie: &[u8]) -> Result<Client<W>, String> {
+        let mut c = Client::meet(w, rate, cookie)?;
         let target = c.target as u32;
         let tag = c.send(CREATE_PLAYBACK_STREAM, |t| {
             t.sample_spec(FLOAT32LE, 2, rate)
@@ -250,6 +133,49 @@ impl<W: Wire> Client<W> {
         c.credit = rd.u32().unwrap_or(0) as usize;
         c.asked_at = Instant::now();
         Ok(c)
+    }
+
+    /// The server met: the version, the cookie and who this is. No stream yet.
+    pub fn meet(mut w: W, rate: u32, cookie: &[u8]) -> Result<Client<W>, String> {
+        w.wait_at_most(Some(Duration::from_millis(100)));
+        let mut c = Client { w, inbox: Vec::new(), tag: 0, channel: 0, rate, credit: 0, asked_at: Instant::now(), seen_request: false, held: false, target: rate as usize / 4 * FRAME, written: 0, killed: false };
+        // AUTH: the version and the cookie (pipewire-pulse lets the person's own programs in)
+        let mut cookie = cookie.to_vec();
+        cookie.resize(256, 0);
+        let tag = c.send(AUTH, |t| {
+            t.u32(VERSION).bytes(&cookie);
+        })?;
+        c.reply(tag)?;
+        let tag = c.send(SET_CLIENT_NAME, |t| {
+            let (name, id) = crate::program();
+            t.props(&[("application.name", name), ("application.id", id), ("application.icon_name", id), ("application.process.binary", id), ("application.language", "th_TH.UTF-8")]);
+        })?;
+        c.reply(tag)?;
+        Ok(c)
+    }
+
+    /// A module of the server's loaded; its number.
+    pub fn load_module(&mut self, name: &str, args: &str) -> Result<u32, String> {
+        let tag = self.send(LOAD_MODULE, |t| {
+            t.string(Some(name)).string(Some(args));
+        })?;
+        let r = self.reply(tag)?;
+        Reader::new(&r).u32().ok_or_else(|| "PipeWire ตอบไม่ถูกต้อง".into())
+    }
+
+    pub fn unload_module(&mut self, index: u32) -> Result<(), String> {
+        let tag = self.send(UNLOAD_MODULE, |t| {
+            t.u32(index);
+        })?;
+        self.reply(tag).map(|_| ())
+    }
+
+    /// Where sound goes from now on: the sink `name`.
+    pub fn default_sink(&mut self, name: &str) -> Result<(), String> {
+        let tag = self.send(SET_DEFAULT_SINK, |t| {
+            t.string(Some(name));
+        })?;
+        self.reply(tag).map(|_| ())
     }
 
     fn send(&mut self, cmd: u32, f: impl FnOnce(&mut Tags)) -> Result<u32, String> {
@@ -293,7 +219,7 @@ impl<W: Wire> Client<W> {
                         let code = r.u32().unwrap_or(0);
                         return Err(format!("PipeWire ไม่รับ (รหัส {code})"));
                     }
-                    got = Some((tag, payload[r.at..].to_vec()));
+                    got = Some((tag, r.rest().to_vec()));
                 }
                 REQUEST => {
                     let (Some(ch), Some(bytes)) = (r.u32(), r.u32()) else { continue };
@@ -312,7 +238,11 @@ impl<W: Wire> Client<W> {
 
     /// The reply to command `tag`, its values after the tag.
     fn reply(&mut self, tag: u32) -> Result<Vec<u8>, String> {
-        let until = Instant::now() + Duration::from_secs(2);
+        self.reply_within(tag, Duration::from_secs(2))
+    }
+
+    fn reply_within(&mut self, tag: u32, at_most: Duration) -> Result<Vec<u8>, String> {
+        let until = Instant::now() + at_most;
         while Instant::now() < until {
             if let Some((_, r)) = self.pump(Some(tag))? {
                 return Ok(r);
@@ -370,6 +300,17 @@ impl<W: Wire> Client<W> {
         self.written = 0;
     }
 
+    /// Asks the server to say when it has played all it was sent, and waits for that. The clock cannot tell: while a
+    /// session starts, the stream waits for its card, and a program that ended by the clock took the sound's end with it
+    /// (the sign-in sound, 2026-12-28: "มาไม่เต็มเสียง").
+    pub fn drain(&mut self, at_most: Duration) -> Result<(), String> {
+        let ch = self.channel;
+        let tag = self.send(DRAIN_PLAYBACK_STREAM, |t| {
+            t.u32(ch);
+        })?;
+        self.reply_within(tag, at_most).map(|_| ())
+    }
+
     pub fn delay(&self) -> f64 {
         (self.written.min((self.target / FRAME) as u64)) as f64 / self.rate as f64
     }
@@ -384,6 +325,22 @@ impl<W: Wire> Drop for Client<W> {
     }
 }
 
+/// The person's PipeWire by its PulseAudio door, and the cookie to show there.
+#[cfg(unix)]
+fn door() -> Result<(std::os::unix::net::UnixStream, Vec<u8>), String> {
+    let path = socket().ok_or("ไม่พบ PipeWire (ไม่มีเซิร์ฟเวอร์เสียงทำงานอยู่)")?;
+    let s = std::os::unix::net::UnixStream::connect(&path).map_err(|e| format!("ต่อ PipeWire ไม่ได้: {e}"))?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    Ok((s, std::fs::read(home.join(".config/pulse/cookie")).unwrap_or_default()))
+}
+
+/// The person's PipeWire, to ask things of it: no stream of its own.
+#[cfg(unix)]
+pub fn control() -> Result<Client<std::os::unix::net::UnixStream>, String> {
+    let (s, cookie) = door()?;
+    Client::meet(s, 48_000, &cookie)
+}
+
 /// The program's stream on the person's PipeWire (named as [`crate::set_program`] says).
 pub struct Pulse {
     #[cfg(unix)]
@@ -393,10 +350,7 @@ pub struct Pulse {
 impl Pulse {
     #[cfg(unix)]
     pub fn open(rate: u32, song: &str) -> Result<Pulse, String> {
-        let path = socket().ok_or("ไม่พบ PipeWire (ไม่มีเซิร์ฟเวอร์เสียงทำงานอยู่)")?;
-        let s = std::os::unix::net::UnixStream::connect(&path).map_err(|e| format!("ต่อ PipeWire ไม่ได้: {e}"))?;
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-        let cookie = std::fs::read(home.join(".config/pulse/cookie")).unwrap_or_default();
+        let (s, cookie) = door()?;
         Ok(Pulse { c: Client::start(s, rate, song, &cookie)? })
     }
 
@@ -422,6 +376,13 @@ impl super::Sink for Pulse {
     }
     fn delay(&self) -> f64 {
         self.c.delay()
+    }
+    fn finish(&mut self, at_most: Duration) {
+        if let Err(e) = self.c.drain(at_most) {
+            eprintln!("phai-sound: the sound's end was not told: {e}");
+        }
+        // the card's own buffer after the server's
+        std::thread::sleep(Duration::from_millis(150));
     }
     fn name(&self) -> String {
         "PipeWire".into()
@@ -458,11 +419,20 @@ mod tests {
         sent: Arc<Mutex<Vec<u8>>>,
         replies: Arc<Mutex<std::collections::VecDeque<u8>>>,
         request: u32,
+        /// How many times DRAIN is not answered yet (a card that comes late), counted down by reads.
+        late: Arc<Mutex<u32>>,
+        drained: Arc<Mutex<Option<u32>>>,
     }
 
     impl Read for Fake {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let mut r = self.replies.lock().unwrap();
+            let mut late = self.late.lock().unwrap();
+            if *late > 0 {
+                *late -= 1;
+            } else if let Some(tag) = self.drained.lock().unwrap().take() {
+                r.extend(Tags::command(REPLY, tag).packet());
+            }
             if r.is_empty() {
                 return Err(std::io::ErrorKind::WouldBlock.into());
             }
@@ -491,6 +461,11 @@ mod tests {
                     }
                     CREATE_PLAYBACK_STREAM => {
                         reply.u32(3).u32(42).u32(4096);
+                    }
+                    DRAIN_PLAYBACK_STREAM => {
+                        assert_eq!(r.u32(), Some(3), "the stream's channel");
+                        *self.drained.lock().unwrap() = Some(tag);
+                        return Ok(buf.len());
                     }
                     _ => return Ok(buf.len()),
                 }
@@ -577,6 +552,23 @@ mod tests {
             at += 20 + len;
         }
         assert_eq!(bytes, second.len() * 4);
+    }
+
+    /// The end is waited for as the server says it, however late its card; one that never says holds nobody for ever.
+    #[test]
+    fn the_end_is_heard() {
+        let fake = Fake { request: 8192, late: Arc::new(Mutex::new(1000)), ..Fake::default() };
+        let late = fake.late.clone();
+        *late.lock().unwrap() = 0;
+        let mut c = Client::start(fake, 48_000, "x", &[]).unwrap();
+        c.write(&[0.5; 9600]).unwrap();
+        *late.lock().unwrap() = 1000;
+        c.drain(Duration::from_secs(5)).unwrap();
+        assert_eq!(*late.lock().unwrap(), 0, "not before the server said so");
+        *late.lock().unwrap() = u32::MAX;
+        let t = Instant::now();
+        assert!(c.drain(Duration::from_millis(50)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     /// A server that answers ERROR: the stream is not made, and why is said.

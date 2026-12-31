@@ -1,0 +1,168 @@
+cp new	cp a.txt new
+cp over	cp b.txt a.txt
+cp over keeps mode	cp a.txt run.sh; cp a.txt priv
+cp exec	cp run.sh new
+cp umask	umask 077; cp run.sh new
+cp suid	cp suid new
+cp suid -p	cp -p suid new
+cp priv	cp priv new
+cp -p	cp -p b.txt new
+cp -p dir	cp -pR dir new
+cp to dir	cp a.txt b.txt empty
+cp to dir slash	cp a.txt empty/
+cp to missing dir	cp a.txt nope/
+cp two to missing	cp a.txt b.txt nope
+cp dir no -R	cp dir new
+cp dir among	cp a.txt dir b.txt empty
+cp -R	cp -R dir new
+cp -r	cp -r dir new
+cp -R into	cp -R dir empty
+cp -R merge	/bb/mkdir -p empty/dir; /bb/touch empty/dir/mine; cp -R dir empty
+cp -R contents	cp -R dir/. empty
+cp -R contents to new	cp -R dir/. new
+cp -a	cp -a dir new
+cp -a file	cp -a b.txt new
+cp -a hard links	/bb/ln dir/x.txt dir/x2; cp -a dir new
+cp -a all	cp -a a.txt hard empty
+cp link	cp sym new
+cp -P link	cp -P sym new
+cp -d link	cp -d sym new
+cp -R link	cp -R symdir new
+cp -RL	cp -RL dir new
+cp -RH	cp -RH symdir new
+cp -RP	cp -RP dir new
+cp -L dangling	cp -L dangling new
+cp dangling	cp dangling new
+cp to link	cp b.txt sym
+cp to dangling	cp b.txt dangling
+cp to hard link	cp b.txt hard
+cp self	cp a.txt a.txt
+cp self by link	cp a.txt sym
+cp self by hard	cp a.txt hard
+cp into itself	cp -R dir dir/new
+cp into itself 2	cp -R dir dir
+cp missing	cp nope new
+cp missing among	cp nope a.txt empty
+cp -n	cp -n b.txt a.txt
+cp -n new	cp -n b.txt new
+cp -f ro	cp -f a.txt ro.txt
+cp -l	cp -l a.txt new
+cp -s	cp -s a.txt new
+cp -i no	cp -i b.txt a.txt < /dev/null
+cp -i yes	echo y | cp -i b.txt a.txt
+cp -i n	echo n | cp -i b.txt a.txt
+cp -u older	cp -u b.txt a.txt
+cp -u newer	cp -u thai.txt a.txt
+cp -T	cp -T a.txt new
+cp -T dir	cp -T a.txt empty
+cp -t	cp -t empty a.txt b.txt
+cp fifo -R	cp -R fifo new
+cp fifo -a	cp -a fifo new
+cp dir over file	cp -R dir a.txt
+cp file over dir	/bb/mkdir -p empty/a.txt; cp a.txt empty
+cp to null	cp a.txt /dev/null; /bb/stat -c %F /dev/null
+cp from null	cp /dev/null new
+cp from proc	cp /proc/self/comm new; /bb/wc -l new
+cp none	cp
+cp one	cp a.txt
+cp stdin	cp /dev/stdin new < a.txt
+cp binary	cp bin.dat new
+cp empty	cp empty.txt new
+cp dashdash	cp -- -dash new
+cp odd names	cp 'st*r' 'sp ace' empty
+cp bad option	cp -Z a.txt new
+cp trailing slash src	cp a.txt/ new
+cp as another refused	/bb/su somchai -c 'cp ro.txt b.txt; cp b.txt ro.txt; cp priv /tmp/x1'
+cp as another -f	/bb/chmod 777 .; /bb/su somchai -c 'cp -f b.txt ro.txt'
+cp dotdot	cd dir && cp ../a.txt .
+cp same name twice	cp dir/x.txt dir/sub/n.txt a.txt empty
+mv rename	mv a.txt new
+mv over	mv b.txt a.txt
+mv to dir	mv a.txt b.txt empty
+mv dir	mv dir new
+mv dir into	mv dir empty
+mv dir over empty	/bb/mkdir -p empty/dir; mv dir empty
+mv dir over full	/bb/mkdir -p empty/dir; /bb/touch empty/dir/f; mv dir empty
+mv file over dir	/bb/mkdir -p empty/a.txt; mv a.txt empty
+mv dir over file	mv dir a.txt
+mv -T dir over file	mv -T dir a.txt
+mv self	mv a.txt a.txt
+mv hard	mv a.txt hard
+mv into itself	mv dir dir/sub
+mv link	mv sym new
+mv link to dir	mv symdir new
+mv link into its dir	mv symdir dir
+mv onto link	mv b.txt sym
+mv onto dangling	mv b.txt dangling
+mv missing	mv nope new
+mv missing among	mv nope a.txt empty
+mv two not a dir	mv a.txt b.txt new
+mv two to file	mv a.txt b.txt c.csv
+mv -n	mv -n b.txt a.txt
+mv -n new	mv -n b.txt new
+mv -f	mv -f b.txt ro.txt
+mv -i yes	echo y | mv -i b.txt a.txt
+mv -i no	echo n | mv -i b.txt a.txt
+mv -i eof	mv -i b.txt a.txt
+mv -t	mv -t empty a.txt b.txt
+mv -T	mv -T a.txt new
+mv slash	mv dir/ new
+mv file slash	mv a.txt new/
+mv dir to new slash	mv dir new/
+mv fifo	mv fifo new
+mv none	mv
+mv one	mv a.txt
+mv dot	mv . new
+mv bad option	mv -Z a.txt b.txt
+mv dashdash	mv -- -dash new
+mv disk file	mv a.txt /tmp/m1 && /bb/stat -c '%a %u:%g %s %Y' /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk owned	mv b.txt /tmp/m1 && /bb/stat -c '%a %u:%g %s %Y' /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk suid	mv suid /tmp/m1 && /bb/stat -c '%a %u:%g %s %Y' /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk dir	mv dir /tmp/m1 && (cd /tmp/m1 && /bb/find . -exec /bb/stat -c '%N %F %a %u:%g %Y' {} + | /bb/sort); /bb/rm -rf /tmp/m1
+mv disk link	mv sym /tmp/m1 && /bb/stat -c '%N %u:%g' /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk fifo	mv fifo /tmp/m1 && /bb/stat -c '%F %a' /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk over file	/bb/touch /tmp/m1; mv a.txt /tmp/m1; /bb/cat /tmp/m1; /bb/rm -rf /tmp/m1
+mv disk dir over empty	/bb/mkdir -p /tmp/m1/dir; mv dir /tmp/m1; echo $?; /bb/find /tmp/m1 | /bb/sort; /bb/rm -rf /tmp/m1
+mv disk dir over full	/bb/mkdir -p /tmp/m1/dir; /bb/touch /tmp/m1/dir/mine; mv dir /tmp/m1; echo $?; /bb/find /tmp/m1 | /bb/sort; /bb/rm -rf /tmp/m1
+mv disk dir over file	/bb/touch /tmp/m1; mv -T dir /tmp/m1; echo $?; /bb/find /tmp/m1 | /bb/sort; /bb/rm -rf /tmp/m1
+mv disk several	/bb/mkdir /tmp/m1; mv a.txt b.txt dir /tmp/m1; /bb/find /tmp/m1 | /bb/sort; /bb/rm -rf /tmp/m1
+mv disk -n	echo keep > /tmp/m1; mv -n a.txt /tmp/m1; /bb/cat /tmp/m1; /bb/rm -rf /tmp/m1
+mv as another refused	/bb/su somchai -c 'mv a.txt new'
+rm file	rm a.txt
+rm two	rm a.txt b.txt
+rm missing	rm nope
+rm -f missing	rm -f nope
+rm -f none	rm -f
+rm none	rm
+rm mixed	rm nope a.txt
+rm dir	rm dir
+rm -f dir	rm -f dir
+rm -r	rm -r dir
+rm -rf	rm -rf dir empty nope
+rm link	rm sym
+rm -r link to dir	rm -r symdir
+rm -rf link slash	rm -rf symdir/
+rm dangling	rm dangling
+rm ro as root	rm ro.txt
+rm -r ro dir	rm -r ro_dir
+rm dot	rm -rf .
+rm dotdot	cd dir; rm -rf ..
+rm dir dot	rm -rf dir/.
+rm dir dotdot	rm -rf dir/sub/..
+rm -i yes	echo y | rm -i a.txt
+rm -i no	echo n | rm -i a.txt
+rm -i eof	rm -i a.txt
+rm -ri yes	/bb/yes | rm -ri dir
+rm -ri some	printf 'y\nn\ny\ny\ny\ny\ny\ny\ny\ny\n' | rm -ri dir/sub
+rm -fi last wins	echo n | rm -fi a.txt
+rm -if last wins	rm -if a.txt
+rm dashdash	rm -- -dash
+rm dash alone	rm -dash
+rm fifo	rm fifo
+rm odd	rm 'st*r' 'sp ace'
+rm slash on file	rm a.txt/
+rm dir slash	rm -r dir/
+rm empty name	rm -rf ''
+rm as another	/bb/su somchai -c 'rm -f a.txt; rm -rf dir'
+rm -v	rm -v a.txt 2>&1 | /bb/wc -l
+rm newline	/bb/touch $'empty/x\ny'; rm empty/*

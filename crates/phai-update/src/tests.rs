@@ -175,3 +175,111 @@ fn a_new_phai_fw_renews_the_rules_once() {
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&state);
 }
+
+/// A folder of its own for a test, with a boot partition's folders.
+fn boot(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("phai-update-kernel-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("EFI/PHAI")).unwrap();
+    d
+}
+
+/// As little as a kernel for this machine can be, `n` telling one from another.
+fn a_kernel(n: u8) -> Vec<u8> {
+    let mut k = vec![n; 5000];
+    k[..2].copy_from_slice(b"MZ");
+    k[60..64].copy_from_slice(&128u32.to_le_bytes());
+    k[128..132].copy_from_slice(b"PE\0\0");
+    k[132..134].copy_from_slice(&(if cfg!(target_arch = "aarch64") { 0xaa64u16 } else { 0x8664 }).to_le_bytes());
+    k
+}
+
+#[test]
+fn a_new_kernel_stands_beside_the_good_one_until_it_is_up() {
+    use crate::kernel::{is_up, on_trial, put, running, runs_already, state, Told};
+    use phai_bootpick::Place;
+    let d = boot("beside");
+    assert_eq!(put(&d, Place::First, &a_kernel(1)).unwrap(), Place::A);
+    // put again before the machine started: the same place, the newer one
+    assert_eq!(put(&d, Place::First, &a_kernel(2)).unwrap(), Place::A);
+    assert_eq!(std::fs::read(d.join("EFI/PHAI/kernel-a.efi")).unwrap(), a_kernel(2));
+    // the firmware's part: the try crossed off, then it runs
+    let start = || {
+        let (p, before) = state(&d).try_now().unwrap();
+        std::fs::write(d.join(phai_bootpick::STATE_FILE), before.bytes()).unwrap();
+        p
+    };
+    assert_eq!(start(), Place::A);
+    assert!(on_trial(&d, Place::A) && put(&d, Place::A, &a_kernel(3)).is_err(), "still on trial");
+    assert_eq!(is_up(&d, Place::A).unwrap(), Some(Told::Good(Place::A)));
+    assert_eq!(is_up(&d, Place::A).unwrap(), None);
+    assert!(!on_trial(&d, Place::A));
+    assert!(runs_already(&d, Place::A, &a_kernel(2)) && !runs_already(&d, Place::First, &a_kernel(2)) && !runs_already(&d, Place::B, &a_kernel(1)));
+    // the next one dies
+    assert_eq!(put(&d, Place::A, &a_kernel(3)).unwrap(), Place::B);
+    assert_eq!(start(), Place::B);
+    assert!(state(&d).try_now().is_none());
+    assert_eq!(state(&d).good, Place::A);
+    assert_eq!(is_up(&d, Place::A).unwrap(), Some(Told::WentBack(Place::B)));
+    assert_eq!(std::fs::read(d.join("EFI/PHAI/kernel-a.efi")).unwrap(), a_kernel(2));
+    assert_eq!(running("root=x phai.kernel=b phai.try=1"), Some((Place::B, true)));
+    assert_eq!(running("phai.kernel=a root=x phai.kernel=-"), Some((Place::First, false)));
+    assert_eq!(running("BOOT_IMAGE=/boot/vmlinuz-lts quiet"), None);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn what_is_no_kernel_changes_nothing() {
+    use crate::kernel::{ill, put, state};
+    use phai_bootpick::{Place, State};
+    let d = boot("none");
+    let mut wrong = a_kernel(1);
+    wrong[132] ^= 1;
+    for k in [&b""[..], b"MZ", &[0; 70], &wrong, &a_kernel(1)[..130]] {
+        assert!(put(&d, Place::First, k).is_err());
+    }
+    let fstab = "# x /boot vfat\nPARTUUID=AB\t/boot vfat ro,nosuid 0 0\n";
+    assert_eq!(crate::kernel::boot_source(fstab).as_deref(), Some("PARTUUID=AB"));
+    assert_eq!(crate::kernel::boot_source("PARTUUID=AB /boot ext4 ro 0 0"), None);
+    assert_eq!(state(&d), State::FIRST);
+    assert_eq!(std::fs::read_dir(d.join("EFI/PHAI")).unwrap().count(), 0);
+    assert_eq!(ill("phai-init 1\nphaid running 5\nphai-dns broken 9\nfsck done\ncups waiting"), ["phai-dns", "cups"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn an_update_leaves_its_kernel_waiting_and_not_in_the_root() {
+    let d = boot("waits");
+    let (root, state) = (d.join("root"), d.join("state"));
+    let files = [(crate::kernel::IN_UPDATE.to_string(), 0o644, a_kernel(1)), ("usr/local/bin/x".to_string(), 0o755, b"x".to_vec())];
+    let seed = [7; 32];
+    let made = make(&seed, "desktop", "9.0.0", None, "2026-12-27T00:00:00Z", &files).unwrap();
+    let u = read(&made, &[phai_crypto::ed25519::public_key(&seed)]).unwrap();
+    // cut before each rename, then finished
+    for cut in [Some(0), Some(1), None] {
+        apply(&u, &root, &state, cut).unwrap();
+        resume(&root, &state).unwrap();
+        assert_eq!(std::fs::read(state.join(crate::kernel::WAITING)).unwrap(), a_kernel(1));
+        assert!(!root.join("boot").exists() && root.join("usr/local/bin/x").exists());
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The firmware's setup asked for on the boot partition: the line whole whatever was there, as long as the one the kernel writes over it.
+#[test]
+fn the_firmwares_setup_is_asked_for_on_the_boot_partition() {
+    use crate::kernel::{ask_setup_on, SETUP_ASKED, SETUP_FILE};
+    let d = boot("setup");
+    std::fs::create_dir_all(d.join("EFI/PHAI")).unwrap();
+    let f = d.join(SETUP_FILE);
+    for before in [None, Some(&b"phai-setup 0\n"[..]), Some(b"phai-setup 1\n"), Some(b"broken"), Some(&[0; 5000])] {
+        match before {
+            Some(b) => std::fs::write(&f, b).unwrap(),
+            None => assert!(!f.exists()),
+        }
+        ask_setup_on(&d).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), SETUP_ASKED);
+    }
+    assert_eq!(SETUP_ASKED.len(), b"phai-setup 0\n".len());
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -6,6 +6,7 @@
 
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 
+use crate::drawn::frame::{draw_buttons as draw_window_buttons_in, window_buttons};
 use super::*;
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -891,6 +892,8 @@ fn pick_files(owner: HWND, many: bool, dir: Option<&std::path::Path>) -> Vec<std
 }
 
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+/// The same without the edges that are pulled (WS_THICKFRAME) and the button that fills the screen (WS_MAXIMIZEBOX): a dialog's.
+const WS_ONE_SIZE: u32 = WS_OVERLAPPEDWINDOW & !0x0005_0000;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000F;
@@ -1020,15 +1023,6 @@ fn text_size_changed(followed: bool, before: Option<f32>, now: Option<f32>) -> b
     followed && now.is_some() && now != before
 }
 
-/// A frameless window's own buttons: (minimize, maximize, close) in a window `w` device pixels
-/// wide, at the window's scale.
-pub fn window_buttons(w: i32) -> [Rect; 3] {
-    let s = scale();
-    let bw = (WINDOW_BUTTONS as f32 / 3.0 * s).round() as i32;
-    let bh = (34.0 * s).round() as i32;
-    [Rect::new(w - 3 * bw, 0, bw, bh), Rect::new(w - 2 * bw, 0, bw, bh), Rect::new(w - bw, 0, bw, bh)]
-}
-
 /// Makes the window's painter (the form's units, drawn sharp at `scale`) and gives it to `f`.
 fn with_painter<R>(c: &mut Canvas, look: &mut phai_display::shell::Look, scale: f32, f: impl FnOnce(&mut dyn Painter) -> R) -> R {
     let mut sf = Surface { c, look };
@@ -1036,36 +1030,27 @@ fn with_painter<R>(c: &mut Canvas, look: &mut phai_display::shell::Look, scale: 
     f(&mut s)
 }
 
-/// What Windows is told is at (x, y) in a frameless window `w` x `h` (WM_NCHITTEST): its edges
-/// to resize (unless maximized), its own buttons and the program's drag areas.
+/// What Windows is told is at (x, y) in a frameless window `w` x `h` (WM_NCHITTEST), from
+/// [`crate::drawn::frame::hit`].
 pub fn frame_hit(x: i32, y: i32, w: i32, h: i32, maximized: bool, drag: &[Rect]) -> isize {
-    const E: i32 = 6;
-    if !maximized {
-        let (l, r, t, b) = (x < E, x >= w - E, y < E, y >= h - E);
-        match (l, r, t, b) {
-            (true, _, true, _) => return 13,  // HTTOPLEFT
-            (_, true, true, _) => return 14,  // HTTOPRIGHT
-            (true, _, _, true) => return 16,  // HTBOTTOMLEFT
-            (_, true, _, true) => return 17,  // HTBOTTOMRIGHT
-            (true, _, _, _) => return 10,     // HTLEFT
-            (_, true, _, _) => return 11,     // HTRIGHT
-            (_, _, true, _) => return 12,     // HTTOP
-            (_, _, _, true) => return 15,     // HTBOTTOM
-            _ => {}
-        }
-    }
-    let [_, max, _] = window_buttons(w);
-    if max.contains(x, y) {
+    use crate::drawn::frame::{hit, Part, BOTTOM, LEFT, RIGHT, TOP};
+    match hit(x, y, w, h, maximized, drag) {
+        Part::Edge(e) => match e {
+            e if e == TOP | LEFT => 13,     // HTTOPLEFT
+            e if e == TOP | RIGHT => 14,    // HTTOPRIGHT
+            e if e == BOTTOM | LEFT => 16,  // HTBOTTOMLEFT
+            e if e == BOTTOM | RIGHT => 17, // HTBOTTOMRIGHT
+            LEFT => 10,                     // HTLEFT
+            RIGHT => 11,                    // HTRIGHT
+            TOP => 12,                      // HTTOP
+            _ => 15,                        // HTBOTTOM
+        },
         // Windows 11's Snap layouts open over it; its presses come back as WM_NCLBUTTON*
-        return HTMAXBUTTON;
+        Part::Button(1) => HTMAXBUTTON,
+        Part::Drag => 2, // HTCAPTION
+        // phai-app's own buttons, and the program's
+        Part::Button(_) | Part::Program => 1, // HTCLIENT
     }
-    if window_buttons(w).iter().any(|r| r.contains(x, y)) {
-        return 1; // HTCLIENT: phai-app's own buttons
-    }
-    if drag.iter().any(|r| r.contains(x, y)) {
-        return 2; // HTCAPTION
-    }
-    1
 }
 
 thread_local! {
@@ -1756,52 +1741,11 @@ fn blit_parts(h: HWND, c: &Canvas, rects: &[CRect]) {
 /// A frameless window's buttons, drawn over its top-right corner: minimize, maximize (or
 /// restore), close; lit under the pointer, close in Windows' red.
 #[cfg(test)]
+#[cfg(test)]
 fn draw_window_buttons(c: &mut Canvas, ptr: (i32, i32), maximized: bool) {
     let w = c.w as i32;
     let mut look = phai_display::look(1, 1);
     draw_window_buttons_in(&mut Surface { c, look: &mut look }, w, ptr, maximized, &Theme::PHAI)
-}
-
-/// The same in theme `t`'s colours, through `c` (device pixels) on a window `w` pixels wide: the
-/// window's buffer walks them as it walks the form.
-fn draw_window_buttons_in(c: &mut dyn Painter, w: i32, ptr: (i32, i32), maximized: bool, t: &Theme) {
-    let ink = if t.glass { rgba(225, 240, 232, 255) } else { Theme::solid(t.text) };
-    let px = |c: &mut dyn Painter, x: i32, y: i32| c.fill(Rect::new(x, y, 1, 1), ink);
-    // the marks' sizes at the window's scale (10 units: 15 pixels at 150 %), lines one pixel
-    let u = |v: i32| (v as f32 * scale()).round() as i32;
-    for (i, r) in window_buttons(w).iter().enumerate() {
-        if r.contains(ptr.0, ptr.1) {
-            let light = if i == 2 { rgba(232, 17, 35, 255) } else if t.glass { rgba(255, 255, 255, 28) } else { t.lit(40) };
-            c.fill(Rect::new(r.x, r.y, r.w, r.h), light);
-        }
-        let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
-        let (m, n) = (u(5), u(10));
-        match i {
-            0 => c.fill(Rect::new(cx - m, cy, n, 1), ink),
-            1 if maximized => {
-                // two windows, one behind the other
-                for (ox, oy, s) in [(-u(3), -u(1), u(8)), (-u(1), -u(3), u(8))] {
-                    let (x0, y0) = (cx + ox, cy + oy);
-                    c.fill(Rect::new(x0, y0, s, 1), ink);
-                    c.fill(Rect::new(x0, y0 + s - 1, s, 1), ink);
-                    c.fill(Rect::new(x0, y0, 1, s), ink);
-                    c.fill(Rect::new(x0 + s - 1, y0, 1, s), ink);
-                }
-            }
-            1 => {
-                c.fill(Rect::new(cx - m, cy - m, n, 1), ink);
-                c.fill(Rect::new(cx - m, cy - m + n - 1, n, 1), ink);
-                c.fill(Rect::new(cx - m, cy - m, 1, n), ink);
-                c.fill(Rect::new(cx - m + n - 1, cy - m, 1, n), ink);
-            }
-            _ => {
-                for k in 0..n {
-                    px(c, cx - m + k, cy - m + k);
-                    px(c, cx - m + n - 1 - k, cy - m + k);
-                }
-            }
-        }
-    }
 }
 
 /// How the window is first shown: SW_SHOWMAXIMIZED (3) for a form that opens maximized, else
@@ -1833,6 +1777,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     // w, h: the window in the form's units; pw, ph: in device pixels
     let (mut w, mut h) = (fw.max(1), fh.max(1));
     let class = wide(&format!("Phai.{app_id}"));
+    let style = if prog.one_size() { WS_ONE_SIZE } else { WS_OVERLAPPEDWINDOW };
     let hwnd = unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
         let wc = WNDCLASSEXW {
@@ -1854,7 +1799,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         FRAMELESS.with(|f| f.set(prog.frameless()));
         let mut r = RECT { left: 0, top: 0, right: w, bottom: h };
         if !prog.frameless() {
-            AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+            AdjustWindowRectEx(&mut r, style, 0, 0);
         }
         let t = wide(title);
         const CW_USEDEFAULT: i32 = i32::MIN;
@@ -1865,7 +1810,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         if owner != 0 && GetWindowRect(owner, &mut o) != 0 {
             at = (o.left + ((o.right - o.left) - (r.right - r.left)) / 2, o.top + ((o.bottom - o.top) - (r.bottom - r.top)) / 3);
         }
-        CreateWindowExW(0, class.as_ptr(), t.as_ptr(), WS_OVERLAPPEDWINDOW, at.0, at.1, r.right - r.left, r.bottom - r.top, owner, 0, inst, std::ptr::null_mut())
+        CreateWindowExW(0, class.as_ptr(), t.as_ptr(), style, at.0, at.1, r.right - r.left, r.bottom - r.top, owner, 0, inst, std::ptr::null_mut())
     };
     if hwnd == 0 {
         return Err(io::Error::last_os_error());
@@ -1877,13 +1822,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     unsafe {
         let mut r = RECT { left: 0, top: 0, right: pw, bottom: ph };
         if !prog.frameless() {
-            AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+            AdjustWindowRectEx(&mut r, style, 0, 0);
         }
         // SWP_NOMOVE | SWP_NOZORDER, and the frame worked out again (WM_NCCALCSIZE)
         SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0002 | 0x0004);
     }
     // SW_SHOWMAXIMIZED when the form says so (the size set above is the one it is restored to), else SW_SHOWNORMAL
-    unsafe { ShowWindow(hwnd, show_command(prog.maximized())) };
+    unsafe { ShowWindow(hwnd, show_command(prog.maximized() && !prog.one_size())) };
     // what other programs drop: files (as WM_DROPFILES did) and words, by Windows' OLE drop; files
     // by WM_DROPFILES when Windows will not
     let takes = crate::drag::Takes { files: prog.takes_files(), words: prog.takes_words() };

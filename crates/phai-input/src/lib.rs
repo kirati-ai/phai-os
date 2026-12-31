@@ -35,6 +35,23 @@ pub const KEY_LEFTMETA: u16 = 125;
 pub const KEY_ENTER: u16 = 28;
 /// The keypad's Enter.
 pub const KEY_KPENTER: u16 = 96;
+pub const KEY_NUMLOCK: u16 = 69;
+/// The keypad's keys: what each types while NumLock is on, and the key it is while it is off (0: nothing).
+pub const KEYPAD: [(u16, char, u16); 11] = [
+    (71, '7', KEY_HOME),
+    (72, '8', KEY_UP),
+    (73, '9', KEY_PAGEUP),
+    (75, '4', KEY_LEFT),
+    (76, '5', 0),
+    (77, '6', KEY_RIGHT),
+    (79, '1', KEY_END),
+    (80, '2', KEY_DOWN),
+    (81, '3', KEY_PAGEDOWN),
+    (82, '0', 110),
+    (83, '.', KEY_DELETE),
+];
+/// Those that type the same either way.
+pub const KEYPAD_SIGNS: [(u16, char); 5] = [(98, '/'), (55, '*'), (74, '-'), (78, '+'), (117, '=')];
 /// The number row's 1 to 9 are 2 to 10, and 0 is 11 (linux/input-event-codes.h), for Win+1..9 and Win+0.
 pub const KEY_1: u16 = 2;
 pub const KEY_0: u16 = 11;
@@ -135,6 +152,8 @@ pub struct Keyboard {
     pub alt: bool,
     pub caps: bool,
     pub meta: bool,
+    /// NumLock: on from the start, for who has a keypad has it for its digits.
+    pub num: bool,
 }
 
 /// What a key press means to the desktop.
@@ -150,7 +169,7 @@ pub enum Press {
 
 impl Default for Keyboard {
     fn default() -> Self {
-        Keyboard { thai: &KEDMANEE, group: 0, shift: false, ctrl: false, alt: false, caps: false, meta: false }
+        Keyboard { thai: &KEDMANEE, group: 0, shift: false, ctrl: false, alt: false, caps: false, meta: false, num: true }
     }
 }
 
@@ -167,6 +186,20 @@ impl Keyboard {
             KEY_LEFTALT | KEY_RIGHTALT => self.alt = pressed,
             KEY_LEFTMETA => self.meta = pressed,
             KEY_CAPSLOCK if pressed => self.caps = !self.caps,
+            KEY_NUMLOCK if pressed => self.num = !self.num,
+            KEY_KPENTER if pressed => return Some(Press::Key(KEY_ENTER)),
+            _ if pressed && KEYPAD_SIGNS.iter().any(|k| k.0 == code) && !self.ctrl && !self.alt => {
+                return KEYPAD_SIGNS.iter().find(|k| k.0 == code).map(|k| Press::Char(k.1));
+            }
+            // Shift turns NumLock over while it is held, as the keymap's KEYPAD type does.
+            _ if pressed && KEYPAD.iter().any(|k| k.0 == code) => {
+                let &(_, c, other) = KEYPAD.iter().find(|k| k.0 == code)?;
+                return match self.num != self.shift {
+                    true if self.ctrl || self.alt => Some(Press::Key(code)),
+                    true => Some(Press::Char(c)),
+                    false => (other != 0).then_some(Press::Key(other)),
+                };
+            }
             KEY_GRAVE if pressed && !self.shift && !self.ctrl && !self.alt => {
                 self.group = 1 - self.group;
                 return Some(Press::Switch(self.group));
@@ -190,7 +223,7 @@ impl Keyboard {
     /// The XKB modifier masks as the keymap in [`xkb`] numbers them: (depressed, locked).
     pub fn masks(&self) -> (u32, u32) {
         let d = (self.shift as u32) | (self.ctrl as u32) << 2 | (self.alt as u32) << 3 | (self.meta as u32) << 6;
-        (d, (self.caps as u32) << 1)
+        (d, (self.caps as u32) << 1 | (self.num as u32) << 4)
     }
 }
 
