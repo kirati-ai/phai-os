@@ -268,7 +268,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("เคอร์เนลไผ่", "Phai Kernel")))?;
     out.text("</dt><dd>")?;
      if alpha::WIFI_FILES { 
-    phs_put!(out, (req.tr("Wi-Fi ใช้ได้กับ Intel 3165 แต่ช้า (0.3 ถึง 1.3 MB ต่อวินาที บนโน้ตบุ๊กเครื่องเดียว) และมีไดรเวอร์ของ Intel 7265 กับแท่ง USB Realtek RTL8821AU ที่ยังไม่เคยลองกับการ์ดจริง รุ่นอื่นใช้สาย LAN", "Wi-Fi: Intel 3165 works, slowly (0.3 to 1.3 MB a second, on one laptop); Intel 7265 and Realtek RTL8821AU USB sticks have drivers never tried on a real card; for others use a network cable.")))?;
+    phs_put!(out, (req.tr("Wi-Fi ใช้ได้กับ Intel 3165 แต่ช้า (0.3 ถึง 1.3 MB ต่อวินาที บนโน้ตบุ๊กเครื่องเดียว) และมีไดรเวอร์ของแท่ง USB Realtek RTL8821AU ที่ยังไม่เคยลองกับของจริง รุ่นอื่นใช้สาย LAN", "Wi-Fi: Intel 3165 works, slowly (0.3 to 1.3 MB a second, on one laptop); Realtek RTL8821AU USB sticks have a driver never tried on a real one; for others use a network cable.")))?;
      } else { 
     phs_put!(out, (req.tr("Wi-Fi ใช้ไม่ได้บนแผ่นนี้ ไดรเวอร์ของ Intel 3165 เขียนแล้ว แต่แผ่นไม่มีไฟล์ของผู้ผลิตการ์ดที่ต้องใช้คู่กัน ใช้สาย LAN ก่อน", "No Wi-Fi on this image: the driver for Intel 3165 is written, but the card maker's own file that it needs is not on it. Use a network cable.")))?;
      } 

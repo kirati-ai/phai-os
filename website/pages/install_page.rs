@@ -261,7 +261,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("\" loading=\"lazy\"><figcaption>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่ถามที่อยู่ต่อ", "Phai Server then asks for its address")))?;
     out.text("</figcaption></figure></div><div class=\"svc-more\" hidden><ul><li>")?;
-    phs_put!(out, (req.tr("แผ่น Phai Kernel: Wi-Fi ใช้ได้กับ Intel 3165 แต่ช้า ส่วน Intel 7265 และแท่ง USB Realtek RTL8821AU มีไดรเวอร์แล้วแต่ยังไม่เคยลองกับการ์ดจริง การ์ดอื่นใช้สาย LAN หรือข้ามไปก่อน", "The Phai Kernel images: Wi-Fi works with Intel 3165, slowly. Intel 7265 and Realtek RTL8821AU USB sticks have drivers never tried on a real card. For any other, use a cable or skip.")))?;
+    phs_put!(out, (req.tr("แผ่น Phai Kernel: Wi-Fi ใช้ได้กับ Intel 3165 แต่ช้า ส่วนแท่ง USB Realtek RTL8821AU มีไดรเวอร์แล้วแต่ยังไม่เคยลองกับของจริง การ์ดอื่นใช้สาย LAN หรือข้ามไปก่อน", "The Phai Kernel images: Wi-Fi works with Intel 3165, slowly. Realtek RTL8821AU USB sticks have a driver never tried on a real one. For any other, use a cable or skip.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่: แนะนำ IP คงที่ เพราะเครื่องอื่นหาเซิร์ฟเวอร์จากที่อยู่นี้ จึงไม่ควรเปลี่ยน", "Phai Server: a fixed IP is advised, for the other computers find the server at it and it should not change.")))?;
     out.text("</li></ul></div></li>\n      <li><span class=\"n\">7</span><div class=\"txt\"><b>")?;
