@@ -711,3 +711,9 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
 .svc-box ul + ul { margin-top: -10px; }
 @media (max-width: 420px) { .iso dl.facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .iso dl.facts dd { margin-bottom: 8px; } }
 .ed-more { margin: -4px 0 14px; font-size: 14px; color: var(--gray); }
+
+/* New Year's fireworks (fireworks.js): a black sky while they last, the grove only hinted at */
+.welcome { transition: background-color .9s; }
+.welcome .grove { transition: opacity .9s; }
+.fireworks .welcome { background: #000; }
+.fireworks .welcome .grove { opacity: .2; }

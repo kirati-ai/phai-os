@@ -1,4 +1,5 @@
-// New Year's fireworks, two and a half minutes of them, behind the words: phaiFireworks(host[, { light, now, z, after, top }]): `top`, where the greeting goes on a phone.
+// New Year's fireworks, two and a half minutes of them, behind the words: phaiFireworks(host[, { light, now, z, after, top, begun, ended }]): `top`, where the greeting goes on a phone;
+// `begun` and `ended` are called around the sparks (not for who asks for less motion).
 // The home page lights them for who comes on 1 January 2027 (Thai time), once each; the countdown page at midnight itself. Who goes from
 // one to the other sees the rest of the same show. Nothing can be pressed on them, they never flash more than once in 0.6 s, a
 // "stop" ends them, and a machine that asks for less motion gets the greeting alone. No sound.
@@ -42,6 +43,7 @@
             on = false;
             if (size) size.disconnect();
             if (sky) sky.remove();
+            if (g && how.ended) how.ended();
             note.style.opacity = '0';
             setTimeout(() => note.remove(), 700);
         };
@@ -51,6 +53,7 @@
         });
         if (!g) { setTimeout(end, Math.max(0, start + LAST - now())); return; }
 
+        if (how.begun) how.begun();
         sky.setAttribute('aria-hidden', 'true');
         sky.style.cssText = 'position:absolute;left:0;top:0;width:100%;pointer-events:none;z-index:' + (how.z ?? -1);
         const behind = how.after || host.firstElementChild;
@@ -107,6 +110,7 @@
                 if (k >= 1) { rockets.splice(i, 1); burst(o.x + o.sway, o.top); }
             }
             let kept = 0;
+            const dark = !light(); // on a dark sky each spark has its glow
             const drag = Math.exp(-2.3 * dt);
             for (const s of sparks) {
                 s.age += dt;
@@ -122,6 +126,14 @@
                 g.beginPath();
                 g.moveTo(s.x - s.vx * s.tail, s.y - s.vy * s.tail);
                 g.lineTo(s.x, s.y);
+                if (dark) {
+                    const a = g.globalAlpha, w = g.lineWidth;
+                    g.globalAlpha = a * 0.22;
+                    g.lineWidth = w * 4.5;
+                    g.stroke();
+                    g.globalAlpha = a;
+                    g.lineWidth = w * 1.35;
+                }
                 g.stroke();
                 sparks[kept++] = s;
             }
@@ -134,5 +146,29 @@
     };
 
     const home = document.querySelector('.welcome');
-    if (home) window.phaiFireworks(home, { after: home.querySelector('.grove') });
+    if (home) {
+        // Fireworks want a black sky: while they last the page wears the dark theme of the visitor's own colour, whatever the hour, and the
+        // welcome turns black (v2.css, .fireworks). Nothing of it is kept; who picks a theme meanwhile gets that one at once.
+        const root = document.documentElement, own = window.phaiLookNow;
+        const kept = () => { try { return localStorage.getItem('phai-look') + '|' + localStorage.getItem('phai-look-mode'); } catch (e) { return ''; } };
+        const wear = () => dispatchEvent(new StorageEvent('storage', { key: 'phai-look' })); // v2.js puts on what phaiLookNow says
+        window.phaiFireworks(home, {
+            after: home.querySelector('.grove'),
+            begun: () => {
+                const was = kept(), themes = window.PHAI_THEMES ? window.PHAI_THEMES.themes : [];
+                root.classList.add('fireworks');
+                if (own) window.phaiLookNow = () => {
+                    const n = own(), d = n.light && themes.find((t) => t.family === n.family && !t.light);
+                    if (kept() !== was) { root.classList.remove('fireworks'); return n; }
+                    return d ? { ...n, id: d.id, light: false } : n;
+                };
+                wear();
+            },
+            ended: () => {
+                root.classList.remove('fireworks');
+                if (own) window.phaiLookNow = own;
+                wear();
+            },
+        });
+    }
 }
