@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-<img alt="stage" src="https://img.shields.io/badge/stage-1.0%20Preview-orange">
+<img alt="stage" src="https://img.shields.io/badge/stage-1.5.6%20Alpha-orange">
 <img alt="licence" src="https://img.shields.io/badge/licence-GPL--2.0--or--later-blue">
 <img alt="arch" src="https://img.shields.io/badge/arch-x86--64%20%C2%B7%20ARM64%20(Server%2C%20in%20progress)-lightgrey">
 </p>
 
 <p align="center">
-<img src="docs/pictures/cover.webp" alt="ระบบปฏิบัติการไผ่ · Phai OS 1.0 Preview: เดสก์ท็อปไผ่และเซิร์ฟเวอร์ไผ่">
+<img src="docs/pictures/cover-1.5.6.webp" alt="ไผ่เกิดแล้ว · ระบบปฏิบัติการไผ่ · Phai OS Alpha 1.5.6">
 </p>
 
 > **ปณิธานของเรา:** อยากให้ออฟฟิศขนาดเล็กและ SME ได้ใช้งานเป็นหลัก **ไทยทำ ไทยใช้ เงินทองไม่รั่วไหล**
@@ -26,15 +26,15 @@
   จัดการเซิร์ฟเวอร์ หรือหน้าเว็บภาษาไทย `/phai/`
 - **เดสก์ท็อปไผ่ · Phai Desktop** คอมพิวเตอร์สำหรับบ้าน โรงเรียน และสำนักงาน พิมพ์และแสดงภาษาไทยได้ตั้งแต่ติดตั้ง
 
-แผ่นที่โหลดได้ตอนนี้ (1.0.1) ใช้ kernel ของ Linux บน Alpine Linux 3.24 รุ่น 1.5.6 Alpha จะมีเคอร์เนลไผ่ให้เลือกด้วย ส่วนที่เป็นของไผ่เอง (ตัวติดตั้ง daemon บริการของเซิร์ฟเวอร์ display server
+เลือกเคอร์เนลได้สองตัว: เคอร์เนลไผ่ที่เราเขียนเอง หรือ Linux โปรแกรมพื้นฐานบางส่วนยังมาจาก Alpine Linux 3.24 ส่วนที่ไผ่เขียนเอง (ตัวติดตั้ง daemon บริการของเซิร์ฟเวอร์ display server
 โปรแกรม) เขียนด้วย Rust จากสเปก ทำงานได้โดยไม่ต้องต่ออินเทอร์เน็ต ข้อมูลอยู่ในเครื่อง ความต่างของสองรุ่น: [docs/editions.md](docs/editions.md)
 
-> **รุ่นทดลอง (Preview)** ใช้ลองเท่านั้น ยังไม่ใช่สำหรับงานจริง ใช้ใน LAN อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย
+> **รุ่นทดลอง (Alpha)** ใช้ลองเท่านั้น ยังไม่ใช่สำหรับงานจริง ใช้ใน LAN อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย
 > ลำดับรุ่น: Preview → Alpha → Beta → RC → 1.0
 
 ## ใหม่: 1.5.6 Alpha และเคอร์เนลไผ่
 
-**แผ่นยังไม่เปิดให้โหลด** ซอร์สของ Phai OS รุ่นนี้อยู่ในที่เก็บนี้แล้ว รุ่นนี้มี 4 แผ่น: เดสก์ท็อปหรือเซิร์ฟเวอร์ และเลือกได้ว่าใช้ Linux Kernel หรือ Phai Kernel
+**โหลดได้แล้ว** ([ดาวน์โหลด](#ดาวน์โหลด)) ซอร์สของ Phai OS รุ่นนี้อยู่ในที่เก็บนี้ รุ่นนี้มี 4 แผ่น: เดสก์ท็อปหรือเซิร์ฟเวอร์ และเลือกได้ว่าใช้ Linux Kernel หรือ Phai Kernel
 
 **เคอร์เนลไผ่ · Phai Kernel** เป็นเคอร์เนลที่ไผ่เขียนเองด้วย Rust ใช้ฟรี แต่ปิดซอร์ส จึงไม่มีโค้ดของมันในที่เก็บนี้ ไดรเวอร์บางตัวต่อยอดจากโค้ดของ
 FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขาอนุญาตให้นำมาใช้ได้ ขอบคุณทั้งสองโครงการครับ สองโครงการนี้ไม่ได้ร่วมทำหรือรับรอง Phai OS
@@ -59,21 +59,32 @@ FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขา
 
 ## ดาวน์โหลด
 
-รุ่นที่โหลดได้ตอนนี้คือ 1.0.1 Preview
-
-ใช้ฟรี ไม่ต้องสมัครสมาชิก กดลิงก์ยาวๆ ของรุ่นที่ต้องการ แล้วไฟล์จะเริ่มโหลดทันที
+รุ่นล่าสุดคือ **1.5.6 Alpha** มี 4 แผ่น เลือกแผ่นเดียว ถ้าไม่แน่ใจ เลือก **Linux Kernel** ใช้ฟรี ไม่ต้องสมัครสมาชิก กดลิงก์ยาวๆ แล้วไฟล์จะเริ่มโหลดทันที
+ข้างในแต่ละแผ่นมีอะไรบ้าง ดูที่ <https://phai-os.monrak.net/download>
 
 ### เดสก์ท็อปไผ่ · Phai Desktop
 
-สำหรับคอมพิวเตอร์ที่บ้าน โรงเรียน และสำนักงาน (ไฟล์ 1.60 GB)
+สำหรับคอมพิวเตอร์ที่บ้าน โรงเรียน และสำนักงาน
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso>**
+Linux Kernel (1.61 GB) รู้จักอุปกรณ์มากกว่า เหมาะกับคนส่วนใหญ่
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso>**
+
+Phai Kernel (0.71 GB) เคอร์เนลที่ไผ่เขียนเอง ใช้ฟรี ปิดซอร์ส ยังใหม่มาก ลองก่อนติดตั้งทุกครั้ง
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso>**
 
 ### เซิร์ฟเวอร์ไผ่ · Phai Server
 
-สำหรับทำเครื่องเซิร์ฟเวอร์ของสำนักงาน (ไฟล์ 1.40 GB)
+สำหรับทำเครื่องเซิร์ฟเวอร์ของสำนักงาน
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
+Linux Kernel (1.40 GB) รู้จักอุปกรณ์มากกว่า เหมาะกับคนส่วนใหญ่
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-linux-kernel-x86_64.iso>**
+
+Phai Kernel (0.71 GB) เคอร์เนลที่ไผ่เขียนเอง ใช้ฟรี ปิดซอร์ส ยังใหม่มาก ลองก่อนติดตั้งทุกครั้ง
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-phai-kernel-x86_64.iso>**
 
 ### ทำ USB ไผ่ · Phai USB
 
@@ -93,12 +104,14 @@ FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขา
 <summary>ตรวจว่าไฟล์มาครบ (SHA-256)</summary>
 
 ```text
-2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
-c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
+284fbbc9bf9e37582084eaa045fef66c38d46482a90e125824d2891b04b1e447  phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso
+46483c4eaf0e9deae83175e8ac0d0f4d9a52d0f2d86f420ea87cf236a4b5fc9b  phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso
+8763744ab597de30d9f75843c99523d02a9bf6ca38a09cac0fad3e0d952a0043  phai-server-1.5.6-alpha-linux-kernel-x86_64.iso
+3b2ed0fcdf178e083b47d317239d21d8921e7090f7ce3932394e927563f69ff0  phai-server-1.5.6-alpha-phai-kernel-x86_64.iso
 7e509b00d642f7f65f9157e8af6e20e4fb2c067048290debecb3c26156cfa7fd  phai-usb.exe
 ```
 
-ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
+ไฟล์ทั้งหมดและบันทึกรุ่น: <https://github.com/kirati-ai/phai-os/releases/tag/v1.5.6-alpha>
 
 </details>
 
@@ -112,7 +125,7 @@ c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.
 | เซิร์ฟเวอร์ไผ่: ภาพรวม | เซิร์ฟเวอร์ไผ่: ประสิทธิภาพ |
 | ![เซิร์ฟเวอร์ไผ่: ภาพรวม](website/public/shots/server-overview-grove.webp) | ![เซิร์ฟเวอร์ไผ่: ประสิทธิภาพ](website/public/shots/server-performance-grove.webp) |
 | เซิร์ฟเวอร์ไผ่: เพิ่มบริการ | ตัวติดตั้งภาษาไทย |
-| ![เซิร์ฟเวอร์ไผ่: เพิ่มบริการ](website/public/shots/server-roles-grove.webp) | ![ตัวติดตั้งภาษาไทย](website/public/shots/install-1-disk.webp) |
+| ![เซิร์ฟเวอร์ไผ่: เพิ่มบริการ](website/public/shots/server-roles-grove.webp) | ![ตัวติดตั้งภาษาไทย](website/public/shots/setup-6-disk.webp) |
 
 **เดสก์ท็อปไผ่เปลี่ยนได้ 12 ธีม**
 
@@ -215,7 +228,7 @@ c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.
 
 ## ลองใช้
 
-**ดาวน์โหลด:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/SHA256SUMS)
+**ดาวน์โหลด:** [Desktop, Linux Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso) · [Desktop, Phai Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso) · [Server, Linux Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-linux-kernel-x86_64.iso) · [Server, Phai Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-phai-kernel-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/SHA256SUMS)
 
 **เครื่องที่ต้องมีอย่างน้อย:** x86-64, RAM 2 GB (แนะนำ 4 GB), ดิสก์ 20 GB, บูต BIOS หรือ UEFI (ปิด Secure Boot)
 การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก
@@ -228,7 +241,7 @@ c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.
 ```sh
 qemu-img create -f qcow2 phai.qcow2 20G
 qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -device virtio-vga \
-  -cdrom phai-desktop-1.0.1-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
+  -cdrom phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
   -nic user,model=virtio-net-pci
 ```
 

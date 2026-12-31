@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-<img alt="stage" src="https://img.shields.io/badge/stage-1.0%20Preview-orange">
+<img alt="stage" src="https://img.shields.io/badge/stage-1.5.6%20Alpha-orange">
 <img alt="licence" src="https://img.shields.io/badge/licence-GPL--2.0--or--later-blue">
 <img alt="arch" src="https://img.shields.io/badge/arch-x86--64%20%C2%B7%20ARM64%20(Server%2C%20in%20progress)-lightgrey">
 </p>
 
 <p align="center">
-<img src="docs/pictures/cover.webp" alt="Phai OS 1.0 Preview: Phai Desktop and Phai Server">
+<img src="docs/pictures/cover-1.5.6.webp" alt="Phai is born: Phai OS Alpha 1.5.6, 1 January 2027">
 </p>
 
 > **Our resolve:** made first of all for small offices and SMEs to use. **Made by Thais, used by Thais, and the money stays home**
@@ -27,16 +27,16 @@ Phai OS is a Thai-first operating system. This repository holds its two editions
   Server Manager on its screen or from a Thai web page at `/phai/`.
 - **เดสก์ท็อปไผ่ · Phai Desktop**, the computer for homes, schools and offices: Thai typing and Thai text from the first boot.
 
-The images to download now (1.0.1) run the Linux kernel on Alpine Linux 3.24; 1.5.6 Alpha brings Phai Kernel as a choice. Everything of Phai's own (the installer, the daemon, the server's services,
+Choose between two kernels: Phai Kernel, which we wrote, or Linux. Some basic programs still come from Alpine Linux 3.24. What we wrote ourselves (the installer, the daemon, the server's services,
 the display server, the programs) is written in Rust from the specifications. It works with no internet connection and keeps
 data on the machine. How the editions differ: [docs/editions.md](docs/editions.md).
 
-> **Preview** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
+> **Alpha** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
 > Stages: Preview → Alpha → Beta → RC → 1.0.
 
 ## New: 1.5.6 Alpha and Phai Kernel
 
-**The images are not out yet.** The source of this release of Phai OS is in this repository. It comes as four images: Desktop or Server, each with the
+**Out now** ([download](#download)). The source of this release of Phai OS is in this repository. It comes as four images: Desktop or Server, each with the
 Linux kernel or with Phai Kernel.
 
 **เคอร์เนลไผ่ · Phai Kernel** is the kernel Phai wrote itself, in Rust. It is free to use and closed source, so its code is not in this repository. Some of its
@@ -62,21 +62,32 @@ Leave out passwords, recovery codes and serial numbers. For a security hole, rep
 
 ## Download
 
-The release to download now is 1.0.1 Preview.
-
-Free, with no account needed. Click the long link of the edition you want and the file starts downloading at once.
+The newest release is **1.5.6 Alpha**: four images, take one. Not sure? Take **Linux Kernel**. Free, with no account needed. Click the long link and the file
+starts downloading at once. What is in each: <https://phai-os.monrak.net/download?lang=en>
 
 ### เดสก์ท็อปไผ่ · Phai Desktop
 
-For computers at home, in schools and in offices (a 1.60 GB file)
+For computers at home, in schools and in offices
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso>**
+Linux Kernel (1.61 GB): knows more hardware, the one for most people
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso>**
+
+Phai Kernel (0.71 GB): the kernel Phai wrote itself, free to use, closed source, very new; always try it before installing
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso>**
 
 ### เซิร์ฟเวอร์ไผ่ · Phai Server
 
-For the office's server (a 1.40 GB file)
+For the office's server
 
-**<https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso>**
+Linux Kernel (1.40 GB): knows more hardware, the one for most people
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-linux-kernel-x86_64.iso>**
+
+Phai Kernel (0.71 GB): the kernel Phai wrote itself, free to use, closed source, very new; always try it before installing
+
+**<https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-phai-kernel-x86_64.iso>**
 
 ### ทำ USB ไผ่ · Phai USB
 
@@ -96,12 +107,14 @@ Every step with pictures: the **[installation guide](INSTALL.en.md)**
 <summary>Check that the file is whole (SHA-256)</summary>
 
 ```text
-2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003  phai-desktop-1.0.1-preview-x86_64.iso
-c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0  phai-server-1.0.1-preview-x86_64.iso
+284fbbc9bf9e37582084eaa045fef66c38d46482a90e125824d2891b04b1e447  phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso
+46483c4eaf0e9deae83175e8ac0d0f4d9a52d0f2d86f420ea87cf236a4b5fc9b  phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso
+8763744ab597de30d9f75843c99523d02a9bf6ca38a09cac0fad3e0d952a0043  phai-server-1.5.6-alpha-linux-kernel-x86_64.iso
+3b2ed0fcdf178e083b47d317239d21d8921e7090f7ce3932394e927563f69ff0  phai-server-1.5.6-alpha-phai-kernel-x86_64.iso
 7e509b00d642f7f65f9157e8af6e20e4fb2c067048290debecb3c26156cfa7fd  phai-usb.exe
 ```
 
-Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview>
+Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases/tag/v1.5.6-alpha>
 
 </details>
 
@@ -115,7 +128,7 @@ Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases
 | Phai Server: overview | Phai Server: performance |
 | ![Phai Server: overview](website/public/shots/server-overview-grove.webp) | ![Phai Server: performance](website/public/shots/server-performance-grove.webp) |
 | Phai Server: adding services | The installer |
-| ![Phai Server: adding services](website/public/shots/server-roles-grove.webp) | ![The installer](website/public/shots/install-1-disk.webp) |
+| ![Phai Server: adding services](website/public/shots/server-roles-grove.webp) | ![The installer](website/public/shots/setup-6-disk-en.webp) |
 
 **Phai Desktop in its twelve themes**
 
@@ -219,7 +232,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ## Try it
 
-**Download:** [Desktop](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-desktop-1.0.1-preview-x86_64.iso) · [Server](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-server-1.0.1-preview-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/SHA256SUMS)
+**Download:** [Desktop, Linux Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso) · [Desktop, Phai Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso) · [Server, Linux Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-linux-kernel-x86_64.iso) · [Server, Phai Kernel](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/phai-server-1.5.6-alpha-phai-kernel-x86_64.iso) · [SHA256SUMS](https://github.com/kirati-ai/phai-os/releases/download/v1.5.6-alpha/SHA256SUMS)
 
 **Minimum hardware:** x86-64, 2 GB RAM (4 GB advised), a 20 GB disk, BIOS or UEFI boot (Secure Boot off).
 Installing erases the whole disk chosen.
@@ -232,7 +245,7 @@ signing in. (In short: write the ISO to a stick with Phai USB (`dd` on Linux) an
 ```sh
 qemu-img create -f qcow2 phai.qcow2 20G
 qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -device virtio-vga \
-  -cdrom phai-desktop-1.0.1-preview-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
+  -cdrom phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso -drive file=phai.qcow2,if=virtio -boot d \
   -nic user,model=virtio-net-pci
 ```
 

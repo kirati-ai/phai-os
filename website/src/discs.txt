@@ -1,6 +1,6 @@
 # Written by tools/fill-discs.sh from the real files: do not edit by hand.
 # FILE SIZE-IN-BYTES SHA-256 HOW-FAR-THIS-FILE-WAS-TRIED (no, virtual, real)    "-": there is no such file yet
-phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso - - no
-phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso - - no
-phai-server-1.5.6-alpha-linux-kernel-x86_64.iso - - no
-phai-server-1.5.6-alpha-phai-kernel-x86_64.iso - - no
+phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso 1613086720 284fbbc9bf9e37582084eaa045fef66c38d46482a90e125824d2891b04b1e447 virtual
+phai-desktop-1.5.6-alpha-phai-kernel-x86_64.iso 706740224 46483c4eaf0e9deae83175e8ac0d0f4d9a52d0f2d86f420ea87cf236a4b5fc9b virtual
+phai-server-1.5.6-alpha-linux-kernel-x86_64.iso 1399652352 8763744ab597de30d9f75843c99523d02a9bf6ca38a09cac0fad3e0d952a0043 virtual
+phai-server-1.5.6-alpha-phai-kernel-x86_64.iso 706740224 3b2ed0fcdf178e083b47d317239d21d8921e7090f7ce3932394e927563f69ff0 virtual
