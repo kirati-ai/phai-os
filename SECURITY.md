@@ -33,7 +33,10 @@ in the release notes if they wish.
 
 ก่อน 1.0 แก้เฉพาะรุ่นล่าสุด / Before 1.0, only the latest release gets fixes.
 
-## ช่องโหว่ที่รู้แล้วในแผ่นรุ่น Preview / Known issues in the Preview CDs
+## ช่องโหว่ที่รู้แล้วในแผ่นรุ่น Preview และ Alpha 1.5.6 / Known issues in the Preview CDs and in Alpha 1.5.6
+
+แผ่น Alpha 1.5.6 (31 ธันวาคม 2569) ใช้แพ็กเกจ Alpine ชุดเดียวกัน ตารางนี้จึงใช้กับมันด้วย: ดูจากรายการแพ็กเกจในแผ่น FFmpeg ของเดสก์ท็อปยังเป็น 8.1.4-r0 ·
+The Alpha 1.5.6 images (31 December 2026) use the same set of Alpine packages, so this table is theirs too: by the images' own package list, the Desktop's FFmpeg is still 8.1.4-r0.
 
 ตรวจกับแพ็กเกจในแผ่นจริงและฐานข้อมูลแพ็กเกจของ Alpine (pkgs.alpinelinux.org) เมื่อ 2026-12-21 เรื่อง FFmpeg ตรวจซ้ำ 2026-12-24 ·
 Checked against the packages on the CDs and Alpine's package index on 2026-12-21; FFmpeg again on 2026-12-24.
@@ -51,8 +54,8 @@ Checked against the packages on the CDs and Alpine's package index on 2026-12-21
 Alpine v3.24 ยังมีแค่ FFmpeg 8.1.4-r0 (2026-12-02) เมื่อ Alpine ออกแพ็กเกจที่แก้ จะส่งเป็นอัปเดตที่เซ็นของ Phai ·
 Alpine v3.24 still has only FFmpeg 8.1.4-r0 (2026-12-02); when it ships a patched package, it goes out as a signed Phai update.
 
-แผ่นรุ่น Preview ใช้ Linux kernel และแพ็กเกจของ Alpine Linux: ช่องโหว่ของ Alpine เป็นของแผ่นเราด้วยจนกว่าจะได้อัปเดต ·
-The Preview CDs run Alpine Linux's kernel and packages: Alpine's vulnerabilities are ours too until an update is shipped.
+แผ่นรุ่น Preview และแผ่น Linux Kernel ของ Alpha 1.5.6 ใช้ Linux kernel ส่วนแผ่น Phai Kernel ใช้เคอร์เนลไผ่ ทุกแผ่นใช้แพ็กเกจของ Alpine Linux: ช่องโหว่ของ Alpine เป็นของแผ่นเราด้วยจนกว่าจะได้อัปเดต ·
+The Preview CDs and the Linux Kernel images of Alpha 1.5.6 run Alpine Linux's kernel, the Phai Kernel images run Phai Kernel, and all of them use Alpine's packages: Alpine's vulnerabilities are ours too until an update is shipped.
 
 ## สิ่งที่ทำอยู่แล้ว / What is already done
 

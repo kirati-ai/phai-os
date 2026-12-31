@@ -136,6 +136,7 @@ Measured and tried on 31 December 2026 · how, and the raw numbers: [docs/number
 | **Not yet on Phai Kernel** | Of Wi-Fi cards only the Intel 3165 is known to work, and slowly. No sleep, no second screen, no HDMI sound, no NVIDIA or AMD graphics driver, no disk encryption. |
 | **Phai Universal** | 24 programs of other families run in a virtual machine; never yet on a real one. They have no sound or graphics card yet. |
 | **Phai Security** | On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet. |
+| **Known holes** | FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet. |
 | **Updates** | None to download yet; the next release may need a fresh install. |
 | **Memory used** | 215 of 32,353 MiB: Phai Server with Phai Kernel on that PC, 55 minutes after starting. |
 | **Disk speed** | 1.3 GB a second written, 2.2 GB read: a 2 GB file on the same PC, an NVMe disk. |

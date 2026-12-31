@@ -1203,6 +1203,10 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</b> ")?;
     phs_put!(out, (req.tr("มีเฉพาะแผ่น Phai Kernel ปิดอยู่จนกว่าจะเปิดเองด้วยรหัสจากมือถือ ลองในเครื่องจำลองเท่านั้น ยังไม่มีหน้าขึ้นมาถาม", "On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet.")))?;
     out.text("</li>\n      <li><b>")?;
+    phs_put!(out, (req.tr("ช่องโหว่ที่รู้แล้ว", "Known holes")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("FFmpeg 8.1.4 บนแผ่นเดสก์ท็อปมีช่องโหว่สองข้อที่ยังเปิดอยู่ รายละเอียดอยู่ใน SECURITY.md บน GitHub และยังไม่มีคนนอกมาตรวจความปลอดภัยของไผ่", "FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet.")))?;
+    out.text("</li>\n      <li><b>")?;
     phs_put!(out, (req.tr("อัปเดต", "Updates")))?;
     out.text("</b> ")?;
     phs_put!(out, (req.tr("ยังไม่มีให้โหลด รุ่นถัดไปอาจต้องลงใหม่ทั้งเครื่อง", "None to download yet; the next release may need a fresh install.")))?;

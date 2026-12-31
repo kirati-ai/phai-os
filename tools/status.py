@@ -21,6 +21,8 @@ ROWS = [
   ("โปรแกรมจากค่ายอื่น 24 ตัวเปิดใช้ได้ในเครื่องจำลอง ยังไม่เคยลองบนเครื่องจริง ยังไม่มีเสียงและการ์ดจอให้โปรแกรมพวกนี้", "24 programs of other families run in a virtual machine; never yet on a real one. They have no sound or graphics card yet.")),
  (("หนามไผ่ · Phai Security", "Phai Security"),
   ("มีเฉพาะแผ่น Phai Kernel ปิดอยู่จนกว่าจะเปิดเองด้วยรหัสจากมือถือ ลองในเครื่องจำลองเท่านั้น ยังไม่มีหน้าขึ้นมาถาม", "On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet.")),
+ (("ช่องโหว่ที่รู้แล้ว", "Known holes"),
+  ("FFmpeg 8.1.4 บนแผ่นเดสก์ท็อปมีช่องโหว่สองข้อที่ยังเปิดอยู่ รายละเอียดอยู่ใน SECURITY.md บน GitHub และยังไม่มีคนนอกมาตรวจความปลอดภัยของไผ่", "FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet.")),
  (("อัปเดต", "Updates"),
   ("ยังไม่มีให้โหลด รุ่นถัดไปอาจต้องลงใหม่ทั้งเครื่อง", "None to download yet; the next release may need a fresh install.")),
  (("แรมที่ใช้", "Memory used"),
