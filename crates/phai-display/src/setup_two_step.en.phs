@@ -13,10 +13,10 @@ step3.Text = 3 Person
 step4.Text = 4 Disk
 # ยืนยันตัวตนด้วยมือถือ
 title.Text = Confirm it is you, with your phone
-# ต้องยืนยันด้วยรหัสจากมือถือเท่านั้น จึงจะใช้เครื่องนี้ได้\nควรยืนยันด้วยรหัสจากมือถือ เครื่องนี้จึงจะปลอดภัย
-must_line.Text = This computer can only be used with a code from your phone\nUse a code from your phone to keep this computer safe
-# รหัสผ่านอย่างเดียวเข้าไม่ได้ ขั้นนี้ข้ามไม่ได้\nใครรู้รหัสผ่านก็แก้เครื่องนี้ไม่ได้ ถ้าไม่มีมือถือของเจ้าของ
-must_note.Text = The password alone opens nothing. This step cannot be skipped\nA stolen password cannot change this computer without your phone
+# ต้องมีเลขจากมือถือ จึงจะดูแลเครื่องนี้ได้\nควรยืนยันด้วยรหัสจากมือถือ เครื่องนี้จึงจะปลอดภัย
+must_line.Text = Managing this computer takes a code from your phone\nUse a code from your phone to keep this computer safe
+# เข้าเครื่องใช้รหัสผ่าน แก้ระบบต้องใช้เลขมือถือด้วย ขั้นนี้ข้ามไม่ได้\nใครรู้รหัสผ่านก็แก้เครื่องนี้ไม่ได้ ถ้าไม่มีมือถือของเจ้าของ
+must_note.Text = The password signs you in; changing the system takes the code too. No skipping\nA stolen password cannot change this computer without your phone
 # 1. ลงแอปนี้ในมือถือ (ฟรี)
 step_app.Text = 1. Install this app on your phone (free)
 # Google Authenticator หรือ Microsoft Authenticator

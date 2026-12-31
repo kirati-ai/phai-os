@@ -168,6 +168,13 @@ pub fn is_owner(group: &str, name: &str) -> bool {
     })
 }
 
+/// Whether the login page asks the phone's code after the password: `code = on` in /etc/phai/login.conf. Off unless said so (the owner,
+/// 2026-12-31); what only an owner may do (`sudo_try`), the admin's web pages and Phai Security ask it whatever this says.
+pub fn login_asks_code(conf: &str) -> bool {
+    let said = |l: &str| l.split('#').next().and_then(|l| l.split_once('=')).filter(|(k, _)| k.trim() == "code").map(|(_, v)| v.trim() == "on");
+    conf.lines().filter_map(said).next_back().unwrap_or(false)
+}
+
 /// From a /proc/PID/status text: (the program's name, its real uid).
 pub fn proc_status(text: &str) -> Option<(String, u32)> {
     let name = text.lines().find_map(|l| l.strip_prefix("Name:"))?.trim().to_string();
@@ -178,6 +185,16 @@ pub fn proc_status(text: &str) -> Option<(String, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_at_login_is_off_until_said() {
+        for off in ["", "# code = on\n", "code = off\n", "code = on\ncode = off", "code=ON", "coded = on", "code"] {
+            assert!(!login_asks_code(off), "{off:?}");
+        }
+        for on in ["code = on", "x = 1\r\ncode=on # the phone\r\n", "code = off\ncode = on\n"] {
+            assert!(login_asks_code(on), "{on:?}");
+        }
+    }
 
     #[test]
     fn the_people_who_can_log_in() {

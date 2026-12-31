@@ -27,14 +27,42 @@ Phai OS is a Thai-first operating system. This repository holds its two editions
   Server Manager on its screen or from a Thai web page at `/phai/`.
 - **เดสก์ท็อปไผ่ · Phai Desktop**, the computer for homes, schools and offices: Thai typing and Thai text from the first boot.
 
-Both run the Linux kernel on Alpine Linux 3.24. Everything of Phai's own (the installer, the daemon, the server's services,
+The images to download now (1.0.1) run the Linux kernel on Alpine Linux 3.24; 1.5.6 Alpha brings Phai Kernel as a choice. Everything of Phai's own (the installer, the daemon, the server's services,
 the display server, the programs) is written in Rust from the specifications. It works with no internet connection and keeps
 data on the machine. How the editions differ: [docs/editions.md](docs/editions.md).
 
 > **Preview** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
 > Stages: Preview → Alpha → Beta → RC → 1.0.
 
+## New: 1.5.6 Alpha and Phai Kernel
+
+**The images are not out yet.** The source of this release of Phai OS is in this repository. It comes as four images: Desktop or Server, each with the
+Linux kernel or with Phai Kernel.
+
+**เคอร์เนลไผ่ · Phai Kernel** is the kernel Phai wrote itself, in Rust. It is free to use and closed source, so its code is not in this repository. Some of its
+drivers build on code from FreeBSD and OpenBSD, whose licences allow it. Our thanks to both projects. Neither took part in Phai OS or endorses it.
+
+It is very new and does not know every device yet. **Try it first, then install:**
+
+1. Start from the USB stick and press **Try it first**. No disk is touched.
+2. See that the picture fills the screen and is sharp, that the keyboard, mouse and touchpad work, and that your cable or Wi-Fi shows in Settings › Network & internet.
+3. Press the bamboo button at the bottom, choose **Phai Setup**, and go on to the page where you choose a disk: yours must be there. Nothing is erased until you confirm.
+4. If everything is there, install. If not, take the Linux Kernel image instead.
+
+Sound, Firefox and LibreOffice cannot be tried from the stick; they work after installing.
+Tried on two real machines: a Dell Vostro 14-5459 laptop (images before 1.5.6) and a Gigabyte B760M PC with a Core i5-14400 (Server 1.5.6).
+
+Also new: Phai Universal, which installs programs of other families (tried in a virtual machine only); your phone's code asked at install (a must on the Server);
+a bell for notifications; and a choice of screen sizes on Phai Kernel.
+
+### Met something odd? Tell us
+
+Tell it in **[Issues](https://github.com/kirati-ai/phai-os/issues)**: the make and model of the computer, which image, and what you saw; a photo of the screen helps.
+Leave out passwords, recovery codes and serial numbers. For a security hole, report it privately: [SECURITY.md](SECURITY.md).
+
 ## Download
+
+The release to download now is 1.0.1 Preview.
 
 Free, with no account needed. Click the long link of the edition you want and the file starts downloading at once.
 
@@ -97,7 +125,7 @@ Drawn by Phai OS's own code, and from earlier test CDs in QEMU; what the screens
 
 ## Status
 
-Updated 25 December 2026
+The tables below are of 1.0 to 1.0.1 (25 December 2026)
 
 **Done** here means tried in a virtual machine (QEMU or VirtualBox).
 
@@ -152,7 +180,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 
 ### Known limits
 
-- Tried on one real machine only (the table above). Other machines may show problems we have not seen.
+- Tried on only a few real machines (the table above). Other machines may show problems we have not seen.
 - The boot loader is not signed yet: Secure Boot must be off.
 - No Windows client has connected to Phai's SMB server yet.
 - Phai's updates do not replace the kernel yet, and on the Desktop the boot partition (252 MB) has about 43 MB left.

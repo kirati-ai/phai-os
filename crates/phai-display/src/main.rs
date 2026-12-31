@@ -2360,12 +2360,17 @@ mod desk {
             }
         }
 
-        /// The password was right: the person's session, or on a server the phone's code first when they have one. An admin who
+        /// The password was right: the person's session. On a server whose /etc/phai/login.conf says `code = on` the phone's code comes first. An admin who
         /// has none (installed from a phone or with no one watching, or before 2026-12-31) sets it up here, and only then gets in.
         fn login_done(&mut self, a: Account) {
             let changing = self.login.as_ref().is_some_and(|l| l.changing);
             if shell::server() && !self.live && !changing {
-                if phai_second::Place::here().has(&a.name) {
+                let has = phai_second::Place::here().has(&a.name);
+                if has && !account::login_asks_code(&std::fs::read_to_string("/etc/phai/login.conf").unwrap_or_default()) {
+                    self.login_in(a);
+                    return;
+                }
+                if has {
                     if let Some(l) = self.login.as_mut() {
                         eprintln!("phai-display: the password of {} was right; their second key is asked", a.name);
                         l.must_code();
