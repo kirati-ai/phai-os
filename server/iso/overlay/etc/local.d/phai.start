@@ -5,6 +5,9 @@
 # admin page's QR code and this boot's PIN, which phaid makes when it starts
 # (docs/admin.md 3). getty starts after this, so it shows the new screen.
 
+# No text screen to write it for (Phai Kernel has none).
+[ -e /dev/tty1 ] || exit 0
+
 # DHCP may still be running, so wait up to 15 seconds for an address
 tries=15
 while [ -z "$(ip -4 addr | awk '/inet / && $2 !~ /^127\./ { print $2; exit }')" ] && [ $tries -gt 0 ]; do

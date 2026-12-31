@@ -777,6 +777,7 @@ pub fn start(http: Option<&str>, mdns: bool) {
             let mut said = false;
             let mut phs_said = false;
             let mut print_last = (Vec::new(), Instant::now());
+            let mut vpn_last: Option<Instant> = None;
             let mut sql_looked = Instant::now();
             loop {
                 // บร2: the database role's certificate (the admin pages') made again when a third is
@@ -797,6 +798,12 @@ pub fn start(http: Option<&str>, mdns: bool) {
                 }
                 if crate::services::print_on() {
                     print_role_certificate(&mut print_last);
+                }
+                if crate::services::vpn_on() && vpn_last.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+                    vpn_last = Some(Instant::now());
+                    if let Err(e) = crate::vpn::certificate() {
+                        eprintln!("phaid: the VPN role's certificate: {e}");
+                    }
                 }
                 web_role_php(on, &mut said);
                 phs_sites(&mut phs_said);

@@ -230,7 +230,7 @@ pub fn web_cert(gid: u32) -> io::Result<bool> {
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     let names = web_names(&std::fs::read_to_string(WEB_CONF).unwrap_or_default(), &office_domain());
-    role_cert(WEB_CERT, WEB_KEY, gid, &names, "web")
+    role_cert(WEB_CERT, WEB_KEY, gid, &names, &[], "web")
 }
 
 /// The mail role's certificate (docs/mail.md ม4): the machine's names and addresses, its name in
@@ -248,7 +248,7 @@ pub fn mail_cert(gid: u32) -> io::Result<bool> {
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     let names = crate::mail::names(&std::fs::read_to_string(MAIL_CONF).unwrap_or_default(), &office_domain(), &hostname());
-    role_cert(MAIL_CERT, MAIL_KEY, gid, &names, "mail")
+    role_cert(MAIL_CERT, MAIL_KEY, gid, &names, &[], "mail")
 }
 
 /// The print role's certificate (blueprint 10.2, พม3: ipps on 631): the machine's names and
@@ -264,17 +264,36 @@ pub fn print_cert(gid: u32) -> io::Result<bool> {
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     let domain = office_domain();
     let names = vec![format!("{}.{domain}", hostname())];
-    role_cert(PRINT_CERT, PRINT_KEY, gid, &names, "print")
+    role_cert(PRINT_CERT, PRINT_KEY, gid, &names, &[], "print")
+}
+
+/// The VPN role's certificate for its page (the gate, docs/vpn.md): made here, so that a program open to the internet never holds the office's
+/// authority's key (until 2026-12-31 phai-vpn signed its own with it). `vpn.home.arpa` is the name the devices' settings carry.
+pub const VPN_CERT: &str = "/etc/phai/tls/vpn.der";
+pub const VPN_KEY: &str = "/etc/phai/tls/vpn.key";
+
+/// The VPN role's certificate made when needed; `gid`: the group `phai-vpn`'s; `inside`: the server's address in the tunnel, where the
+/// devices open the page.
+#[cfg(unix)]
+pub fn vpn_cert(gid: u32, inside: [u8; 4]) -> io::Result<bool> {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    role_cert(VPN_CERT, VPN_KEY, gid, &["vpn.home.arpa".to_string()], &[IpAddr::V4(inside.into())], "vpn")
 }
 
 /// A role's certificate signed by the machine's authority for this machine's own names and
-/// addresses and `extra` names, its key readable by the group `gid` only (0640, root's). Made
+/// addresses, `extra` names and the addresses `at`, its key readable by the group `gid` only (0640, root's). Made
 /// again when a name is missing (a site added, the machine renamed), under 30 days are left, the
 /// key's owner or mode is not so, or it is gone; the key is new each time. `Ok(true)`: made now.
 #[cfg(unix)]
-fn role_cert(cert: &str, key: &str, gid: u32, extra: &[String], what: &str) -> io::Result<bool> {
+fn role_cert(cert: &str, key: &str, gid: u32, extra: &[String], at: &[IpAddr], what: &str) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
-    let (mut names, ips) = wanted();
+    let (mut names, mut ips) = wanted();
+    for a in at {
+        if !ips.contains(a) {
+            ips.push(*a);
+        }
+    }
     for n in extra {
         if !names.contains(n) {
             names.push(n.clone());

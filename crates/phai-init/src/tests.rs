@@ -263,6 +263,11 @@ fn mount_lines_of_fstab() {
     for other in ["LABEL=PHAI-BOOT /boot vfat rw 0 2", "UUID=1 /x ext4 defaults 0 0", "host:/share /x nfs rw 0 0", "/a /b none bind 0 0", "/dev/sdb1 /x auto rw 0 0", "/dev/sdb1 /x vfat uid=1000 0 0", "/dev/sdb1 /x ext4,vfat rw 0 0", "tmpfs /x tmpfs size=1M 0 0"] {
         assert_eq!(own(other), (vec![], true), "{other}");
     }
+    // no machine's: 36 letters, as such a name has
+    let part = format!("PARTUUID={}", "A".repeat(36));
+    let (l, left) = own(&format!("{part} /boot vfat ro,nosuid,nodev,noexec 0 0"));
+    assert_eq!(l, [MountLine { spec: part, target: "/boot".into(), fstype: "vfat".into(), flags: 15 }]);
+    assert!(!left && own("PARTUUID=1 /boot vfat ro 0 0").1);
     assert_eq!(own(""), (vec![], false));
 }
 

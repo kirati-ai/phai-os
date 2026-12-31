@@ -27,6 +27,12 @@ pub fn print_on() -> bool {
     std::fs::symlink_metadata(Path::new(RUNLEVEL).join("phai-print")).is_ok()
 }
 
+/// Is the VPN role turned on?
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn vpn_on() -> bool {
+    std::fs::symlink_metadata(Path::new(RUNLEVEL).join("phai-vpn")).is_ok()
+}
+
 const SERVICES: &str = "/etc/phai/services";
 const RUNLEVEL: &str = "/etc/runlevels/default";
 
@@ -61,6 +67,17 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     if *role == "dhcp" && on {
         // a DHCP server keeps its address: one from DHCP is made fixed first (the same address)
         fixed_note = fix_address().map_err(|e| Fault::new(Code::Failed, e))?;
+    }
+    // Made here, not by the daemon as it starts: with หนามไผ่'s thorns up a program open to the network may not change the machine's people.
+    #[cfg(target_os = "linux")]
+    let user = match *role {
+        "dns" => Some((phai_dns::USER, phai_dns::STATE_DIR)),
+        "dhcp" => Some((phai_dhcp::SERVER_USER, phai_dhcp::SERVER_STATE)),
+        _ => None,
+    };
+    #[cfg(target_os = "linux")]
+    if let (Some((user, home)), true) = (user, on) {
+        system_user(user, home).map_err(|e| Fault::new(Code::Failed, e))?;
     }
     if *role == "sql" && on {
         // the database runs as its own user, never root: phai-init will not start it without one

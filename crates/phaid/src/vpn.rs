@@ -127,6 +127,10 @@ pub fn ready() -> Result<String, String> {
         notes.push("vpn.conf written".to_string());
     }
     let cfg = VpnConfig::parse(&std::fs::read_to_string(CONF).map_err(|e| format!("{CONF}: {e}"))?).map_err(|e| format!("{CONF} line {}: {}", e.line, e.reason))?;
+    // without it the gate signs one of its own, with an authority of its own that each device is given
+    if let Err(e) = crate::https::vpn_cert(gid, cfg.subnet.addr) {
+        notes.push(format!("the VPN's certificate: {e}"));
+    }
     // a missing file is left to the keeper: made of the role's lines alone it would keep the rest closed
     phai_fw::file::File::default().change(|t| with_vpn(t, cfg.port, cfg.reach == Reach::OfficeLan))?;
     // applied every time: a firewall put in place at boot alone has none of it yet
@@ -141,6 +145,15 @@ pub fn ready() -> Result<String, String> {
 pub fn without_vpn(firewall: &str) -> Option<String> {
     let ours = |l: &&str| !l.trim_start().starts_with('#') && l.contains(MARK);
     firewall.lines().any(|l| ours(&l)).then(|| firewall.lines().filter(|l| !ours(l)).map(|l| format!("{l}\n")).collect())
+}
+
+/// While the role is on: its certificate made again before it ends, or when the machine is renamed or its addresses change (web.rs, once an
+/// hour); the gate takes the new one at its next start, and starts again by itself in the last days of the one it holds.
+#[cfg(unix)]
+pub fn certificate() -> Result<(), String> {
+    let (_, gid) = phai_sys::account::system_user(USER, "/var/empty")?;
+    let cfg = VpnConfig::parse(&std::fs::read_to_string(CONF).map_err(|e| format!("{CONF}: {e}"))?).map_err(|e| format!("{CONF} line {}: {}", e.line, e.reason))?;
+    crate::https::vpn_cert(gid, cfg.subnet.addr).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// After the role is off: its lines out of the firewall, and the rules put in again.

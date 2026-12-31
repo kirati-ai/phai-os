@@ -73,17 +73,25 @@ fn users(text: &str) -> HashMap<String, [u8; 16]> {
     u
 }
 
-/// The server's GUID: kept in /etc/phai/smb-guid so clients see the same server every start.
+/// The server's GUID: kept in /var/lib/phai-smb/guid so clients see the same server every start. (Until 2026-12-31 in /etc/phai/smb-guid,
+/// read still; a door to the network has no business writing in /etc, and หนามไผ่'s `system` thorn does not let it.)
 fn guid() -> [u8; 16] {
     let mut g = [0u8; 16];
     #[cfg(target_os = "linux")]
     {
-        let path = "/etc/phai/smb-guid";
-        if let Some(b) = std::fs::read_to_string(path).ok().and_then(|t| unhex(t.trim())).and_then(|v| <[u8; 16]>::try_from(v).ok()) {
-            return b;
+        const DIR: &str = "/var/lib/phai-smb";
+        let path = format!("{DIR}/guid");
+        for p in [path.as_str(), "/etc/phai/smb-guid"] {
+            if let Some(b) = std::fs::read_to_string(p).ok().and_then(|t| unhex(t.trim())).and_then(|v| <[u8; 16]>::try_from(v).ok()) {
+                return b;
+            }
         }
         random(&mut g);
-        let _ = std::fs::write(path, phai_crypto::hex(&g) + "\n");
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(DIR);
+        if let Err(e) = std::fs::write(&path, phai_crypto::hex(&g) + "\n") {
+            eprintln!("phai-smb: {path}: {e}: a new GUID at the next start");
+        }
         return g;
     }
     #[allow(unreachable_code)]

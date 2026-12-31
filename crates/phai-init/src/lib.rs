@@ -638,7 +638,7 @@ pub fn fstab_swaps(text: &str) -> Vec<SwapLine> {
         .collect()
 }
 
-/// A line of /etc/fstab that init mounts itself: a device of /dev by its path, one type, and options that are flags of mount(2).
+/// A line of /etc/fstab that init mounts itself: a device of /dev by its path or a partition by its PARTUUID, one type, and options that are flags of mount(2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountLine {
     pub spec: String,
@@ -674,7 +674,8 @@ pub fn fstab_mounts(text: &str) -> (Vec<MountLine>, bool) {
                     _ => return None,
                 })
             });
-            let plain = f[0].starts_with("/dev/") && f[2] != "auto" && f[2].bytes().all(|b| b.is_ascii_alphanumeric());
+            // PARTUUID= is what the setup disc of Phai Kernel writes, and its mount(2) finds the partition; where the kernel does not, `mount -a` is left.
+            let plain = (f[0].starts_with("/dev/") || f[0].strip_prefix("PARTUUID=").is_some_and(|g| g.len() == 36)) && f[2] != "auto" && f[2].bytes().all(|b| b.is_ascii_alphanumeric());
             let (Some(flags), true) = (flags, plain) else {
                 left = true;
                 return None;

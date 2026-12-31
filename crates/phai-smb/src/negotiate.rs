@@ -177,7 +177,7 @@ pub fn parse(msg: &[u8]) -> Result<Request, u32> {
 /// What the server answers with: what it knows of itself.
 #[derive(Debug, Clone)]
 pub struct Offer {
-    /// The server's GUID, the same on every start (kept in /etc/phai/smb-guid).
+    /// The server's GUID, the same on every start (kept in /var/lib/phai-smb/guid).
     pub guid: [u8; 16],
     /// Now, as a FILETIME.
     pub now: u64,
