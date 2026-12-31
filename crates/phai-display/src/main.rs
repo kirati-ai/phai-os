@@ -1264,7 +1264,9 @@ mod desk {
         }
     }
 
-    /// The clock moved to the phone's time as the page `s` found it (setup_second.rs), and the machine's own clock with it.
+    /// The clock moved to the phone's time as the page `s` found it (setup_second.rs), and the machine's own clock with it; then the page's
+    /// code, right by that time, is taken. Nobody is asked to press for it: the owner's new PC had "รหัสถูก แต่นาฬิกาเครื่องนี้คลาด", which read as
+    /// a code refused (2026-12-31). The button is there when the clock could not be set.
     fn clock_right(s: &mut shell::Setup) {
         let Some(d) = s.second.drift else { return };
         s.note = match phai_ntp::clock::step(d as f64) {
@@ -1277,7 +1279,9 @@ mod desk {
                     Ok(r) if r.success() => {}
                     r => eprintln!("phai-display: hwclock -w: {r:?}"),
                 }
-                s.say("แก้นาฬิกาแล้ว พิมพ์เลขที่แอปแสดงตอนนี้", "The clock is right now. Type the number the app shows").into()
+                // the code that showed it is right now: on to the next page with it
+                phai_display::setup::go(s, Ctl::Next);
+                return;
             }
             Err(e) => {
                 eprintln!("phai-display: the clock: {e}");
@@ -2404,6 +2408,9 @@ mod desk {
                 Ctl::Next if p.page == 11 && p.second.drift.is_some() => clock_right(p),
                 Ctl::Next | Ctl::Back => {
                     phai_display::setup::go(p, ctl);
+                    if p.page == 11 {
+                        clock_right(p);
+                    }
                 }
                 _ => return,
             }
@@ -6312,6 +6319,9 @@ mod desk {
                 Ctl::Disk(_) | Ctl::Next | Ctl::Auto(_) | Ctl::Back | Ctl::Skip | Ctl::Edit(_) | Ctl::Lang(_) | Ctl::Zones | Ctl::Zone(_) | Ctl::UseZone | Ctl::Net(_) | Ctl::Reinstall => {
                     let was = self.setup.page;
                     phai_display::setup::go(&mut self.setup, ctl);
+                    if self.setup.page == 11 {
+                        clock_right(&mut self.setup);
+                    }
                     // digits and English letters are asked there: a name typed in Thai left the keyboard in Thai
                     if self.setup.page != was && matches!(self.setup.page, 11 | 12) {
                         self.kb.group = 0;

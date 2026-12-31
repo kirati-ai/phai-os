@@ -723,18 +723,7 @@ pub fn hwclock_local(conf: &str) -> Option<bool> {
     said
 }
 
-/// Whether a volume's first sector is Windows' own: NTFS ("NTFS    " at byte 3) or a BitLocker
-/// volume ("-FVE-FS-"). Windows keeps the hardware clock in local time, so a machine with one
-/// reads its clock as local (the friend's G41, 2026-12-14: 7 hours ahead when read as UTC).
-pub fn windows_volume(sector: &[u8]) -> bool {
-    sector.get(3..11).is_some_and(|s| s == b"NTFS    " || s == b"-FVE-FS-")
-}
-
-/// The block devices worth looking at for Windows: partitions and whole disks, never loops,
-/// RAM disks, CD drives, zram or device-mapper (`name` as in /sys/class/block).
-pub fn disk_worth_reading(name: &str) -> bool {
-    !["loop", "ram", "sr", "zram", "dm-", "md", "fd", "nbd"].iter().any(|p| name.starts_with(p)) && !name.is_empty() && !name.contains('/')
-}
+pub use phai_sys::board_clock::{disk_worth_reading, windows_volume};
 
 #[cfg(test)]
 mod tests;

@@ -8,6 +8,8 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+# the board's clock where Windows is
+phai-sys = { path = "../phai-sys" }
 
 # the swap's header (sys.rs, Linux only); the swap encrypted when the root is (phai-luks)
 [target.'cfg(target_os = "linux")'.dependencies]

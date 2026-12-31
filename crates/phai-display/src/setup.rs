@@ -128,10 +128,26 @@ fn zone_time(s: &Setup, i: usize) -> Option<String> {
     Some(format!("{:02}:{:02}", at / 3600, at / 60 % 60))
 }
 
+/// How far zone `i` is from Greenwich now, summer time with it, "GMT+7", "GMT+5:45": what its time beside it goes by.
+fn zone_gmt(s: &Setup, i: usize) -> Option<String> {
+    let min = (*s.zone_offsets.get(i)?)? / 60;
+    let (sign, h, m) = (if min < 0 { '-' } else { '+' }, min.abs() / 60, min.abs() % 60);
+    Some(match (h, m) {
+        (0, 0) => "GMT".into(),
+        (_, 0) => format!("GMT{sign}{h}"),
+        _ => format!("GMT{sign}{h}:{m:02}"),
+    })
+}
+
 /// The zones what is typed finds, by country or city, Thai or English, or the tz database's own name, those that begin
-/// with it first; all when nothing is.
+/// with it first; all when nothing is. Or by the time from Greenwich: "gmt+7", "+7".
 pub fn zones_found(s: &Setup) -> Vec<usize> {
     let find = s.zone_find.trim().to_lowercase();
+    let gmt = find.replace(' ', "");
+    let gmt = gmt.strip_prefix("gmt").or(gmt.strip_prefix("utc")).unwrap_or(&gmt);
+    if gmt.len() > 1 && gmt.starts_with(['+', '-']) {
+        return (0..ZONES.len()).filter(|&i| zone_gmt(s, i).is_some_and(|z| &z[3..] == gmt)).collect();
+    }
     let mut found: Vec<usize> = (0..ZONES.len())
         .filter(|&i| {
             let (tz, th, en) = ZONES[i];
@@ -348,7 +364,7 @@ fn list_of(s: &Setup) -> Option<(&'static str, List)> {
         }
         8 => {
             let found = zones_found(s);
-            let mut l = List::new(found.iter().map(|&i| Row::new(ZONES[i].0, zone_name(s, i)).cells(zone_time(s, i))).collect());
+            let mut l = List::new(found.iter().map(|&i| Row::new(ZONES[i].0, zone_name(s, i)).cells(zone_gmt(s, i).into_iter().chain(zone_time(s, i)))).collect());
             (l.chosen, l.top) = (zone_lit(s, &found), s.zone_top);
             ("zones", l)
         }
@@ -1450,6 +1466,16 @@ mod tests {
         go(&mut s, Ctl::Zone(5));
         go(&mut s, Ctl::Back);
         assert_eq!(ZONES[s.zone].0, "Asia/Tokyo");
+        // by the time from Greenwich, as it is now
+        s.zone_offsets[3] = Some(6 * 3600 + 1800);
+        s.zone_offsets[4] = Some(-(3 * 3600 + 1800));
+        s.zone_offsets[5] = Some(0);
+        assert_eq!([0, 3, 4, 5].map(|i| zone_gmt(&s, i).unwrap()), ["GMT+7", "GMT+6:30", "GMT-3:30", "GMT"]);
+        for (typed, first, many) in [("GMT+7", 0, ZONES.len() - 3), (" gmt +6:30", 3, 1), ("-3:30", 4, 1), ("utc+7", 0, ZONES.len() - 3)] {
+            s.zone_find = typed.into();
+            assert_eq!((zones_found(&s)[0], zones_found(&s).len()), (first, many), "{typed}");
+        }
+        s.zone_find.clear();
         // every zone shows its time, and none where the CD's tzdata has not got it
         assert_eq!(zone_time(&s, 0).as_deref(), Some("06:45"));
         s.zone_offsets[0] = Some(-(9 * 3600 + 1800));

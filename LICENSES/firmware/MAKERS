@@ -4,31 +4,32 @@
 #   PACKAGE beside     the maker's notice lies in the package itself, beside the firmware
 #
 # The files keep the names they have in linux-firmware, the repository Alpine's packages are made from (version
-# 20260519); WHENCE is that repository's own list of each file's terms, the only place where some old cards' stand.
+# 20260519); WHENCE is that repository's own list of each file's terms. Each package's files were looked up in it (2026-12-31).
+# linux-firmware-dell, -hp, -lenovo come with -intel. LICENCE.sof is sof-bin's LICENCE.Intel, of the version Alpine packs.
 # A file named here that is not in this folder is said aloud by every build: the notice is still to be fetched.
 linux-firmware-i915 LICENSE.i915
 linux-firmware-xe LICENSE.xe
-linux-firmware-intel LICENCE.iwlwifi_firmware LICENCE.ibt_firmware WHENCE
-linux-firmware-amdgpu LICENSE.amdgpu
-linux-firmware-radeon LICENSE.radeon
+linux-firmware-intel LICENCE.iwlwifi_firmware LICENCE.ibt_firmware LICENCE.adsp_sst LICENCE.IntcSST2 LICENSE.ivsc LICENCE.qat_firmware LICENSE.intel LICENSE.dell LICENCE.HP LICENCE.lenovo WHENCE
+linux-firmware-amdgpu LICENSE.amdgpu LICENSE.amdisp
+linux-firmware-radeon LICENSE.radeon WHENCE
 linux-firmware-nvidia LICENCE.nvidia
 linux-firmware-rtlwifi LICENCE.rtlwifi_firmware.txt
 linux-firmware-rtw88 LICENCE.rtlwifi_firmware.txt
 linux-firmware-rtw89 LICENCE.rtlwifi_firmware.txt
 linux-firmware-rtl_bt LICENCE.rtlwifi_firmware.txt
-linux-firmware-rtl_nic WHENCE
-linux-firmware-mediatek LICENCE.mediatek
-linux-firmware-ath10k beside
-linux-firmware-ath11k beside
-linux-firmware-ath12k beside
-linux-firmware-qca WHENCE
-linux-firmware-brcm LICENCE.broadcom_bcm43xx LICENCE.cypress
-linux-firmware-cypress LICENCE.cypress
+linux-firmware-rtl_nic LICENSE.r8169 LICENCE.rtlwifi_firmware.txt
+linux-firmware-mediatek LICENCE.mediatek LICENCE.ralink_a_mediatek_company_firmware
+linux-firmware-ath10k beside LICENSE.QualcommAtheros_ath10k LICENSE.qcom
+linux-firmware-ath11k beside LICENSE.QualcommAtheros_ath10k LICENSE.qcom
+linux-firmware-ath12k beside LICENSE.QualcommAtheros_ath10k
+linux-firmware-qca LICENSE.QualcommAtheros_ath10k LICENSE.qcom
+linux-firmware-brcm LICENCE.broadcom_bcm43xx LICENCE.cypress GPL-2
+linux-firmware-cypress LICENCE.cypress LICENCE.broadcom_bcm43xx GPL-2
 linux-firmware-cirrus LICENSE.cirrus
-linux-firmware-bnx2 WHENCE
-linux-firmware-bnx2x WHENCE
-linux-firmware-tigon WHENCE
-linux-firmware-e100 WHENCE
+linux-firmware-bnx2 LICENCE.bnx2
+linux-firmware-bnx2x LICENCE.bnx2x
+linux-firmware-tigon LICENCE.tigon
+linux-firmware-e100 LICENCE.e100
 linux-firmware-cxgb4 LICENCE.chelsio_firmware
-linux-firmware-qed WHENCE
+linux-firmware-qed LICENSE.qed
 sof-firmware LICENCE.sof

@@ -165,7 +165,14 @@ fn main() {
         can_keep: true,
         // 06:45 in Bangkok; two hours more in Tokyo; every other zone as Bangkok's
         now: 23 * 3600 + 45 * 60,
-        zone_offsets: phai_display::shell::ZONES.iter().map(|z| Some(if z.0 == "Asia/Tokyo" { 9 * 3600 } else { 7 * 3600 })).collect(),
+        // PHAI_ZONEINFO=a folder as /usr/share/zoneinfo: the places' own
+        zone_offsets: phai_display::shell::ZONES
+            .iter()
+            .map(|z| match std::env::var("PHAI_ZONEINFO") {
+                Ok(at) => std::fs::read(format!("{at}/{}", z.0)).ok().and_then(|b| phai_sys::tz::offset_at(&b, 1_798_700_000)),
+                Err(_) => Some(if z.0 == "Asia/Tokyo" { 9 * 3600 } else { 7 * 3600 }),
+            })
+            .collect(),
         // `find=ญี่ปุ่น`: typed on the time zones' page
         zone_find: a.iter().find_map(|v| v.strip_prefix("find=")).unwrap_or("").into(),
         ..Default::default()

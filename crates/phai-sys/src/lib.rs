@@ -9,6 +9,7 @@ pub mod account;
 pub mod acl;
 #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub mod at;
+pub mod board_clock;
 pub mod clean;
 pub mod home;
 pub mod ifaces;

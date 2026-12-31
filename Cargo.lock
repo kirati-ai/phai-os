@@ -1489,6 +1489,7 @@ version = "1.5.6"
 dependencies = [
  "phai-initramfs",
  "phai-luks",
+ "phai-sys",
 ]
 
 [[package]]

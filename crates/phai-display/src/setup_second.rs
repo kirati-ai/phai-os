@@ -107,9 +107,9 @@ impl Second {
         })
     }
 
-    /// The clock was put right: a new code is asked.
+    /// The clock was put right: the last code typed stands to be looked at again.
     pub fn clock_right(&mut self) {
-        (self.drift, self.before) = (None, String::new());
+        (self.drift, self.code) = (None, std::mem::take(&mut self.before));
     }
 
     /// The recovery code typed back is the one asked.
@@ -212,8 +212,7 @@ mod tests {
         assert!(said.contains("คลาดไป 7 ชั่วโมง"), "{said}");
         let fixed = (wrong as i64 + 30 + s.drift.unwrap()) as u64;
         s.clock_right();
-        s.code = code(fixed + 30);
-        assert_eq!(s.confirm(fixed + 30, false), Ok(()));
+        assert_eq!(s.confirm(fixed, false), Ok(()), "the same code, by the clock put right");
         // the paper: the one asked and no other
         s.typed = s.codes[(s.ask + 1) % 10].clone();
         assert!(!s.typed_back() && !s.done());
