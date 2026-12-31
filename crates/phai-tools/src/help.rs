@@ -757,7 +757,7 @@ const ALL: &[Help] = &[
         name: "nproc",
         usage: "nproc",
         en: "How many processors may be used",
-        th: "ซีพียูมีกี่แกนที่ใช้ได้",
+        th: "ซีพียูมีกี่เธรดที่ใช้ได้",
         options: &[],
         examples: &["nproc"],
     },

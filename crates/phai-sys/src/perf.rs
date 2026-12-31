@@ -17,6 +17,8 @@ pub struct Raw {
     pub cpu_busy: u64,
     pub cpu_total: u64,
     pub cpus: usize,
+    /// The cores those are in (0: the kernel does not say): an i5-14400 has 16 processors in 10 cores.
+    pub cores: usize,
     pub mem_used_kib: u64,
     pub mem_total_kib: u64,
     /// /proc/net/dev, every interface but lo: bytes received and sent.
@@ -80,6 +82,29 @@ pub fn parse_disk(stats: &str) -> (u64, u64) {
     (r, w)
 }
 
+/// How many cores the lists of processors sharing one name; 0 when there is none.
+pub fn count_cores(lists: impl Iterator<Item = String>) -> usize {
+    lists.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>().len()
+}
+
+/// The machine's cores, as /sys/devices/system/cpu/cpuN/topology says; looked at once, for they do not change.
+fn cores() -> usize {
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        let folders = std::fs::read_dir("/sys/devices/system/cpu").into_iter().flatten().flatten().take(4096);
+        count_cores(folders.filter_map(|e| std::fs::read_to_string(e.path().join("topology/thread_siblings_list")).ok()))
+    })
+}
+
+/// The processors in people's words: "10 แกน 16 เธรด"; "4 แกน" when each is a core; "16 เธรด" when the cores are not known.
+pub fn cores_words(cores: usize, cpus: usize) -> String {
+    match cores {
+        0 => format!("{cpus} เธรด"),
+        c if c >= cpus => format!("{cpus} แกน"),
+        c => format!("{c} แกน {cpus} เธรด"),
+    }
+}
+
 /// The machine's counters now (Linux).
 pub fn read_raw() -> Raw {
     let f = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
@@ -87,7 +112,7 @@ pub fn read_raw() -> Raw {
     let mem = crate::parse_meminfo(&f("/proc/meminfo")).ok();
     let (rx, tx) = parse_net(&f("/proc/net/dev"));
     let (read, written) = parse_disk(&f("/proc/diskstats"));
-    Raw { cpu_busy, cpu_total, cpus, mem_used_kib: mem.as_ref().map(|m| m.used_kib()).unwrap_or(0), mem_total_kib: mem.as_ref().map(|m| m.total_kib).unwrap_or(0), rx, tx, read, written }
+    Raw { cpu_busy, cpu_total, cpus, cores: cores(), mem_used_kib: mem.as_ref().map(|m| m.used_kib()).unwrap_or(0), mem_total_kib: mem.as_ref().map(|m| m.total_kib).unwrap_or(0), rx, tx, read, written }
 }
 
 /// The last minute, a value a second: CPU and memory as 0..1, the rest in bytes a second.
@@ -101,6 +126,7 @@ pub struct Perf {
     pub written: Vec<f64>,
     pub last: Option<Raw>,
     pub cpus: usize,
+    pub cores: usize,
     pub mem_used_kib: u64,
     pub mem_total_kib: u64,
 }
@@ -119,6 +145,7 @@ impl Perf {
         }
         push(&mut self.mem, if now.mem_total_kib > 0 { now.mem_used_kib as f32 / now.mem_total_kib as f32 } else { 0.0 });
         self.cpus = now.cpus;
+        self.cores = now.cores;
         self.mem_used_kib = now.mem_used_kib;
         self.mem_total_kib = now.mem_total_kib;
         self.last = Some(now);
@@ -215,7 +242,7 @@ mod tests {
         let ds = "   8       0 sda 100 0 2000 10 50 0 4000 20 0 0 0\n   8       1 sda1 90 0 1800 9 40 0 3000 18 0 0 0\n   7       0 loop0 5 0 10 0 0 0 0 0 0 0 0\n 259 0 nvme0n1 1 0 8 0 1 0 8 0 0 0 0\n 259 1 nvme0n1p1 1 0 8 0 1 0 8 0 0 0 0\n";
         assert_eq!(parse_disk(ds), ((2000 + 8) * 512, (4000 + 8) * 512), "whole disks only");
         let mut p = Perf::default();
-        let a = Raw { cpu_busy: 150, cpu_total: 1000, cpus: 2, mem_used_kib: 100, mem_total_kib: 400, rx: 1000, tx: 2000, read: 0, written: 0 };
+        let a = Raw { cpu_busy: 150, cpu_total: 1000, cpus: 2, cores: 1, mem_used_kib: 100, mem_total_kib: 400, rx: 1000, tx: 2000, read: 0, written: 0 };
         p.add(a, 1.0);
         assert!(p.cpu.is_empty() && p.mem == vec![0.25], "the first reading has nothing to compare with");
         p.add(Raw { cpu_busy: 250, cpu_total: 1200, rx: 4000, tx: 2500, read: 4096, written: 512, ..a }, 1.0);
@@ -229,9 +256,18 @@ mod tests {
 
     /// An hour a minute: the average of each minute's readings; minutes with none empty; the clock set back starts
     /// a new minute; never more than an hour, however long it runs.
+    /// An i5-14400: six cores of two processors, four of one.
+    #[test]
+    fn cores_are_not_processors() {
+        let lists = (0..12).map(|n| format!("{},{}\n", n / 2 * 2, n / 2 * 2 + 1)).chain((12..16).map(|n| format!("{n}\n")));
+        assert_eq!(count_cores(lists), 10);
+        assert_eq!(count_cores(["".to_string(), "\n".into()].into_iter()), 0);
+        assert_eq!([(10, 16), (4, 4), (0, 16), (9, 8)].map(|(c, p)| cores_words(c, p)), ["10 แกน 16 เธรด", "4 แกน", "16 เธรด", "8 แกน"]);
+    }
+
     #[test]
     fn an_hour_by_the_minute() {
-        let a = Raw { cpu_busy: 0, cpu_total: 0, cpus: 2, mem_used_kib: 100, mem_total_kib: 400, rx: 0, tx: 0, read: 0, written: 0 };
+        let a = Raw { cpu_busy: 0, cpu_total: 0, cpus: 2, cores: 1, mem_used_kib: 100, mem_total_kib: 400, rx: 0, tx: 0, read: 0, written: 0 };
         let mut h = Hour::default();
         let at = |i: u64| Raw { cpu_busy: i * 50, cpu_total: i * 100, rx: i * 1000, tx: i * 1000, ..a };
         h.add(at(0), 5.0, 100);

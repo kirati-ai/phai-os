@@ -211,7 +211,7 @@ mod tests {
     /// The answer: closed minutes only, named by their minute, a minute with no reading null.
     #[test]
     fn the_hour_as_json() {
-        let a = phai_sys::perf::Raw { cpu_busy: 0, cpu_total: 0, cpus: 4, mem_used_kib: 200, mem_total_kib: 800, rx: 0, tx: 0, read: 0, written: 0 };
+        let a = phai_sys::perf::Raw { cpu_busy: 0, cpu_total: 0, cpus: 4, cores: 4, mem_used_kib: 200, mem_total_kib: 800, rx: 0, tx: 0, read: 0, written: 0 };
         let at = |i: u64| phai_sys::perf::Raw { cpu_busy: i * 25, cpu_total: i * 100, rx: i * 10, ..a };
         add(at(0), 5.0, 1000);
         add(at(1), 5.0, 1000);

@@ -309,7 +309,7 @@ fn perf(l: &mut Live, p: &crate::server::Perf) {
     // a rate's top: the most of the minute and a little room, never under 1 KB/s
     let top = |a: &[f64], b: &[f64]| a.iter().chain(b).fold(1024.0f64, |m, x| m.max(*x)) * 1.15;
     let cards: [(&str, String, String, Option<phai_surface::chart::phai_chart::Chart>); 4] = [
-        ("cpu", format!("{:.0}%", p.cpu.last().copied().unwrap_or(0.0) * 100.0), format!("{} แกน", p.cpus), minute(&[("ซีพียู", pct(&p.cpu))], 100.0)),
+        ("cpu", format!("{:.0}%", p.cpu.last().copied().unwrap_or(0.0) * 100.0), phai_sys::perf::cores_words(p.cores, p.cpus), minute(&[("ซีพียู", pct(&p.cpu))], 100.0)),
         ("mem", format!("{:.0}%", p.mem.last().copied().unwrap_or(0.0) * 100.0), format!("ใช้ {} MiB จาก {} MiB", p.mem_used_kib / 1024, p.mem_total_kib / 1024), minute(&[("หน่วยความจำ", pct(&p.mem))], 100.0)),
         ("net", rate(last(&p.rx)), format!("รับ {} · ส่ง {}", rate(last(&p.rx)), rate(last(&p.tx))), minute(&[("รับ", p.rx.clone()), ("ส่ง", p.tx.clone())], top(&p.rx, &p.tx))),
         ("disk", rate(last(&p.read) + last(&p.written)), format!("อ่าน {} · เขียน {}", rate(last(&p.read)), rate(last(&p.written))), minute(&[("อ่าน", p.read.clone()), ("เขียน", p.written.clone())], top(&p.read, &p.written))),
@@ -937,13 +937,13 @@ mod tests {
         let mut s = ServerView { read: true, page: 1, ..ServerView::default() };
         let l = live(&s);
         assert!(l.charts.is_empty() && !l.hidden.contains("cpu_graph"));
-        s.perf.cpus = 4;
+        (s.perf.cpus, s.perf.cores) = (16, 10);
         s.perf.cpu = vec![0.25, 0.5];
         s.perf.rx = vec![10.0, 3000.0];
         s.perf.tx = vec![0.0, 0.0];
         let l = live(&s);
         assert_eq!(l.text["cpu_now"], "50%");
-        assert_eq!(l.text["cpu_sub"], "4 แกน");
+        assert_eq!(l.text["cpu_sub"], "10 แกน 16 เธรด");
         let cpu = &l.charts["cpu_graph"];
         assert_eq!(cpu.data.values.len(), crate::server::PERF_SECONDS);
         assert!(cpu.data.values[0][0].is_nan() && cpu.data.values[crate::server::PERF_SECONDS - 1][0] == 50.0);
