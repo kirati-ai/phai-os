@@ -57,7 +57,10 @@ sup a:hover { opacity: 1; text-decoration: none; }
 .bar { max-width: calc(var(--wrap) + 44px); /* the same edges as the content below */ margin: 0 auto; padding: 0 22px; height: 56px; display: flex; align-items: center; gap: 20px; }
 .brand { display: flex; align-items: center; gap: 10px; color: #f5f7f6; font-weight: 600; font-size: 15px; white-space: nowrap; flex: none; }
 .brand:hover { text-decoration: none; }
-.brand img { width: 28px; height: 28px; }
+.brand img { width: 36px; height: 36px; }
+/* the logo in its realistic form, over the home page's title */
+.hero-mark { display: block; width: 116px; height: 116px; margin: 0 auto 14px; filter: drop-shadow(0 10px 18px rgb(11 95 47 / .28)); }
+@media (max-width: 600px) { .hero-mark { width: 84px; height: 84px; margin-bottom: 10px; } }
 .pills { display: flex; justify-content: flex-start; min-width: 0; flex: 0 1 auto; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .pills a { flex: none; padding: 6px 9px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; color: #d9e0dc; transition: background .25s, color .25s; }
 .pills a:hover { text-decoration: none; background: rgb(255 255 255 / .1); color: #fff; }
@@ -252,7 +255,7 @@ svg.i.big { display: block; width: 24px; height: 24px; margin: 0 0 12px; color: 
 .layer b::before { content: "Rust"; display: block; font: 600 10px/1 var(--mono); letter-spacing: .06em; color: var(--green-hi); margin-bottom: 5px; }
 .layer span { color: var(--gray-dark); font-size: 13px; line-height: 1.5; }
 .layer.kernel { background: rgb(255 255 255 / .04); border: 1px dashed rgb(255 255 255 / .22); }
-.layer.kernel b::before { content: "C"; color: #8a938e; }
+.layer.kernel b::before { content: "C · Rust"; color: #8a938e; }
 .counts { display: flex; flex-wrap: wrap; gap: 20px 56px; margin-top: 40px; }
 .counts div { display: flex; flex-direction: column; }
 .counts b { font-size: clamp(25px, 3vw, 35px); font-weight: 700; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
@@ -543,6 +546,7 @@ main .why > div svg.i.big { flex: none; margin: 2px 0 0; }
 .ibox svg.i.big { width: 21px; height: 21px; margin: 0 !important; color: var(--green-hi); }
 .verdict { margin: 30px 0 64px; font-size: clamp(19px, 2.4vw, 27px); font-weight: 700; line-height: 1.35; background: linear-gradient(100deg, var(--grad)); -webkit-background-clip: text; background-clip: text; color: transparent; max-width: 30em; }
 .stack-note { margin: -12px 0 18px; color: var(--gray-dark); font-size: 13px; }
+.stack-note.under { margin: 18px auto 0; max-width: 60em; line-height: 1.6; }
 /* the tower: narrow at the top, the kernel the widest at the bottom */
 .tower { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-inline: auto; }
 .tower .layer { display: block; width: 100%; padding: 0; position: relative; }
@@ -695,3 +699,15 @@ sup a.info { font: italic 700 11px/1 Georgia, "Times New Roman", serif; min-widt
 .gfoot .fam small { font-size: 12.5px; line-height: 1.5; color: var(--gray); }
 @media (hover: hover) { .gfoot .fam:hover { transform: translateY(-2px); box-shadow: 0 12px 26px -18px rgb(0 0 0 / .35); } }
 .gfoot .fam:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+/* /download's four discs: what is inside, what is not finished, what it needs, read on the card itself; and the words in
+   the button's place while a disc has no file */
+.iso dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; font-size: 14px; line-height: 1.55; }
+.iso dl.facts dd { font-family: inherit; }
+.iso .not-yet { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; border: 1px dashed rgb(var(--acc-rgb) / .55); color: var(--ink); }
+.need + .isos { margin-top: 18px; }
+.need code { font: 13px var(--mono); overflow-wrap: anywhere; }
+.need p + .links, .need ul + p { margin-top: 10px; }
+.svc-box ul + ul { margin-top: -10px; }
+@media (max-width: 420px) { .iso dl.facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .iso dl.facts dd { margin-bottom: 8px; } }
+.ed-more { margin: -4px 0 14px; font-size: 14px; color: var(--gray); }

@@ -8,15 +8,15 @@ version = "0.3.2"
 
 [[package]]
 name = "phai-beneath"
-version = "1.0.0"
+version = "1.5.6"
 
 [[package]]
 name = "phai-box"
-version = "1.0.0"
+version = "1.5.6"
 
 [[package]]
 name = "phai-crypto"
-version = "1.0.0"
+version = "1.5.6"
 
 [[package]]
 name = "phai-gzip"
@@ -24,7 +24,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-http"
-version = "1.0.0"
+version = "1.5.6"
 dependencies = [
  "phai-gzip",
 ]
@@ -38,11 +38,11 @@ dependencies = [
 
 [[package]]
 name = "phai-sys"
-version = "1.0.0"
+version = "1.5.6"
 
 [[package]]
 name = "phai-tls"
-version = "1.0.0"
+version = "1.5.6"
 dependencies = [
  "phai-crypto",
  "phai-gzip",

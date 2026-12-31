@@ -5,8 +5,6 @@ use crate::phs_site::prelude::*;
 pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
      let title = req.tr("ดาวน์โหลด · ระบบปฏิบัติการไผ่", "Download · Phai OS"); 
      let home = "/"; 
-     let releases = "https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview"; 
-     let version = "1.0.1-preview"; 
     out.text("<!doctype html>\n<html lang=\"")?;
     phs_put!(out, ( req.lang() ))?;
     out.text("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"theme-color\" content=\"#000000\">\n<title>")?;
@@ -14,7 +12,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</title>\n<meta name=\"description\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<link rel=\"icon\" href=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
+    phs_put_url!(out, ( BUILD.asset("/mark.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ))?;
     out.text("\" as=\"font\" type=\"font/ttf\" crossorigin>\n<script src=\"")?;
@@ -43,7 +41,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
-    out.text("\" alt=\"\" width=\"28\" height=\"28\"><span>")?;
+    out.text("\" alt=\"\" width=\"36\" height=\"36\"><span>")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่", "Phai OS")))?;
     out.text("</span></a>\n    <nav class=\"pills\" aria-label=\"")?;
     phs_put!(out, (req.tr("ในหน้านี้", "On this page")))?;
@@ -112,129 +110,311 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("ดูโค้ดและความคืบหน้าบน GitHub", "The code and its progress on GitHub")))?;
     out.text("\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
-    out.text("#share\"/></svg>GitHub</a>\n    </div>\n    <p class=\"lede\">")?;
-    phs_put!(out, (req.tr("แผ่นเดียวติดตั้งได้โดยไม่ต้องต่อเน็ต ไฟล์ .iso เขียนลง USB หรือเปิดในเครื่องเสมือนได้", "One image installs with no internet: an .iso to write to a USB stick or open in a virtual machine.")))?;
-    out.text("</p>\n    <p class=\"lede\"><b>")?;
-    phs_put!(out, (req.tr("รุ่นทดลอง (Preview)", "This is a Preview.")))?;
+    out.text("#share\"/></svg>GitHub</a>\n    </div>\n    <p class=\"lede\"><b>")?;
+    phs_put!(out, ( alpha::name() ))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("ใช้ลองเท่านั้น ใช้ในวงแลน อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย และการติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก", "For trying only, on a LAN, never open to the internet. Data may be lost, and installing erases the whole disk you choose.")))?;
-    out.text("</p>\n    <div class=\"isos svc\">\n      <article class=\"iso\" id=\"server\"><img src=\"")?;
+    phs_put!(out, (req.tr("มี 4 แผ่น ติดตั้งได้โดยไม่ต้องต่อเน็ต เลือกสองข้อ: ใช้เป็นเดสก์ท็อปหรือเซิร์ฟเวอร์ แล้วใช้เคอร์เนลไหน", "comes as four images, installed with no internet. Choose twice: Desktop or Server, then which kernel.")))?;
+    out.text("</p>\n    <p class=\"lede\"><b>")?;
+    phs_put!(out, (req.tr("รุ่นสำหรับลอง ยังไม่ใช่สำหรับงานจริง", "For trying, not for real work yet.")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("ใช้ในวงแลน อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย และการติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก (กู้คืนไม่ได้)", "Use it on a LAN, never open to the internet. Data may be lost, and installing erases the whole disk you choose; it cannot be undone.")))?;
+    out.text("</p>\n    <div class=\"need\" id=\"choose\">\n      <h2><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
+    out.text("#help\"/></svg>")?;
+    phs_put!(out, (req.tr("เลือกแผ่นไหนดี", "Which one to take")))?;
+    out.text("</h2>\n      <ul>\n        <li><b>")?;
+    phs_put!(out, (req.tr("ไม่แน่ใจ", "Not sure")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่น 1 สำหรับคอมหรือโน้ตบุ๊กทั่วไป", "image 1, for an ordinary computer or laptop")))?;
+    out.text("</li>\n        <li><b>")?;
+    phs_put!(out, (req.tr("ทำเครื่องกลางของออฟฟิศ", "The office's central machine")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่น 3", "image 3")))?;
+    out.text("</li>\n        <li><b>")?;
+    phs_put!(out, (req.tr("อยากลองเคอร์เนลที่ไผ่เขียนเอง", "To try the kernel Phai wrote itself")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่น 2 หรือ 4 เปิดจากแท่ง USB ลองดูก่อนว่าเห็นอุปกรณ์ครบไหม แล้วค่อยติดตั้ง", "image 2 or 4. Start it from the USB stick first and see whether every device is there, then install")))?;
+    out.text(" <a class=\"more\" href=\"/kernel\">")?;
+    phs_put!(out, (req.tr("ลองอย่างไร", "How to try it")))?;
+    out.text(" ›</a></li>\n      </ul>\n      <p>")?;
+    phs_put!(out, (req.tr("เคอร์เนล คือส่วนล่างสุดของระบบ ที่คุยกับอุปกรณ์ในเครื่อง โปรแกรมเหมือนกันทั้งสองเคอร์เนล ต่างกันอย่างเดียว คือหนามไผ่ · Phai Security มีเฉพาะแผ่น 2 และ 4", "The kernel is the lowest part of the system, the one that talks to the hardware. The programs are the same with either, but for Phai Security, which is on images 2 and 4 alone.")))?;
+    out.text("</p>\n    </div>\n    <div class=\"isos svc\" id=\"discs\">\n")?;
+     for d in alpha::discs() { 
+     let (id, who) = match d.n { 1 => ("desktop", req.tr("สำหรับลองไผ่บนคอมหรือโน้ตบุ๊กทั่วไป ไม่แน่ใจ เริ่มที่แผ่นนี้", "To try Phai on an ordinary computer or laptop. Not sure? Start here")), 2 => ("desktop-phai", req.tr("เคอร์เนลที่ไผ่เขียนเอง ลองจากแท่ง USB ก่อนว่าเห็นอุปกรณ์ครบไหม แล้วค่อยติดตั้ง", "The kernel Phai wrote itself. Try it from the USB stick first: if every device is there, install it")), 3 => ("server", req.tr("สำหรับลองทำเครื่องกลางของออฟฟิศในวงแลน ไม่แน่ใจ เลือกแผ่นนี้", "To try a central machine for the office, on its LAN. Not sure? Take this one")), _ => ("server-phai", req.tr("เคอร์เนลไผ่กับงานเซิร์ฟเวอร์ ลองจากแท่ง USB ก่อนว่าเห็นอุปกรณ์ครบไหม แล้วค่อยติดตั้ง", "Phai Kernel as a server. Try it from the USB stick first: if every device is there, install it")) }; 
+    out.text("      <article class=\"iso\" id=\"")?;
+    phs_put!(out, ( id ))?;
+    out.text("\">\n        <img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
-    out.text("\" width=\"48\" height=\"48\" alt=\"\"><h2>")?;
+    out.text("\" width=\"48\" height=\"48\" alt=\"\">\n        <h2>")?;
+    phs_put!(out, ( d.n ))?;
+    out.text(". ")?;
+     if d.server { 
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่", "Phai Server")))?;
-    out.text("</h2><p>")?;
-    phs_put!(out, (req.tr("เซิร์ฟเวอร์ของออฟฟิศ ติดตั้งแบบเดียวกับเดสก์ท็อป แล้วดูแลจากจัดการเซิร์ฟเวอร์", "The office's server: installed as the Desktop is, then run from Server Manager")))?;
-    out.text("</p><p class=\"ver\">")?;
-    phs_put!(out, (req.tr("รุ่น", "Release")))?;
-    out.text(" <b>Phai OS 1.0.1 Preview</b></p><dl><dt>")?;
-    phs_put!(out, (req.tr("เครื่อง", "Machine")))?;
-    out.text("</dt><dd>x86-64 · BIOS / UEFI</dd></dl><a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-server-")?;
-    out.url_part(&( version ))?;
-    out.text("-x86_64.iso\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
-    out.text("#install\"/></svg>")?;
-    phs_put!(out, (req.tr("ดาวน์โหลด 1.40 GB", "Download 1.40 GB")))?;
-    out.text("</a><a rel=\"noopener\" target=\"_blank\" class=\"file\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-server-")?;
-    out.url_part(&( version ))?;
-    out.text("-x86_64.iso\">")?;
-    phs_put!(out, ( releases ))?;
-    out.text("/phai-server-")?;
-    phs_put!(out, ( version ))?;
-    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>c06aa054d69f1cab45626c35493f8a5931e65de613552659d998620a322c49f0</code></p><div class=\"svc-more\" hidden><ul><li>")?;
-    phs_put!(out, (req.tr("ติดตั้งด้วยหน้าต่างเดียวกับเดสก์ท็อป: เลือกดิสก์ ตั้งชื่อเครื่อง สร้างผู้ใช้ ไม่ต้องต่อเน็ต บอกทุกขั้นบนจอ", "Installs with the same windows as the Desktop: the disk, the machine's name, its person; no internet, each step said on the screen.")))?;
-    out.text("</li><li>")?;
-    phs_put!(out, (req.tr("เข้าระบบแล้ว จัดการเซิร์ฟเวอร์ เปิดขึ้นเอง", "Logged in, Server Manager opens by itself.")))?;
-    out.text("</li><li>")?;
-    phs_put!(out, (req.tr("เปิดบริการทีละตัวตามที่ออฟฟิศต้องใช้ เช่น แชร์ไฟล์ เมล DHCP DNS เว็บ", "Turn on the services the office needs, one at a time: shared folders, mail, DHCP, DNS, web.")))?;
-    out.text("</li></ul><dl><dt>")?;
-    phs_put!(out, (req.tr("แรม", "Memory")))?;
-    out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("บูตได้ที่ 1 GB ใช้ลื่นที่ 2 GB แนะนำ 4 GB", "Boots on 1 GB, smooth on 2 GB, 4 GB advised")))?;
-    out.text("</dd><dt>")?;
-    phs_put!(out, (req.tr("ดิสก์", "Disk")))?;
-    out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ตัวระบบไม่ถึง 2 GB ที่เหลือเป็นของข้อมูล", "The system under 2 GB; the rest is for data")))?;
-    out.text("</dd><dt>")?;
-    phs_put!(out, (req.tr("เครือข่าย", "Network")))?;
-    out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("สาย LAN", "A LAN cable")))?;
-    out.text("</dd><dt>")?;
-    phs_put!(out, (req.tr("ตอนนี้", "Now")))?;
-    out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง (โน้ตบุ๊ก Dell) และบนเครื่องจำลอง", "Installed and started on one real machine (a Dell laptop) and on virtual ones")))?;
-    out.text("</dd></dl></div></article>\n      <article class=\"iso\" id=\"desktop\"><img src=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
-    out.text("\" width=\"48\" height=\"48\" alt=\"\"><h2>")?;
+     } else { 
     phs_put!(out, (req.tr("เดสก์ท็อปไผ่", "Phai Desktop")))?;
-    out.text("</h2><p>")?;
-    phs_put!(out, (req.tr("คอมพิวเตอร์ภาษาไทยสำหรับบ้าน โรงเรียน และออฟฟิศ ลองใช้ก่อนติดตั้งได้", "The Thai computer for homes, schools and offices; try it before installing")))?;
-    out.text("</p><p class=\"ver\">")?;
+     } 
+    out.text(" · ")?;
+     if d.phai { 
+    out.text("Phai Kernel")?;
+     } else { 
+    out.text("Linux Kernel")?;
+     } 
+    out.text("</h2>\n        <p>")?;
+    phs_put!(out, ( who ))?;
+    out.text("</p>\n        <p class=\"ver\">")?;
     phs_put!(out, (req.tr("รุ่น", "Release")))?;
-    out.text(" <b>Phai OS 1.0.1 Preview</b></p><dl><dt>")?;
+    out.text(" <b>")?;
+    phs_put!(out, ( if d.ready() { "Phai OS Alpha 1.5.6" } else { "Phai OS 1.5.6 Alpha" } ))?;
+    out.text("</b></p>\n        <dl class=\"facts\">\n          <dt>")?;
+    phs_put!(out, (req.tr("ข้างใน", "Inside")))?;
+    out.text("</dt><dd>")?;
+     if d.server { 
+    phs_put!(out, (req.tr("จัดการเซิร์ฟเวอร์ หน้าเว็บผู้ดูแล แชร์ไฟล์ เว็บ จดหมาย DHCP DNS เครื่องพิมพ์กลาง และ VPN เปิดใช้ทีละอย่าง กับโปรแกรมของไผ่ 12 ตัว Firefox และ LibreOffice", "Server Manager, the admin web page, file sharing, web, mail, DHCP, DNS, shared printers and VPN, turned on one at a time; with 12 of Phai's programs, Firefox and LibreOffice")))?;
+     } else { 
+    phs_put!(out, (req.tr("โปรแกรมของไผ่ 12 ตัว เช่น ไฟล์ สมุดจด ดูรูป เพลง และวิดีโอ กับป่าไผ่ (ลงโปรแกรมจากค่ายอื่น) Firefox และ LibreOffice", "12 of Phai's programs, such as Files, Notes, Photos, Music and Video; Phai Universal (installs programs of other families), Firefox and LibreOffice")))?;
+     } 
+     if d.phai { 
+    out.text(" ")?;
+    phs_put!(out, (req.tr("และหนามไผ่ · Phai Security (ปิดอยู่จนกว่าจะเปิดเอง)", "and Phai Security (off until you turn it on)")))?;
+     } 
+    out.text("</dd>\n          <dt>")?;
+    phs_put!(out, (req.tr("ยังไม่เสร็จ", "Not finished")))?;
+    out.text("</dt><dd>")?;
+     if d.phai && d.server { 
+    phs_put!(out, (req.tr("ทุกข้อของแผ่น 3 และ Wi-Fi ใช้ได้จริงแล้วแค่ Intel 3165 และยังช้า พักเครื่องไม่ได้ เข้ารหัสดิสก์ไม่ได้ ต่อจอที่สองไม่ได้", "all that is said of image 3; Wi-Fi has worked on Intel 3165 only, slowly; no sleep, no disk encryption, no second screen")))?;
+     } else if d.phai { 
+    phs_put!(out, (req.tr("Wi-Fi ใช้ได้จริงแล้วแค่ Intel 3165 และยังช้า พักเครื่องไม่ได้ เข้ารหัสดิสก์ไม่ได้ ต่อจอที่สองไม่ได้", "Wi-Fi has worked on Intel 3165 only, slowly; no sleep, no disk encryption, no second screen")))?;
+     } else if d.server { 
+    phs_put!(out, (req.tr("ทำได้บางส่วน: แชร์ไฟล์ จดหมาย ไดเรกทอรี ใบรับรอง และเครื่องพิมพ์", "file sharing, mail, directory, certificates and printing are only partly done")))?;
+     } else { 
+    phs_put!(out, (req.tr("หน้าจอวาดด้วยซีพียู จึงกระตุกบ้าง ยังไม่มีเบราว์เซอร์และชุดสำนักงานของไผ่เอง", "the processor draws the screen, so it can stutter; no browser or office programs of Phai's own yet")))?;
+     } 
+    out.text("</dd>\n          <dt>")?;
     phs_put!(out, (req.tr("เครื่อง", "Machine")))?;
-    out.text("</dt><dd>x86-64 · BIOS / UEFI</dd></dl><a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-desktop-")?;
-    out.url_part(&( version ))?;
-    out.text("-x86_64.iso\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    out.text("</dt><dd>")?;
+     if d.phai { 
+    phs_put!(out, (req.tr("x86-64 · UEFI เท่านั้น · แรม 4 GB ขึ้นไป", "x86-64 · UEFI only · 4 GB of memory or more")))?;
+     } else { 
+    phs_put!(out, (req.tr("x86-64 · UEFI หรือ BIOS · แรม 2 GB ขึ้นไป", "x86-64 · UEFI or BIOS · 2 GB of memory or more")))?;
+     } 
+    out.text("</dd>\n          <dt>")?;
+    phs_put!(out, (req.tr("เคอร์เนล", "Kernel")))?;
+    out.text("</dt><dd>")?;
+     if d.phai { 
+    out.text("<b>")?;
+    phs_put!(out, (req.tr("ปิดซอร์ส ใช้ฟรี", "Closed source, free to use")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("(ใบอนุญาตไผ่ 1.2)", "(Phai License 1.2)")))?;
+     } else { 
+    phs_put!(out, (req.tr("โอเพนซอร์ส (GPL-2.0)", "Open source (GPL-2.0)")))?;
+     } 
+    out.text("</dd>\n        </dl>\n")?;
+     if d.ready() { 
+    out.text("        <a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
+    phs_put_url!(out, ( d.url() ))?;
+    out.text("\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#install\"/></svg>")?;
-    phs_put!(out, (req.tr("ดาวน์โหลด 1.60 GB", "Download 1.60 GB")))?;
-    out.text("</a><a rel=\"noopener\" target=\"_blank\" class=\"file\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-desktop-")?;
-    out.url_part(&( version ))?;
-    out.text("-x86_64.iso\">")?;
-    phs_put!(out, ( releases ))?;
-    out.text("/phai-desktop-")?;
-    phs_put!(out, ( version ))?;
-    out.text("-x86_64.iso</a><p class=\"sum\">SHA-256<code>2904e7fd2fb1052d89653888f91354f540d4078e83d84a93c23e42aff4489003</code></p><div class=\"svc-more\" hidden><ul><li>")?;
-    phs_put!(out, (req.tr("ลองใช้จากแผ่นได้เลยโดยไม่แตะดิสก์ ชอบแล้วค่อยติดตั้ง", "Use it straight from the image without touching the disk; install when you like it.")))?;
+    phs_put!(out, (req.tr("ดาวน์โหลด", "Download")))?;
+    out.text(" ")?;
+    phs_put!(out, ( d.gb() ))?;
+    out.text("</a>\n        <a rel=\"noopener\" target=\"_blank\" class=\"file\" href=\"")?;
+    phs_put_url!(out, ( d.url() ))?;
+    out.text("\">")?;
+    phs_put!(out, ( d.file ))?;
+    out.text("</a>\n        <p class=\"sum\">SHA-256<code>")?;
+    phs_put!(out, ( d.sha ))?;
+    out.text("</code></p>\n")?;
+     } else { 
+    out.text("        <p class=\"not-yet\"><b>")?;
+    phs_put!(out, (req.tr("ยังทำอยู่ ไม่เสร็จ", "Still being made, not finished")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่นนี้ยังไม่มีไฟล์ให้โหลด", "There is no file of this image to download yet.")))?;
+    out.text("</p>\n")?;
+     } 
+    out.text("        <div class=\"svc-more\" hidden>\n")?;
+     if d.server { 
+    out.text("          <ul><li>")?;
+    phs_put!(out, (req.tr("จัดการเซิร์ฟเวอร์ เปิดขึ้นเองเมื่อเข้าระบบ และมีหน้าเว็บผู้ดูแลเปิดจากเครื่องอื่นในวงแลน", "Server Manager opens by itself at sign-in; the admin web page opens from other computers on the LAN.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("ภาษาไทยมาก่อน แป้นเกษมณีและปัตตะโชติ ตัวอักษรไทยวาดถูก", "Thai first: Kedmanee and Pattachote keyboards, Thai drawn right.")))?;
+    phs_put!(out, (req.tr("บริการที่เปิดใช้ได้ทีละอย่าง: แชร์ไฟล์ ไดเรกทอรี เว็บและ PHP จดหมาย DHCP DNS เครื่องพิมพ์กลาง ใบรับรอง VPN", "Services turned on one at a time: file sharing, directory, web and PHP, mail, DHCP, DNS, shared printers, certificates, VPN.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("มีโปรแกรมพื้นฐาน 15 ตัว ไฟล์ จดบันทึก ดูรูป วิดีโอ เพลง และอื่นๆ", "15 programs for everyday work: files, notes, pictures, video, music and more.")))?;
-    out.text("</li></ul><dl><dt>")?;
+    phs_put!(out, (req.tr("มีไฟร์วอลล์ สำรองข้อมูล และตั้งเวลาทำงาน โปรแกรมของไผ่ชุดเดียวกับเดสก์ท็อป กับ Firefox ESR, LibreOffice และเทอร์มินัล", "A firewall, backups and scheduled tasks; the same programs of Phai's as the Desktop, with Firefox ESR, LibreOffice and a terminal.")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("เข้าใช้ที่หน้าเครื่องและหน้าเว็บผู้ดูแล ต้องมีรหัสจากมือถือด้วย ตั้งตอนติดตั้ง ข้ามไม่ได้", "Signing in at its screen and on the admin page also needs a code from a phone, set up while installing; that step cannot be skipped.")))?;
+    out.text("</li></ul>\n")?;
+     } else { 
+    out.text("          <ul><li>")?;
+    phs_put!(out, (req.tr("ไฟล์ สมุดจด เครื่องคิดเลข ดูรูป เพลง วิดีโอ ฟอนต์ คู่มือ ศูนย์โปรแกรม ผู้ใช้ ตั้งค่า และจับภาพจอ", "Files, Notes, Calculator, Photos, Music, Video, Fonts, Guide, Software, Users, Settings and Screenshot.")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("Firefox ESR, LibreOffice (Writer, Calc, Impress), เทอร์มินัล และไฟร์วอลล์", "Firefox ESR, LibreOffice (Writer, Calc, Impress), a terminal and a firewall.")))?;
+    out.text("</li></ul>\n          <ul><li>")?;
+     if d.phai { 
+    phs_put!(out, (req.tr("ป่าไผ่ · Phai Universal ลงโปรแกรมจากค่ายอื่น ลองในเครื่องจำลองเท่านั้น", "Phai Universal installs programs of other families; tried in a virtual machine only.")))?;
+     } else { 
+    phs_put!(out, (req.tr("ป่าไผ่ · Phai Universal ลงโปรแกรมจากค่ายอื่น ยังไม่เคยลองทั้งระบบบนแผ่นนี้", "Phai Universal installs programs of other families; never tried as a whole on this image.")))?;
+     } 
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ลองใช้จากแท่ง USB ได้เลยโดยไม่แตะดิสก์ ชอบแล้วค่อยติดตั้ง", "Use it straight from the stick without touching the disk; install when you like it.")))?;
+    out.text("</li></ul>\n")?;
+     } 
+    out.text("          <dl>\n            <dt>")?;
+    phs_put!(out, (req.tr("ยังไม่เสร็จ", "Not finished")))?;
+    out.text("</dt><dd>")?;
+    phs_put!(out, (req.tr("ลงคู่กับระบบเดิมไม่ได้ เปิดแบบ Secure Boot ไม่ได้ เปิด zip ไม่ได้ ยังไม่มีแว่นขยาย แป้นพิมพ์บนจอ และอัปเดตให้โหลด เครื่องพิมพ์จริงและกล้องยังไม่เคยลอง", "No installing beside another system, no Secure Boot, no opening zip files; no magnifier, on-screen keyboard or updates to download yet; real printers and cameras never tried.")))?;
+    out.text("</dd>\n            ")?;
+     if d.phai { 
+    out.text("<dt>")?;
+    phs_put!(out, (req.tr("เคอร์เนลไผ่", "Phai Kernel")))?;
+    out.text("</dt><dd>")?;
+     if alpha::WIFI_FILES { 
+    phs_put!(out, (req.tr("Wi-Fi ใช้ได้กับ Intel 3165 แต่ช้า (0.3 ถึง 1.3 MB ต่อวินาที บนโน้ตบุ๊กเครื่องเดียว) และมีไดรเวอร์ของ Intel 7265 กับแท่ง USB Realtek RTL8821AU ที่ยังไม่เคยลองกับการ์ดจริง รุ่นอื่นใช้สาย LAN", "Wi-Fi: Intel 3165 works, slowly (0.3 to 1.3 MB a second, on one laptop); Intel 7265 and Realtek RTL8821AU USB sticks have drivers never tried on a real card; for others use a network cable.")))?;
+     } else { 
+    phs_put!(out, (req.tr("Wi-Fi ใช้ไม่ได้บนแผ่นนี้ ไดรเวอร์ของ Intel 3165 เขียนแล้ว แต่แผ่นไม่มีไฟล์ของผู้ผลิตการ์ดที่ต้องใช้คู่กัน ใช้สาย LAN ก่อน", "No Wi-Fi on this image: the driver for Intel 3165 is written, but the card maker's own file that it needs is not on it. Use a network cable.")))?;
+     } 
+    out.text(" ")?;
+    phs_put!(out, (req.tr("ยังใหม่มาก พักเครื่องไม่ได้ · เข้ารหัสดิสก์ไม่ได้ · ต่อจอที่สองไม่ได้ · ตัวขับการ์ดจอมีแค่ของ Intel · อ่านแท่ง USB แบบ NTFS ไม่ได้ · เครื่องเกิน 16 เธรดอาจค้างตอนเปิด", "Still very new. No sleep, disk encryption or second screen. A graphics driver for Intel only. Cannot read NTFS sticks. A machine with more than 16 threads may hang while starting.")))?;
+    out.text("</dd>\n            <dt>")?;
+    phs_put!(out, (req.tr("ที่มาของไดรเวอร์", "Where drivers came from")))?;
+    out.text("</dt><dd><ul><li>")?;
+    phs_put!(out, (req.tr("LAN ของ Intel รุ่น I219: FreeBSD (รุ่น 8254x และ 82574 เขียนจากคู่มือของ Intel)", "Intel wired network, I219: FreeBSD (8254x and 82574 are written from Intel's manuals)")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("LAN ของ Intel รุ่น I225 และ I226: FreeBSD เฉพาะเลขรีจิสเตอร์และส่วนที่คุยกับ PHY", "Intel wired network, I225 and I226: FreeBSD, for the register numbers and the part that talks to the PHY only")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("LAN ของ Realtek รุ่น RTL8125: OpenBSD (รุ่น 8111/8168 ไม่ได้มาจากโค้ดนั้น)", "Realtek wired network, RTL8125: OpenBSD (8111/8168 does not come from that code)")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("Wi-Fi แท่ง USB ของ Realtek รุ่น RTL8821AU: FreeBSD (ในไฟล์ของเขามีส่วนที่มาจาก OpenBSD และ NetBSD)", "Realtek Wi-Fi USB sticks, RTL8821AU: FreeBSD (whose files hold parts from OpenBSD and NetBSD)")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("เครื่องอ่านการ์ด SD: OpenBSD, FreeBSD", "SD card readers: OpenBSD, FreeBSD")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("เครื่องอ่านการ์ดของ Realtek: OpenBSD", "Realtek card readers: OpenBSD")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("บลูทูธของ Intel รุ่นเก่า ส่วนคำสั่งและการส่งไฟล์เข้าชิป: FreeBSD", "Older Intel Bluetooth, its commands and sending the chip its file: FreeBSD")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ทัชแพด Synaptics และวิธีรู้ว่าเป็นทัชแพดยี่ห้อไหน: OpenBSD (นิ้วที่สอง อ่านตาม FreeBSD)", "Synaptics touchpads, and telling whose touchpad it is: OpenBSD (the second finger read as FreeBSD does)")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("กล้อง USB: เขียนจากสเปก อ่านคู่กับ OpenBSD ตัวเลขและตารางตามของเขา", "USB cameras: written from the specification, read beside OpenBSD, with its numbers and tables")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ช่อง USB ส่วนส่งข้อมูลต่อเนื่อง เช่น เสียงและกล้อง: เขียนจากสเปก เทียบกับ OpenBSD", "USB's steady streams, such as sound and cameras: written from the specification, compared with OpenBSD")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("เลขและรูปแบบคำสั่งของจอ: libdrm (ใบอนุญาต MIT)", "The numbers and forms of the screen's commands: libdrm (MIT licence)")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("เลขของปุ่มบนเครื่อง Dell: NetBSD", "The numbers of a Dell's own keys: NetBSD")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("Wi-Fi ของ Intel 3165: อ่านข้อเท็จจริงจาก OpenBSD และ FreeBSD ไม่ได้คัดโค้ด", "Intel 3165 Wi-Fi: facts read from OpenBSD and FreeBSD, no code copied")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ไดรเวอร์อื่นเขียนจากคู่มือของผู้ผลิตและสเปก ไม่ได้คัดโค้ดจาก Linux", "The other drivers are written from makers' manuals and specifications; no code is copied from Linux")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ไฟล์ Wi-Fi บนแผ่นเป็นของ Intel และ Realtek ไม่ได้มาจาก BSD มีใบอนุญาตของตัวเองอยู่บนแผ่น", "The Wi-Fi files on the disc are Intel's and Realtek's, not from the BSDs, their own licences on the disc")))?;
+    out.text("</li></ul></dd>\n            <dt>")?;
+    phs_put!(out, (req.tr("บันทึกบนแท่ง", "The log")))?;
+    out.text("</dt><dd>")?;
+    phs_put!(out, (req.tr("แผ่นนี้จดบันทึกลงแท่ง USB ที่ใช้ติดตั้ง (EFI/PHAI/log.txt) ว่าเครื่องมีอุปกรณ์อะไรและติดตั้งถึงไหน เปิดอ่านก่อนส่งแท่งให้ใคร ไผ่ไม่ได้ส่งไฟล์นี้ไปไหน", "This image writes a log on the stick it is installed from (EFI/PHAI/log.txt), of what devices the machine has and how the install went: read it before giving the stick to anyone. Phai sends it nowhere.")))?;
+    out.text("</dd>")?;
+     } 
+    out.text("\n            ")?;
+     if d.server { 
+    out.text("<dt>")?;
+    phs_put!(out, (req.tr("บริการ", "Services")))?;
+    out.text("</dt><dd>")?;
+    phs_put!(out, (req.tr("แชร์ไฟล์ จดหมาย ไดเรกทอรี ใบรับรอง และเครื่องพิมพ์ ทำได้บางส่วน Windows เครื่องจริงยังไม่เคยเข้ามาเปิดไฟล์ที่แชร์ ข้อมูลสำรองอยู่ในดิสก์ลูกเดียวกัน ให้คัดลอกไปเก็บที่อื่น", "File sharing, mail, directory, certificates and printing are only partly done; no real Windows computer has opened its shared files yet. Backups stay on the same disk: copy them elsewhere.")))?;
+    out.text("</dd>")?;
+     } 
+    out.text("\n            ")?;
+     if d.phai { 
+    out.text("<dt>")?;
+    phs_put!(out, (req.tr("หนามไผ่", "Phai Security")))?;
+    out.text("</dt><dd>")?;
+    phs_put!(out, (req.tr("สมุดที่เครื่องจดเองว่าโปรแกรมไหนเปิดไฟล์อะไร ส่งไปไหน และหนามหกข้อที่ห้ามโปรแกรมขนไฟล์ออก ปิดอยู่จนกว่าจะเปิดเองด้วยรหัสจากมือถือ ลองในเครื่องจำลองเท่านั้น ยังไม่มีหน้าถามก่อนส่ง", "A book the machine keeps by itself of which program opened what and sent it where, and six thorns that stop programs carrying files out. Off until you turn them on with your phone's code. Tried in a virtual machine only; it does not ask you before sending yet.")))?;
+    out.text("</dd>")?;
+     } 
+    out.text("\n            <dt>")?;
+    phs_put!(out, (req.tr("ไม่อยู่ในแผ่น", "Not on it")))?;
+    out.text("</dt><dd>")?;
+     if !d.phai { 
+    phs_put!(out, (req.tr("หนามไผ่ (มีเฉพาะแผ่น Phai Kernel)", "Phai Security (only on the Phai Kernel images)")))?;
+    out.text(" · ")?;
+     } 
+    phs_put!(out, (req.tr("เบราว์เซอร์ไผ่ สำนักงานไผ่ สตูดิโอไผ่ สตูดิโอฐานข้อมูลไผ่ รีโมทไผ่ ฐานข้อมูลไผ่ และภาษาไผ่ จะมีในรุ่นต่อๆ ไป", "Phai Browser, Phai Office, Phai Studio, Phai DB Studio, Phai Desk, Phai SQL and PHS: in later releases")))?;
+    out.text("</dd>\n            <dt>")?;
     phs_put!(out, (req.tr("แรม", "Memory")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ใช้ลื่นที่ 2 GB", "Smooth on 2 GB")))?;
-    out.text("</dd><dt>")?;
+     if d.phai { 
+    phs_put!(out, (req.tr("4 GB ขึ้นไป แนะนำ 8 GB", "4 GB or more, 8 GB advised")))?;
+     } else { 
+    phs_put!(out, (req.tr("2 GB ขึ้นไป แนะนำ 4 GB", "2 GB or more, 4 GB advised")))?;
+     } 
+    out.text("</dd>\n            <dt>")?;
     phs_put!(out, (req.tr("ดิสก์", "Disk")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ลงครบได้ใน SSD 32 GB", "Fits whole on a 32 GB SSD")))?;
-    out.text("</dd><dt>")?;
-    phs_put!(out, (req.tr("เครือข่าย", "Network")))?;
+     if d.phai { 
+    phs_put!(out, (req.tr("20 GB ขึ้นไป ตั้งเป็น AHCI ไม่ใช่ RAID", "20 GB or more, set to AHCI, not RAID")))?;
+     } else { 
+    phs_put!(out, (req.tr("20 GB ขึ้นไป", "20 GB or more")))?;
+     } 
+    out.text("</dd>\n            <dt>")?;
+    phs_put!(out, (req.tr("ลองแล้ว", "Tried")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("Wi-Fi และสาย LAN", "Wi-Fi and LAN")))?;
-    out.text("</dd><dt>")?;
-    phs_put!(out, (req.tr("ตอนนี้", "Now")))?;
-    out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง (โน้ตบุ๊ก Dell) และบนเครื่องจำลอง", "Installed and started on one real machine (a Dell laptop) and on virtual ones")))?;
-    out.text("</dd></dl></div></article>\n    </div>\n    <div class=\"isos one svc\">\n      <article class=\"iso\" id=\"phai-usb\"><img src=\"")?;
+     match d.tried { alpha::Tried::Real => { 
+    phs_put!(out, (req.tr("แผ่นนี้ติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง (โน้ตบุ๊ก Dell Vostro 14-5459)", "This image was installed and started on one real machine (a Dell Vostro 14-5459 laptop).")))?;
+     } alpha::Tried::Virtual => { 
+    phs_put!(out, (req.tr("แผ่นนี้ติดตั้งและเปิดในเครื่องจำลองแล้ว ยังไม่เคยลงเครื่องจริง", "This image was installed and started in a virtual machine, never on a real one.")))?;
+     } alpha::Tried::No => { 
+    phs_put!(out, (req.tr("แผ่นนี้ยังไม่มีผลลอง", "No result for this image yet.")))?;
+     } } 
+    out.text("\n            ")?;
+     match d.n { 1 => { 
+    phs_put!(out, (req.tr("รุ่นก่อนหน้า (1.0.1) ใช้ได้บนโน้ตบุ๊ก Dell เครื่องเดียว", "The release before (1.0.1) ran on one Dell laptop.")))?;
+     } 2 => { 
+    phs_put!(out, (req.tr("แผ่น 1.5.3 ใช้ได้บนโน้ตบุ๊ก Dell เครื่องเดียว", "The 1.5.3 image ran on one Dell laptop.")))?;
+     } 3 => { 
+    phs_put!(out, (req.tr("รุ่นก่อนหน้า (1.0) ใช้ได้บนโน้ตบุ๊ก Dell เครื่องเดียว", "The release before (1.0) ran on one Dell laptop.")))?;
+     } _ => { 
+    phs_put!(out, (req.tr("แผ่น 1.5.6 ที่ไผ่ทำใช้เอง ลงพีซี Gigabyte B760M แล้วหนึ่งเครื่อง", "Phai's own 1.5.6 image was installed on one Gigabyte B760M PC.")))?;
+     } } 
+    out.text("</dd>\n          </dl>\n        </div>\n      </article>\n")?;
+     } 
+    out.text("    </div>\n    <p class=\"note\">")?;
+    phs_put!(out, (req.tr("แผ่น 2 และ 4: ระบบปฏิบัติการไผ่เป็นโอเพนซอร์ส แต่เคอร์เนลไผ่ ตัวติดตั้ง และตัวอ่านแท่ง USB ของสองแผ่นนี้ปิดซอร์ส ใช้ได้ฟรี และส่งต่อแผ่นที่ไผ่ปล่อยได้ถ้าไม่แก้ไข", "Images 2 and 4: Phai OS is open source, but Phai Kernel, its installer and its reader for USB sticks are closed source. They are free to use, and the images Phai released may be passed on unchanged.")))?;
+    out.text("</p>\n    <p class=\"note\">")?;
+    phs_put!(out, (req.tr("ไดรเวอร์บางตัวของเคอร์เนลไผ่ต่อยอดจากโค้ดของ FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขาอนุญาตให้นำมาใช้ได้ เราเขียนใหม่เป็นภาษา Rust และแนบประกาศลิขสิทธิ์ของผู้เขียนเดิมไว้บนแผ่น ขอบคุณทั้งสองโครงการครับ สองโครงการนี้ไม่ได้ร่วมทำหรือรับรอง Phai OS", "Some of Phai Kernel's drivers build on code from FreeBSD and OpenBSD, whose licences allow it. We rewrote it in Rust, and the original authors' copyright notices are on the disc. Our thanks to both projects. Neither took part in Phai OS or endorses it.")))?;
+    out.text("</p>\n    <div class=\"isos one svc\">\n      <article class=\"iso\" id=\"phai-usb\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/family/phai-usb.png") ))?;
     out.text("\" width=\"48\" height=\"48\" alt=\"\"><h2>")?;
     phs_put!(out, (req.tr("ทำ USB ไผ่ · Phai USB", "Phai USB")))?;
     out.text("</h2><p>")?;
-    phs_put!(out, (req.tr("โปรแกรมทำ USB ติดตั้งบน Windows โหลดแผ่น .iso ข้างบนไว้ก่อน เปิดโปรแกรมนี้ เสียบ USB แล้วกด ทำ USB ปุ่มเดียว ไม่มีโหมดให้เลือกผิด", "Makes the install USB stick on Windows. Download an .iso above first, open this, plug in a stick and press Make USB: one button, no mode to get wrong.")))?;
-    out.text("</p><p class=\"ver\">")?;
+    phs_put!(out, (req.tr("โปรแกรมทำ USB ติดตั้งบน Windows โหลดแผ่น .iso ข้างบนไว้ก่อน เปิดโปรแกรมนี้ เสียบ USB แล้วกด ทำ USB ปุ่มเดียว", "Makes the install USB stick on Windows. Download an .iso above first, open this, plug in a stick and press Make USB: one button.")))?;
+    out.text("</p>\n        ")?;
+     if alpha::USB_TAKES_PHAI_KERNEL { 
+    out.text("<p>")?;
+    phs_put!(out, (req.tr("ใช้ได้กับทั้งสี่แผ่น", "It takes all four images.")))?;
+    out.text("</p>")?;
+     } else { 
+    out.text("<p class=\"not-yet\"><b>")?;
+    phs_put!(out, (req.tr("แผ่น Phai Kernel ยังเขียนด้วยโปรแกรมนี้ไม่ได้", "It cannot write the Phai Kernel images yet")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่น 2 และ 4 ตอนนี้เขียนได้จาก Linux ด้วยคำสั่ง dd", "Images 2 and 4 are written from Linux for now, with dd.")))?;
+    out.text("</p>")?;
+     } 
+    out.text("\n        <p class=\"ver\">")?;
     phs_put!(out, (req.tr("รุ่น", "Release")))?;
-    out.text(" <b>Phai USB 1.0.1</b></p><dl><dt>")?;
+    out.text(" <b>Phai USB ")?;
+    phs_put!(out, ( alpha::USB_VERSION ))?;
+    out.text("</b></p><dl><dt>")?;
     phs_put!(out, (req.tr("เครื่อง", "Machine")))?;
     out.text("</dt><dd>Windows · x86-64</dd></dl><a rel=\"noopener\" target=\"_blank\" class=\"cta get\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-usb.exe\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    phs_put_url!(out, ( alpha::USB_URL ))?;
+    out.text("\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#install\"/></svg>")?;
     phs_put!(out, (req.tr("ดาวน์โหลด 7.6 MB", "Download 7.6 MB")))?;
     out.text("</a><a rel=\"noopener\" target=\"_blank\" class=\"file\" href=\"")?;
-    phs_put_url!(out, ( releases ))?;
-    out.text("/phai-usb.exe\">")?;
-    phs_put!(out, ( releases ))?;
-    out.text("/phai-usb.exe</a><p class=\"sum\">SHA-256<code>7e509b00d642f7f65f9157e8af6e20e4fb2c067048290debecb3c26156cfa7fd</code></p><p>")?;
+    phs_put_url!(out, ( alpha::USB_URL ))?;
+    out.text("\">")?;
+    phs_put!(out, ( alpha::USB_URL ))?;
+    out.text("</a><p class=\"sum\">SHA-256<code>")?;
+    phs_put!(out, ( alpha::USB_SHA ))?;
+    out.text("</code></p><p>")?;
     phs_put!(out, (req.tr("Windows จะเตือนว่าไม่รู้จักผู้เผยแพร่ เพราะโปรแกรมยังไม่มีใบรับรองลายเซ็นโค้ด โหลดจากลิงก์นี้เท่านั้น", "Windows will say it does not know the publisher: the program has no code-signing certificate yet. Download it from this link only.")))?;
     out.text("</p><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("ไฟล์เดียว ไม่ต้องติดตั้ง หาแผ่น .iso ของไผ่ในโฟลเดอร์ดาวน์โหลดและบนเดสก์ท็อปให้เอง", "One file, nothing to install. It finds Phai's .iso in Downloads and on the desktop by itself.")))?;
@@ -252,9 +432,35 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("ตอนนี้", "Now")))?;
     out.text("</dt><dd>")?;
     phs_put!(out, (req.tr("ลองเขียน USB จริงบน Windows 11 แล้วหนึ่งอัน ยังไม่ได้ลองบน Windows 10 ส่วน Linux ใช้คำสั่งในหน้าวิธีติดตั้ง", "Has written one real stick on Windows 11; not yet tried on Windows 10. On Linux, use the command on the install page.")))?;
-    out.text("</dd></dl></div></article>\n    </div>\n    <p class=\"note\">")?;
-    phs_put!(out, (req.tr("รุ่นนี้เป็นรุ่นทดลอง (Preview) ให้ลองดู ยังไม่ใช่สำหรับงานจริง ตัวติดตั้งล้างดิสก์ที่เลือกทั้งลูก สำรองข้อมูลก่อนเสมอ ไฟล์เก็บอยู่บน GitHub โหลดเสร็จแล้วตรวจ SHA-256 ให้ตรงกับบนการ์ด", "This is a Preview, to try and not for real work yet. The installer wipes the whole disk you choose: back up first. The files are kept on GitHub; when one is down, check its SHA-256 against the card.")))?;
-    out.text("</p>\n    <h2 class=\"list-h\" id=\"programs\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    out.text("</dd></dl></div></article>\n    </div>\n    <div class=\"need\" id=\"stick\">\n      <h2><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
+    out.text("#install\"/></svg>")?;
+    phs_put!(out, (req.tr("โหลดแล้วทำอะไรต่อ", "After downloading")))?;
+    out.text("</h2>\n      <ul>\n        <li><b>")?;
+    phs_put!(out, (req.tr("ตรวจไฟล์", "Check the file")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("เทียบ SHA-256 กับบนการ์ดให้ตรงทุกตัว ใน PowerShell:", "compare its SHA-256 with the card, every letter. In PowerShell:")))?;
+    out.text(" <code>Get-FileHash NAME.iso</code></li>\n        <li><b>")?;
+    phs_put!(out, (req.tr("เขียนลง USB", "Write the stick")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("บน Windows ใช้ Phai USB บน Linux ใช้คำสั่ง dd ลากไฟล์ไปวางในแท่งเฉยๆ เปิดเครื่องไม่ขึ้น", "Phai USB on Windows, dd on Linux. Dragging the file onto the stick does not work.")))?;
+    out.text("</li>\n        <li><b>")?;
+    phs_put!(out, (req.tr("ลองก่อน", "Try it first")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("เปิดเครื่องจากแท่งแล้วกด ลองใช้ก่อน ดิสก์จะไม่ถูกแตะ", "start from the stick and press Try it first: no disk is touched")))?;
+    out.text(" <a class=\"more\" href=\"/kernel\">")?;
+    phs_put!(out, (req.tr("ไล่ดูอุปกรณ์อย่างไร", "What to check")))?;
+    out.text(" ›</a></li>\n      </ul>\n      <p>")?;
+    phs_put!(out, (req.tr("SHA-256 บอกว่าไฟล์มาครบไม่เพี้ยน แผ่นยังไม่ได้ลงลายเซ็นด้วยกุญแจออกรุ่นของไผ่ ไฟล์เก็บอยู่บน GitHub", "The SHA-256 shows the file arrived whole. The images are not yet signed with Phai's release key. The files are kept on GitHub.")))?;
+    out.text("</p>\n      <div class=\"links left\"><a class=\"more\" href=\"/install\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
+    out.text("#help\"/></svg>")?;
+    phs_put!(out, (req.tr("วิธีติดตั้ง ทีละขั้น", "How to install, step by step")))?;
+    out.text(" ›</a><a rel=\"noopener\" target=\"_blank\" class=\"more\" href=\"https://github.com/kirati-ai/phai-os/releases/tag/v1.0.1-preview\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
+    out.text("#install\"/></svg>")?;
+    phs_put!(out, (req.tr("รุ่นก่อนหน้า 1.0.1", "The release before, 1.0.1")))?;
+    out.text(" ›</a></div>\n    </div>\n    <h2 class=\"list-h\" id=\"programs\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#grid\"/></svg><span>")?;
     phs_put!(out, (req.tr("โปรแกรมของไผ่", "Phai's programs,")))?;
@@ -272,9 +478,9 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</main>\n<footer class=\"gfoot\">\n  <div class=\"fwrap\">\n    <p class=\"notes-h\">")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Notes")))?;
     out.text("</p>\n    <ol class=\"notes\">\n      <li id=\"n1\">")?;
-    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว ทั้งสองรุ่นติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; both editions have been installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
+    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว เดสก์ท็อปและเซิร์ฟเวอร์รุ่นก่อนหน้าติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; earlier releases of both editions were installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
     out.text("</li>\n      <li id=\"n2\">")?;
-    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel, Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
+    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel (แผ่น Phai Kernel ใช้เคอร์เนลของไผ่แทน) โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel (Phai Kernel in its place on two of them), Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
     out.text("</li>\n      <li id=\"n3\">")?;
     phs_put!(out, (req.tr("หน่วยความจำที่เซิร์ฟเวอร์ใช้ตอนว่าง วัดบนเครื่องเสมือน 2 GB", "Memory the server uses when idle, measured on a 2 GB virtual machine.")))?;
     out.text("</li>\n      <li id=\"n4\">")?;

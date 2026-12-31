@@ -14,7 +14,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</title>\n<meta name=\"description\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<link rel=\"icon\" href=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
+    phs_put_url!(out, ( BUILD.asset("/mark.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ))?;
     out.text("\" as=\"font\" type=\"font/ttf\" crossorigin>\n<script src=\"")?;
@@ -43,7 +43,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
-    out.text("\" alt=\"\" width=\"28\" height=\"28\"><span>")?;
+    out.text("\" alt=\"\" width=\"36\" height=\"36\"><span>")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่", "Phai OS")))?;
     out.text("</span></a>\n    <nav class=\"pills\" aria-label=\"")?;
     phs_put!(out, (req.tr("ในหน้านี้", "On this page")))?;
@@ -152,7 +152,11 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, ( BUILD.asset("/shots/grove-bloom.webp") ))?;
     out.text("\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/shots/grove-grove-still.webp") ))?;
-    out.text("\" width=\"1920\" height=\"1080\" alt=\"\"></div>\n  <div class=\"wrap center\">\n    <h1 class=\"eyebrow\">ระบบปฏิบัติการไผ่ · Phai OS 1.0 Preview</h1>\n    <h2 class=\"display\">")?;
+    out.text("\" width=\"1920\" height=\"1080\" alt=\"\"></div>\n  <div class=\"wrap center\">\n    <img class=\"hero-mark\" src=\"")?;
+    phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
+    out.text("\" width=\"116\" height=\"116\" alt=\"\">\n    <h1 class=\"eyebrow\">ระบบปฏิบัติการไผ่ · Phai OS Alpha ")?;
+    phs_put!(out, ( alpha::VERSION ))?;
+    out.text("</h1>\n    <h2 class=\"display\">")?;
     if req.lang() == "th" {
     out.text("ระบบปฏิบัติการ<span class=\"nb\">ของเราเอง</span>")?;
     } else if req.lang() == "en" {
@@ -211,7 +215,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" width=\"800\" height=\"600\" alt=\"\" loading=\"lazy\"><figcaption><b>")?;
     phs_put!(out, (req.tr("ติดตั้งลงเครื่อง", "Installing")))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("เลือกดิสก์ กดเดียว ไม่ต้องตอบคำถามยาว", "pick a disk, one press, no long questions")))?;
+    phs_put!(out, (req.tr("ภาษา เครือข่าย ผู้ใช้ ดิสก์ สี่ส่วนจบ ภาพจากรุ่นก่อนหน้า", "language, network, person, disk: four parts. Pictured: the release before")))?;
     out.text("</figcaption></figure>\n    </div>\n    <div class=\"dots\" role=\"group\" aria-label=\"")?;
     phs_put!(out, (req.tr("ภาพที่", "Slide")))?;
     out.text("\"></div>\n    <button class=\"playpause small\" type=\"button\" data-pause=\"")?;
@@ -426,9 +430,17 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("ตอนเปิดเครื่อง ตัวติดตั้ง ตัวคุมระบบ งานที่ตั้งเวลาไว้ สำรองข้อมูล และหน้าบูตที่บอกเป็นภาษาไทยว่ากำลังทำอะไร", "starting up, the installer, what runs the system, jobs on a timer, backups, and a start-up screen that says in Thai what it is doing")))?;
     out.text("</span></details>\n      <div class=\"layer kernel\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
-    out.text("#memory\"/></svg><b>Linux kernel</b><i>")?;
-    phs_put!(out, (req.tr("ชั้นเดียวที่ไผ่ไม่ได้เขียนเอง", "the one layer Phai did not write")))?;
-    out.text("</i></div>\n    </div>\n  </div>\n</section>\n\n<section id=\"server\" class=\"chapter dark2\">\n  <div class=\"wrap\">\n    <p class=\"kicker reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    out.text("#memory\"/></svg><b>")?;
+    phs_put!(out, (req.tr("เคอร์เนล", "The kernel")))?;
+    out.text("</b><i>")?;
+    phs_put!(out, (req.tr("เลือกได้: Linux หรือเคอร์เนลไผ่ (ปิดซอร์ส ใช้ฟรี)", "your choice: Linux, or Phai Kernel (closed source, free)")))?;
+    out.text("</i></div>\n    </div>\n    <p class=\"stack-note under reveal-me\">")?;
+    phs_put!(out, (req.tr("ไดรเวอร์บางตัวของเคอร์เนลไผ่ต่อยอดจากโค้ดของ FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขาอนุญาตให้นำมาใช้ได้", "Some of Phai Kernel's drivers build on code from FreeBSD and OpenBSD, whose licences allow it.")))?;
+    out.text(" ")?;
+    phs_put!(out, (req.tr("แผ่น Phai Kernel มีหนามไผ่ · Phai Security มาด้วย ปิดอยู่จนกว่าจะเปิดเอง ลองในเครื่องจำลองเท่านั้น", "The Phai Kernel images also bring Phai Security, off until you turn it on, tried in a virtual machine only.")))?;
+    out.text(" <a class=\"more\" href=\"/kernel\">")?;
+    phs_put!(out, (req.tr("ลองเคอร์เนลไผ่ก่อนติดตั้ง", "Try Phai Kernel before installing")))?;
+    out.text(" ›</a></p>\n  </div>\n</section>\n\n<section id=\"server\" class=\"chapter dark2\">\n  <div class=\"wrap\">\n    <p class=\"kicker reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#network\"/></svg>")?;
     phs_put!(out, (req.tr("เซิร์ฟเวอร์ไผ่", "Phai Server")))?;
@@ -515,7 +527,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" width=\"960\" height=\"582\" alt=\"\" loading=\"lazy\"></div><p><b>")?;
     phs_put!(out, (req.tr("ติดตั้งจริง เร่งให้ดู", "A real install, sped up.")))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("เลือกภาษา เลือกดิสก์ ใส่ชื่อผู้ใช้และชื่อเครื่อง แล้วกดติดตั้ง ในเครื่องทดลองของเราใช้ราว 3 นาที", "Choose the language and the disk, give your name and the machine's, press Install: about 3 minutes on our test machine.")))?;
+    phs_put!(out, (req.tr("ภาพจากรุ่น 1.0 ในเครื่องทดลองของเราใช้ราว 3 นาที รุ่นนี้มีหน้ารหัสจากมือถือเพิ่ม ดูทีละขั้นที่หน้าวิธีติดตั้ง", "Recorded with release 1.0, about 3 minutes on our test machine. This one adds a code from your phone; the install page shows each step.")))?;
     out.text("</p></article>\n    <article class=\"card\"><div class=\"media\"><img data-clip=\"")?;
     phs_put!(out, ( BUILD.asset("/clips/desktop-window.webp") ))?;
     out.text("\" src=\"")?;
@@ -563,7 +575,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" width=\"800\" height=\"600\" alt=\"\" loading=\"lazy\"></div><p><b>")?;
     phs_put!(out, (req.tr("ติดตั้งลงเครื่อง", "Install it.")))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("เลือกดิสก์แล้วกดถัดไป หรือกดลองใช้ก่อนโดยยังไม่ติดตั้ง", "Pick a disk and press Next, or press Try it first without installing.")))?;
+    phs_put!(out, (req.tr("กดลองใช้ก่อนโดยยังไม่ติดตั้งก็ได้ ดิสก์จะไม่ถูกแตะ ภาพจากรุ่นก่อนหน้า", "Or press Try it first: the disk is not touched. Pictured: the release before.")))?;
     out.text("</p></article>\n  </div>\n</section>\n\n<section id=\"lab\" class=\"chapter white\">\n  <div class=\"wrap\">\n    <p class=\"kicker reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#play\"/></svg>")?;
@@ -613,7 +625,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</p>\n              <p class=\"meta\" id=\"qr-meta\"></p>\n            </div>\n            <div id=\"qr-out\" class=\"qr\"></div>\n          </div>\n        </div>\n        <div class=\"pane\" data-pane=\"sign\" hidden>\n          <label class=\"field\"><span>")?;
     phs_put!(out, (req.tr("ข้อความที่จะลงลายเซ็น", "Text to sign")))?;
     out.text("</span><textarea id=\"sign-in\" rows=\"2\" maxlength=\"600\">")?;
-    phs_put!(out, (req.tr("อัปเดตรุ่น 1.0.1 ของ Phai Server", "Phai Server update 1.0.1")))?;
+    phs_put!(out, (req.tr("อัปเดตรุ่น 1.5.6 ของ Phai Server", "Phai Server update 1.5.6")))?;
     out.text("</textarea></label>\n          <dl class=\"kv\">\n            <div><dt>SHA-256</dt><dd id=\"sign-hash\"></dd></div>\n            <div><dt>")?;
     phs_put!(out, (req.tr("ลายเซ็น Ed25519", "Ed25519 signature")))?;
     out.text("</dt><dd id=\"sign-sig\"></dd></div>\n          </dl>\n          <label class=\"field\"><span>")?;
@@ -722,6 +734,8 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("หน้าหลังบ้านขอรหัสผ่านกับรหัสจากแอปในมือถือ", "The admin pages ask for a password and a code from a phone.")))?;
     out.text("</p><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("ใส่รหัสผ่านถูกแล้ว ยังต้องใส่รหัส 6 หลักจากแอปยืนยันตัวตนในมือถือ ใช้ได้ทั้งแอปของ Google และ Microsoft", "After the right password, the 6-digit code from the phone's authenticator app; Google's and Microsoft's apps both work.")))?;
+    out.text("</li><li>")?;
+    phs_put!(out, (req.tr("ตั้งตั้งแต่ตอนติดตั้ง หน้าเครื่องของเซิร์ฟเวอร์ก็ถามรหัสนี้ และมีรหัสกู้คืน 10 ชุดบนกระดาษไว้ใช้ตอนมือถือหาย", "Set up while installing; the server's own screen asks for it too, and ten recovery codes on paper are there for a lost phone.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("ตั้งครั้งแรกด้วยการสแกน QR มือถือไม่ต้องต่อเน็ต", "Set up once by scanning a QR code; the phone needs no internet.")))?;
     out.text("</li><li>")?;
@@ -937,7 +951,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\" alt=\"\" width=\"40\" height=\"40\"><p><b>")?;
     phs_put!(out, (req.tr("ฐานข้อมูลไผ่", "Phai SQL.")))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("ฐานข้อมูลของตระกูลไผ่ จะมีในรุ่นต่อๆ ไป (Alpha)", "the family's database, coming in a later release (Alpha).")))?;
+    phs_put!(out, (req.tr("ฐานข้อมูลของตระกูลไผ่ จะมีในรุ่นต่อๆ ไป", "the family's database, coming in a later release.")))?;
     out.text("</p><div class=\"svc-more\" hidden><ul><li>")?;
     phs_put!(out, (req.tr("ฐานข้อมูลของตระกูลไผ่ เก็บเป็นไฟล์แบบ SQLite เข้ารหัสทั้งไฟล์ได้", "The family's database, kept in SQLite files that can be encrypted whole.")))?;
     out.text("</li><li>")?;
@@ -957,7 +971,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</dd><dt>")?;
     phs_put!(out, (req.tr("ตอนนี้", "Now")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ลองแล้วบนเครื่องจำลอง รุ่น Preview ยังไม่มี จะมีในรุ่นต่อๆ ไป (Alpha)", "Tried on virtual machines; not in the Preview, coming in a later release (Alpha).")))?;
+    phs_put!(out, (req.tr("ลองแล้วบนเครื่องจำลอง ยังไม่อยู่ในแผ่น Alpha 1.5.6 จะมีในรุ่นต่อๆ ไป", "Tried on virtual machines; not on the Alpha 1.5.6 images, coming in a later release.")))?;
     out.text("</dd></dl></div></div>\n      <div class=\"reveal-me\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/print-logo.svg") ))?;
     out.text("\" alt=\"\" width=\"40\" height=\"40\"><p><b>")?;
@@ -1119,7 +1133,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</b><span>x86-64 · BIOS ")?;
     phs_put!(out, (req.tr("และ", "and")))?;
     out.text(" UEFI</span><div class=\"svc-more\" hidden><ul><li>")?;
-    phs_put!(out, (req.tr("พีซีและโน้ตบุ๊ก 64 บิตทั่วไป ทั้งเครื่องที่เปิดแบบ BIOS เดิมและ UEFI", "Ordinary 64-bit PCs and laptops, starting by the old BIOS or by UEFI.")))?;
+    phs_put!(out, (req.tr("พีซีและโน้ตบุ๊ก 64 บิตทั่วไป แผ่น Linux Kernel เปิดได้ทั้ง BIOS เดิมและ UEFI แผ่น Phai Kernel เปิดได้เฉพาะ UEFI", "Ordinary 64-bit PCs and laptops. The Linux Kernel images start by old BIOS or UEFI, the Phai Kernel ones by UEFI only.")))?;
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("ติดตั้งจาก USB หรือเปิดในเครื่องเสมือน", "Installed from a USB stick, or opened in a virtual machine.")))?;
     out.text("</li><li>")?;
@@ -1155,7 +1169,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("หลังเข้าระบบ เดสก์ท็อปทั้งเครื่องใช้แรม 195 MiB บนโน้ตบุ๊กจริงแรม 8 GB และ 125 MiB บนเครื่องจำลองแรม 1.5 GB", "After logging in the whole Desktop used 195 MiB on a real laptop with 8 GB, 125 MiB on a virtual machine with 1.5 GB.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("เซิร์ฟเวอร์บูตได้ที่แรม 1 GB เดสก์ท็อปใช้ลื่นที่ 2 GB", "The Server boots on 1 GB; the Desktop is smooth on 2 GB.")))?;
+    phs_put!(out, (req.tr("Alpha 1.5.6: แผ่น Linux Kernel ใช้แรม 2 GB ขึ้นไป แผ่น Phai Kernel 4 GB ขึ้นไป", "Alpha 1.5.6: 2 GB or more for the Linux Kernel images, 4 GB or more for the Phai Kernel ones.")))?;
     out.text("</li></ul><dl><dt>")?;
     phs_put!(out, (req.tr("วัดที่", "Measured on")))?;
     out.text("</dt><dd>")?;
@@ -1163,7 +1177,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</dd></dl></div></li>\n      </ul>\n      <a class=\"cta\" href=\"/download\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#install\"/></svg>")?;
-    phs_put!(out, (req.tr("ดาวน์โหลดรุ่นทดลอง", "Download the Preview")))?;
+    phs_put!(out, (req.tr("ดาวน์โหลดรุ่น Alpha", "Download the Alpha")))?;
     out.text("</a>\n      <a rel=\"noopener\" target=\"_blank\" class=\"cta\" href=\"https://github.com/kirati-ai/phai-os\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#share\"/></svg>")?;
@@ -1180,9 +1194,9 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</main>\n<footer class=\"gfoot\">\n  <div class=\"fwrap\">\n    <p class=\"notes-h\">")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Notes")))?;
     out.text("</p>\n    <ol class=\"notes\">\n      <li id=\"n1\">")?;
-    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว ทั้งสองรุ่นติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; both editions have been installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
+    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว เดสก์ท็อปและเซิร์ฟเวอร์รุ่นก่อนหน้าติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; earlier releases of both editions were installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
     out.text("</li>\n      <li id=\"n2\">")?;
-    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel, Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
+    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel (แผ่น Phai Kernel ใช้เคอร์เนลของไผ่แทน) โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel (Phai Kernel in its place on two of them), Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
     out.text("</li>\n      <li id=\"n3\">")?;
     phs_put!(out, (req.tr("หน่วยความจำที่เซิร์ฟเวอร์ใช้ตอนว่าง วัดบนเครื่องเสมือน 2 GB", "Memory the server uses when idle, measured on a 2 GB virtual machine.")))?;
     out.text("</li>\n      <li id=\"n4\">")?;

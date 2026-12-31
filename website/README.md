@@ -22,6 +22,9 @@ here, commit, then copy it out.
   `python tools/clip-encode.py FRAMES NAME`; a page names one `<img data-clip="/clips/NAME.webp" src="/clips/NAME-still.webp">`
   and v2.js plays it when it comes near, never for a visitor who asked for less motion. Recorded in the grove look: the
   same clip in every look. Record them again when the screens they show change.
+- What /download says of Alpha 1.5.6 is in one place: `src/alpha.rs` (the version, the address, Phai USB) and `src/discs.txt` (the four discs' sizes and
+  SHA-256, written by `sh tools/fill-discs.sh FOLDER...` from the real files, never by hand). A disc with no SHA-256 there gets no button but
+  ยังทำอยู่ ไม่เสร็จ. The installer's pictures, `public/shots/setup-*.webp`, are drawn by phai-display's `preview` example with made-up names.
 - **A link that leaves the site opens in a new tab, always:** `<a rel="noopener" target="_blank" href="https://...">`, downloads from GitHub too; a link inside the site never does.
 - Putting the site on the server (`sh tools/deploy.sh`) is the owner's word, every time.
 - `countdown/` is the page before the opening: `sh tools/deploy.sh --countdown` puts it up (the open version stays kept, `--reopen`

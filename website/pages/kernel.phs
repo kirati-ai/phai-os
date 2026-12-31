@@ -1,0 +1,59 @@
+<?phs layout "v2" ?>
+<?phs let title = req.tr("เคอร์เนลไผ่ · Phai Kernel ลองก่อน แล้วค่อยติดตั้ง", "Phai Kernel · Try it first, then install"); ?>
+<?phs let home = "/"; ?>
+<?# the owner, 2026-12-31: "ให้ทดลองรันดูก่อนนะ ว่าจะเห็นอุปกรณ์ครบไหมก่อนติดตั้ง". What a person sees here was looked at on a Phai Kernel image that day; what works on which device is phai-kernel's docs/alpha-1.5.6/hardware.md ?>
+<section class="chapter page">
+  <div class="wrap">
+    <p class="kicker"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#memory"/></svg><?t "เคอร์เนลไผ่" | "Phai Kernel" ?></p>
+    <h1 class="headline"><?t "ลองก่อน แล้วค่อยติดตั้ง" | "Try it first, then install" ?></h1>
+    <p class="lede"><?t "เคอร์เนลไผ่เป็นส่วนที่คุยกับอุปกรณ์ในเครื่อง ไผ่เขียนเองด้วยภาษา Rust ยังใหม่มาก จึงรู้จักอุปกรณ์ไม่ครบทุกยี่ห้อ เปิดจากแท่ง USB ดูก่อนว่าเครื่องคุณใช้ได้ครบไหม ดิสก์จะไม่ถูกแตะ" | "Phai Kernel is the part that talks to your hardware. Phai wrote it, in Rust. It is very new and does not know every device yet. Start it from a USB stick and see whether everything in your computer works. No disk is touched." ?></p>
+
+    <h2 class="part"><span>1</span><?t "เปิดลอง ไม่ต้องติดตั้ง" | "Start it, without installing" ?></h2>
+    <ol class="guide svc">
+      <li><span class="n">1</span><div class="txt"><b><?t "ทำแท่ง USB" | "Make the USB stick" ?></b><p><?t "โหลดแผ่น Phai Kernel แล้วเขียนลงแท่งด้วยโปรแกรม Phai USB ข้อมูลเดิมในแท่งจะหายหมด (กู้คืนไม่ได้)" | "Download a Phai Kernel image and write it to a stick with Phai USB. Everything on the stick is lost and cannot be recovered." ?> <a class="more" href="/install"><?t "ดูวิธีทำ" | "See how" ?> ›</a></p></div><div class="svc-more" hidden><ul><li><?t "แท่ง 4 GB ขึ้นไป แล้วเทียบเลข SHA-256 ของไฟล์กับหน้าดาวน์โหลดก่อนเขียน" | "A stick of 4 GB or more. Check the file's SHA-256 against the download page before writing it." ?></li><li><?t "แผ่น Phai Kernel จดบันทึกลงแท่งที่ EFI/PHAI/log.txt ว่าเจออุปกรณ์อะไรบ้าง ไผ่ไม่ได้ส่งไฟล์นี้ไปไหน เปิดอ่านก่อนส่งให้ใคร" | "A Phai Kernel image writes what devices it found on the stick, in EFI/PHAI/log.txt. Phai sends it nowhere; read it before giving it to anyone." ?></li></ul></div></li>
+      <li><span class="n">2</span><div class="txt"><b><?t "เปิดเครื่องจากแท่ง" | "Start from the stick" ?></b><p><?t "ปิด Secure Boot ก่อน แล้วเลือกเปิดจากแท่ง USB" | "Turn Secure Boot off, then choose to start from the USB stick." ?></p></div><div class="svc-more" hidden><ul><li><?t "ปุ่มเลือกแท่ง USB ต่างกันตามยี่ห้อ ส่วนใหญ่เป็น F12, F11, F9 หรือ Esc ตอนเห็นโลโก้" | "The key that lets you choose the stick differs by maker: mostly F12, F11, F9 or Esc while the logo shows." ?></li><li><?t "ถ้าเข้า Windows ที่เข้ารหัสดิสก์ไว้ (BitLocker) เก็บรหัสกู้คืนไว้ก่อนปิด Secure Boot" | "If Windows on this computer encrypts its disk (BitLocker), keep its recovery key at hand before turning Secure Boot off." ?></li></ul></div></li>
+      <li><span class="n">3</span><div class="txt"><b><?t "กด “ลองใช้ก่อน”" | "Press “Try it first”" ?></b><p><?t "ปุ่มอยู่มุมซ้ายล่างของหน้าแรก กดแล้วเข้าหน้าจอหลักได้เลย" | "The button is at the bottom left of the first page. It opens the desktop straight away." ?></p></div><div class="svc-more" hidden><ul><li><?t "ทำงานจากแท่งทั้งหมด ไม่เขียนลงดิสก์ในเครื่อง ปิดเครื่องแล้วสิ่งที่ตั้งไว้หายไป" | "It runs from the stick alone and writes nothing to the computer's disk. What you set is gone when it is turned off." ?></li><li><?t "แผ่นเดสก์ท็อปและแผ่นเซิร์ฟเวอร์มีปุ่มนี้ทั้งคู่" | "Both the Desktop and the Server image have this button." ?></li></ul></div></li>
+    </ol>
+
+    <h2 class="part"><span>2</span><?t "ไล่ดูทีละอย่าง" | "Check each device" ?></h2>
+    <ol class="guide svc">
+      <li><span class="n"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#window"/></svg></span><div class="txt"><b><?t "จอ" | "Screen" ?></b><p><?t "ภาพเต็มจอและตัวหนังสือชัด ดูขนาดได้ที่ ตั้งค่าไผ่ › ระบบ › จอ" | "The picture fills the screen and text is sharp. The size is in Settings › System › Display." ?></p></div><div class="svc-more" hidden><ul><li><?t "ถ้าภาพยืดหรือเบลอ ลองเลือกขนาดอื่นในหน้าเดียวกัน" | "If the picture is stretched or blurred, try another size on the same page." ?></li><li><?t "จอที่สองยังใช้ไม่ได้ ให้ลองทีละจอ" | "A second screen does not work yet: try one at a time." ?></li></ul></div></li>
+      <li><span class="n"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#lang-th"/></svg></span><div class="txt"><b><?t "แป้นพิมพ์ เมาส์ และทัชแพด" | "Keyboard, mouse and touchpad" ?></b><p><?t "พิมพ์ได้ทั้งไทยและอังกฤษ คลิกได้ ทัชแพดเลื่อนด้วยสองนิ้วได้" | "Type in Thai and English, click, and scroll with two fingers on the touchpad." ?></p></div><div class="svc-more" hidden><ul><li><?t "กดปุ่มตัวหนอน (~) เพื่อสลับไทยกับอังกฤษ ลองพิมพ์ในช่องค้นหาของตั้งค่าไผ่" | "Press the key left of 1 to switch between Thai and English. Try typing in the search box of Settings." ?></li><li><?t "ทัชแพด Synaptics เลื่อนสองนิ้วได้ ยี่ห้อ ALPS และ Elan ตอนนี้ใช้ได้แบบเมาส์ธรรมดา" | "A Synaptics touchpad scrolls with two fingers. ALPS and Elan work as a plain mouse for now." ?></li></ul></div></li>
+      <li><span class="n"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#network"/></svg></span><div class="txt"><b><?t "อินเทอร์เน็ต" | "Network" ?></b><p><?t "เสียบสาย LAN หรือดูว่าเห็นชื่อ Wi-Fi ที่บ้านไหม ที่ ตั้งค่าไผ่ › เครือข่ายและอินเทอร์เน็ต" | "Plug in a cable, or see whether your Wi-Fi is listed in Settings › Network & internet." ?></p></div><div class="svc-more" hidden><ul><li><?t "ขึ้นว่า เครื่องนี้ไม่มี Wi-Fi แปลว่ายังไม่รู้จักการ์ด Wi-Fi ของเครื่อง" | "“This computer has no Wi-Fi” means your Wi-Fi card is not known yet." ?></li><li><?t "ไม่เห็น Wi-Fi แต่สาย LAN ใช้ได้ ก็ติดตั้งและใช้ผ่านสายได้" | "If only the cable works, you can still install and use the cable." ?></li></ul></div></li>
+      <li><span class="n"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#disk"/></svg></span><div class="txt"><b><?t "ดิสก์" | "Disk" ?></b><p><?t "กดปุ่มไผ่ที่แถบล่าง เลือก ติดตั้งไผ่ แล้วทำไปจนถึงหน้าเลือกดิสก์ ต้องเห็นชื่อและขนาดดิสก์ของคุณ ถ้าไม่เห็น ปิดเครื่องได้เลย ยังไม่มีอะไรถูกลบจนกว่าคุณจะยืนยัน" | "Press the bamboo button at the bottom, choose Phai Setup, and go on to the page where you choose a disk. Your disk's name and size must be there. If not, just turn the computer off: nothing is erased until you confirm." ?></p></div><div class="svc-more" hidden><ul><li><?t "ไม่เห็นดิสก์ อาจเป็นเพราะตั้งเป็น RAID หรือ VMD ในหน้าตั้งค่าเมนบอร์ด เปลี่ยนเป็น AHCI แล้วลองใหม่ แต่ระบบเดิมในเครื่องอาจเปิดไม่ขึ้นหลังเปลี่ยน" | "If the disk is missing, the board may have it set to RAID or VMD. Change it to AHCI and try again, but the system already on the computer may then not start." ?></li><li><?t "ใช้ได้กับดิสก์ SATA และ NVMe ขนาด 20 GB ขึ้นไป" | "SATA and NVMe disks of 20 GB or more work." ?></li></ul></div></li>
+    </ol>
+
+    <div class="need">
+      <h2><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#help"/></svg><?t "ลองจากแท่งยังไม่ได้" | "What the stick cannot show you" ?></h2>
+      <p><?t "เสียง Firefox และ LibreOffice ใช้ได้หลังติดตั้งแล้วเท่านั้น ตอนลอง หน้าตั้งค่าจะบอกว่าไม่มีเสียงออก แม้เครื่องจะมีลำโพง" | "Sound, Firefox and LibreOffice work only after installing. While trying, Settings says there is no sound output even when the computer has speakers." ?></p>
+    </div>
+
+    <h2 class="part"><span>3</span><?t "เห็นครบไหม" | "Is everything there?" ?></h2>
+    <div class="need">
+      <ul>
+        <li><b><?t "ครบ" | "Yes" ?></b> <?t "สำรองข้อมูลก่อน แล้วค่อยติดตั้ง การติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก (กู้คืนไม่ได้)" | "Back up your data first, then install. Installing erases the whole disk you choose; it cannot be undone." ?></li>
+        <li><b><?t "ไม่ครบ" | "No" ?></b> <?t "ยังไม่ต้องติดตั้ง ใช้แผ่น Linux Kernel แทนได้ หน้าตาและโปรแกรมเหมือนกัน แต่รู้จักอุปกรณ์มากกว่ามาก" | "Do not install it yet. Take the Linux Kernel image instead: it looks the same, has the same programs, and knows far more devices." ?></li>
+        <li><b><?t "ค้าง หรือจอดำ" | "It hangs, or the screen is black" ?></b> <?t "กดปุ่มเปิดเครื่องค้างไว้จนดับ แล้วถอดแท่งออก เครื่องจะกลับไปใช้ระบบเดิม" | "Hold the power button until it is off and pull the stick out. The computer goes back to the system it had." ?></li>
+      </ul>
+    </div>
+
+    <h2 class="part"><span>4</span><?t "ตอนนี้ใช้กับอะไรได้แล้ว" | "What works today" ?></h2>
+    <div class="need">
+      <ul>
+        <li><b><?t "ลองบนเครื่องจริงแล้ว 2 เครื่อง" | "Tried on two real computers" ?></b> <?t "โน้ตบุ๊ก Dell Vostro 14-5459 และพีซี Gigabyte B760M กับ Intel Core i5-14400" | "a Dell Vostro 14-5459 laptop and a Gigabyte B760M PC with an Intel Core i5-14400" ?></li>
+        <li><b><?t "ใช้ได้" | "Works" ?></b> <?t "ดิสก์ SATA และ NVMe จอหลัก เสียง แป้นพิมพ์ เมาส์ USB ทัชแพด Synaptics และแบตเตอรี่" | "SATA and NVMe disks, the main screen, sound, keyboard, USB mouse, Synaptics touchpad and battery" ?></li>
+        <li><b>Wi-Fi</b> <?t "ที่ใช้ได้จริงบนแผ่นนี้มี Intel 3165 และยังช้า รุ่นอื่นให้เสียบสาย LAN" | "Intel 3165 works with this image, slowly. For others, use a network cable." ?></li>
+        <li><b><?t "ยังไม่ได้" | "Not yet" ?></b> <?t "จอที่สอง เสียงทาง HDMI พักเครื่อง การ์ดจอ NVIDIA และ AMD เครื่องที่ไม่มี UEFI และเครื่องที่ปิด Secure Boot ไม่ได้" | "a second screen, sound over HDMI, sleep, NVIDIA and AMD graphics cards, computers without UEFI, and those whose Secure Boot cannot be turned off" ?></li>
+        <li><b><?t "ต้องมี" | "It needs" ?></b> <?t "คอม 64 บิตแบบ UEFI แรม 4 GB ขึ้นไป ดิสก์ 20 GB ขึ้นไป" | "a 64-bit UEFI computer with 4 GB of memory and a 20 GB disk, or more" ?></li>
+      </ul>
+    </div>
+
+    <div class="need" id="tell">
+      <h2><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#share"/></svg><?t "เจออะไรแปลกๆ มาเล่าให้ฟัง" | "Met something odd? Tell us" ?></h2>
+      <p><?t "บอกยี่ห้อและรุ่นเครื่อง แผ่นที่ใช้ และสิ่งที่เห็น ถ่ายรูปหน้าจอมาด้วยยิ่งดี อย่าใส่รหัสผ่านหรือรหัสกู้คืน" | "Tell us the make and model of the computer, which image, and what you saw; a photo of the screen helps. Leave out passwords and recovery codes." ?> <a rel="noopener" target="_blank" class="more" href="https://github.com/kirati-ai/phai-os/issues"><?t "เล่าบน GitHub" | "Tell us on GitHub" ?> ›</a></p>
+    </div>
+
+    <p class="note"><?t "รุ่น Alpha มีไว้ลอง ยังไม่ใช่สำหรับงานจริง เคอร์เนลไผ่ใช้ฟรี แต่ปิดซอร์ส ไดรเวอร์บางตัวต่อยอดจากโค้ดของ FreeBSD และ OpenBSD ซึ่งใบอนุญาตของเขาอนุญาตให้นำมาใช้ได้ ขอบคุณทั้งสองโครงการครับ สองโครงการนี้ไม่ได้ร่วมทำหรือรับรอง Phai OS" | "An Alpha is for trying, not for real work yet. Phai Kernel is free to use and closed source. Some of its drivers build on code from FreeBSD and OpenBSD, whose licences allow it. Our thanks to both projects. Neither took part in Phai OS or endorses it." ?></p>
+    <div class="links left"><a class="more" href="/download#desktop-phai"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#install"/></svg><?t "โหลดแผ่น Phai Kernel" | "Download a Phai Kernel image" ?> ›</a><a class="more" href="/install"><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#help"/></svg><?t "วิธีติดตั้ง" | "How to install" ?> ›</a></div>
+  </div>
+</section>

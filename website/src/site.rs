@@ -2,6 +2,9 @@
 
 use phs::prelude::*;
 
+/// Alpha 1.5.6 and its four discs (alpha.rs, discs.txt).
+pub mod alpha;
+
 /// The site's name, in the layout's <title>.
 pub fn site_name() -> &'static str {
     t("ระบบปฏิบัติการไผ่ · Phai OS")

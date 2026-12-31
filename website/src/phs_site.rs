@@ -6,7 +6,7 @@ pub mod site;
 pub type Db = ();
 
 /// Which build of the site this is (phs build writes it from what the site is made of).
-pub const BUILD: phs::Build = phs::Build { id: "7466210a77e6", at: 1797860841 };
+pub const BUILD: phs::Build = phs::Build { id: "da98f3bb0b31", at: 1798717927 };
 
 /// What every page and `.rs` of this site sees.
 pub mod prelude {
@@ -26,17 +26,20 @@ pub mod page_1_index_page;
 pub mod page_2_download_page;
 #[path = "../pages/install_page.rs"]
 pub mod page_3_install_page;
+#[path = "../pages/kernel_page.rs"]
+pub mod page_4_kernel_page;
 #[path = "../pages/programs_page.rs"]
-pub mod page_4_programs_page;
+pub mod page_5_programs_page;
 #[path = "../pages/v1.rs"]
-pub mod page_5_v1;
+pub mod page_6_v1;
 #[path = "../pages/v1_page.rs"]
-pub mod page_5_v1_page;
+pub mod page_6_v1_page;
 
 pub static ROUTES: &[phs::Route] = &[
     phs::Route { segs: &[], file: "pages/index.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("download")], file: "pages/download.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("install")], file: "pages/install.phs", open: false },
+    phs::Route { segs: &[phs::Seg::Lit("kernel")], file: "pages/kernel.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("programs")], file: "pages/programs.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("v1")], file: "pages/v1.phs", open: false },
 ];
@@ -52,6 +55,7 @@ fn call(i: usize, req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs
         2 => page_3(req, db, ans),
         3 => page_4(req, db, ans),
         4 => page_5(req, db, ans),
+        5 => page_6(req, db, ans),
         _ => Err(phs::not_found()),
     }
 }
@@ -77,17 +81,23 @@ fn page_3(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result
 }
 fn page_4(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { ans.page(200, |out| page_4_programs_page::render(req, out)) }
+        "GET" | "HEAD" => { ans.page(200, |out| page_4_kernel_page::render(req, out)) }
         _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
     }
 }
 fn page_5(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { let page = page_5_v1::load(req, db)?;
-ans.page(200, |out| page_5_v1_page::render(&page, req, out)) }
+        "GET" | "HEAD" => { ans.page(200, |out| page_5_programs_page::render(req, out)) }
+        _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
+    }
+}
+fn page_6(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
+    match req.method() {
+        "GET" | "HEAD" => { let page = page_6_v1::load(req, db)?;
+ans.page(200, |out| page_6_v1_page::render(&page, req, out)) }
         _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
     }
 }
 
 /// The site, for `phs::run(phs_site::SITE)`.
-pub const SITE: phs::Site<Db> = phs::Site { name: "phai-os-website", routes: ROUTES, call, open_db, sign: phs::sign::Seal { scheme: 1, documents: 5, signed: 5, on: true } };
+pub const SITE: phs::Site<Db> = phs::Site { name: "phai-os-website", routes: ROUTES, call, open_db, sign: phs::sign::Seal { scheme: 1, documents: 6, signed: 6, on: true } };

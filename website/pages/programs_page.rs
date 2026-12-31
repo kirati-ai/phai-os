@@ -12,7 +12,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</title>\n<meta name=\"description\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<link rel=\"icon\" href=\"")?;
-    phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
+    phs_put_url!(out, ( BUILD.asset("/mark.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ))?;
     out.text("\" as=\"font\" type=\"font/ttf\" crossorigin>\n<script src=\"")?;
@@ -41,7 +41,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\"><img src=\"")?;
     phs_put_url!(out, ( BUILD.asset("/logo.svg") ))?;
-    out.text("\" alt=\"\" width=\"28\" height=\"28\"><span>")?;
+    out.text("\" alt=\"\" width=\"36\" height=\"36\"><span>")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่", "Phai OS")))?;
     out.text("</span></a>\n    <nav class=\"pills\" aria-label=\"")?;
     phs_put!(out, (req.tr("ในหน้านี้", "On this page")))?;
@@ -111,16 +111,16 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</span><sup><a href=\"#n2\" class=\"info\" aria-label=\"")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Note")))?;
     out.text("\">i</a></sup></h1>\n    <p class=\"lede\">")?;
-    phs_put!(out, (req.tr("บนแผ่นรุ่นนี้มีโปรแกรม Rust ของไผ่ 28 ตัว ออกแบบในสตูดิโอไผ่ ส่วนเทอร์มินัลยังเป็นของ Alpine เบราว์เซอร์ไผ่และฐานข้อมูลไผ่จะมีในรุ่นต่อๆ ไป (Alpha)", "This release's images carry 28 of Phai's Rust programs, designed in Phai Studio. The terminal is still Alpine's; Phai Browser and Phai SQL come in a later release (Alpha).")))?;
+    phs_put!(out, (req.tr("บนแผ่นรุ่นนี้มีโปรแกรม Rust ของไผ่ 28 ตัว ออกแบบในสตูดิโอไผ่ ส่วนเทอร์มินัลยังเป็นของ Alpine เบราว์เซอร์ไผ่และฐานข้อมูลไผ่จะมีในรุ่นต่อๆ ไป", "This release's images carry 28 of Phai's Rust programs, designed in Phai Studio. The terminal is still Alpine's; Phai Browser and Phai SQL come in a later release.")))?;
     out.text("</p>\n    ")?;
     crate::phs_site::part_1_programs_part::render(req, out)?;
     out.text("\n  </div>\n</section>\n")?;
     out.text("</main>\n<footer class=\"gfoot\">\n  <div class=\"fwrap\">\n    <p class=\"notes-h\">")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Notes")))?;
     out.text("</p>\n    <ol class=\"notes\">\n      <li id=\"n1\">")?;
-    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว ทั้งสองรุ่นติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; both editions have been installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
+    phs_put!(out, (req.tr("\"เสร็จ\" ในหน้านี้หมายถึงทดสอบบนเครื่องเสมือนแล้ว เดสก์ท็อปและเซิร์ฟเวอร์รุ่นก่อนหน้าติดตั้งและเปิดบนเครื่องจริงแล้วหนึ่งเครื่อง ความคืบหน้าราว 70% ของเซิร์ฟเวอร์และ 65% ของเดสก์ท็อป ตามสถานะในซอร์สโค้ด (docs/status.md)", "\"Done\" on this page means tried on a virtual machine; earlier releases of both editions were installed and started on one real machine. About 70 % of the server and 65 % of the desktop, by the status in the source (docs/status.md).")))?;
     out.text("</li>\n      <li id=\"n2\">")?;
-    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel, Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
+    phs_put!(out, (req.tr("ในแผ่นยังมี Linux kernel (แผ่น Phai Kernel ใช้เคอร์เนลของไผ่แทน) โปรแกรมของ Alpine Linux และโปรแกรมของคนอื่น เช่น Firefox กับ LibreOffice และสคริปต์ shell ของไผ่เองบางส่วน ซึ่งไม่ใช่ Rust ของไผ่", "The image also holds the Linux kernel (Phai Kernel in its place on two of them), Alpine Linux's programs, others' programs such as Firefox and LibreOffice, and some shell scripts of Phai's own: these are not Phai's Rust.")))?;
     out.text("</li>\n      <li id=\"n3\">")?;
     phs_put!(out, (req.tr("หน่วยความจำที่เซิร์ฟเวอร์ใช้ตอนว่าง วัดบนเครื่องเสมือน 2 GB", "Memory the server uses when idle, measured on a 2 GB virtual machine.")))?;
     out.text("</li>\n      <li id=\"n4\">")?;
