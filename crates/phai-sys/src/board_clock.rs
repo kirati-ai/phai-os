@@ -84,13 +84,15 @@ pub fn tell_local(zone: i32) -> std::io::Result<()> {
         minutes_west: i32,
         dst: i32,
     }
-    // SAFETY: settimeofday(2) as the C library has it.
+    // The kernel is asked itself: musl's settimeofday() drops a zone that comes without a time, and answers 0 (seen in a VM, 2026-12-31).
+    const SETTIMEOFDAY: std::ffi::c_long = if cfg!(target_arch = "aarch64") { 170 } else { 164 };
+    // SAFETY: syscall(2) as the C library has it.
     unsafe extern "C" {
-        fn settimeofday(tv: *const u8, tz: *const Timezone) -> i32;
+        fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
     }
     let tz = Timezone { minutes_west: -zone / 60, dst: 0 };
     // SAFETY: the kernel reads one struct timezone from `tz`; no time is given.
-    if unsafe { settimeofday(std::ptr::null(), &tz) } != 0 {
+    if unsafe { syscall(SETTIMEOFDAY, std::ptr::null::<u8>(), &raw const tz) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
