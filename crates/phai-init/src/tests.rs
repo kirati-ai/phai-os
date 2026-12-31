@@ -250,6 +250,22 @@ fn swap_lines_of_fstab() {
     assert!(active_swaps("Filename\tType\tSize\tUsed\tPriority\n").is_empty());
 }
 
+/// The line both kernels' installers write is init's own; what it cannot do whole is left to `mount -a`.
+#[test]
+fn mount_lines_of_fstab() {
+    let own = |t: &str| fstab_mounts(t);
+    let (l, left) = own("# x\n/dev/sda1 /boot vfat ro,nosuid,nodev,noexec 0 0\n/dev/sdb1 /srv/my\\040disk ext4 rw,relatime 0 2\n/dev/sda2 / ext4 rw 0 1\n/dev/sda3 none swap sw 0 0\n/dev/sr0 /media/cdrom iso9660 noauto,ro 0 0\nshort line\n\n");
+    assert_eq!(l, [
+        MountLine { spec: "/dev/sda1".into(), target: "/boot".into(), fstype: "vfat".into(), flags: 15 },
+        MountLine { spec: "/dev/sdb1".into(), target: "/srv/my disk".into(), fstype: "ext4".into(), flags: 1 << 21 },
+    ]);
+    assert!(!left);
+    for other in ["LABEL=PHAI-BOOT /boot vfat rw 0 2", "UUID=1 /x ext4 defaults 0 0", "host:/share /x nfs rw 0 0", "/a /b none bind 0 0", "/dev/sdb1 /x auto rw 0 0", "/dev/sdb1 /x vfat uid=1000 0 0", "/dev/sdb1 /x ext4,vfat rw 0 0", "tmpfs /x tmpfs size=1M 0 0"] {
+        assert_eq!(own(other), (vec![], true), "{other}");
+    }
+    assert_eq!(own(""), (vec![], false));
+}
+
 /// A restart asked for is not a fall: no wait, nothing counted, and never "broken" however often
 /// it is asked; a fall still waits longer each time and gives up at ten in a minute.
 #[test]

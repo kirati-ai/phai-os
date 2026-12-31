@@ -638,6 +638,53 @@ pub fn fstab_swaps(text: &str) -> Vec<SwapLine> {
         .collect()
 }
 
+/// A line of /etc/fstab that init mounts itself: a device of /dev by its path, one type, and options that are flags of mount(2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountLine {
+    pub spec: String,
+    pub target: String,
+    pub fstype: String,
+    /// MS_RDONLY 1, MS_NOSUID 2, MS_NODEV 4, MS_NOEXEC 8, MS_NOATIME 1024, MS_RELATIME 1 << 21 (linux/mount.h).
+    pub flags: u64,
+}
+
+/// What fstab's text has mounted at boot: the lines init mounts itself, and whether some other is left for `mount -a`
+/// (by label or UUID, over the network, bound, with options of a file system's own).
+pub fn fstab_mounts(text: &str) -> (Vec<MountLine>, bool) {
+    let mut left = false;
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let opts: Vec<&str> = f.get(3).map(|o| o.split(',').collect()).unwrap_or_default();
+            if f.len() < 3 || f[1] == "/" || !f[1].starts_with('/') || f[2] == "swap" || opts.contains(&"noauto") {
+                return None;
+            }
+            let flags = opts.iter().try_fold(0, |all, o| {
+                Some(all | match *o {
+                    "ro" => 1,
+                    "nosuid" => 2,
+                    "nodev" => 4,
+                    "noexec" => 8,
+                    "noatime" => 1024,
+                    "relatime" => 1 << 21,
+                    "rw" | "defaults" | "auto" => 0,
+                    _ => return None,
+                })
+            });
+            let plain = f[0].starts_with("/dev/") && f[2] != "auto" && f[2].bytes().all(|b| b.is_ascii_alphanumeric());
+            let (Some(flags), true) = (flags, plain) else {
+                left = true;
+                return None;
+            };
+            Some(MountLine { spec: f[0].replace("\\040", " "), target: f[1].replace("\\040", " "), fstype: f[2].into(), flags })
+        })
+        .collect();
+    (lines, left)
+}
+
 /// swapon(2)'s flags for a line (linux/swap.h: SWAP_FLAG_PREFER 0x8000 with the priority in the
 /// low 15 bits, SWAP_FLAG_DISCARD 0x10000).
 pub fn swap_flags(l: &SwapLine) -> i32 {

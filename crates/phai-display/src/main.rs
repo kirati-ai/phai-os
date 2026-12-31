@@ -2793,7 +2793,9 @@ mod desk {
             }
             if cmd == "phai-security-window" {
                 // หนามไผ่: the book is root's to read, for it says what everyone here opened
-                self.ask_owner(if self.english() { "Phai Security" } else { "หนามไผ่" }, cmd);
+                // and whose phone is asked before a thorn is changed
+                let who = self.person.as_ref().map_or(String::new(), |p| format!(" --login {}", p.name));
+                self.ask_owner(if self.english() { "Phai Security" } else { "หนามไผ่" }, &format!("{cmd}{who}"));
                 return;
             }
             // a Server role's own program writes its settings in /etc/phai and tells its daemon

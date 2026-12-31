@@ -619,7 +619,19 @@ fn builtin(name: &str) {
         }
         "swap" => swaps_on(),
         "localmount" => {
-            run("mount -a", t(60), STEP_LOG);
+            // by init itself: หนามไผ่ lets the program that begins the machine mount over the system's folders, not a tool anyone may call
+            let (lines, mut left) = crate::fstab_mounts(&std::fs::read_to_string("/etc/fstab").unwrap_or_default());
+            for m in lines.iter().filter(|m| !mounted(&m.target)) {
+                let (s, at, f) = (c(&m.spec), c(&m.target), c(&m.fstype));
+                // SAFETY: mount(2) with NUL-terminated strings that live for the call.
+                if unsafe { mount(s.as_ptr() as _, at.as_ptr() as _, f.as_ptr() as _, m.flags, std::ptr::null()) } != 0 {
+                    log(&format!("mount {} on {}: {}; left to mount -a", m.spec, m.target, std::io::Error::last_os_error()));
+                    left = true;
+                }
+            }
+            if left {
+                run("mount -a", t(60), STEP_LOG);
+            }
             // a swap file needs its file system; a system whose runlevels have no `swap` (one
             // installed before it) has its swaps turned on here as before
             swaps_on();
