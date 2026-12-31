@@ -1197,6 +1197,14 @@ impl Init {
                     say(0.8 * (1.0 - left as f32 / running as f32), &name);
                 }
             }
+            // Taken in while the shutdown screen made its first picture (phai-display ends by itself when เริ่มใหม่ is pressed in it), or by
+            // an OpenRC script's wait: nobody noted it, and the machine waited the whole 10 s for one long gone (2026-12-31).
+            for s in &mut self.svcs {
+                // SAFETY: kill(2) with signal 0 only asks whether the process, our own child, is there.
+                if s.pid.is_some_and(|p| unsafe { kill(p, 0) } != 0) {
+                    s.pid = None;
+                }
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         say(0.85, "");
