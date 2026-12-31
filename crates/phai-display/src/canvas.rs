@@ -626,8 +626,8 @@ impl Canvas {
         let tall = ph as f32 / ((bot - top) * total);
         let w = self.w;
         let row_at = |y: i32, line: &mut [u32]| {
-            // p runs from the window's far edge toward the tile
-            let p = if up { (from.bottom() - 1 - y) as f32 / total } else { (y - from.y) as f32 / total };
+            // p runs from the window's far edge toward the tile, at the middle of the row
+            let p = if up { (from.bottom() - y) as f32 - 0.5 } else { (y - from.y) as f32 + 0.5 } / total;
             let mut v = (p - top) / (bot - top);
             if !(0.0..1.0).contains(&v) {
                 return;
@@ -647,8 +647,8 @@ impl Canvas {
             let (nx, ny) = (n(wide), n(tall));
             let mut rows = [0usize; 4];
             for (k, row) in rows.iter_mut().enumerate().take(ny) {
-                let at = v * ph as f32 + if ny > 1 { tall * (k as f32 + 0.5) / ny as f32 } else { 0.0 };
-                *row = (at as usize).min(ph - 1) * pw;
+                let at = v * ph as f32 + tall * ((k as f32 + 0.5) / ny as f32 - 0.5);
+                *row = (at.max(0.0) as usize).min(ph - 1) * pw;
             }
             let (x0, x1) = ((l.floor() as i32).max(c.x), (r.ceil() as i32).min(c.right()));
             if x0 >= x1 {
@@ -722,6 +722,11 @@ impl Canvas {
             }
             paint();
         });
+    }
+
+    /// What of `r` stands on the screen, in logical units: the place [`Canvas::snapshot`]'s picture of it is of.
+    pub fn shown(&self, r: Rect) -> Rect {
+        r.intersect(&self.logical())
     }
 
     /// The pixels of `r` as they are now, the corners outside a rounded rect of `radius` made

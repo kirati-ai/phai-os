@@ -2545,6 +2545,10 @@ mod desk {
         /// จัดการเซิร์ฟเวอร์'s window, and a fresh reading of the machine.
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
+                // it opens on ประสิทธิภาพ (the owner, 2026-12-31: "เปิด server manger ขึ้นมาเอาประสิทธิภาพแสดงก่อน")
+                self.server.page = phai_display::server_manager::FIRST_PAGE;
+                self.server.note.clear();
+                self.server.confirm = None;
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
                 self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
             }
@@ -3513,7 +3517,9 @@ mod desk {
                     None => phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, shell::version_shown())),
                 },
                 lines,
-                size: (self.w() as u16, self.h() as u16),
+                // the screen's own pixels, not what is left of them at 125 %
+                size: self.screen.listed,
+                best: self.screen.modes().ok().and_then(|m| phai_drm::pick_mode(&m)).map(|m| (m.hdisplay, m.vdisplay)),
                 auto: self.settings.screen.is_none(),
                 pour: self.settings.genie,
                 layout: self.settings.thai_layout,
@@ -7483,10 +7489,20 @@ mod desk {
             // toplevel gone, as Firefox does): where it was drawn last, still on the screen
             let from = match self.content(&self.wins[i]) {
                 Some((r, _)) => shell::outline(r, self.framed(&self.wins[i])),
-                None if self.wins[i].last.w > 0 && self.wins[i].last.h > 0 => self.wins[i].last,
+                // `last` has its shadow's room about it (32 a side)
+                None if self.wins[i].last.w > 64 && self.wins[i].last.h > 64 => self.wins[i].last.grow(-32),
                 None => return,
             };
             self.film_to_canvas();
+            // the pointer stands on the button just pressed, its words beside it: neither in the picture that flies away
+            if self.ghosts.is_empty() && self.content(&self.wins[i]).is_some() && !self.drawn_cursor_rect.intersect(&from).is_empty() {
+                self.damage = self.damage.union(&self.drawn_cursor_rect);
+                if let Some((_, near)) = self.tip.now() {
+                    self.damage = self.damage.union(&shell::tip_area(near, self.whole_of(self.beyond(near.x))));
+                }
+                self.draw_without_pointer();
+                self.full = true;
+            }
             let (pic, w, h, from) = self.snap_of(from, shell::FRAME_R);
             if w == 0 || h == 0 {
                 return;
@@ -7549,7 +7565,11 @@ mod desk {
             let Some((pic, w, h)) = self.wins[i].shot.clone() else { return };
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let o = shell::outline(r, self.framed(&self.wins[i]));
-            let from = Rect::new(o.x.max(self.whole_of(self.there(i)).x), o.y.max(0), w as i32, h as i32);
+            // where the window itself will stand, in the screen's units: the picture's pixels are more of them at 125 %
+            let from = o.intersect(&self.whole_of(self.there(i)));
+            if from.is_empty() {
+                return;
+            }
             let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false, whose: None, melt: None };
             self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
             self.ghosts.push(g);

@@ -4480,6 +4480,21 @@ mod tests {
         let low: Vec<u32> = g.px[500 * 600..].iter().filter(|&&p| p >> 24 == 255).map(|p| p & 0xFF).collect();
         let grey = low.iter().filter(|&&p| (30..=225).contains(&p)).count();
         assert!(low.len() > 500 && grey * 5 > low.len() * 2, "{grey} of {}: picked from, none would be", low.len());
+        // a window's own picture put back where it was taken from, at every scale and hanging over the edge: nothing changes
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+            for at in [Rect::new(100, 60, 320, 200), Rect::new(-40, 300, 301, 177), Rect::new(500, 11, 300, 90)] {
+                let mut c = Canvas::scaled(800, 600, scale);
+                for (i, p) in c.px.iter_mut().enumerate() {
+                    *p = 0xff00_0000 | (i as u32).wrapping_mul(2_654_435_761) >> 8;
+                }
+                let was = c.px.clone();
+                let (pic, w, h) = c.snapshot(at, 0.0);
+                let from = c.shown(at);
+                c.genie(&pic, w, h, from, Rect::new(200, 280, 20, 20), 0.0);
+                let other = c.px.iter().zip(&was).filter(|(a, b)| a != b).count();
+                assert_eq!(other, 0, "{scale} {at:?}: {w} x {h} for {from:?}");
+            }
+        }
         // a tile above (a desktop icon): the same, upward
         let (low, icon) = (Rect::new(20, 100, 40, 30), Rect::new(5, 5, 10, 10));
         let mut up0 = Canvas::new(120, 170);

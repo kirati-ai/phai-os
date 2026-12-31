@@ -456,7 +456,10 @@ pub struct View {
     pub update: String,
     /// The page's lines of words (network, time, users...).
     pub lines: Vec<String>,
+    /// The screen's size now, as the card lists it.
     pub size: (u16, u16),
+    /// The size the screen itself asks for.
+    pub best: Option<(u16, u16)>,
     /// The size follows the screen (no size chosen).
     pub auto: bool,
     pub pour: bool,
@@ -1248,7 +1251,7 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     }
     // the two combos (Phai Studio's combo; the owner: "ใส่ไปให้หมด ใน display ทำเป็น combobox"): ตามจอ
     // first, with what it gives now, then every size the screen has, every scale Windows offers
-    let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|(w, h)| format!("{w} × {h}"))).collect();
+    let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|&(w, h)| format!("{w} × {h}{}", if v.best != Some((w, h)) { "" } else if en { " (recommended)" } else { " (แนะนำ)" }))).collect();
     l.set_items("screen", screens);
     l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
     // the refresh (the owner, 2026-12-07: "สามารถลด refresh rate ได้ถ้าต้องการ"): ตามจอ (the highest,
@@ -2030,6 +2033,9 @@ mod tests {
         refresh(&mut l, &View { page: 1, size: (1920, 1200), auto: false, modes, scale: 150, scale_chosen: true, ..View::default() });
         assert_eq!((l.chosen_index("screen"), l.chosen_index("text_scale")), (Some(2), Some(5)), "150%");
         assert_eq!(l.combos["text_scale"].items[0], "ตามจอ");
+        // the one the screen itself asks for says so, wherever it is in the list
+        refresh(&mut l, &View { page: 1, size: (1920, 1200), best: Some((1920, 1200)), modes: vec![(2880, 1800), (1920, 1200)], ..View::default() });
+        assert_eq!(l.combos["screen"].items, ["ตามจอ", "2880 × 1800", "1920 × 1200 (แนะนำ)"]);
         // the refresh: ตามจอ with the rate now, then each the screen has at its size; one chosen
         refresh(&mut l, &View { page: 1, rates: vec![90, 60], hz: 90, ..View::default() });
         assert!(!l.hidden.contains("refresh"));

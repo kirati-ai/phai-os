@@ -128,7 +128,9 @@ impl Desk {
     fn snap_of(&self, r: Rect, radius: f32) -> (Vec<u32>, usize, usize, Rect) {
         let (canvas, at) = self.canvas_of(r);
         let (pic, w, h) = canvas.snapshot(at, radius);
-        let from = Rect::new(at.x.max(0) + r.x - at.x, at.y.max(0), w as i32, h as i32);
+        // in the screen's own units, not the picture's pixels: at 125 % a window's picture stood 1.25 times too large
+        let seen = canvas.shown(at);
+        let from = Rect::new(seen.x + r.x - at.x, seen.y, seen.w, seen.h);
         (pic, w, h, from)
     }
 

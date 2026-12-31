@@ -553,6 +553,9 @@ pub fn scroll(r: Rect, s: &mut ServerView, x: i32, y: i32, notches: i32) -> bool
     true
 }
 
+/// The page the window opens on: ประสิทธิภาพ.
+pub const FIRST_PAGE: usize = 1;
+
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
 pub const PAGES: [&str; 11] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power", "office", "shares"];
 
@@ -677,6 +680,7 @@ mod tests {
     /// The form Studio wrote has a row for every page, in order, and a click on one shows it.
     #[test]
     fn the_form_s_rows_are_the_pages() {
+        assert_eq!(PAGES[FIRST_PAGE], "perf");
         for (i, id) in PAGES.iter().enumerate() {
             let c = FORM.get(id).expect("a row for each page");
             assert_eq!(c.text, SERVER_PAGES[i].0, "row {id}");
