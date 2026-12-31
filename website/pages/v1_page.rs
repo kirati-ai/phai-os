@@ -11,7 +11,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"dark\">\n<meta name=\"theme-color\" content=\"#04140d\">\n<title>")?;
     phs_put!(out, ( title ))?;
     out.text("</title>\n<meta name=\"description\" content=\"")?;
-    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
+    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย มีเคอร์เนลของเราเองให้เลือก เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, with a kernel of our own to choose, written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<meta property=\"og:title\" content=\"")?;
     phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS", "Phai OS")))?;
     out.text("\">\n<meta property=\"og:image\" content=\"")?;

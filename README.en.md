@@ -123,6 +123,25 @@ Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases
 
 Drawn by Phai OS's own code, and from earlier test CDs in QEMU; what the screens show is sample data.
 
+<!-- now -->
+## Where it stands now: 1.5.6 Alpha
+
+Measured and tried on 31 December 2026 · how, and the raw numbers: [docs/numbers-1.5.6.md](docs/numbers-1.5.6.md)
+
+| What | Now |
+|---|---|
+| **What it is for** | Trying only, not real work. Use it on a LAN, never open to the internet. Data may be lost. |
+| **The images** | Installed and signed in to in a virtual machine. These very images have not been on a real machine yet. |
+| **Phai Kernel** | Used on two real machines: a Dell Vostro 14-5459 laptop and a Gigabyte B760M PC (Core i5-14400). Free to use, closed source. |
+| **Not yet on Phai Kernel** | Of Wi-Fi cards only the Intel 3165 is known to work, and slowly. No sleep, no second screen, no HDMI sound, no NVIDIA or AMD graphics driver, no disk encryption. |
+| **Phai Universal** | 24 programs of other families run in a virtual machine; never yet on a real one. They have no sound or graphics card yet. |
+| **Phai Security** | On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet. |
+| **Updates** | None to download yet; the next release may need a fresh install. |
+| **Memory used** | 215 of 32,353 MiB: Phai Server with Phai Kernel on that PC, 55 minutes after starting. |
+| **Disk speed** | 1.3 GB a second written, 2.2 GB read: a 2 GB file on the same PC, an NVMe disk. |
+| **Code we wrote** | 477,316 lines of Rust: Phai OS 331,949 in 89 parts, Phai Kernel 145,367 in 81 parts. Blank lines, comments, test files and what builds on FreeBSD and OpenBSD code are left out. |
+<!-- /now -->
+
 ## Status
 
 The tables below are of 1.0 to 1.0.1 (25 December 2026)

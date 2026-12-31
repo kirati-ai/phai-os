@@ -4,7 +4,7 @@
 
 From a USB stick onto a real machine, step by step, for both Phai Server and Phai Desktop. The pictures show the Thai screens.
 
-> **This is a test release (Preview)**
+> **This is a test release (Alpha 1.5.6)**
 > - Many parts are unfinished: some things will not work, or will work wrongly.
 > - Do not use it for real work, and keep nothing important on it.
 > - **Installing erases the whole disk you choose.** Windows and the files on it cannot be brought back. Use a spare or virtual machine.
@@ -15,6 +15,8 @@ From a USB stick onto a real machine, step by step, for both Phai Server and Pha
 | | |
 |---|---|
 | The machine to install on | nothing important on it; a 64-bit Intel or AMD processor, 2 GB of RAM or more (4 GB advised for Desktop), a disk of 20 GB or more |
+| With a Phai Kernel image | a UEFI machine, 4 GB of RAM or more (8 GB advised), its disk set to AHCI |
+| A phone, paper and a pen | a code app on the phone (Google Authenticator or Microsoft Authenticator, both free); Phai Server needs it, on Phai Desktop it can wait |
 | A USB stick | 4 GB or more; **everything on it is erased** |
 | Another computer | with Windows, to download and write the stick (it may be the same machine) |
 | Time | about 30 minutes to an hour |
@@ -25,9 +27,9 @@ With no spare machine, use a virtual one: the `.iso` as its CD, 2 GB of RAM (4 G
 
 ### 1. Download
 
-1. Open [Releases](https://github.com/kirati-ai/phai-os/releases) and download the edition you want:
-   - Phai Server: `phai-server-1.0.1-preview-x86_64.iso`
-   - Phai Desktop: `phai-desktop-1.0.1-preview-x86_64.iso`
+1. Open [Releases](https://github.com/kirati-ai/phai-os/releases) and download one of the four images. Not sure? Take `linux-kernel`; to try the kernel Phai wrote, the names ending in `phai-kernel-x86_64.iso`:
+   - Phai Server: `phai-server-1.5.6-alpha-linux-kernel-x86_64.iso`
+   - Phai Desktop: `phai-desktop-1.5.6-alpha-linux-kernel-x86_64.iso`
 2. Download **Phai USB**, which writes the stick on Windows: [phai-usb.exe](https://github.com/kirati-ai/phai-os/releases/download/v1.0.1-preview/phai-usb.exe); nothing to install.
 
 Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: the machine would not start from it.
@@ -35,7 +37,7 @@ Do not unpack or open the `.iso`, and **do not just drag it onto the stick**: th
 **Check the file:** open PowerShell in its folder and compare the result with `SHA256SUMS` on the Releases page. They must be the same.
 
 ```powershell
-Get-FileHash phai-server-1.0.1-preview-x86_64.iso
+Get-FileHash phai-server-1.5.6-alpha-linux-kernel-x86_64.iso
 ```
 
 ### 2. Open Phai USB
@@ -61,7 +63,7 @@ If Windows then asks to format the stick, press **Cancel**.
 Find the stick's name with `lsblk` before and after plugging it in, and write to the whole stick (`/dev/sdX`, not `/dev/sdX1`). **A wrong name erases that disk.**
 
 ```sh
-sudo dd if=phai-server-1.0.1-preview-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=phai-server-1.5.6-alpha-linux-kernel-x86_64.iso of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 </details>
 
@@ -101,41 +103,61 @@ Some laptops need Fn held as well, as Fn + F12. If Windows starts, restart and p
 
 ### 6. Choose the language
 
-Choose **ไทย** or **English**, the Thai keyboard layout (**เกษมณี**, Kedmanee, is the common one) and the time zone, then press Next (**ถัดไป**).
-Try first (**ลองใช้ก่อน**), on the left, runs the system without touching the machine's disk.
+Choose **ไทย** or **English**, the Thai keyboard layout (**เกษมณี**, Kedmanee, is the common one), look at the clock, then press Next.
 
-![Choosing the language](docs/install/lang.webp)
+![Choosing the language](website/public/shots/setup-1-language-en.webp)
 
-### 7. Choose the disk (look twice)
+**Try it first** runs the system without touching the machine's disk. **With a Phai Kernel image, always do this first** and see whether your devices are there
+([what to check](https://phai-os.monrak.net/kernel?lang=en)).
 
-1. Press the disk to install on; check its size and brand. **The disk you choose is erased whole.**
-2. Tick the box that says everything on the chosen disk will be erased.
-3. Press Next (it cannot be pressed until the box is ticked).
+### 7. The network
 
-![Choosing the disk](docs/install/disk.webp)
+Choose a Wi-Fi network and type its password, or plug in a cable. You can skip this: installing needs no internet.
 
-Not sure which one? Cancel the installation: nothing has been erased yet.
+![The network](website/public/shots/setup-2-network-en.webp)
 
 ### 8. Your name and password
 
 Give your name, a login name (small English letters, no spaces, as `somchai`), a password that is hard to guess, twice, and keep the machine
-name offered. Write the password down: without it you cannot get in. Then press Install (**ติดตั้ง**): **the disk is erased at once**.
+name offered. Write the password down: without it you cannot get in.
 
-![The person of this machine](docs/install/person.webp)
+![The person of this machine](website/public/shots/setup-3-person-en.webp)
 
-### 9. Wait
+### 9. Confirm it is you, with your phone
 
-The screen says what it is doing. It took about 5 minutes on the machines we tried; an old machine or a slow stick takes longer. Do not turn it off or pull out the stick.
+Open the code app on your phone (Google Authenticator or Microsoft Authenticator), press **+** and scan the QR on the screen. Type the 6 digits the app shows, then **Confirm**.
 
-![Installing](docs/install/progress.webp)
+![Confirming with a phone](website/public/shots/setup-4-phone-en.webp)
 
-### 10. Take the stick out and restart
+Phai Server cannot skip this; on Phai Desktop it can wait. At the machine's own screen you sign in with the password alone; the phone's digits are for the admin web page and for changing the system.
 
-When it says the installation is finished (**ติดตั้งเสร็จแล้ว**), take the stick out and press Restart (**เริ่มเครื่องใหม่**).
+### 10. Write down the ten recovery codes
 
-![Finished](docs/install/end.webp)
+Write all ten on paper now: they are shown only once. Press **All written**, then type back the one it asks for. They are for a lost phone.
 
-### 11. Sign in
+![The recovery codes](website/public/shots/setup-5-codes-en.webp)
+
+### 11. Choose the disk (look twice)
+
+Read the disk's name and size with care. **The disk you choose is erased whole, and that cannot be undone.** When you are sure, press **Erase and install**.
+
+![Choosing the disk](website/public/shots/setup-6-disk-en.webp)
+
+Not sure which one? Turn the machine off and take the stick out: nothing has been erased yet.
+
+### 12. Wait
+
+The screen says what it is doing. Do not turn it off or pull out the stick.
+
+![Installing](website/public/shots/setup-7-progress-en.webp)
+
+### 13. Take the stick out and restart
+
+When it says **Installed**, take the stick out and press **Restart**.
+
+![Finished](website/public/shots/setup-8-done-en.webp)
+
+### 14. Sign in
 
 At the clock and the bamboo grove press **Enter**, type the password from step 8 and press **Enter**.
 

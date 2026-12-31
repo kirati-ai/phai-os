@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#000000">
 <title><?= title ?></title>
-<meta name="description" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี" | "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free." ?>">
+<meta name="description" content="<?t "ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย มีเคอร์เนลของเราเองให้เลือก เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี" | "Phai OS: a Thai-first operating system, with a kernel of our own to choose, written in Rust from the specifications. Works offline, keeps your data on your machine, free." ?>">
 <link rel="icon" href="<?= BUILD.asset("/mark.svg") ?>">
 <link rel="preload" href="<?= BUILD.asset("/fonts/NotoSansThai-Regular.ttf") ?>" as="font" type="font/ttf" crossorigin>
 <script src="<?= BUILD.asset("/themes.js") ?>"></script>

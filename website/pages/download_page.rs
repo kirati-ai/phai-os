@@ -10,7 +10,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"theme-color\" content=\"#000000\">\n<title>")?;
     phs_put!(out, ( title ))?;
     out.text("</title>\n<meta name=\"description\" content=\"")?;
-    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย ส่วนของไผ่เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, Phai's parts written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
+    phs_put!(out, (req.tr("ระบบปฏิบัติการไผ่ · Phai OS: ระบบปฏิบัติการภาษาไทย มีเคอร์เนลของเราเองให้เลือก เขียนด้วย Rust จากมาตรฐาน ทำงานแบบออฟไลน์ ข้อมูลอยู่ในเครื่องของคุณ ใช้ฟรี", "Phai OS: a Thai-first operating system, with a kernel of our own to choose, written in Rust from the specifications. Works offline, keeps your data on your machine, free.")))?;
     out.text("\">\n<link rel=\"icon\" href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/mark.svg") ))?;
     out.text("\">\n<link rel=\"preload\" href=\"")?;
@@ -241,7 +241,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</li><li>")?;
     phs_put!(out, (req.tr("มีไฟร์วอลล์ สำรองข้อมูล และตั้งเวลาทำงาน โปรแกรมของไผ่ชุดเดียวกับเดสก์ท็อป กับ Firefox ESR, LibreOffice และเทอร์มินัล", "A firewall, backups and scheduled tasks; the same programs of Phai's as the Desktop, with Firefox ESR, LibreOffice and a terminal.")))?;
     out.text("</li><li>")?;
-    phs_put!(out, (req.tr("เข้าใช้ที่หน้าเครื่องและหน้าเว็บผู้ดูแล ต้องมีรหัสจากมือถือด้วย ตั้งตอนติดตั้ง ข้ามไม่ได้", "Signing in at its screen and on the admin page also needs a code from a phone, set up while installing; that step cannot be skipped.")))?;
+    phs_put!(out, (req.tr("เข้าหน้าเว็บผู้ดูแลและแก้ระบบต้องมีรหัสจากมือถือด้วย ตั้งตอนติดตั้ง ข้ามไม่ได้", "The admin page and changing the system also need a code from a phone, set up while installing; that step cannot be skipped.")))?;
     out.text("</li></ul>\n")?;
      } else { 
     out.text("          <ul><li>")?;
