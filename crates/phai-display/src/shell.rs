@@ -4469,6 +4469,17 @@ mod tests {
         let rows: Vec<usize> = (0..170).filter(|&y| row_width(&mid, y) > 0).collect();
         assert!(!rows.is_empty());
         assert!(row_width(&mid, *rows.last().unwrap()) < row_width(&mid, rows[0]), "narrower toward the tile");
+        // one move: something moves at every step, and nothing goes back
+        let steps: Vec<(f32, f32)> = (0..=30).map(|k| crate::canvas::pour(k as f32 / 30.0)).collect();
+        assert_eq!((steps[0], steps[30]), ((0.0, 0.0), (1.0, 1.0)));
+        assert!(steps.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1 && w[1].0 + w[1].1 > w[0].0 + w[0].1 + 0.003), "{steps:?}");
+        // squeezed, a picture of black and white threads is grey, not one or the other
+        let threads: Vec<u32> = (0..400 * 300).map(|i| if i % 2 == 0 { 0xff00_0000 } else { 0xffff_ffff }).collect();
+        let mut g = Canvas::new(500, 700);
+        g.genie(&threads, 400, 300, Rect::new(20, 10, 400, 300), Rect::new(300, 640, 48, 48), 0.8);
+        let low: Vec<u32> = g.px[500 * 600..].iter().filter(|&&p| p >> 24 == 255).map(|p| p & 0xFF).collect();
+        let grey = low.iter().filter(|&&p| (30..=225).contains(&p)).count();
+        assert!(low.len() > 500 && grey * 5 > low.len() * 2, "{grey} of {}: picked from, none would be", low.len());
         // a tile above (a desktop icon): the same, upward
         let (low, icon) = (Rect::new(20, 100, 40, 30), Rect::new(5, 5, 10, 10));
         let mut up0 = Canvas::new(120, 170);

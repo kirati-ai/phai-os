@@ -94,6 +94,16 @@ pub fn scale(c: u32, k: f32) -> u32 {
     s(24) | s(16) | s(8) | s(0)
 }
 
+/// The genie's two moves at step `t`: how far its sides are bent toward the tile, and how far the picture has slid
+/// into it (each 0 to 1). The second starts before the first is over, so nothing stands still between them, and
+/// it only gets faster: the picture drops into the tile, and coming out it settles gently.
+pub fn pour(t: f32) -> (f32, f32) {
+    let t = t.clamp(0.0, 1.0);
+    let s = (t / 0.5).min(1.0);
+    let x = ((t - 0.15) / 0.85).max(0.0);
+    (s * s * (3.0 - 2.0 * s), x * x * (1.6 - 0.6 * x))
+}
+
 #[inline]
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     let t = (t.clamp(0.0, 1.0) * 256.0) as u32;
@@ -586,36 +596,41 @@ impl Canvas {
     }
 
     /// macOS's genie: the window's picture poured between `from` (the window) and `to` (its dock
-    /// tile, below), `t` from 0 (the window as it is) to 1 (gone into the tile). In the first 40 %
-    /// the sides bend toward the tile, more the lower they are; then the picture slides down the
-    /// funnel, its bottom faster than its top, and is squeezed into the tile.
+    /// tile, below), `t` from 0 (the window as it is) to 1 (gone into the tile). The sides bend
+    /// toward the tile, more the lower they are, and before they are all bent the picture is already
+    /// sliding down the funnel, faster and faster: one move with no stop in the middle. A picture
+    /// squeezed smaller is averaged, not picked from, and its slanting sides are smooth.
     pub fn genie(&mut self, pic: &[u32], pw: usize, ph: usize, from: Rect, to: Rect, t: f32) {
         let t = t.clamp(0.0, 1.0);
-        if pw == 0 || ph == 0 || t >= 1.0 {
+        if pw == 0 || ph == 0 || pic.len() < pw * ph || t >= 1.0 {
             return;
         }
         let (from, to) = (self.phys(from), self.phys(to));
         // a tile above the window (a desktop icon, a menu row): the same pour, upward
         let up = to.y + to.h / 2 < from.y + from.h / 2;
         let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
-        let a = smooth((t / 0.4).min(1.0));
-        let b = smooth(((t - 0.4) / 0.6).clamp(0.0, 1.0));
+        let (a, b) = pour(t);
         let total = if up { from.bottom() - to.y } else { to.bottom() - from.y }.max(1) as f32;
         let hf = (from.h as f32 / total).min(1.0);
-        let (top, bot) = (b, hf + b * (1.0 - hf));
+        // its lower end goes ahead while the sides bend, down to the tile as a neck, and runs out there;
+        // the rest is drawn after it
+        let (top, bot) = (b, hf + a * (1.0 - hf) + b * 0.35);
         if bot - top <= 0.0005 {
             return;
         }
-        let alpha = if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 };
+        let alpha = if t > 0.9 { (1.0 - t) / 0.1 } else { 1.0 };
         let (y0, y1) = if up { (to.y, from.bottom()) } else { (from.y, to.bottom()) };
         let area = Rect::new(from.x.min(to.x), y0, from.right().max(to.right()) - from.x.min(to.x), y1 - y0);
         let c = self.visible_px(area);
-        for y in c.y..c.bottom() {
+        // how many rows of the picture one row of the screen holds
+        let tall = ph as f32 / ((bot - top) * total);
+        let w = self.w;
+        let row_at = |y: i32, line: &mut [u32]| {
             // p runs from the window's far edge toward the tile
             let p = if up { (from.bottom() - 1 - y) as f32 / total } else { (y - from.y) as f32 / total };
             let mut v = (p - top) / (bot - top);
             if !(0.0..1.0).contains(&v) {
-                continue;
+                return;
             }
             if up {
                 v = 1.0 - v;
@@ -624,20 +639,89 @@ impl Canvas {
             let l = from.x as f32 + (to.x - from.x) as f32 * f;
             let r = from.right() as f32 + (to.right() - from.right()) as f32 * f;
             if r - l < 1.0 {
-                continue;
+                return;
             }
-            let sy = ((v * ph as f32) as usize).min(ph - 1);
-            for x in (l as i32).max(c.x)..(r.ceil() as i32).min(c.right()) {
-                let u = (x as f32 + 0.5 - l) / (r - l);
-                let sx = ((u.clamp(0.0, 0.999) * pw as f32) as usize).min(pw - 1);
-                let px = pic[sy * pw + sx];
+            let wide = pw as f32 / (r - l);
+            // samples each way: one where the picture is at its own size or larger, more where it is squeezed
+            let n = |k: f32| if k <= 1.02 { 1 } else { (k.ceil() as usize).clamp(2, 4) };
+            let (nx, ny) = (n(wide), n(tall));
+            let mut rows = [0usize; 4];
+            for (k, row) in rows.iter_mut().enumerate().take(ny) {
+                let at = v * ph as f32 + if ny > 1 { tall * (k as f32 + 0.5) / ny as f32 } else { 0.0 };
+                *row = (at as usize).min(ph - 1) * pw;
+            }
+            let (x0, x1) = ((l.floor() as i32).max(c.x), (r.ceil() as i32).min(c.right()));
+            if x0 >= x1 {
+                return;
+            }
+            // where in a row of the picture the pixel at x0 starts, and the step to the next, in 1/65536
+            const ONE: f32 = 65536.0;
+            let step = (wide * ONE) as i64;
+            let mut u = ((x0 as f32 - l) * wide * ONE) as i64;
+            let last = pw as i64 - 1;
+            let mut at = [0i64; 4];
+            for (k, a) in at.iter_mut().enumerate().take(nx) {
+                *a = (wide * (k as f32 + 0.5) / nx as f32 * ONE) as i64;
+            }
+            // the pixels the picture covers whole: all but those of its two slanting sides
+            let (in0, in1) = (l.ceil() as i32, r.floor() as i32);
+            let m = (nx * ny) as u32;
+            for (x, d) in (x0..x1).zip(&mut line[x0 as usize..x1 as usize]) {
+                let px = if m == 1 {
+                    pic[rows[0] + ((u + at[0]) >> 16).clamp(0, last) as usize]
+                } else {
+                    // sixteen samples of 255 at most: each colour has sixteen bits to add up in
+                    let (mut rb, mut ag) = (0u32, 0u32);
+                    for a in &at[..nx] {
+                        let sx = ((u + a) >> 16).clamp(0, last) as usize;
+                        for row in &rows[..ny] {
+                            let q = pic[row + sx];
+                            rb += q & 0x00FF_00FF;
+                            ag += q >> 8 & 0x00FF_00FF;
+                        }
+                    }
+                    if m == 4 {
+                        (ag << 6 & 0xFF00_FF00) | (rb >> 2 & 0x00FF_00FF)
+                    } else {
+                        ((ag >> 16) / m) << 24 | ((rb >> 16) / m) << 16 | ((ag & 0xFFFF) / m) << 8 | (rb & 0xFFFF) / m
+                    }
+                };
+                u += step;
                 if px >> 24 == 0 {
                     continue;
                 }
-                let i = y as usize * self.w + x as usize;
-                self.px[i] = over(self.px[i], if alpha < 1.0 { scale(px, alpha) } else { px });
+                let k = if x >= in0 && x < in1 { alpha } else { alpha * (((x + 1) as f32).min(r) - (x as f32).max(l)).clamp(0.0, 1.0) };
+                *d = over(*d, if k < 1.0 { scale(px, k) } else { px });
             }
+        };
+        if c.is_empty() {
+            return;
         }
+        // a big window on a fine screen is a million points a step: the rows are shared among a few cores
+        let cores = if c.w as usize * c.h as usize > 200_000 { std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4) } else { 1 };
+        let lines = &mut self.px[c.y as usize * w..c.bottom() as usize * w];
+        if cores == 1 {
+            for (y, line) in (c.y..).zip(lines.chunks_exact_mut(w)) {
+                row_at(y, line);
+            }
+            return;
+        }
+        // small shares taken in turn: the rows near the tile are short, those above are long
+        let share = (c.h as usize).div_ceil(cores * 8);
+        let work = std::sync::Mutex::new((c.y..).step_by(share).zip(lines.chunks_mut(share * w)));
+        let paint = || loop {
+            let Some((y0, part)) = work.lock().unwrap_or_else(|e| e.into_inner()).next() else { return };
+            for (y, line) in (y0..).zip(part.chunks_exact_mut(w)) {
+                row_at(y, line);
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 1..cores {
+                // no thread to be had: the others do its share
+                let _ = std::thread::Builder::new().spawn_scoped(s, paint);
+            }
+            paint();
+        });
     }
 
     /// The pixels of `r` as they are now, the corners outside a rounded rect of `radius` made
