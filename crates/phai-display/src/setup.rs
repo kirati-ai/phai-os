@@ -525,7 +525,7 @@ pub fn live(s: &Setup) -> Live {
                 live.focus = Some(ADDRESS_IDS[field].into());
                 live.checked.insert(format!("{}_label", ADDRESS_IDS[field]));
             }
-            let kind = if s.address.wireless { "Wi-Fi" } else { s.say("สาย LAN", "the cable (LAN)") };
+            let kind = if s.address.wireless { s.say(" Wi-Fi", "Wi-Fi") } else { s.say("สาย LAN", "the cable (LAN)") };
             fill(f, &mut live, "card", &[("{card}", kind)]);
             if let (true, Some(t)) = (s.address.auto && !s.address.own && !s.address.boxes[0].is_empty(), live.text.get_mut("card")) {
                 *t = format!("{t} · {} {}", s.say("ตอนนี้ได้", "now it has"), s.address.boxes[0]);

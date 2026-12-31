@@ -149,6 +149,10 @@ pub enum Do {
 }
 
 pub const AUTO_GAP_S: u64 = 30;
+/// The first tries come sooner: an access point that still holds this machine's last connection (it was switched off by its button)
+/// refuses the first asking, and takes the next one a few seconds after (the owner's new PC, 2026-12-31: 30 s without its network).
+pub const AUTO_SOON_S: u64 = 8;
+pub const AUTO_SOON: u32 = 4;
 pub const AUTO_TRIES: u32 = 20;
 
 impl Auto {
@@ -169,7 +173,7 @@ impl Auto {
             self.done = true;
             return Do::Nothing;
         }
-        self.next = now + AUTO_GAP_S;
+        self.next = now + if self.tries < AUTO_SOON { AUTO_SOON_S } else { AUTO_GAP_S };
         match s.nets.iter().find(|n| n.3 && known(&n.0)) {
             Some(n) => {
                 self.tries += 1;
@@ -373,5 +377,9 @@ mod tests {
         }
         let mut a = Auto::default();
         assert_eq!((0..100_000).filter(|t| a.look(&away, known, *t) != Do::Nothing).count(), AUTO_TRIES as usize);
+        // The first tries sooner, then every half minute.
+        let mut a = Auto::default();
+        let at: Vec<u64> = (0..200).filter(|t| a.look(&away, known, *t) != Do::Nothing).collect();
+        assert_eq!(at, [0, 8, 16, 24, 32, 62, 92, 122, 152, 182]);
     }
 }
