@@ -1203,6 +1203,14 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</b> ")?;
     phs_put!(out, (req.tr("มีเฉพาะแผ่น Phai Kernel ปิดอยู่จนกว่าจะเปิดเองด้วยรหัสจากมือถือ ลองในเครื่องจำลองเท่านั้น ยังไม่มีหน้าขึ้นมาถาม", "On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet.")))?;
     out.text("</li>\n      <li><b>")?;
+    phs_put!(out, (req.tr("อาการที่เจอหลังทำแผ่น", "Found after the images were made")))?;
+    out.text("</b> ")?;
+    phs_put!(out, (req.tr("แผ่น Phai Kernel: สั่งปิดเครื่องแล้วเครื่องอาจไม่ดับ ค้างอยู่ที่หน้าปิดเครื่อง รอสองนาที ถ้ายังไม่ดับ กดปุ่มเปิดเครื่องค้างไว้จนดับ", "Phai Kernel images: after Shut down the machine may not go off and stay on the closing screen. Wait two minutes; if it is still on, hold the power button until it goes off.")))?;
+    out.text("<br>")?;
+    phs_put!(out, (req.tr("ทั้ง 4 แผ่น: หน้าจออาจเด้งกลับไปหน้าเข้าระบบเอง โปรแกรมที่เปิดอยู่จะปิดหมด งานที่ยังไม่บันทึกจะหาย บันทึกงานบ่อยๆ", "All four images: the desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.")))?;
+    out.text("<br>")?;
+    phs_put!(out, (req.tr("เจออย่างละหนึ่งครั้งบนพีซีเครื่องเดียวกัน หลังทำแผ่นเสร็จแล้ว แก้แล้วและลองในเครื่องจำลอง จะอยู่ในแผ่นรุ่นหน้า", "Each was seen once, on the same PC, after the images were made. Mended and tried in a virtual machine; the mends come with the next images.")))?;
+    out.text("</li>\n      <li><b>")?;
     phs_put!(out, (req.tr("ช่องโหว่ที่รู้แล้ว", "Known holes")))?;
     out.text("</b> ")?;
     phs_put!(out, (req.tr("FFmpeg 8.1.4 บนแผ่นเดสก์ท็อปมีช่องโหว่สองข้อที่ยังเปิดอยู่ รายละเอียดอยู่ใน SECURITY.md บน GitHub และยังไม่มีคนนอกมาตรวจความปลอดภัยของไผ่", "FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet.")))?;

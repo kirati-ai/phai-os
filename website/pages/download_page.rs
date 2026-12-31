@@ -262,6 +262,16 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("ยังไม่เสร็จ", "Not finished")))?;
     out.text("</dt><dd>")?;
     phs_put!(out, (req.tr("ลงคู่กับระบบเดิมไม่ได้ เปิดแบบ Secure Boot ไม่ได้ เปิด zip ไม่ได้ ยังไม่มีแว่นขยาย แป้นพิมพ์บนจอ และอัปเดตให้โหลด เครื่องพิมพ์จริงและกล้องยังไม่เคยลอง", "No installing beside another system, no Secure Boot, no opening zip files; no magnifier, on-screen keyboard or updates to download yet; real printers and cameras never tried.")))?;
+    out.text("</dd>\n            <dt>")?;
+    phs_put!(out, (req.tr("อาการที่เจอหลังทำแผ่น", "Found after it was made")))?;
+    out.text("</dt><dd>")?;
+     if d.phai { 
+    phs_put!(out, (req.tr("สั่งปิดเครื่องแล้วเครื่องอาจไม่ดับ ค้างอยู่ที่หน้าปิดเครื่อง รอสองนาที ถ้ายังไม่ดับ กดปุ่มเปิดเครื่องค้างไว้จนดับ", "After Shut down the machine may not go off and stay on the closing screen. Wait two minutes; if it is still on, hold the power button until it goes off.")))?;
+    out.text("<br>")?;
+     } 
+    phs_put!(out, (req.tr("หน้าจออาจเด้งกลับไปหน้าเข้าระบบเอง โปรแกรมที่เปิดอยู่จะปิดหมด งานที่ยังไม่บันทึกจะหาย บันทึกงานบ่อยๆ", "The desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.")))?;
+    out.text("<br>")?;
+    phs_put!(out, (req.tr("แก้แล้วและลองในเครื่องจำลอง จะอยู่ในแผ่นรุ่นหน้า", "Mended and tried in a virtual machine; the mend comes with the next images.")))?;
     out.text("</dd>\n            ")?;
      if d.phai { 
     out.text("<dt>")?;
