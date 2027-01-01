@@ -274,11 +274,58 @@ const BODY: &[(&str, &[usize])] = &[
 const PERF: [&str; 4] = ["cpu", "mem", "net", "disk"];
 const PERF_PARTS: [&str; 5] = ["card", "title", "now", "sub", "graph"];
 
+impl ServerView {
+    /// A reading come. The graphs' lines are a second longer now, so they stand a second less along: where they stood.
+    /// (Drawn with the new reading and the old `slide`, they jumped a second on and then back; the owner, 2027-01-01:
+    /// "ถอยหลัง แล้วค่อยๆ ไหล".)
+    pub fn reading(&mut self, now: crate::server::Raw, secs: f64) {
+        self.perf.add(now, secs);
+        self.perf_slide = (self.perf_slide - 1.0).max(0.0);
+    }
+
+    /// ประสิทธิภาพ's graphs moved on by `passed` seconds: `slide` of the way (0 to 1) from the last reading but one
+    /// to the last, the rates' tops nearer to what the minute needs (at once the first time). A reading comes once a
+    /// second; drawn only then, the graph jumped a whole second each time (the owner, 2027-01-01: "ดู chart แล้ว
+    /// เหมือนกระตุกๆ").
+    pub fn flow(&mut self, slide: f32, passed: f32) {
+        self.perf_slide = slide.clamp(0.0, 1.0);
+        let p = &self.perf;
+        for (now, to) in self.perf_tops.iter_mut().zip([top(&p.rx, &p.tx), top(&p.read, &p.written)]) {
+            let part = (passed.clamp(0.0, 1.0) as f64 * 4.0).min(1.0);
+            *now = if *now <= 0.0 || (to - *now).abs() < to * 0.002 { to } else { *now + (to - *now) * part };
+        }
+    }
+}
+
+/// The places of ประสิทธิภาพ's graphs in the window's `r`: what is drawn again as they flow.
+pub fn graphs(r: Rect) -> Vec<Rect> {
+    PERF.iter().filter_map(|id| FORM.rect(r, &format!("{id}_graph"))).collect()
+}
+
+/// The places of their figures, large and small, which go along with them, and how often these are drawn: more often is a flicker.
+pub fn figures(r: Rect) -> Vec<Rect> {
+    PERF.iter().flat_map(|id| ["now", "sub", "sub2"].map(|k| format!("{id}_{k}"))).filter_map(|id| FORM.rect(r, &id)).collect()
+}
+pub const FIGURES_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How long between two drawings of graphs `wide` pixels of the screen across: half a pixel of their flow, 10 to
+/// 30 times a second (a small window needs fewer).
+pub fn flow_every(wide: f32) -> std::time::Duration {
+    let pixels = wide.max(1.0) / (crate::server::PERF_SECONDS - 1) as f32;
+    std::time::Duration::from_secs_f32(1.0 / (pixels * 2.0).clamp(10.0, 30.0))
+}
+
+/// A rate's top: the most of the minute and a little room, never under 1 KB/s.
+fn top(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().chain(b).fold(1024.0f64, |m, x| m.max(*x)) * 1.15
+}
+
 /// The last minute of `series` (the newest last) as an area chart, the seconds not come yet empty
-/// at the left, from 0 to `top`: no axes' numbers, no legend, lines across at each quarter. None
-/// before the first second (the chart's words say it is measuring).
-fn minute(series: &[(&str, Vec<f64>)], top: f64) -> Option<phai_surface::chart::phai_chart::Chart> {
-    use crate::server::PERF_SECONDS;
+/// at the left, from 0 to `top`: no axes' numbers, no legend, lines across at each quarter; its right edge
+/// `slide` of the way from the last reading but one to the last. None before the first second (the chart's words
+/// say it is measuring).
+fn minute(series: &[(&str, Vec<f64>)], top: f64, slide: f32) -> Option<phai_surface::chart::phai_chart::Chart> {
+    use crate::server::{PERF_KEPT, PERF_SECONDS};
     use phai_surface::chart::phai_chart::{Chart, Type};
     if series.iter().all(|(_, v)| v.is_empty()) {
         return None;
@@ -293,27 +340,39 @@ fn minute(series: &[(&str, Vec<f64>)], top: f64) -> Option<phai_surface::chart::
     ch.y.max = Some(top);
     ch.y.step = Some(top / 4.0);
     ch.data.headers = std::iter::once("s").chain(series.iter().map(|(n, _)| *n)).map(String::from).collect();
-    for i in 0..PERF_SECONDS {
-        let ago = PERF_SECONDS - i;
+    for i in 0..PERF_KEPT {
+        let ago = PERF_KEPT - i;
         ch.data.labels.push(format!("-{ago}"));
         ch.data.values.push(series.iter().map(|(_, v)| if v.len() >= ago { v[v.len() - ago] } else { f64::NAN }).collect());
     }
+    let right = (PERF_KEPT - 2) as f64 + slide.clamp(0.0, 1.0) as f64;
+    ch.view = Some((right - (PERF_SECONDS - 1) as f64, right));
     Some(ch)
 }
 
 /// ประสิทธิภาพ's cards from the last minute's readings.
-fn perf(l: &mut Live, p: &crate::server::Perf) {
+fn perf(l: &mut Live, s: &ServerView) {
+    let (p, k) = (&s.perf, s.perf_slide);
     use crate::server::rate;
     let last = |v: &[f64]| v.last().copied().unwrap_or(0.0);
+    // the large figures go along with their graphs: each is what its line's right edge stands at, so it goes from one
+    // reading to the next as the line does (the owner, 2027-01-01: "ตัวเลขที่แสดก็กระตุก")
+    let edge = |v: &[f64]| match v {
+        [.., a, b] => a + (b - a) * k.clamp(0.0, 1.0) as f64,
+        _ => last(v),
+    };
     let pct = |v: &[f32]| v.iter().map(|x| *x as f64 * 100.0).collect::<Vec<f64>>();
-    // a rate's top: the most of the minute and a little room, never under 1 KB/s
-    let top = |a: &[f64], b: &[f64]| a.iter().chain(b).fold(1024.0f64, |m, x| m.max(*x)) * 1.15;
+    // the tops as they follow the minute; not flowed yet, what the minute needs
+    let top = |i: usize, a: &[f64], b: &[f64]| if s.perf_tops[i] > 0.0 { s.perf_tops[i] } else { top(a, b) };
     let cards: [(&str, String, String, Option<phai_surface::chart::phai_chart::Chart>); 4] = [
-        ("cpu", format!("{:.0}%", p.cpu.last().copied().unwrap_or(0.0) * 100.0), phai_sys::perf::cores_words(p.cores, p.cpus), minute(&[("ซีพียู", pct(&p.cpu))], 100.0)),
-        ("mem", format!("{:.0}%", p.mem.last().copied().unwrap_or(0.0) * 100.0), format!("ใช้ {} MiB จาก {} MiB", p.mem_used_kib / 1024, p.mem_total_kib / 1024), minute(&[("หน่วยความจำ", pct(&p.mem))], 100.0)),
-        ("net", rate(last(&p.rx)), format!("รับ {} · ส่ง {}", rate(last(&p.rx)), rate(last(&p.tx))), minute(&[("รับ", p.rx.clone()), ("ส่ง", p.tx.clone())], top(&p.rx, &p.tx))),
-        ("disk", rate(last(&p.read) + last(&p.written)), format!("อ่าน {} · เขียน {}", rate(last(&p.read)), rate(last(&p.written))), minute(&[("อ่าน", p.read.clone()), ("เขียน", p.written.clone())], top(&p.read, &p.written))),
+        ("cpu", format!("{:.0}%", edge(&pct(&p.cpu))), phai_sys::perf::cores_words(p.cores, p.cpus), minute(&[("ซีพียู", pct(&p.cpu))], 100.0, k)),
+        ("mem", format!("{:.0}%", edge(&pct(&p.mem))), format!("ใช้ {:.0} MiB จาก {} MiB", edge(&pct(&p.mem)) / 100.0 * p.mem_total_kib as f64 / 1024.0, p.mem_total_kib / 1024), minute(&[("หน่วยความจำ", pct(&p.mem))], 100.0, k)),
+        ("net", rate(edge(&p.rx) + edge(&p.tx)), format!("รับ {}", rate(edge(&p.rx))), minute(&[("รับ", p.rx.clone()), ("ส่ง", p.tx.clone())], top(0, &p.rx, &p.tx), k)),
+        ("disk", rate(edge(&p.read) + edge(&p.written)), format!("อ่าน {}", rate(edge(&p.read))), minute(&[("อ่าน", p.read.clone()), ("เขียน", p.written.clone())], top(1, &p.read, &p.written), k)),
     ];
+    // the second of two figures has a place of its own, so the first growing does not push it about
+    l.set_text("net_sub2", format!("ส่ง {}", rate(edge(&p.tx))));
+    l.set_text("disk_sub2", format!("เขียน {}", rate(edge(&p.written))));
     for (id, now, sub, chart) in cards {
         l.set_text(&format!("{id}_now"), now);
         l.set_text(&format!("{id}_sub"), sub);
@@ -355,6 +414,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
     }
     if !s.read || page != 1 {
         l.hidden.extend(PERF.iter().flat_map(|k| PERF_PARTS.iter().map(move |part| format!("{k}_{part}"))));
+        l.hidden.extend(["net_sub2".into(), "disk_sub2".into()]);
     }
     if s.note.is_empty() {
         l.hidden.insert("note".into());
@@ -389,7 +449,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
             }
             put(l, s, "facts", rows);
         }
-        1 => perf(l, &s.perf),
+        1 => perf(l, s),
         2 => {
             l.set_text("intro", "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที");
             let rows = SERVER_ROLES
@@ -669,7 +729,9 @@ mod tests {
             assert_eq!((mem.x - cpu.right(), net.y - cpu.bottom()), (14, 14), "{w}: the gaps");
             assert!((cpu.w - mem.w).abs() <= 1 && (cpu.h - net.h).abs() <= 1, "{w}: halves {cpu:?} {mem:?}");
             for (k, card) in [("cpu", cpu), ("mem", mem), ("net", net), ("disk", disk)] {
-                let (g, now, sub) = (r(&format!("{k}_graph")), r(&format!("{k}_now")), r(&format!("{k}_sub")));
+                // two figures under the name: the second ends at the right
+                let last = if matches!(k, "net" | "disk") { "sub2" } else { "sub" };
+                let (g, now, sub) = (r(&format!("{k}_graph")), r(&format!("{k}_now")), r(&format!("{k}_{last}")));
                 assert_eq!((g.x, g.right(), g.bottom()), (card.x + 16, card.right() - 16, card.bottom() - 12), "{w}: {k}'s graph across its card");
                 assert_eq!((now.right(), sub.right()), (card.right() - 16, card.right() - 16), "{w}: {k}'s value at its right");
                 assert!(card.contains(r(&format!("{k}_title")).x, r(&format!("{k}_title")).y), "{w}: {k}'s name in its card");
@@ -946,16 +1008,67 @@ mod tests {
         s.perf.rx = vec![10.0, 3000.0];
         s.perf.tx = vec![0.0, 0.0];
         let l = live(&s);
-        assert_eq!(l.text["cpu_now"], "50%");
+        // the figure goes with its line's edge, from the last reading but one to the last
+        assert_eq!(l.text["cpu_now"], "25%");
+        s.flow(1.0, 0.0);
+        assert_eq!(live(&s).text["cpu_now"], "50%");
+        assert_eq!(live(&s).text["net_now"], "3.0 KB/s");
+        s.flow(0.0, 0.0);
+        assert_eq!((l.text["net_sub"].as_str(), l.text["net_sub2"].as_str()), ("รับ 10 B/s", "ส่ง 0 B/s"));
+        // what is sent is in the large figure too: its line is in the graph
+        s.perf.tx = vec![0.0, 2000.0];
+        s.flow(1.0, 0.0);
+        assert_eq!((live(&s).text["net_now"].as_str(), live(&s).text["net_sub2"].as_str()), ("5.0 KB/s", "ส่ง 2.0 KB/s"));
+        s.perf.tx = vec![0.0, 0.0];
+        s.flow(0.0, 0.0);
         assert_eq!(l.text["cpu_sub"], "10 แกน 16 เธรด");
         let cpu = &l.charts["cpu_graph"];
-        assert_eq!(cpu.data.values.len(), crate::server::PERF_SECONDS);
-        assert!(cpu.data.values[0][0].is_nan() && cpu.data.values[crate::server::PERF_SECONDS - 1][0] == 50.0);
+        assert_eq!(cpu.data.values.len(), crate::server::PERF_KEPT);
+        assert!(cpu.data.values[0][0].is_nan() && cpu.data.values[crate::server::PERF_KEPT - 1][0] == 50.0);
         assert_eq!(cpu.y.max, Some(100.0));
         let net = &l.charts["net_graph"];
         assert_eq!(net.data.headers, ["s", "รับ", "ส่ง"]);
         assert!((net.y.max.unwrap() - 3450.0).abs() < 0.01);
         assert!(!l.charts.contains_key("disk_graph"), "nothing read from the disk yet");
+        // between two readings the graph flows: a minute wide always, its right edge from the last but one to the last
+        let edge = |s: &ServerView| live(s).charts["cpu_graph"].view.unwrap();
+        let (a, b) = edge(&s);
+        assert!((b - a - (crate::server::PERF_SECONDS - 1) as f64).abs() < 1e-6 && a >= 0.0);
+        s.flow(0.5, 0.033);
+        assert!((edge(&s).1 - b - 0.5).abs() < 1e-6);
+        s.flow(7.0, 0.033);
+        assert!((edge(&s).1 - b - 1.0).abs() < 1e-6, "a reading late: it waits at the last, never past it");
+        // a reading come: the lines are a second longer and the edge a second less along, so every second of them
+        // stays where it was on the screen, drawn before the next flow or after it
+        let mut f = ServerView { read: true, page: 1, ..ServerView::default() };
+        let raw = |n: u64| crate::server::Raw { cpu_busy: n * n, cpu_total: n * 1000, mem_total_kib: 4, ..Default::default() };
+        let mut last = f64::MIN;
+        for n in 1..200u64 {
+            f.reading(raw(n), 1.0);
+            // seconds since the start at the right edge: only forward, never more than a step at once
+            for slide in [None, Some(0.02), Some(0.5), Some(1.0), Some(1.03)] {
+                if let Some(k) = slide {
+                    f.flow(k, 0.03);
+                }
+                let at = n as f64 + f.perf_slide as f64;
+                assert!(at >= last, "reading {n}: back from {last} to {at}");
+                assert!(n == 1 || at - last <= 0.51, "reading {n}: a jump from {last} to {at}");
+                last = at;
+            }
+        }
+        // a rate's top follows little by little, and gets there
+        let before = s.perf_tops[0];
+        s.perf.rx.push(1e6);
+        s.flow(0.0, 0.033);
+        assert!(s.perf_tops[0] > before && s.perf_tops[0] < 1e6);
+        for _ in 0..200 {
+            s.flow(0.0, 0.033);
+        }
+        assert!((s.perf_tops[0] - 1.15e6).abs() < 1.0);
+        // how often: by how wide the graphs are
+        assert_eq!(flow_every(3000.0).as_millis(), 33);
+        assert_eq!(flow_every(100.0).as_millis(), 100);
+        assert_eq!(graphs(Rect::new(0, 0, 860, 540)).len(), 4);
         s.page = 0;
         assert!(live(&s).hidden.contains("cpu_graph") && live(&s).hidden.contains("disk_card"));
     }

@@ -447,6 +447,9 @@ pub struct Supply {
     pub cells: Vec<Cell>,
     /// A `Mains` (or USB-PD) supply online; None when the machine shows none.
     pub mains: Option<bool>,
+    /// The charger in it gives power, but how many watts it can give cannot be read (the kernel's `health` of it: Unknown):
+    /// a Dell then keeps its processor very slow.
+    pub unread: bool,
 }
 
 /// The battery as people read it.
@@ -459,6 +462,8 @@ pub struct Reading {
     pub minutes: Option<u32>,
     /// The batteries' capacity now against new, in percent.
     pub health: Option<u8>,
+    /// The charger's watts cannot be read: the machine goes very slowly ([`Supply::unread`]).
+    pub unread: bool,
 }
 
 impl Supply {
@@ -473,6 +478,7 @@ impl Supply {
             "Mains" | "USB" => {
                 let on = get("online") == "1";
                 self.mains = Some(self.mains.unwrap_or(false) || on);
+                self.unread |= on && get("type") == "Mains" && get("health") == "Unknown";
             }
             "Battery" if get("scope") != "Device" => {
                 let (now, full, design, rate) = if f("energy_full").is_some() {
@@ -519,7 +525,7 @@ impl Supply {
             (Some(f), Some(d)) if d > 0.0 => Some(((f / d) * 100.0).round().clamp(1.0, 100.0) as u8),
             _ => None,
         };
-        Some(Reading { percent, plugged, charging, minutes, health })
+        Some(Reading { percent, plugged, charging, minutes, health, unread: plugged && self.unread })
     }
 }
 
@@ -578,6 +584,8 @@ pub enum Do {
     Lock,
     /// Battery saver on or off (the CPUs to Efficiency, the backlight lower when `saver_dim`).
     Saver(bool),
+    /// The charger's watts cannot be read, and the machine goes very slowly for it.
+    Charger,
     /// The battery is low (false) or nearly empty (true): said, and kept in the bell.
     Low(String, bool),
     /// The CPUs' mode set.
@@ -642,11 +650,12 @@ pub struct Engine {
     idle_slept: bool,
     mode: Option<Mode>,
     plugged_before: Option<bool>,
+    unread_told: bool,
 }
 
 impl Engine {
     pub fn new(set: Settings, caps: Caps) -> Engine {
-        Engine { set, caps, most_lock: None, locked: false, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, kept_ms: None, idle_slept: false, mode: None, plugged_before: None }
+        Engine { set, caps, most_lock: None, locked: false, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, kept_ms: None, idle_slept: false, mode: None, plugged_before: None, unread_told: false }
     }
 
     pub fn screen_off(&self) -> bool {
@@ -791,6 +800,12 @@ impl Engine {
                 }
                 self.plugged_before = Some(b.plugged);
             }
+            // the charger's watts not read: said once each time it is put in so (the owner's Dell, 2027-01-01: the whole
+            // machine stuttered, and nothing said why)
+            if b.plugged && b.unread && !self.unread_told {
+                out.push(Do::Charger);
+            }
+            self.unread_told = b.plugged && b.unread;
             let auto = !b.plugged && self.set.saver_at > 0 && (self.set.saver_at >= 100 || b.percent <= self.set.saver_at);
             let want = self.saver_by_hand.unwrap_or(auto);
             if want != self.saver {
@@ -937,7 +952,7 @@ pub mod machine {
         dirs.sort();
         for d in dirs {
             let mut files = BTreeMap::new();
-            for n in ["type", "scope", "online", "status", "capacity", "energy_now", "energy_full", "energy_full_design", "power_now", "charge_now", "charge_full", "charge_full_design", "current_now"] {
+            for n in ["type", "scope", "online", "health", "status", "capacity", "energy_now", "energy_full", "energy_full_design", "power_now", "charge_now", "charge_full", "charge_full_design", "current_now"] {
                 if let Ok(t) = fs::read_to_string(d.join(n)) {
                     files.insert(n.to_string(), t);
                 }
@@ -981,7 +996,7 @@ mod tests {
     }
 
     fn on_battery(p: u8) -> Option<Reading> {
-        Some(Reading { percent: p, plugged: false, charging: false, minutes: None, health: None })
+        Some(Reading { percent: p, plugged: false, charging: false, minutes: None, health: None, unread: false })
     }
 
     /// A film playing in a window: no lock, no dim, nothing off or asleep; when it ends, the minutes start again from
@@ -1095,6 +1110,14 @@ mod tests {
         s.add(&m(&[("type", "Battery"), ("status", "Charging"), ("charge_now", "1000000"), ("charge_full", "2000000"), ("current_now", "1000000")]));
         let r = s.reading().unwrap();
         assert!(r.plugged && r.charging);
+        // the charger's watts: only said of one that is in
+        let of = |kv: &[(&str, &str)]| {
+            let mut s = Supply::default();
+            s.add(&m(kv));
+            s.unread
+        };
+        assert!(of(&[("type", "Mains"), ("online", "1"), ("health", "Unknown\n")]));
+        assert!(!of(&[("type", "Mains"), ("online", "0"), ("health", "Unknown")]) && !of(&[("type", "Mains"), ("online", "1"), ("health", "Good")]) && !of(&[("type", "Mains"), ("online", "1")]));
         // a mouse's battery is its own
         let mut mouse = Supply::default();
         mouse.add(&m(&[("type", "Battery"), ("scope", "Device"), ("capacity", "80")]));
@@ -1165,7 +1188,7 @@ mod tests {
         e.input();
         assert!(!locks(&mut e, at(1.0)) && locks(&mut e, at(10.5)), "again after the person came back");
         // on battery the same minutes; locked by the time the screen goes off, if that is sooner
-        let bat = Some(Reading { percent: 80, plugged: false, charging: false, minutes: None, health: None });
+        let bat = Some(Reading { percent: 80, plugged: false, charging: false, minutes: None, health: None, unread: false });
         let mut e = Engine::new(Settings::default(), caps());
         assert!(!locks(&mut e, Now { battery: bat, ..at(4.9) }) && locks(&mut e, Now { battery: bat, ..at(5.0) }));
         let mut s = Settings::default();
@@ -1268,8 +1291,13 @@ mod tests {
         assert!(matches!(&c[..], [Do::Low(t, true), Do::Hibernate] if t.contains("5%")), "{c:?}");
         assert!(e.tick(&at(4), false).is_empty(), "once");
         // plugged in: the saver off, the warnings reset
-        let plugged = Now { battery: Some(Reading { percent: 6, plugged: true, charging: true, minutes: None, health: None }), ..Now::default() };
+        let plugged = Now { battery: Some(Reading { percent: 6, plugged: true, charging: true, minutes: None, health: None, unread: false }), ..Now::default() };
         assert_eq!(e.tick(&plugged, false), [Do::Saver(false), Do::Mode(Mode::Balanced)]);
+        // a charger it cannot read: said once, and again when it is put in so again
+        let weak = |plugged| Now { battery: Some(Reading { percent: 60, plugged, charging: false, minutes: None, health: None, unread: plugged }), ..Now::default() };
+        let mut w = Engine::new(Settings::default(), Caps::default());
+        let said = |d: Vec<Do>| d.iter().filter(|d| **d == Do::Charger).count();
+        assert_eq!([said(w.tick(&weak(true), false)), said(w.tick(&weak(true), false)), said(w.tick(&weak(false), false)), said(w.tick(&weak(true), false))], [1, 0, 0, 1]);
         // by hand: on while plugged in stays on until the charger is plugged in again
         assert_eq!(e.saver_switch(true), [Do::Saver(true)]);
         assert_eq!(e.tick(&plugged, false), [Do::Mode(Mode::Efficiency)]);

@@ -36,8 +36,8 @@ struct State {
     /// Node `n` is `items[n - 1]`.
     items: Vec<Item>,
     roots: Vec<usize>,
-    /// Its pictures' names ([`TreeView::set_icons`]): phai-surface's icons, by the glyph's name.
-    icons: Vec<String>,
+    /// Its pictures ([`TreeView::set_icons`]): phai-surface's colour icons, as a ListView's.
+    icons: Vec<&'static str>,
     /// The nodes shown, a row each, in order.
     shown: Vec<usize>,
     selected: Option<usize>,
@@ -104,8 +104,10 @@ fn show(h: HWND) {
                 let mut r = phai_surface::Row::new(n.to_string(), it.text.clone());
                 r.depth = *depth;
                 r.fold = (it.children.iter().any(|c| !s.items[c - 1].gone)).then_some(it.open);
-                r.icon = it.icon.and_then(|i| s.icons.get(i).cloned()).unwrap_or_default();
-                r
+                match it.icon.and_then(|i| s.icons.get(i)).filter(|n| !n.is_empty()) {
+                    Some(icon) => r.colour_icon(*icon),
+                    None => r,
+                }
             })
             .collect();
         let chosen = s.selected.and_then(|n| s.shown.iter().position(|x| *x == n));
@@ -268,9 +270,9 @@ impl TreeView {
         changed(self.0);
     }
     /// Its pictures: glyph names, each with a colour - `FOLDER #c08a00, DOCUMENT`; a node shows one by
-    /// its place. Here phai-surface's icon of that name (the colour is the theme's).
+    /// its place. Here Phai's own icon of that meaning, in its own colours ([`crate::os::menu::icon_of`]).
     pub fn set_icons(self, icons: &str) {
-        let names: Vec<String> = icons.split(',').map(|i| i.split_whitespace().next().unwrap_or("").to_lowercase()).collect();
+        let names = icons.split(',').map(|i| i.split_whitespace().next().and_then(crate::glyph::by_name).and_then(crate::os::menu::icon_of).unwrap_or("")).collect();
         with(self.0, |s| s.icons = names);
         changed(self.0);
     }

@@ -24,6 +24,7 @@ phai-second = { path = "../phai-second" }
 phai-ntp = { path = "../phai-ntp" }
 phai-install = { path = "../phai-install" }
 phai-sys = { path = "../phai-sys" }
+phai-video-write = { path = "../phai-video-write" }
 phai-init = { path = "../phai-init" }
 phai-ipc = { path = "../phai-ipc" }
 # SSH access (แผงควบคุม › ระบบ, ssh_page.rs): its limits (MAX_KEYS, PASSPHRASE_MIN)

@@ -62,6 +62,9 @@ pub mod server_manager_ui;
 pub mod share;
 pub mod helper_ask;
 pub mod helper_ask_ui;
+pub mod record;
+pub mod record_mark;
+pub mod record_mark_ui;
 pub mod share_bar;
 pub mod share_bar_ui;
 pub mod ssh_page;
@@ -238,7 +241,7 @@ const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 /// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
 /// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
 /// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
-const APP_SVGS: [(&str, &str); 40] = [
+const APP_SVGS: [(&str, &str); 41] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -277,6 +280,7 @@ const APP_SVGS: [(&str, &str); 40] = [
     ("sql", include_str!("../../../assets/apps/sql-logo.svg")),
     ("guide", include_str!("../../../assets/apps/guide-logo.svg")),
     ("screenshot", include_str!("../../../assets/apps/screenshot-logo.svg")),
+    ("capture", include_str!("../../../assets/apps/capture.svg")),
     ("users", include_str!("../../../assets/apps/users-logo.svg")),
     ("print", include_str!("../../../assets/apps/print-logo.svg")),
     ("cert", include_str!("../../../assets/apps/cert-logo.svg")),
@@ -579,7 +583,7 @@ mod file_icon_tests {
         }
         let has = |n: &str| super::APP_SVGS.iter().any(|(a, _)| *a == n);
         for a in crate::shell::APPS.iter().chain(crate::shell::SERVER_APPS.iter()) {
-            if a.cmd.starts_with("phai-") || ["settings", "server-manager", "screenshot", "setup", "users", "wine winefile"].contains(&a.cmd) {
+            if a.cmd.starts_with("phai-") || ["settings", "server-manager", "screenshot", "record", "setup", "users", "wine winefile"].contains(&a.cmd) {
                 assert!(has(a.icon), "{} ({}) has no colour icon: {}", a.th, a.cmd, a.icon);
             }
         }

@@ -1,0 +1,9 @@
+# RecordMark (กำลังอัดจอ) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# กำลังอัดจอ
+form.Title = Recording
+# กำลังอัดจอ 0:12
+state.Text = Recording 0:12
+# หยุด
+stop.Text = Stop

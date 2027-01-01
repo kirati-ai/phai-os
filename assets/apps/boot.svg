@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- เปิดเครื่อง: the power mark on a dark button -->
+<circle cx="12" cy="12" r="10.4" fill="#123a2b"/>
+<circle cx="12" cy="12" r="10.4" fill="none" stroke="#2fbf82" stroke-width="1.2"/>
+<path d="M8.2 7.9a5.9 5.9 0 1 0 7.6 0" fill="none" stroke="#d6f5b8" stroke-width="2" stroke-linecap="round"/>
+<path d="M12 5.2v6.4" fill="none" stroke="#d6f5b8" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,5 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-video-write"
+about = "เขียนวิดีโอ VP9 และไฟล์ WebM จากสเปก สำหรับบันทึกจอไผ่"
+cargo = "Cargo.toml"
+open = "src/lib.rs"

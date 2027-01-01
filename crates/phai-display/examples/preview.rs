@@ -285,6 +285,7 @@ fn main() {
         name_edit: phai_surface::edit::Edit::new(if server_page == Some(4) { "office-2" } else { "" }),
         name_focus: server_page == Some(4),
         lists: Default::default(),
+        ..Default::default()
     };
     {
         // a minute of made-up work for ประสิทธิภาพ
@@ -582,7 +583,7 @@ fn main() {
             v.page = 10;
             let laptop = a.iter().any(|v| v == "control-power");
             v.power_caps = Caps { lid: laptop, battery: laptop, sleep: Some("mem"), hibernate: laptop, modes: ModeHow { prefs: vec!["power".into(), "balance_performance".into(), "performance".into()], ..ModeHow::default() }, backlight: laptop, server: false };
-            v.battery = laptop.then_some(Reading { percent: 76, plugged: false, charging: false, minutes: Some(195), health: Some(91) });
+            v.battery = laptop.then_some(Reading { percent: 76, plugged: false, charging: false, minutes: Some(195), health: Some(91), unread: false });
             v.saver = false;
             v.power = Settings::default();
         }

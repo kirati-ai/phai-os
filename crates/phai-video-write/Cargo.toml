@@ -1,0 +1,11 @@
+[package]
+name = "phai-video-write"
+description = "Phai's writer of films, from the specifications: VP9 (profile 0, 8 bits, 4:2:0) made for what a screen shows, and WebM as it comes; for บันทึกจอไผ่"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-video = { path = "../phai-video" }

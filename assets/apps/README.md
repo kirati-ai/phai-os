@@ -32,6 +32,13 @@ used before drawing a new one: docs/programs.md. Each file is drawn to be seen o
 | dns.svg | ชื่อเครื่องไผ่ · Phai DNS (2026-12-12) |
 | net.svg | เครือข่ายไผ่ · Phai Network (2026-12-12) |
 | vpn.svg | ทางเข้าออฟฟิศ · Phai VPN (2026-12-13, the shield the owner chose of three drafts) |
+| stick.svg | เปิดแท่ง USB ไผ่ · Phai USB Files (2027-01-01) |
+| boot.svg | ตัวเริ่มระบบไผ่ · Phai Init, ชุดเริ่มเครื่อง, หน้าจอเปิดเครื่อง (2027-01-01) |
+| bluetooth.svg | บลูทูธไผ่ · Phai Bluetooth (2027-01-01) |
+| wifi.svg | ไวไฟไผ่ · Phai Wi-Fi (2027-01-01) |
+| sound.svg | เสียงของระบบไผ่ · Phai Sounds (2027-01-01) |
+| update.svg | ตัวติดตั้งอัปเดตไผ่ · Phai Update (2027-01-01) |
+| commands.svg | คำสั่งพื้นฐานไผ่ · Phai Tools (2027-01-01) |
 | saphan-logo.svg | สะพานไผ่ · Saphan Phai: its own mark (phai-browser assets/family/saphan.svg) |
 | sql-logo.svg | ฐานข้อมูลไผ่ · Phai SQL: phai-sql's mark |
 | guide-logo.svg | คู่มือไผ่ · Phai Guide: Studio's ribbon icon help.svg (`currentColor` made `#3c4a55`) |

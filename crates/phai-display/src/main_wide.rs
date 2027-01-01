@@ -134,6 +134,12 @@ impl Desk {
         (pic, w, h, from)
     }
 
+    /// [`Self::snap_of`] a window's outline, its corners as they are drawn there.
+    fn snap_round(&self, r: Rect) -> (Vec<u32>, usize, usize, Rect) {
+        let (canvas, at) = self.canvas_of(r);
+        self.snap_of(r, shell::corner(at, canvas.logical().w))
+    }
+
     /// Where the right-click menu's screen begins, and its size.
     fn ctx_from(&self) -> (i32, i32, i32) {
         let s = self.whole_of(self.ctx.as_ref().is_some_and(|c| self.beyond(c.at.0)));
@@ -256,6 +262,7 @@ impl Desk {
             return;
         }
         let (from, to) = (self.max_of(true), self.max_of(false));
+        self.drop_moves();
         for i in 0..self.wins.len() {
             if self.there(i) {
                 self.carry(i, from, to, false);
@@ -266,7 +273,6 @@ impl Desk {
         self.held = None;
         self.snap_hint = None;
         self.ctx = None;
-        self.ghosts.clear();
         for w in &mut self.wins {
             w.hidden_until = None;
         }
@@ -467,7 +473,7 @@ impl Desk {
                 update: None,
                 power_ask: None,
                 secure: None,
-                ghosts: if covered { vec![] } else { self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, near(g.from), g.to.map(near), g.step(), g.morph)).collect() },
+                ghosts: if covered { vec![] } else { self.ghosts.iter().map(|g| { let v = g.view(); (v.0, v.1, v.2, near(v.3), v.4.map(near), v.5, v.6) }).collect() },
                 volume: None,
                 battery: None,
                 drives: 0,

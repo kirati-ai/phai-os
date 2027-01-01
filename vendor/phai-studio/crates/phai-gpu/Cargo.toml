@@ -1,4 +1,4 @@
-# Copied from phai-studio@1739011f crates/phai-gpu by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
+# Copied from phai-studio@e1f86c04 crates/phai-gpu by tools/vendor-sync.sh: never edit here; change the mother repository and run it again.
 [package]
 name = "phai-gpu"
 version = "0.2.31"

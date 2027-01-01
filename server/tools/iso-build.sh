@@ -61,7 +61,7 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ "$arch" = x86_64 ] && [ -f "$root/../phai-sap
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$server/iso/overlay/usr/local/bin/saphan"
 	chmod 0755 "$server/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phaid phai-install phai-display phai-files phai-calc phai-view phai-help phai-font-manager phai-center phai-users phai-notes phai-ntp phai-update phai-cron phai-dhcp phai-wifi phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail-server phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-luks phai-sound phai-music phai-player phai-bluetooth; do
+for p in phai phaid phai-install phai-display phai-files phai-calc phai-view phai-help phai-font-manager phai-center phai-users phai-notes phai-ntp phai-update phai-cron phai-dhcp phai-wifi phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail-server phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-luks phai-sound phai-music phai-player phai-capture phai-bluetooth; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 # What the Desktop has, the Server has too, as far as it fits a server (the owner, 2026-12-19: "ใน desktop

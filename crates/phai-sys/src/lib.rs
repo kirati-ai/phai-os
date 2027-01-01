@@ -11,6 +11,7 @@ pub mod acl;
 pub mod at;
 pub mod board_clock;
 pub mod clean;
+pub mod devices;
 pub mod home;
 pub mod ifaces;
 pub mod init;

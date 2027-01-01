@@ -727,3 +727,34 @@ pub use phai_sys::board_clock::{disk_worth_reading, windows_volume};
 
 #[cfg(test)]
 mod tests;
+
+/// How long one step of going down may take with nothing moving: an OpenRC script's stop has 30 s, every service together 10.
+pub const DOWN_MOST_MS: u64 = 90_000;
+
+/// Whether a step of going down hangs ([`Down::hangs`]): a service's script, an unmount or a flush that waits for a disk which
+/// no longer answers, or for a file server that is gone. A step that still writes is never cut off, however slow its disk.
+#[derive(Default)]
+pub struct Down {
+    step: u64,
+    least_kb: Option<u64>,
+    moved_ms: u64,
+}
+
+impl Down {
+    /// Step number `step` began `gone_ms` ago and `unwritten_kb` still wait for the disks.
+    pub fn hangs(&mut self, step: u64, gone_ms: u64, unwritten_kb: u64) -> bool {
+        if step != self.step || self.least_kb.is_none() {
+            *self = Down { step, least_kb: Some(unwritten_kb), moved_ms: 0 };
+        }
+        if self.least_kb.is_some_and(|l| unwritten_kb < l) {
+            (self.least_kb, self.moved_ms) = (Some(unwritten_kb), gone_ms);
+        }
+        gone_ms.saturating_sub(self.moved_ms) >= DOWN_MOST_MS
+    }
+}
+
+/// What is not on the disks yet, in kB: /proc/meminfo's Dirty and Writeback; 0 when it does not say.
+pub fn unwritten_kb(meminfo: &str) -> u64 {
+    let of = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)).and_then(|v| v.split_whitespace().next()).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    of("Dirty:").saturating_add(of("Writeback:"))
+}

@@ -1914,6 +1914,10 @@ impl crate::drawn::Program for Os {
         // a timer running, another window open, or the program's code waiting: come back soon
         self.busy || self.waiting()
     }
+    fn moving(&self) -> bool {
+        // a progress bar flows by itself; its own dialog's caret blinks; all else is drawn when an event or a tick ran
+        self.busy() && (self.live.dialog.is_some() || self.form.controls.iter().any(|c| c.kind == phai_surface::Kind::Progress && !self.live.hidden.contains(c.id)))
+    }
     fn inert(&self) -> bool {
         // a window under one of its program's dialogs takes no clicks or keys (its own box open over it does)
         self.waiting() && self.live.dialog.is_none()

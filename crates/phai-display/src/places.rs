@@ -70,9 +70,10 @@ impl Places {
         true
     }
 
-    /// The programs that come back at a size of their own, for the first word a program hears of its window.
+    /// The programs that come back at a size of their own, for the first word a program hears of its window;
+    /// 0 x 0: those that were closed filling the screen.
     pub fn sizes(&self, room: (i32, i32)) -> HashMap<String, (i32, i32)> {
-        self.list.iter().filter(|(_, p)| !p.large).map(|(a, p)| (a.clone(), size_in(p.at, room))).collect()
+        self.list.iter().map(|(a, p)| (a.clone(), if p.large { (0, 0) } else { size_in(p.at, room) })).collect()
     }
 }
 
@@ -106,7 +107,7 @@ mod tests {
         assert!(!p.closed("phai-files", a), "no news, nothing written");
         assert_eq!(Places::parse(&p.text()), p);
         assert_eq!((p.get("phai-files"), p.get("โปรแกรม ของ เรา"), p.get("other")), (Some(a), Some(b), None));
-        assert_eq!(p.sizes((1366, 640)), HashMap::from([("phai-files".to_string(), (640, 480))]), "one that filled the screen has no size to be told");
+        assert_eq!(p.sizes((1366, 640)), HashMap::from([("phai-files".to_string(), (640, 480)), ("โปรแกรม ของ เรา".to_string(), (0, 0))]), "one that filled the screen fills it again");
         for bad in ["", "  ", "a\nb", &"x".repeat(NAME_MAX + 1)] {
             assert!(!p.closed(bad, a), "{bad:?}");
         }

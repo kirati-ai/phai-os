@@ -911,7 +911,15 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         }
     }
 
-    s.clip(Some(Rect::new(plot.left - px(6.0), plot.top - px(6.0), plot.right + px(6.0), plot.bottom + px(1.0))));
+    // room past the edges for a marker or a thick line on them; none on a side where a part shown goes on (zoomed, or
+    // flowing by): the line is cut at the edge, not past it
+    let (cut0, cut1) = (v0 > full.0, v1 < full.1);
+    let room = |cut: bool| if cut { 0.0 } else { px(6.0) };
+    s.clip(Some(if across {
+        Rect::new(plot.left - px(6.0), plot.top - room(cut0), plot.right + px(6.0), plot.bottom + if cut1 { 0.0 } else { px(1.0) })
+    } else {
+        Rect::new(plot.left - room(cut0), plot.top - px(6.0), plot.right + room(cut1), plot.bottom + px(1.0))
+    }));
     // --- candlesticks ---------------------------------------------------------------------------
     if candle {
         let ys = grown(ys);

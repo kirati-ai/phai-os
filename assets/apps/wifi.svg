@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- ไวไฟ: three waves from one point -->
+<path d="M2.4 9.6a13.6 13.6 0 0 1 19.2 0" fill="none" stroke="#2fbf82" stroke-width="2.4" stroke-linecap="round"/>
+<path d="M5.8 13.2a8.8 8.8 0 0 1 12.4 0" fill="none" stroke="#5ad6a0" stroke-width="2.4" stroke-linecap="round"/>
+<path d="M9.1 16.6a4.1 4.1 0 0 1 5.8 0" fill="none" stroke="#a5ecca" stroke-width="2.4" stroke-linecap="round"/>
+<circle cx="12" cy="20" r="1.9" fill="#f5a623"/>
+</svg>

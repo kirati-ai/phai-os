@@ -127,7 +127,7 @@ mod tests {
         for c in ["phai-win run a", "app firefox-esr", "app phai-studio", "phai-calc", "phai-music", "phai-player", "phai-view", "phai-notes", "phai-help", "phai-keys", "admin-keys"] {
             assert!(may_go(c), "{c}");
         }
-        for c in ["programs", "settings", "phai-files", "users", "phai-center", "foot", "admin-terminal", "lock", "logout", "setup", "about", "screenshot", "server-manager", "phai-roles net", "app "] {
+        for c in ["programs", "settings", "phai-files", "users", "phai-center", "foot", "admin-terminal", "lock", "logout", "setup", "about", "screenshot", "record", "server-manager", "phai-roles net", "app "] {
             assert!(!may_go(c), "{c}");
         }
     }

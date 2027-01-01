@@ -323,7 +323,7 @@ pub fn gather() -> ServerData {
 }
 
 // The machine's counters and the last minute of them: phai-sys's (lifted there so phaid keeps the dashboard's hour too)
-pub use phai_sys::perf::{parse_cpu, parse_disk, parse_net, read_raw, Perf, Raw, PERF_SECONDS};
+pub use phai_sys::perf::{parse_cpu, parse_disk, parse_net, read_raw, Perf, Raw, PERF_KEPT, PERF_SECONDS};
 
 /// Bytes a second as people read them: "0 B/s", "12.5 KB/s", "3.2 MB/s".
 pub fn rate(b: f64) -> String {

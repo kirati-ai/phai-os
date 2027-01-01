@@ -454,8 +454,16 @@ kind = "label"
 id = "net_sub"
 class = "dim"
 font_size = 9
-bounds = [252, 333, 261, 18]
-share = "0 1/2 1/2 1/2"
+bounds = [252, 333, 130, 18]
+share = "0 1/2 1/4 1/2"
+
+[[control]]
+kind = "label"
+id = "net_sub2"
+class = "dim"
+font_size = 9
+bounds = [383, 333, 130, 18]
+share = "1/4 1/2 1/2 1/2"
 
 [[control]]
 kind = "chart"
@@ -496,8 +504,16 @@ kind = "label"
 id = "disk_sub"
 class = "dim"
 font_size = 9
-bounds = [559, 333, 261, 18]
-share = "1/2 1/2 1 1/2"
+bounds = [559, 333, 130, 18]
+share = "1/2 1/2 3/4 1/2"
+
+[[control]]
+kind = "label"
+id = "disk_sub2"
+class = "dim"
+font_size = 9
+bounds = [690, 333, 130, 18]
+share = "3/4 1/2 1 1/2"
 
 [[control]]
 kind = "chart"

@@ -294,6 +294,7 @@ mod desk {
         Programs,
         Control(usize),
         Screenshot,
+        Record,
         Lock,
         /// ปักไว้ที่ dock (true) or เอาออกจาก dock, a program by its command.
         Pin(String, bool),
@@ -655,6 +656,8 @@ mod desk {
         person: Option<Account>,
         /// จับภาพจอ asked from the menu: when to take it.
         shot_due: Option<Instant>,
+        /// บันทึกจอไผ่ (main_record.rs): the film of the screen being made.
+        record: Film,
         /// The water-drop springs and when they were last moved.
         springs: phai_display::spring::Springs,
         springs_at: Instant,
@@ -675,6 +678,12 @@ mod desk {
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
         ghosts: Vec<Ghost>,
+        /// One of Phai's own windows on its way to another size: which, and its size now.
+        own_size: Option<(u32, (i32, i32))>,
+        /// The part of a window to draw, while its picture is taken on its way.
+        extent: Option<(Key, (i32, i32))>,
+        /// The window that changed its size last, and how long its last picture took, ms.
+        answered: Option<(Key, f32)>,
         /// The dock hiding for a maximized window on this screen, and when it last moved on.
         dock_hide: phai_display::dock::AutoHide,
         /// The top bar's own: it comes back at the top edge.
@@ -761,6 +770,10 @@ mod desk {
         server_rx: Option<std::sync::mpsc::Receiver<phai_display::server::ServerData>>,
         server_asked: Instant,
         perf_at: Instant,
+        perf_read: Instant,
+        perf_said: Instant,
+        /// ประสิทธิภาพ's graphs: when they are next drawn, and when they last were; None while nobody sees them.
+        perf_due: Option<(Instant, Instant)>,
         backup_rx: Option<std::sync::mpsc::Receiver<String>>,
         session_started: bool,
         focus_before_lock: Option<Key>,
@@ -897,6 +910,27 @@ mod desk {
         whose: Option<(Key, (i32, i32), (i32, i32))>,
         /// Since when it melts into the window's new picture (a morph that arrived).
         melt: Option<Instant>,
+        /// A morph's: its picture grows with it (a film), and its frame is Phai's.
+        stretch: bool,
+        framed: bool,
+        /// A morph's, its program told one size after another on the way.
+        steps: Option<Steps>,
+    }
+
+    /// A window that changes its size in steps: the program lays itself out at each, as when its edge is pulled (the owner,
+    /// 2027-01-01: "หน้าต่างมันต้องยืดเอง ไม่ใช่ขยายให้ใหญ่แล้ววาดใหม่ทับนะ").
+    struct Steps {
+        /// What it is told at the end: xdg_toplevel's states.
+        states: Vec<u32>,
+        /// The size it was told last, when, and whether that was its last.
+        told: Option<((i32, i32), Instant)>,
+        last: bool,
+        /// How long its last picture took, ms.
+        late: f32,
+        /// The size of its picture shown now.
+        shown: (i32, i32),
+        /// What it shows is a surface within its own (Firefox's page), which may take its new size some pictures after it.
+        inner: bool,
     }
 
     impl Ghost {
@@ -924,6 +958,10 @@ mod desk {
             } else {
                 p
             }
+        }
+        /// What [`shell::draw_ghosts`] draws.
+        fn view(&self) -> shell::Ghost<'_> {
+            (&self.pic[..], self.w, self.h, self.from, self.to, self.step(), self.morph.then_some(shell::Moved { stretch: self.stretch, framed: self.framed }))
         }
         /// Fading: only where the window stands, little to draw again; the genie: all the way to
         /// its tile.
@@ -1022,6 +1060,11 @@ mod desk {
         /// The frost on the glass is this grove's (else made whole first), and the band of it made again next.
         frosted: bool,
         band: usize,
+        /// The frame before the last, whose memory the next one takes: a new screen's worth each time was the kernel's work and the
+        /// caches' for nothing.
+        spare: Vec<u32>,
+        /// The whole page was drawn with it: from then on only what moves is.
+        drawn: bool,
         /// The still wallpaper and its frost, put back when the wind stops.
         still: (std::sync::Arc<Vec<u32>>, std::sync::Arc<Vec<u32>>),
     }
@@ -1092,6 +1135,7 @@ mod desk {
 
     // ให้คนอื่นเข้ามาช่วยเครื่องนี้: the socket and the desktop's side (docs/share.md)
     include!("main_share.rs");
+    include!("main_record.rs");
     include!("main_door.rs");
     include!("main_goodbye.rs");
     include!("main_second.rs");
@@ -1303,6 +1347,17 @@ mod desk {
         matches!(toplevel, CONTROL_WIN | SERVER_WIN)
     }
 
+    /// The name a window of Phai's own is remembered by; none for a question or the installer, which come in the middle.
+    fn own_name(client: u64, toplevel: u32) -> Option<&'static str> {
+        match toplevel {
+            _ if client != ABOUT => None,
+            CONTROL_WIN => Some("phai-display settings"),
+            SERVER_WIN => Some("phai-display server-manager"),
+            MACHINE_WIN => Some("phai-display about"),
+            _ => None,
+        }
+    }
+
     pub fn run() {
         let args: Vec<String> = std::env::args().collect();
         // the person's side of the keys for what plays: no screen, no root
@@ -1457,7 +1512,11 @@ mod desk {
             setup_run: None,
             person: None,
             shot_due: None,
+            record: Film::default(),
             ghosts: vec![],
+            own_size: None,
+            extent: None,
+            answered: None,
             dock_hide: phai_display::dock::AutoHide::default(),
             bar_hide: phai_display::dock::AutoHide::default(),
             dock_at: Instant::now(),
@@ -1533,6 +1592,9 @@ mod desk {
             server_rx: None,
             server_asked: Instant::now() - Duration::from_secs(60),
             perf_at: Instant::now(),
+            perf_read: Instant::now(),
+            perf_said: Instant::now(),
+            perf_due: None,
             backup_rx: None,
             session_started: false,
             focus_before_lock: None,
@@ -1722,11 +1784,15 @@ mod desk {
             }
             let dark = d.screen.is_dark();
             let wants = !dark && (d.full || !d.damage.here.is_empty());
+            let now = Instant::now();
+            let wind = (d.breeze.is_some() || d.breeze_rx.is_some()).then(|| d.breeze.as_ref().map_or(Duration::from_millis(20), |b| b.due.saturating_duration_since(now)));
+            // ประสิทธิภาพ's graphs: woken for their next frame, and for the reading itself
+            let flow = d.perf_due.map(|(due, _)| due.saturating_duration_since(now).min(Duration::from_secs(1).saturating_sub(d.perf_at.elapsed())));
             let timeout = shell::rest_ms(&shell::Rest {
                 dark,
                 wants,
                 goodbye: d.goodbye.as_ref().is_some_and(|g| g.then.is_some()),
-                wind: if d.breeze.is_some() || d.breeze_rx.is_some() { Some(d.breeze.as_ref().map_or(Duration::from_millis(20), |b| b.due.saturating_duration_since(Instant::now()))) } else { None },
+                wind: wind.into_iter().chain(flow).chain(d.record_wait()).min(),
                 flips,
                 flip_pending: flips && d.screen.flip_pending(),
                 by_clock: d.pace.by_clock(),
@@ -1804,6 +1870,7 @@ mod desk {
             }
             d.owner_asks();
             d.share_tick();
+            d.record_tick();
             d.door_tick();
             d.sync_windows();
             d.sound_answer();
@@ -2556,6 +2623,7 @@ mod desk {
                 self.server.confirm = None;
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
                 self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
+                self.own_place(self.wins.len() - 1);
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -2592,13 +2660,25 @@ mod desk {
             let open = self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN));
             // ประสิทธิภาพ: a reading a second while the window is open (a few small files in /proc)
             if open && self.perf_at.elapsed() >= Duration::from_secs(1) {
-                let secs = self.perf_at.elapsed().as_secs_f64();
-                self.perf_at = Instant::now();
-                self.server.perf.add(phai_display::server::read_raw(), secs);
-                if self.server.page == 1 {
-                    self.full = true;
+                // by the clock's own seconds, so the graphs' flow does not wait for a late reading; the rates by the
+                // time there really was between two
+                let (secs, late) = (self.perf_read.elapsed().as_secs_f64(), self.perf_at.elapsed() - Duration::from_secs(1));
+                self.perf_read = Instant::now();
+                self.perf_at = self.perf_read - if late < Duration::from_millis(500) { late } else { Duration::ZERO };
+                self.server.reading(phai_display::server::read_raw(), secs);
+                // the cards' words; the graphs flow on their own (perf_flow)
+                match self.perf_seen() {
+                    Some(r) => {
+                        self.damage = self.damage.union(&r);
+                        // the graphs moved on in the same drawing
+                        if let Some(d) = &mut self.perf_due {
+                            d.0 = Instant::now();
+                        }
+                    }
+                    None => self.perf_due = None,
                 }
             }
+            self.perf_flow();
             if open && self.server_rx.is_none() && self.server_asked.elapsed() >= Duration::from_secs(5) {
                 self.server_asked = Instant::now();
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -2606,6 +2686,50 @@ mod desk {
                 std::thread::spawn(move || {
                     let _ = tx.send(phai_display::server::gather());
                 });
+            }
+        }
+
+        /// ประสิทธิภาพ's place on the screen while it is seen: its window there, not minimized nor wholly behind
+        /// others, nobody asked for the password, the screen on.
+        fn perf_seen(&self) -> Option<Rect> {
+            if self.server.page != 1 || !self.server.read || self.login.is_some() || self.screen.is_dark() || self.unseen(false).contains(&(ABOUT, SERVER_WIN)) {
+                return None;
+            }
+            let w = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN) && !w.minimized)?;
+            self.content(w).map(|(r, _)| r)
+        }
+
+        /// ประสิทธิภาพ's graphs moved on between two readings, only they drawn again; with motion off they move as a
+        /// reading comes.
+        fn perf_flow(&mut self) {
+            let Some(r) = self.perf_seen() else {
+                self.perf_due = None;
+                return;
+            };
+            let now = Instant::now();
+            if self.perf_due.is_some_and(|(due, _)| now < due) {
+                return;
+            }
+            let passed = self.perf_due.map_or(0.0, |(_, last)| now.saturating_duration_since(last).as_secs_f32());
+            let graphs = phai_display::server_manager::graphs(shell::to_surface(r));
+            let wide = graphs.iter().map(|g| g.w).max().unwrap_or(0) as f32 * self.canvas.scale;
+            // another program's window wholly over it: as a reading comes, no more (what shows through glass is kept true)
+            let under = self.wins.iter().rev().take_while(|w| (w.client, w.toplevel) != (ABOUT, SERVER_WIN)).any(|w| w.client != ABOUT && !w.minimized && self.content(w).is_some_and(|(o, _)| o.intersect(&r) == r));
+            if shell::motion() && !under {
+                self.server.flow(self.perf_at.elapsed().as_secs_f32(), passed);
+                self.perf_due = Some((now + phai_display::server_manager::flow_every(wide), now));
+            } else {
+                self.server.flow(1.0, 1.0);
+                self.perf_due = Some((now + Duration::from_secs(1), now));
+            }
+            for g in graphs {
+                self.damage = self.damage.union(&Rect::new(g.x, g.y, g.w, g.h));
+            }
+            if self.perf_said.elapsed() >= phai_display::server_manager::FIGURES_EVERY {
+                self.perf_said = now;
+                for g in phai_display::server_manager::figures(shell::to_surface(r)) {
+                    self.damage = self.damage.union(&Rect::new(g.x, g.y, g.w, g.h));
+                }
             }
         }
 
@@ -2769,13 +2893,13 @@ mod desk {
             // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
             let installed = phai_display::installed::find(cmd);
             let file = installed.as_ref().map_or(cmd, |p| p.file());
-            if (self.policy.denies(cmd) || self.policy.denies(file)) && !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "about") {
+            if (self.policy.denies(cmd) || self.policy.denies(file)) && !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "record" | "about") {
                 eprintln!("phai-display: {cmd}: denied by the office's policy");
                 self.toast("ออฟฟิศไม่ได้เปิดให้ใช้โปรแกรมนี้ ติดต่อผู้ดูแลออฟฟิศ".into());
                 return;
             }
             // รายการล่าสุด: programs, newest first, each once (not the desktop's own actions)
-            if !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
+            if !matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "record" | "setup" | "admin-terminal") {
                 self.recent.retain(|c| c != cmd);
                 self.recent.insert(0, cmd.to_string());
                 self.recent.truncate(8);
@@ -2783,6 +2907,14 @@ mod desk {
             if cmd == "screenshot" {
                 // after the menu has gone from the screen
                 self.shot_due = Some(Instant::now() + Duration::from_millis(400));
+                return;
+            }
+            if cmd == "record" {
+                if self.record.on.is_some() {
+                    self.record_toggle();
+                } else {
+                    self.record.due = Some(Instant::now() + Duration::from_millis(600));
+                }
                 return;
             }
             if cmd == "server-manager" {
@@ -3359,6 +3491,7 @@ mod desk {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + menubar_h()) / 2).max(menubar_h() + title_h()));
                 self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
+                self.own_place(self.wins.len() - 1);
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
@@ -3834,6 +3967,7 @@ mod desk {
                     ("ตั้งค่าการแสดงผล".into(), "window", true, CtxAct::Control(1)),
                     ("ปรับแต่งหน้าตา".into(), "settings", true, CtxAct::Control(3)),
                     ("จับภาพหน้าจอ".into(), "backup", true, CtxAct::Screenshot),
+                    (if self.record.on.as_ref().is_some_and(|r| r.on()) { "หยุดอัดจอ" } else { "อัดจอเป็นวิดีโอ" }.into(), "video", true, CtxAct::Record),
                     ("ล็อกหน้าจอ".into(), "key", true, CtxAct::Lock),
                 ],
                 _ => vec![],
@@ -3889,6 +4023,7 @@ mod desk {
                     self.open_settings();
                 }
                 CtxAct::Screenshot => self.launch("screenshot"),
+                CtxAct::Record => self.launch("record"),
                 CtxAct::Lock => self.lock(),
                 CtxAct::Kill(k) => self.force_quit(k),
             }
@@ -6157,7 +6292,7 @@ mod desk {
         /// maximized ones filling it, every client told.
         fn relayout(&mut self, ow: i32, oh: i32) {
             self.backdrop = None;
-            self.ghosts.clear();
+            self.drop_moves();
             let (sw, sh) = (self.w(), self.h());
             // those on the second screen go on from the first one's new edge
             let there = self.wide_relayout();
@@ -6613,6 +6748,7 @@ mod desk {
             } else {
                 let (x, y) = ((self.w() - W) / 2, ((self.h() - H + menubar_h()) / 2).max(menubar_h() + title_h()));
                 self.wins.push(Win { client: ABOUT, toplevel: MACHINE_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None, zone: None, cmd: None });
+                self.own_place(self.wins.len() - 1);
             }
             self.raise(key);
             self.set_focus(Some(key));
@@ -6830,6 +6966,15 @@ mod desk {
 
         /// The window's content on the screen and its picture's part, if it has a picture.
         fn content(&self, w: &Win) -> Option<(Rect, Rect)> {
+            let (r, src) = self.whole_content(w)?;
+            match self.extent.filter(|e| e.0 == (w.client, w.toplevel)) {
+                Some((_, (ew, eh))) => Some((Rect::new(r.x, r.y, r.w.min(ew), r.h.min(eh)), Rect::new(src.x, src.y, src.w.min(ew), src.h.min(eh)))),
+                None => Some((r, src)),
+            }
+        }
+
+        /// The same, with the part of it its program has not drawn yet ([`Desk::inner_size`]).
+        fn whole_content(&self, w: &Win) -> Option<(Rect, Rect)> {
             // the installer from the CD while installing: the whole screen under the menu bar, no frame (the
             // owner, 2026-12-21: "ตอนติดตั้ง ควรเอาปุ่ม close หน้าต่างออก"); its page in the middle (setup.rs)
             if w.client == ABOUT && w.toplevel == SETUP_WIN && self.bare() {
@@ -6851,6 +6996,7 @@ mod desk {
                 } else {
                     (cw, ch)
                 };
+                let (cw, ch) = self.own_size.filter(|o| o.0 == w.toplevel && stretches(w.toplevel)).map_or((cw, ch), |o| o.1);
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
             }
             let c = self.clients.get(&w.client)?;
@@ -7053,7 +7199,16 @@ mod desk {
                             let i = self.index(key).unwrap_or(i);
                             match self.early.remove(&key) {
                                 Some(true) => self.set_full(i, true),
-                                Some(false) if self.wins[i].saved.is_none() => self.toggle_max(i),
+                                Some(false) if self.wins[i].saved.is_none() => {
+                                    // back from it: at the size kept for it, not the whole screen's its first picture has (LibreOffice)
+                                    let (m, room) = (self.max_of(self.there(i)), shell::work_area(self.w(), self.h()));
+                                    let own = self.kept.get(&key).map(|e| Rect::new(self.wins[i].x, self.wins[i].y, e.1 .0, e.1 .1)).filter(|o| o.w < m.w || o.h < m.h);
+                                    let filled = r.w >= m.w && r.h >= room.h;
+                                    self.toggle_max(i);
+                                    if let Some(w) = self.wins.get_mut(i).filter(|w| filled && w.saved.is_some()) {
+                                        w.saved = Some(own.unwrap_or(phai_display::places::middle(room)));
+                                    }
+                                }
                                 _ => {}
                             }
                             changed = true;
@@ -7077,6 +7232,10 @@ mod desk {
                 }
                 let fresh: Vec<u32> = self.clients.get_mut(&k).map(|c| std::mem::take(&mut c.committed)).unwrap_or_default();
                 for s in fresh {
+                    // on its way to another size, its picture is taken by `step_size`: the screen without it has not changed
+                    if self.wins.iter().any(|w| w.client == k && w.surface == s && self.ghosts.iter().any(|g| g.steps.is_some() && g.melt.is_none() && g.whose.is_some_and(|(o, ..)| o == (w.client, w.toplevel)))) {
+                        continue;
+                    }
                     if self.film_came(k, s) || self.changed_inside(k, s) {
                         continue;
                     }
@@ -7296,6 +7455,21 @@ mod desk {
             self.kept.insert(key, (app, (to.w, to.h)));
         }
 
+        /// One of Phai's own windows comes, the last of the list: where it stood when it was closed, filling the screen if it did
+        /// (the owner, 2027-01-01: "state ของหน้าต่าง เมื่อปิดไปแล้ว ต้องอยู่ state นั้นเสมอ"). Its size is its own.
+        fn own_place(&mut self, i: usize) {
+            self.places_ready();
+            let Some(p) = own_name(self.wins[i].client, self.wins[i].toplevel).and_then(|n| self.places.get(n)) else { return };
+            let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            let at = phai_display::places::fitted(Rect::new(p.at.x, p.at.y, r.w, r.h), shell::work_area(self.w(), self.h()));
+            (self.wins[i].x, self.wins[i].y) = (at.x, at.y);
+            if p.large && stretches(self.wins[i].toplevel) {
+                let m = self.max_of(false);
+                self.wins[i].saved = Some(Rect::new(at.x, at.y, r.w, r.h));
+                (self.wins[i].x, self.wins[i].y) = (m.x, m.y);
+            }
+        }
+
         /// Window `i` closes: its place kept for the next time.
         fn remember_place(&mut self, i: usize) {
             // closed by the person, not by the session's end: its tile stays on the dock
@@ -7305,7 +7479,10 @@ mod desk {
                 }
             }
             let w = &self.wins[i];
-            let Some((app, size)) = self.kept.remove(&(w.client, w.toplevel)) else { return };
+            let own = own_name(w.client, w.toplevel).and_then(|n| self.content(w).map(|(r, _)| (n.to_string(), (r.w, r.h))));
+            let Some((app, size)) = own.or_else(|| self.kept.remove(&(w.client, w.toplevel))) else { return };
+            // closed on the way: where it was going
+            let size = self.meant((w.client, w.toplevel)).unwrap_or(size);
             // a film over the whole screen: as it was before
             let at = w.saved.or(w.snap.as_ref().map(|s| s.1)).unwrap_or(Rect::new(w.x, w.y, size.0, size.1));
             // kept for the first screen: the second may not be there the next time
@@ -7508,12 +7685,12 @@ mod desk {
                 self.draw_without_pointer();
                 self.full = true;
             }
-            let (pic, w, h, from) = self.snap_of(from, shell::FRAME_R);
+            let (pic, w, h, from) = self.snap_round(from);
             if w == 0 || h == 0 {
                 return;
             }
             self.wins[i].shot = Some((pic.clone(), w, h));
-            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false, morph: false, whose: None, melt: None });
+            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false, morph: false, whose: None, melt: None, stretch: false, framed: false, steps: None });
         }
 
         /// A window's picture as it stands now, before it changes place and size (maximize, restore,
@@ -7531,7 +7708,7 @@ mod desk {
                 self.draw_without_pointer();
                 self.full = true;
             }
-            let (pic, w, h, from) = self.snap_of(from, shell::FRAME_R);
+            let (pic, w, h, from) = self.snap_round(from);
             if w == 0 || h == 0 {
                 return None;
             }
@@ -7541,18 +7718,170 @@ mod desk {
         /// The picture `shot` (shot_now, before the change) moves to the window's new place `to` (its
         /// content), the compositor's own move for every window alike: the program's window stays
         /// hidden under it until it ends, then its new picture shows at its new size.
-        fn morph(&mut self, i: usize, shot: Option<(Vec<u32>, usize, usize, Rect)>, to: Rect) {
-            let Some((pic, w, h, from)) = shot else { return };
-            let wanted = (to.w, to.h);
-            let to = shell::outline(to, self.framed(&self.wins[i]));
+        ///
+        /// The program is told its size here, with `states`: all at once, or one size after another on the way ([`Steps`]).
+        fn morph(&mut self, i: usize, shot: Option<(Vec<u32>, usize, usize, Rect)>, to: Rect, states: &[u32]) {
             let key = (self.wins[i].client, self.wins[i].toplevel);
+            let wanted = (to.w, to.h);
+            let stretch = self.clients.get(&key.0).and_then(|c| c.windows.iter().find(|w| w.toplevel == key.1)).is_some_and(|w| shell::grows(&w.app_id));
+            let Some((pic, w, h, from)) = shot else {
+                self.ghosts.retain(|g| g.whose.is_none_or(|(k, ..)| k != key));
+                self.tell_size(key, wanted, states);
+                return;
+            };
+            let framed = self.framed(&self.wins[i]);
+            let to = shell::outline(to, framed);
             let was = self.content(&self.wins[i]).map_or(wanted, |(r, _)| (r.w, r.h));
-            // asked again before the last move ended: this one takes its place
-            self.ghosts.retain(|g| g.whose.is_none_or(|(k, ..)| k != key));
-            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: false, morph: true, whose: Some((key, wanted, was)), melt: None };
+            // asked again before the last move ended: this one takes its place, from where that one is now
+            let before = self.ghosts.iter().position(|g| g.whose.is_some_and(|(k, ..)| k == key)).map(|k| self.ghosts.remove(k));
+            let before_inner = before.as_ref().and_then(|g| g.steps.as_ref()).is_some_and(|s| s.inner);
+            let (pic, w, h, from) = match before {
+                Some(g) if g.to.is_some() => {
+                    let now = g.to.map_or(g.from, |t| shell::morph_rect(g.from, t, g.step()));
+                    (g.pic, g.w, g.h, now)
+                }
+                _ => (pic, w, h, from),
+            };
+            let inner = before_inner || self.inner_size(i).zip(self.whole_content(&self.wins[i])).is_some_and(|(e, (r, _))| e == (r.w, r.h));
+            // as slow as it was the last time; before that, as a browser is
+            let late = self.answered.filter(|a| a.0 == key).map_or(80.0, |a| a.1);
+            let steps = (!stretch).then(|| Steps { states: states.to_vec(), told: None, last: false, late, shown: was, inner });
+            if stretch {
+                self.tell_size(key, wanted, states);
+            }
+            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: false, morph: true, whose: Some((key, wanted, was)), melt: None, stretch, framed, steps };
             // `animate` shows it once it has its new size; this is for a move that is dropped on the way
             self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64 + shell::MORPH_WAIT_MS + 50));
             self.ghosts.push(g);
+        }
+
+        /// A program's window told its size and states; one of Phai's own on its way is of that size from now.
+        fn tell_size(&mut self, key: Key, size: (i32, i32), states: &[u32]) {
+            if key.0 == ABOUT {
+                self.own_size = states.contains(&3).then_some((key.1, size));
+            } else if let Some(c) = self.clients.get_mut(&key.0) {
+                let _ = c.configure(key.1, size.0, size.1, states);
+            }
+        }
+
+        /// The size a window is on its way to: what it has now is only one of those between.
+        fn meant(&self, key: Key) -> Option<(i32, i32)> {
+            self.ghosts.iter().filter(|g| g.steps.is_some() && g.melt.is_none()).filter_map(|g| g.whose).find(|w| w.0 == key).map(|w| w.1)
+        }
+
+        /// Every move ended where it is, each program told the size it was going to.
+        fn drop_moves(&mut self) {
+            for g in std::mem::take(&mut self.ghosts) {
+                if let (Some((key, wanted, _)), Some(s)) = (g.whose, g.steps.filter(|s| !s.last)) {
+                    self.tell_size(key, wanted, &s.states);
+                }
+            }
+            self.own_size = None;
+        }
+
+        /// How much of window `i` the surface within its own has drawn. None: it has none, or one that is larger than the window now.
+        /// Firefox puts up a buffer of the new size with its page drawn as it was and the rest clear, and fills it a picture or two
+        /// later: the wallpaper was seen through it between them (2027-01-01).
+        fn inner_size(&self, i: usize) -> Option<(i32, i32)> {
+            let w = &self.wins[i];
+            let (r, _) = self.whole_content(w)?;
+            let l = self.layers(w).into_iter().filter(|l| !l.5 && (l.1 - r.x).abs() <= 3 && (l.2 - r.y).abs() <= 3).max_by_key(|l| l.3 * l.4)?;
+            let (uw, uh) = (l.3 as i32, l.4 as i32);
+            if uw > r.w + 3 || uh > r.h + 3 {
+                return None;
+            }
+            let p = self.clients.get(&w.client)?.pictures.get(&l.0)?;
+            let (pw, ph) = phai_display::canvas::solid_part((&p.px, p.w, p.h));
+            let (dw, dh) = ((pw * l.3 / p.w.max(1)) as i32, (ph * l.4 / p.h.max(1)) as i32);
+            Some((if dw >= r.w - 3 { r.w } else { dw }, if dh >= r.h - 3 { r.h } else { dh }))
+        }
+
+        /// The size of what a window has drawn: the one before, while its two surfaces are of different sizes. None: no such
+        /// window, or nothing drawn.
+        fn size_now(&self, key: Key, s: &Steps) -> Option<(i32, i32)> {
+            let i = self.index(key)?;
+            let (r, _) = self.whole_content(&self.wins[i])?;
+            Some(if s.inner { self.inner_size(i).filter(|e| e.0 > 0 && e.1 > 0).unwrap_or(s.shown) } else { (r.w, r.h) })
+        }
+
+        /// The step of a window that changes its size on the way: its newest picture taken, its next size told.
+        fn step_size(&mut self, k: usize) {
+            let Some((key, wanted, _)) = self.ghosts[k].whose else { return };
+            let Some(i) = self.index(key) else { return };
+            let g = &self.ghosts[k];
+            let Some(s) = g.steps.as_ref() else { return };
+            let (now, inner) = (self.size_now(key, s), s.inner);
+            let (told, shown, last, mut late) = (s.told, s.shown, s.last, s.late);
+            let fresh = now.filter(|n| *n != shown);
+            if let Some(size) = fresh {
+                if let Some((_, at)) = told {
+                    late = (at.elapsed().as_millis() as f32).min(250.0);
+                    self.answered = Some((key, late));
+                }
+                // only what is drawn of it, with its frame around that
+                self.extent = inner.then_some((key, size));
+                let pic = self.shot_there(i);
+                self.extent = None;
+                let g = &mut self.ghosts[k];
+                if let Some((p, w, h)) = pic {
+                    (g.pic, g.w, g.h) = (p, w, h);
+                }
+                if let Some(s) = g.steps.as_mut() {
+                    (s.shown, s.late) = (size, late);
+                }
+            }
+            if last {
+                return;
+            }
+            // answered (a terminal takes whole letters, so any new size is an answer), or not for a good while
+            if told.is_some_and(|(_, at)| fresh.is_none() && at.elapsed().as_millis() < 120) {
+                return;
+            }
+            let g = &self.ghosts[k];
+            let title = if g.framed { title_h() } else { 0 };
+            let Some(to) = g.to else { return };
+            let next = shell::next_size(g.from, to, g.start.elapsed().as_millis() as f32, late, g.ms() as f32).map(|(w, h)| (w, (h - title).max(1)));
+            let Some(s) = self.ghosts[k].steps.as_mut() else { return };
+            let mut states = s.states.clone();
+            if next.is_some() {
+                // being sized (xdg_toplevel's resizing): a program draws at once then, and keeps nothing of it
+                states.push(3);
+            }
+            (s.told, s.last) = (Some((next.unwrap_or(wanted), Instant::now())), next.is_none());
+            self.tell_size(key, next.unwrap_or(wanted), &states);
+        }
+
+        /// Window `i`'s picture at its new place, which is not shown yet: drawn with nothing moving over it, and the screen's own
+        /// pixels put back as they were. None where not all of it is on the screen.
+        fn shot_there(&mut self, i: usize) -> Option<(Vec<u32>, usize, usize)> {
+            let (r, _) = self.content(&self.wins[i])?;
+            let framed = self.framed(&self.wins[i]);
+            let stood = (self.wins[i].x, self.wins[i].y);
+            let top = if framed { title_h() } else { 0 };
+            // on the whole of the screen, wherever it stands: larger than where it goes, a part of it would be past the edge
+            let r = Rect::new(r.x.min(self.w() - r.w).max(0), r.y.min(self.h() - r.h).max(top), r.w, r.h);
+            let place = shell::outline(r, framed);
+            if self.there(i) || place.intersect(&self.canvas.logical()) != place {
+                return None;
+            }
+            (self.wins[i].x, self.wins[i].y) = (r.x, r.y);
+            let again = self.full || !self.damage.here.is_empty() || !self.inner.is_empty();
+            let (hidden, ghosts, kept) = (self.wins[i].hidden_until.take(), std::mem::take(&mut self.ghosts), self.backdrop.take());
+            self.full = true;
+            self.draw_without_pointer();
+            let (pic, w, h, _) = self.snap_round(place);
+            (self.wins[i].hidden_until, self.ghosts) = (hidden, ghosts);
+            (self.wins[i].x, self.wins[i].y) = stood;
+            match kept.filter(|k| !again && k.len() == self.canvas.px.len()) {
+                // the screen without what moves; the whole of it is put up again, the pointer too
+                Some(k) => {
+                    self.canvas.px.copy_from_slice(&k);
+                    self.backdrop = Some(k);
+                    self.ghost_damage = self.ghost_damage.union(&self.canvas.logical());
+                }
+                None => self.full = true,
+            }
+            (w > 0 && h > 0).then_some((pic, w, h))
         }
 
         /// A window comes up out of its dock tile (opening, or back from the dock): its picture
@@ -7575,7 +7904,7 @@ mod desk {
             if from.is_empty() {
                 return;
             }
-            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false, whose: None, melt: None };
+            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true, morph: false, whose: None, melt: None, stretch: false, framed: false, steps: None };
             self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
             self.ghosts.push(g);
         }
@@ -7811,7 +8140,7 @@ mod desk {
         /// ones go.
         fn animate(&mut self) {
             if self.ghosts.is_empty() {
-                self.backdrop = None;
+                (self.backdrop, self.own_size) = (None, None);
                 return;
             }
             let mut area = self.ghost_damage;
@@ -7823,14 +8152,29 @@ mod desk {
             for k in 0..self.ghosts.len() {
                 let g = &self.ghosts[k];
                 let Some((key, wanted, was)) = g.whose.filter(|_| g.melt.is_none()) else { continue };
+                let mut now = None;
+                let (wanted, was) = match g.steps {
+                    Some(_) => {
+                        self.step_size(k);
+                        area = area.union(&self.ghost_damage.here);
+                        // there when it has the last size it was told, or whole letters near it
+                        now = self.ghosts[k].steps.as_ref().and_then(|s| self.size_now(key, s));
+                        let near = now.is_none_or(|n| (n.0 - wanted.0).abs() <= 32 && (n.1 - wanted.1).abs() <= 48);
+                        let last = self.ghosts[k].steps.as_ref().is_some_and(|s| s.last && s.told.is_none_or(|(_, at)| at.elapsed().as_millis() >= 30 || s.shown == wanted));
+                        if near && last { (wanted, (0, 0)) } else { ((-1, -1), now.unwrap_or((0, 0))) }
+                    }
+                    None => (wanted, was),
+                };
+                let g = &self.ghosts[k];
                 let Some(over) = g.start.elapsed().as_millis().checked_sub(g.ms()) else { continue };
                 let i = self.index(key);
-                let now = i.and_then(|i| self.content(&self.wins[i])).map(|(r, _)| (r.w, r.h));
+                let now = now.or_else(|| i.and_then(|i| self.content(&self.wins[i])).map(|(r, _)| (r.w, r.h)));
                 if shell::morph_arrived(now, was, wanted, over as u64) {
                     self.ghosts[k].melt = Some(Instant::now());
                     if let Some(i) = i {
                         self.wins[i].hidden_until = None;
                     }
+                    self.own_size = None;
                     self.full = true;
                 }
             }
@@ -7915,10 +8259,7 @@ mod desk {
                 let (sw, sh) = (whole.w, whole.h);
                 // a maximized one is told it still is: it asks for nothing else as it comes back
                 let large = self.wins[i].full_max;
-                if let Some(c) = self.clients.get_mut(&key.0) {
-                    let _ = c.configure(key.1, sw, sh, if large { &[1, 2, 4] } else { &[2, 4] });
-                }
-                self.morph(i, shot, whole);
+                self.morph(i, shot, Rect::new(whole.x, whole.y, sw, sh), if large { &[1, 2, 4] } else { &[2, 4] });
                 self.wins[i].minimized = false;
                 self.raise(key);
                 self.set_focus(Some(key));
@@ -7934,11 +8275,8 @@ mod desk {
                     (s.w, s.h, vec![4u32])
                 };
                 self.wins[i].full_max = false;
-                if let Some(c) = self.clients.get_mut(&key.0) {
-                    let _ = c.configure(key.1, cw, ch, &states);
-                }
                 let to = Rect::new(self.wins[i].x, self.wins[i].y, cw, ch);
-                self.morph(i, shot, to);
+                self.morph(i, shot, to, &states);
             }
             self.backdrop = None;
             self.full = true;
@@ -7979,6 +8317,8 @@ mod desk {
                 return;
             }
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            // pressed again on the way: its own size is where it was going, not the one it has just now
+            let r = self.meant(key).map_or(r, |(w, h)| Rect::new(self.wins[i].x, self.wins[i].y, w, h));
             let shot = self.shot_now(i);
             let there = self.there(i);
             let (cw, ch, states) = match self.back_to(i) {
@@ -7996,11 +8336,8 @@ mod desk {
                     (m.w, m.h, vec![1u32, 4])
                 }
             };
-            if let Some(c) = self.clients.get_mut(&key.0) {
-                let _ = c.configure(key.1, cw, ch, &states);
-            }
             let to = Rect::new(self.wins[i].x, self.wins[i].y, cw, ch);
-            self.morph(i, shot, to);
+            self.morph(i, shot, to, &states);
             self.full = true;
         }
 
@@ -8025,6 +8362,7 @@ mod desk {
                     self.sudo_close();
                     return;
                 }
+                self.remember_place(i);
                 let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                 self.ghost(i, tile);
                 self.wins.remove(i);
@@ -8235,11 +8573,13 @@ mod desk {
                 return;
             }
             let Some((now, _)) = self.content(&self.wins[i]) else { return };
+            let now = self.meant((self.wins[i].client, self.wins[i].toplevel)).map_or(now, |(w, h)| Rect::new(self.wins[i].x, self.wins[i].y, w, h));
             let there = self.there(i);
+            let shot = self.shot_now(i);
             // its own size, not the whole screen's it may have now
             let own = self.wins[i].saved;
             if own.is_some() {
-                self.toggle_max(i);
+                let _ = self.back_to(i);
             }
             let before = self.wins[i].snap.map(|s| s.1).or(own).unwrap_or(now);
             let r = self.zone_of(there, z);
@@ -8247,23 +8587,18 @@ mod desk {
             self.wins[i].snap = Some((z, before));
             self.wins[i].x = r.x;
             self.wins[i].y = r.y;
-            if let Some(c) = self.clients.get_mut(&key.0) {
-                let _ = c.configure(key.1, r.w, r.h, &[4]);
-            }
+            // one of Phai's own keeps its own size there
+            self.morph(i, shot.filter(|_| key.0 != ABOUT), r, &[4]);
             self.raise(key);
             self.set_focus(Some(key));
             self.full = true;
         }
 
         /// Out of its zone, at the size it had, where `x` (the pointer) holds its title bar.
-        fn unsnap(&mut self, i: usize) -> Option<i32> {
+        fn unsnap(&mut self, i: usize) -> Option<(i32, i32)> {
             let (_, before) = self.wins[i].snap.take()?;
-            let key = (self.wins[i].client, self.wins[i].toplevel);
-            if let Some(c) = self.clients.get_mut(&key.0) {
-                let _ = c.configure(key.1, before.w, before.h, &[4]);
-            }
             self.full = true;
-            Some(before.w)
+            Some((before.w, before.h))
         }
 
         /// Win+arrows: left and right halves, up the whole area, down back (or down to the dock).
@@ -8280,9 +8615,12 @@ mod desk {
                         self.toggle_max(i);
                     } else if let Some((_, before)) = self.wins[i].snap {
                         // back where it was before it was put in the zone
+                        let shot = self.shot_now(i);
                         self.unsnap(i);
                         self.wins[i].x = before.x;
                         self.wins[i].y = before.y;
+                        let own = self.wins[i].client == ABOUT;
+                        self.morph(i, shot.filter(|_| !own), before, &[4]);
                     } else {
                         self.minimize(i);
                     }
@@ -8532,7 +8870,7 @@ mod desk {
 
         fn input(&mut self, kind: Kind, e: evdev::Event) {
             // a helper connected: Win+Esc and the bar's หยุด are the person's, first
-            if self.share_input(&e) || self.door_input(&e) {
+            if self.share_input(&e) || self.door_input(&e) || self.record_input(&e) {
                 return;
             }
             // the lid and the power keys are the power settings' (power.rs), not input
@@ -8757,21 +9095,27 @@ mod desk {
             match self.drag {
                 Some(Drag::Move { key, mut dx, dy }) => {
                     if let Some(i) = self.index(key) {
+                        // what it looked like, and the size it goes back to
+                        let mut pulled = None;
+                        let stood = (self.wins[i].x, self.wins[i].y);
                         // out of the whole screen: a finger that slips a little as it presses is no drag
                         if self.wins[i].saved.is_some() && !self.wins[i].full {
                             if self.pressed_at.is_some_and(|p| (p.0 - x).abs().max((p.1 - y).abs()) < 8) {
                                 return;
                             }
+                            let shot = self.shot_now(i);
                             if let Some(own) = self.wins[i].saved.take() {
                                 self.wins[i].zone = None;
-                                let _ = self.clients.get_mut(&key.0).map(|c| c.configure(key.1, own.w, own.h, &[4]));
+                                pulled = Some((shot, (own.w, own.h)));
                                 // the title bar under the pointer, as far along it as it was
                                 dx = (dx * own.w / self.whole_of(self.beyond(self.pressed_at.map_or(x, |p| p.0))).w.max(1)).min(own.w - 60).max(40);
                                 self.drag = Some(Drag::Move { key, dx, dy });
                             }
                         }
                         // out of its zone: back to its own size, the title bar under the pointer
-                        if let Some(w) = self.unsnap(i) {
+                        let shot = if self.wins[i].snap.is_some() { self.shot_now(i) } else { None };
+                        if let Some((w, h)) = self.unsnap(i) {
+                            pulled = Some((shot, (w, h)));
                             dx = dx.min(w - 60).max(40);
                             self.drag = Some(Drag::Move { key, dx, dy });
                         }
@@ -8780,6 +9124,18 @@ mod desk {
                         let there = self.beyond(x);
                         self.wins[i].y = (y - dy).max(if there { title_h() } else { menubar_h() + title_h() });
                         self.wins[i].saved = None;
+                        // it shrinks in the hand, as it does by its button, never large until its program has answered (the
+                        // owner, 2027-01-01: "มันขยายหน้าต่างแว้บๆ"); while it does, it goes where the hand goes
+                        let moved = (self.wins[i].x - stood.0, self.wins[i].y - stood.1);
+                        match pulled {
+                            Some((shot, (w, h))) => self.morph(i, shot, Rect::new(self.wins[i].x, self.wins[i].y, w, h), &[4]),
+                            None => {
+                                for g in self.ghosts.iter_mut().filter(|g| g.whose.is_some_and(|(k, ..)| k == key)) {
+                                    (g.from.x, g.from.y) = (g.from.x + moved.0, g.from.y + moved.1);
+                                    g.to = g.to.map(|t| Rect::new(t.x + moved.0, t.y + moved.1, t.w, t.h));
+                                }
+                            }
+                        }
                         // at an edge: where it would go, shown
                         let edge = || match self.span {
                             Some(s) => phai_display::wide::edge_zone(x, y, (self.w(), self.h()), s),
@@ -10093,6 +10449,10 @@ mod desk {
                         self.apply_refresh();
                     }
                     Do::Note(t) => self.toast(t),
+                    Do::Charger => {
+                        let (t, line) = if self.english() { ("This computer is slow because of its charger", "Its power cannot be read. Unplug it, then plug it in firmly") } else { ("เครื่องช้าลงเพราะสายชาร์จ", "อ่านกำลังไฟไม่ได้ ถอดแล้วเสียบใหม่ให้แน่น") };
+                        self.tell(phai_display::bell::Kind::Battery, t, line, Some(format!("{t} {line}")));
+                    }
                     Do::Low(t, empty) => {
                         // nearly empty comes up through ห้ามรบกวน: the work is about to be lost
                         let line = if self.english() { "Plug in the charger" } else { "เสียบสายชาร์จก่อนเครื่องดับ" };
@@ -10507,6 +10867,7 @@ mod desk {
                     KEY_E => self.launch("phai-files"),
                     KEY_D => self.show_desktop(),
                     KEY_S if self.kb.shift => self.screenshot(),
+                    KEY_R if self.kb.shift => self.record_toggle(),
                     KEY_P => self.second_key(),
                     _ => {
                         if self.menu.is_none() {
@@ -10815,7 +11176,7 @@ mod desk {
                     Some(c) => eprintln!("phai-display: the login page's grove in the wind, laid by the graphics card {}", phai_display::bamboo::card_name(c)),
                     None => eprintln!("phai-display: the login page's moving wallpaper, drawn by the processor"),
                 }
-                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, frosted: false, band: 0, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
+                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, frosted: false, band: 0, spare: Vec::new(), drawn: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
             }
             let Some(b) = self.breeze.as_mut() else { return };
             let now = Instant::now();
@@ -10836,12 +11197,14 @@ mod desk {
                 Some(None) => {
                     eprintln!("phai-display: the graphics card failed the grove: drawn by the processor from now on");
                     b.card = None;
-                    let wall = b.grove.frame(t, wind);
+                    let mut wall = Vec::new();
+                    b.grove.frame_into(t, wind, &mut wall);
                     let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
                     (wall, frost)
                 }
                 None => {
-                    let wall = b.grove.frame(t, wind);
+                    let mut wall = std::mem::take(&mut b.spare);
+                    b.grove.frame_into(t, wind, &mut wall);
                     // the frost only where glass is; whole the first time, and when the card has just come up
                     if card && b.frosted {
                         let sc = self.canvas.scale;
@@ -10852,8 +11215,13 @@ mod desk {
                             (x, y, at(r.right()) + 2 - x.min(at(r.right())), at(r.bottom()) + 2 - y.min(at(r.bottom())))
                         }).collect();
                         let band = h.div_ceil(FROST_BANDS).max(1);
+                        // the water's bands alone where only the water moves
+                        let still = b.grove.top().saturating_sub(phai_display::bamboo::FROST_ROUND) / band;
+                        b.band = b.band.max(still);
                         parts.push((0, b.band * band, w, band));
                         b.band = (b.band + 1) % FROST_BANDS;
+                        // the other painters' hold on it let go, so it is written where it is (they are given it again below)
+                        self.painters.iter_mut().for_each(|p| p.0.frosted = Default::default());
                         let frosted = std::sync::Arc::make_mut(&mut self.look.frosted);
                         for p in parts {
                             phai_display::bamboo::frost_part(&wall, w, h, p, frosted);
@@ -10880,11 +11248,25 @@ mod desk {
                 b.slow_said = typical > BREEZE_FRAME;
                 eprintln!("phai-display: the login page's wallpaper takes {:.0} ms a frame here: {:.0} frames a second", c[6], 1.0 / pace.max(typical).as_secs_f32());
             }
-            self.look.wallpaper = wall.into();
+            let whole = !b.drawn || b.card.is_some() || frost.is_some();
+            let before = std::mem::replace(&mut self.look.wallpaper, wall.into());
             if let Some(f) = frost {
                 self.look.frosted = f.into();
             }
-            self.full = true;
+            for (l, _) in &mut self.painters {
+                (l.wallpaper, l.frosted) = (self.look.wallpaper.clone(), self.look.frosted.clone());
+            }
+            b.spare = std::sync::Arc::try_unwrap(before).unwrap_or_default();
+            b.drawn = true;
+            // drawn again from where the picture moves, and the glass that sees it
+            let top = b.grove.top().saturating_sub(phai_display::bamboo::FROST_ROUND + 4);
+            if whole || top == 0 {
+                self.full = true;
+            } else {
+                let all = self.canvas.logical();
+                let top = (top as f32 / self.canvas.scale) as i32;
+                self.damage = self.damage.union(&Rect::new(all.x, top, all.w, all.h - top));
+            }
         }
 
         fn tick(&mut self) {
@@ -11005,7 +11387,7 @@ mod desk {
                     }
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         let o = shell::outline(r, self.framed(&self.wins[i]));
-                        let (pic, pw, ph, _) = self.snap_of(o, shell::FRAME_R);
+                        let (pic, pw, ph, _) = self.snap_round(o);
                         let shot = (pic, pw, ph);
                         if shot.1 > 0 && shot.2 > 0 {
                             self.wins[i].shot = Some(shot);
@@ -11055,11 +11437,12 @@ mod desk {
                     }
                 }
                 self.canvas.clip = clip;
-                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect();
+                let ghosts: Vec<_> = self.ghosts.iter().map(Ghost::view).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), self.ptr.0 as i32, self.ptr.1 as i32);
                 self.share_overlay(cur.as_ref());
-            self.door_overlay(cur.as_ref());
+                self.door_overlay(cur.as_ref());
+                self.record_overlay(cur.as_ref());
                 self.show(clip, t);
                 return;
             }
@@ -11140,7 +11523,7 @@ mod desk {
                 power_ask: self.power_ask.as_ref(),
                 secure: self.secure.as_ref(),
                 // fading windows are drawn after, over the screen kept without them
-                ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect() },
+                ghosts: if ghosting { vec![] } else { ghosts.iter().map(Ghost::view).collect() },
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
@@ -11163,6 +11546,7 @@ mod desk {
                 }
                 self.share_overlay(cur.as_ref());
                 self.door_overlay(cur.as_ref());
+                self.record_overlay(cur.as_ref());
                 if show {
                     self.show(clip, t);
                     self.last_draw_ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -11215,15 +11599,19 @@ mod desk {
                             b[a..a + pc.w as usize].copy_from_slice(&self.canvas.px[a..a + pc.w as usize]);
                         }
                     }
-                    None => self.backdrop = Some(self.canvas.px.clone()),
+                    None => {
+                        self.backdrop = Some(self.canvas.px.clone());
+                        self.record_kept(clip);
+                    }
                 }
-                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step(), g.morph)).collect();
+                let ghosts: Vec<_> = self.ghosts.iter().map(Ghost::view).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
                 shell::draw_cursor(&mut self.canvas, cur.as_ref(), px, py);
             }
             // a helper connected: the bar over everything, programs and the lock screen too
             self.share_overlay(cur.as_ref());
             self.door_overlay(cur.as_ref());
+            self.record_overlay(cur.as_ref());
             if !show {
                 return;
             }
@@ -11314,6 +11702,7 @@ mod desk {
                 }
             }
             self.share_damage(changed);
+            self.record_shown(changed);
             self.second_changed(changed);
             if let Err(e) = self.screen.present((changed.x, changed.y, changed.w, changed.h)) {
                 // the driver cannot flip: the picture is in the buffer shown, one buffer from now on

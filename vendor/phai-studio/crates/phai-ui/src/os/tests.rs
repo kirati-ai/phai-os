@@ -87,6 +87,31 @@ fn a_list_view_is_a_grid_that_cannot_be_changed() {
 
 /// A list's small icons (a file manager's), a row's kept with it when another goes; a column to the right; a text
 /// box's letters as dots and back.
+/// A button or a list never loses its picture on Linux: Studio's toolbar showed words, and its Toolbox no picture (2027-01-01).
+#[test]
+fn every_glyph_has_an_icon() {
+    let there = phai_surface::ribbon::icon_names();
+    let none: Vec<_> = crate::glyph::NAMES.iter().filter(|(_, g)| !crate::os::menu::icon_of(*g).is_some_and(|i| there.contains(&i))).map(|(n, _)| *n).collect();
+    assert!(none.is_empty(), "{none:?}");
+}
+
+/// A tree's nodes show the same colour icons as a list's rows, a leaf too (Studio's Explorer had none beside its files).
+#[test]
+fn a_tree_s_icons_are_a_list_s() {
+    let (_, area) = window();
+    let t = crate::os::ctl::TreeView(form::control(area, "tree", "files", "", "", place()));
+    t.set_icons("FOLDER #d9a400, DATABASE, NOT_A_GLYPH");
+    let top = t.nodes_add_with_icon("src", 0);
+    t.nodes_add_under_with_icon(top, "a.db", 1);
+    t.nodes_add_under_with_icon(top, "odd", 2);
+    t.expand(top);
+    let mut os = crate::os::Os::new();
+    use crate::drawn::Program;
+    os.tick();
+    let rows: Vec<_> = os.live().lists["files"].rows.iter().map(|r| (r.icon.clone(), r.colour)).collect();
+    assert_eq!(rows, [("file-open".to_string(), true), ("database".to_string(), true), (String::new(), false)]);
+}
+
 #[test]
 fn a_list_view_s_icons_and_a_password_set_while_it_runs() {
     let (_, area) = window();
@@ -1515,4 +1540,25 @@ fn a_dialog_opens_with_the_keyboard_in_its_first_box() {
     os.as_program(|| Control::focus(b));
     os.first_focus();
     assert_eq!(os.live().focus.as_deref(), Some("other"), "its code's choice stays");
+}
+
+/// A window with a timer comes back often, and is drawn only for what changed: a progress bar that flows, or a box
+/// open over it, keeps it drawn (Studio, left alone on the Server, was drawn at every step, 2027-01-01).
+#[test]
+fn a_timer_alone_does_not_keep_the_window_drawn() {
+    use crate::drawn::Program;
+    let (win, area) = window();
+    let _t = form::timer(60_000, true, || {});
+    let mut os = crate::os::Os::new();
+    os.tick();
+    assert!(os.busy() && !os.moving());
+    assert!(!os.tick(), "no timer due: nothing to draw");
+    drop(os);
+    let bar = form::control(area, "progress", "bar", "", "", place());
+    let mut os = crate::os::Os::new();
+    os.tick();
+    assert!(os.moving(), "it flows");
+    os.as_program(|| crate::os::ctl::ProgressBar(bar).set_visible(false));
+    assert!(!os.moving(), "hidden, it does not");
+    let _ = win;
 }

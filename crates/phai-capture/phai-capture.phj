@@ -1,0 +1,5 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-capture"
+about = "บันทึกจอไผ่ · Phai Capture เขียนภาพจอที่หน้าจอไผ่ส่งมาให้เป็นไฟล์วิดีโอ WebM ในโฟลเดอร์ของคนใช้"
+cargo = "Cargo.toml"
+open = "src/lib.rs"

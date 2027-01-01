@@ -289,6 +289,22 @@ mod told_tests {
         assert!(morph_arrived(Some(was), was, wanted, MORPH_WAIT_MS), "a program that never answers");
     }
 
+    /// A window on its way is told one size after another, each nearer, and then its last.
+    #[test]
+    fn a_window_is_told_each_size_on_its_way() {
+        for (from, to) in [(Rect::new(300, 200, 800, 500), Rect::new(0, 0, 2048, 1152)), (Rect::new(0, 0, 2048, 1152), Rect::new(300, 200, 800, 500))] {
+            for late in [0.0, 30.0, 150.0] {
+                let sizes: Vec<_> = (0..50).map(|k| next_size(from, to, k as f32 * 10.0, late, 500.0)).collect();
+                let told: Vec<_> = sizes.iter().flatten().collect();
+                assert!(told.len() > 20 && sizes.last() == Some(&None), "{late}");
+                let far = |s: &(i32, i32)| (s.0 - to.w).abs() + (s.1 - to.h).abs();
+                assert!(told.windows(2).all(|w| far(w[1]) <= far(w[0])), "{late}: never away from where it goes");
+            }
+            assert_eq!(next_size(from, to, 0.0, 900.0, 500.0), None, "a slow one: its last size at once");
+            assert_eq!(next_size(from, from, 0.0, 0.0, 500.0), None, "nowhere to go");
+        }
+    }
+
     #[test]
     fn a_maximized_window_stays_so_without_the_keyboard() {
         let m = maximized(1366, 768);
@@ -344,7 +360,7 @@ pub fn server() -> bool {
 /// Phai Server's programs: every program of the Desktop, and the services' own, which have a panel of
 /// their own ([`is_service`]; the owner, 2026-12-22: "server จะต่างจาก desktop ตรงที่มัน มีให้บริการในส่วน
 /// server เท่านั้นเอง").
-pub const SERVER_APPS: [App; 39] = [
+pub const SERVER_APPS: [App; 40] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // the Server's own panel, beside โปรแกรม: every program of a service (the owner, 2026-12-22: "มันจะมี 2
@@ -398,6 +414,7 @@ pub const SERVER_APPS: [App; 39] = [
     // a person's own, as on the Desktop: the Server is the Desktop and its services (2026-12-22)
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
     App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
+    App { th: "บันทึกจอไผ่", en: "Phai Capture", cmd: "record", icon: "capture" },
     App { th: "กุญแจ SSH ไผ่", en: "Phai SSH Keys", cmd: "phai-keys", icon: "keys" },
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
     // หนามไผ่ (the repository phai-security, 2026-12-31): the book of who did what here, root's to read, after the password
@@ -407,7 +424,7 @@ pub const SERVER_APPS: [App; 39] = [
 /// The program a menu line starts; None for what phai-display does itself.
 pub fn program_of(cmd: &str) -> Option<&str> {
     match cmd {
-        "programs" | "services" | "settings" | "server-manager" | "about" | "lock" | "setup" | "logout" | "screenshot" => None,
+        "programs" | "services" | "settings" | "server-manager" | "about" | "lock" | "setup" | "logout" | "screenshot" | "record" => None,
         "admin-terminal" => Some("foot"),
         "admin-keys" => Some("phai-keys"),
         "users" => Some("phai-users"),
@@ -867,7 +884,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 25] = [
+pub const APPS: [App; 26] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
@@ -886,6 +903,7 @@ pub const APPS: [App; 25] = [
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
     App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
+    App { th: "บันทึกจอไผ่", en: "Phai Capture", cmd: "record", icon: "capture" },
     App { th: "คู่มือไผ่", en: "Phai Guide", cmd: "phai-help", icon: "guide" },
     App { th: "ศูนย์โปรแกรมไผ่", en: "Phai Software", cmd: "phai-center", icon: "center" },
     // last, so no program's place in the list moves
@@ -1057,22 +1075,27 @@ pub enum Part {
 /// picture of the screen kept from before, so a fading window costs only its own pixels.
 #[allow(clippy::type_complexity)]
 ///
-/// A ghost marked `morph` moves its picture from `from` to `to` (maximize, restore), whole and clear,
-/// while the program's window, hidden under it, takes its new size.
+/// A ghost that is [`Moved`] goes from `from` to `to` (maximize, restore), whole and clear, while the program's window, hidden
+/// under it, takes its new size: its frame grows, and the words in it keep their size.
 pub fn draw_ghosts(c: &mut Canvas, ghosts: &[Ghost<'_>]) {
-    for &(px, pw, ph, from, to, t, morph) in ghosts {
-        match to {
-            Some(to) if morph => {
+    for &(px, pw, ph, from, to, t, moved) in ghosts {
+        match (to, moved) {
+            (Some(to), Some(m)) => {
                 let r = morph_rect(from, to, t);
                 // arrived: it melts into the window under it, which has its own shadow
                 let a = 2.0 - t.clamp(1.0, 2.0);
                 if t <= 1.0 {
                     c.shadow(r, FRAME_R, 18.0, 6, 0.4);
                 }
-                c.picture_scaled(px, pw, ph, r, a);
+                if m.stretch {
+                    c.picture_scaled(px, pw, ph, r, a);
+                } else {
+                    let lights = (button(Rect::new(0, title_h(), 600, 400), 2).x - 600).abs() as f32 + 8.0;
+                    c.picture_fitted((px, pw, ph), r, FRAME_R, m.framed.then_some((title_h() as f32, lights)), a);
+                }
             }
-            Some(tile) => c.genie(px, pw, ph, from, tile, t),
-            None => {
+            (Some(tile), None) => c.genie(px, pw, ph, from, tile, t),
+            (None, _) => {
                 let a = fading(t);
                 if a > 0.15 {
                     c.shadow(from, FRAME_R, 18.0, 6, 0.4 * a);
@@ -1084,9 +1107,31 @@ pub fn draw_ghosts(c: &mut Canvas, ghosts: &[Ghost<'_>]) {
 }
 
 /// A window's picture on its way (Scene::ghosts): its pixels, width, height, where it was, where it
-/// goes (a dock tile, or its new place when `morph`), the step (0 to 1; a morph goes on to 2, melting into the
-/// window at its new place), morph.
-pub type Ghost<'a> = (&'a [u32], usize, usize, Rect, Option<Rect>, f32, bool);
+/// goes (a dock tile, or its new place when it is [`Moved`]), the step (0 to 1; a moved one goes on to 2, melting into the
+/// window at its new place), moved.
+pub type Ghost<'a> = (&'a [u32], usize, usize, Rect, Option<Rect>, f32, Option<Moved>);
+
+/// A window on its way to a new place and size.
+#[derive(Clone, Copy)]
+pub struct Moved {
+    /// What it shows grows with it ([`grows`]): its picture is drawn larger and larger.
+    pub stretch: bool,
+    /// Phai draws its frame: its title stays in the middle and its lights at the right.
+    pub framed: bool,
+}
+
+/// Programs whose window is one picture that grows with it: a film, a photo. In every other the words keep their size.
+pub fn grows(app_id: &str) -> bool {
+    matches!(app_id, "phai-player" | "phai-view" | "mpv")
+}
+
+/// The size a program is told next as its window goes from `from` to `to` in `ms`: where the frame will be when its picture comes
+/// (`late`: how long its last one took). None: it is as good as there, and is told its last size.
+pub fn next_size(from: Rect, to: Rect, gone: f32, late: f32, ms: f32) -> Option<(i32, i32)> {
+    let t = (gone + late) / ms.max(1.0);
+    let r = morph_rect(from, to, t);
+    (t < 1.0 && ((r.w - to.w).abs() > 8 || (r.h - to.h).abs() > 8)).then_some((r.w, r.h))
+}
 
 /// How long a moved window's old picture takes to melt into its new one.
 pub const MELT_MS: u64 = 160;
@@ -1119,6 +1164,12 @@ pub fn button(content: Rect, k: i32) -> Rect {
 }
 
 const LIGHTS: [Part; 3] = [Part::Close, Part::Maximize, Part::Minimize];
+
+/// How round a window's corners are with its frame at `f` on a screen `w` wide: none when it reaches both sides, and on its way
+/// there less and less, so that nothing jumps when it arrives (the owner, 2027-01-01: "ตอนขยาย ต้องขยายให้สุดเต็มจอเลย").
+pub fn corner(f: Rect, w: i32) -> f32 {
+    ((f.x.max(0) + (w - f.right()).max(0)) as f32 / 2.0).min(FRAME_R)
+}
 
 /// What a window takes on the screen: its frame, or only its content when the program draws its
 /// own frame.
@@ -1234,7 +1285,7 @@ pub fn category(cmd: &str) -> usize {
     match c {
         // อินเทอร์เน็ต (0) waits for Phai's own web and mail
         "phai-notes" => 1,
-        "mpv" | "phai-player" | "phai-view" | "phai-music" | "screenshot" => 2,
+        "mpv" | "phai-player" | "phai-view" | "phai-music" | "screenshot" | "record" => 2,
         "wine" | "phai-win" => 4,
         _ if c.starts_with("weston-") => 5,
         _ => 3,
@@ -1386,7 +1437,7 @@ pub struct Rest {
     pub wants: bool,
     /// The shutdown sound plays: the machine stops as it ends.
     pub goodbye: bool,
-    /// The login page's wind: how long until its next frame.
+    /// What moves by itself (the login page's wind, ประสิทธิภาพ's graphs): how long until its next frame.
     pub wind: Option<std::time::Duration>,
     pub flips: bool,
     pub flip_pending: bool,
@@ -1504,7 +1555,7 @@ pub fn restart_asked(line: &str) -> bool {
 /// and not the desktop's own actions (a program cannot lock, log out, or call the admin's terminal).
 pub fn open_asked(line: &str, server: bool) -> Option<&'static str> {
     let cmd = line.trim_end_matches(['\n', '\r']).strip_prefix("open\t")?;
-    let action = matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal");
+    let action = matches!(cmd, "programs" | "services" | "lock" | "logout" | "screenshot" | "record" | "setup" | "admin-terminal");
     apps_for(server).iter().find(|a| a.cmd == cmd && !action).map(|a| a.cmd)
 }
 
@@ -2596,7 +2647,7 @@ pub fn draw_inside(c: &mut Canvas, look: &mut Look, s: &Scene, k: usize) {
     }
     if win.framed {
         let lights = [0, 1, 2].map(|n| s.springs.map(|sp| sp.get(&format!("light{k}.{n}"))).unwrap_or(0.0));
-        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == k), lights, opaque: !win.clear, locked: false, whole: false };
+        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == k), lights, opaque: !win.clear, locked: false, whole: false, corners: Some(corner(frame(win.rect), c.logical().w)) };
         rim(c, look, frame(win.rect), &fr, window_sheet().as_deref());
     }
     let step = DrawStep { begin: false, from: k + 1, to: count + 1, first: vec![], plain: look.frosted.clone() };
@@ -2761,7 +2812,7 @@ fn draw_ground(c: &mut Canvas, look: &mut Look, s: &Scene) -> bool {
         // under it (the owner, 2026-12-15: the question was drawn over the password's card)
         if let Some(p) = l.phone.as_deref().filter(|_| s.power_ask.is_none()) {
             let r = crate::login::phone_place(w, h);
-            let fr = phai_surface::window::Frame { title: p.say("ตั้งรหัสจากมือถือ", "Set up your phone"), active: true, hovered: false, lights: [0.0; 3], opaque: false, locked: true, whole: false };
+            let fr = phai_surface::window::Frame { title: p.say("ตั้งรหัสจากมือถือ", "Set up your phone"), active: true, hovered: false, lights: [0.0; 3], opaque: false, locked: true, whole: false, corners: None };
             let css = window_sheet();
             phai_surface::window::draw(&mut Surface { c, look }, to_surface(frame(r)), title_h(), &fr, css.as_deref());
             crate::setup::draw(&mut Surface { c, look }, r, p, None);
@@ -2816,12 +2867,13 @@ fn draw_window(c: &mut Canvas, look: &mut Look, s: &Scene, i: usize) {
     // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
     let f = if whole { win.rect } else { frame(win.rect) };
     let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
-    let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: whole, whole };
+    let round = corner(f, c.logical().w);
+    let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear, locked: whole, whole, corners: Some(round) };
     let css = window_sheet();
     phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), if whole { 0 } else { title_h() }, &fr, css.as_deref());
     match win.pic {
         Some((px, pw, src, bsrc)) => {
-            c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);
+            c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), round);
             draw_extras(c, &win.extras);
         }
         // the installer's page (setup.rs: setup_*.phf's forms), its buttons lit as the pointer lights them
@@ -3370,6 +3422,10 @@ pub struct ServerView {
     pub note: String,
     /// The last minute of the machine's work, for ประสิทธิภาพ.
     pub perf: crate::server::Perf,
+    /// How far its graphs have flowed from the last reading but one (0) to the last (1), and the tops of the
+    /// network's and the disk's, which follow what is shown little by little ([`ServerView::flow`]).
+    pub perf_slide: f32,
+    pub perf_tops: [f64; 2],
     /// The service turned off, or the machine taken out of ออฟฟิศ, pressed once (a second press does
     /// it).
     pub confirm: Option<String>,
@@ -4582,6 +4638,24 @@ timezone = {tz}
 
     /// A maximized window: the whole width, from under the menu bar to the top of the dock, or to
     /// the screen's bottom when the dock hides for it; snapped zones stay above the dock.
+    /// A window against both sides of the screen has square corners, one on its way there smaller and smaller ones; a half of the
+    /// screen, a window in the middle and one drawn partly past a side keep theirs.
+    #[test]
+    fn corners_go_as_a_window_reaches_the_sides() {
+        let at = |x: i32, w: i32| corner(Rect::new(x, 0, w, 700), 1280);
+        assert_eq!((at(0, 1280), at(-3, 1290)), (0.0, 0.0));
+        assert_eq!((at(0, 640), at(640, 640), at(200, 600), at(-100, 900)), (FRAME_R, FRAME_R, FRAME_R, FRAME_R));
+        let to = frame(maximized_in(1280, 800, true));
+        let mut last = FRAME_R;
+        for k in 0..=100 {
+            let r = morph_rect(Rect::new(300, 200, 500, 400), to, k as f32 / 100.0);
+            let c = corner(r, 1280);
+            assert!(c <= last, "step {k}");
+            last = c;
+        }
+        assert_eq!(last, 0.0);
+    }
+
     #[test]
     fn maximized_fills_the_screen() {
         let m = maximized_in(1280, 800, false);
@@ -4715,7 +4789,7 @@ timezone = {tz}
         assert_eq!(open_asked("open\tphai-roles dns\n", true), Some("phai-roles dns"));
         assert_eq!(open_asked("open\tphai-roles dns", false), None, "the Desktop has no roles");
         assert_eq!(open_asked("open\tphai-roles net", false), Some("phai-roles net"));
-        for cmd in ["admin-terminal", "logout", "lock", "setup", "screenshot", "programs", "/bin/sh", "phai-files /etc", "phai-files\t/etc", ""] {
+        for cmd in ["admin-terminal", "logout", "lock", "setup", "screenshot", "record", "programs", "/bin/sh", "phai-files /etc", "phai-files\t/etc", ""] {
             assert_eq!(open_asked(&format!("open\t{cmd}"), true), None, "{cmd}");
             assert_eq!(open_asked(&format!("open\t{cmd}"), false), None, "{cmd}");
         }

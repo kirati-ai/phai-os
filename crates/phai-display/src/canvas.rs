@@ -31,9 +31,15 @@ impl Rect {
     pub fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }
+    /// What both cover. Where they do not meet it has neither width nor height: with one of them left, a drawing went
+    /// through its rows, each of nothing, from a place past the picture's end.
     pub fn intersect(&self, o: &Rect) -> Rect {
         let (x, y) = (self.x.max(o.x), self.y.max(o.y));
-        Rect { x, y, w: (self.right().min(o.right()) - x).max(0), h: (self.bottom().min(o.bottom()) - y).max(0) }
+        let (w, h) = (self.right().min(o.right()) - x, self.bottom().min(o.bottom()) - y);
+        if w <= 0 || h <= 0 {
+            return Rect { x, y, w: 0, h: 0 };
+        }
+        Rect { x, y, w, h }
     }
     pub fn union(&self, o: &Rect) -> Rect {
         if self.is_empty() {
@@ -110,6 +116,89 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     let c = |s: u32| ((((a >> s) & 0xFF) * (256 - t) + ((b >> s) & 0xFF) * t) >> 8) << s;
     // alpha too: a see-through window's edge stays see-through (premultiplied stays valid)
     c(24) | c(16) | c(8) | c(0)
+}
+
+/// A picture: its pixels, its width and its height.
+pub type Pic<'a> = (&'a [u32], usize, usize);
+
+/// How much of a picture is drawn, from its upper left: as far as it is solid along a row near its top and a column near its left.
+pub fn solid_part(pic: Pic<'_>) -> (usize, usize) {
+    let (px, w, h) = pic;
+    if w == 0 || h == 0 || px.len() < w * h {
+        return (0, 0);
+    }
+    let (row, col) = (24.min(h / 2), 24.min(w / 2));
+    let solid = |p: u32| p >> 24 == 255;
+    let wide = (0..w).rev().find(|&x| solid(px[row * w + x])).map_or(0, |x| x + 1);
+    let high = (0..h).rev().find(|&y| solid(px[y * w + col])).map_or(0, |y| y + 1);
+    (wide, high)
+}
+
+/// `k` parts of 256 of a pixel, all four of its bytes.
+fn part(p: u32, k: u32) -> u32 {
+    ((p >> 8 & 0x00FF_00FF) * k & 0xFF00_FF00) | ((p & 0x00FF_00FF) * k >> 8 & 0x00FF_00FF)
+}
+
+/// A row without the small things in it (a button, words, a scroll bar's handle): each run narrower than `least` takes the colour
+/// of the wide one before it, but where it is of a wide one's colour itself (the page between two buttons). A row with no wide runs (the wallpaper through glass) stays as it is.
+fn ground(row: &[u32], least: usize) -> Vec<u32> {
+    let near = |a: u32, b: u32| (0..4).all(|i| (a >> (8 * i) & 255).abs_diff(b >> (8 * i) & 255) <= 6);
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (x, &p) in row.iter().enumerate() {
+        match runs.last_mut() {
+            Some(r) if near(row[r.0], p) => r.1 = x + 1,
+            _ => runs.push((x, x + 1)),
+        }
+    }
+    let wide = |r: &(usize, usize)| r.1 - r.0 >= least;
+    if runs.iter().filter(|r| wide(r)).map(|r| r.1 - r.0).sum::<usize>() * 2 < row.len() {
+        return row.to_vec();
+    }
+    // no more of them than the row has widths of `least`
+    let grounds: Vec<u32> = runs.iter().filter(|r| wide(r)).map(|r| row[r.0]).collect();
+    let mut now = grounds.first().copied().unwrap_or(0);
+    let mut out = Vec::with_capacity(row.len());
+    for r in &runs {
+        if grounds.iter().any(|&g| near(g, row[r.0])) {
+            now = row[r.0];
+        }
+        out.resize(r.1, now);
+    }
+    out
+}
+
+/// A row of a window `out` wide, out of the row of a picture of it of another width: see [`Canvas::picture_fitted`].
+fn fit_row(out: &mut [u32], row: &[u32], edge: usize, title: Option<(usize, usize, usize)>) {
+    let (dw, pw) = (out.len(), row.len());
+    // from the left as far as it goes, then the same column again
+    let left = |out: &mut [u32], to: usize| {
+        let n = out.len().min(to);
+        out[..n].copy_from_slice(&row[..n]);
+        out[n..].fill(row[to.max(1) - 1]);
+    };
+    // the same toward the right edge
+    let right = |out: &mut [u32], from: usize| {
+        let n = out.len().min(pw - from);
+        let gap = out.len() - n;
+        out[..gap].fill(row[from]);
+        out[gap..].copy_from_slice(&row[pw - n..]);
+    };
+    let least = dw.min(pw) / 2;
+    match title.filter(|t| least > t.1 + edge) {
+        Some((_, lights, half)) => {
+            let half = half.min(least - lights);
+            let (l, rest) = out.split_at_mut(dw / 2 - half);
+            let (m, r) = rest.split_at_mut(2 * half);
+            left(l, pw / 2 - half);
+            m.copy_from_slice(&row[pw / 2 - half..pw / 2 + half]);
+            right(r, pw / 2 + half);
+        }
+        None => {
+            let (l, r) = out.split_at_mut(dw - edge);
+            left(l, pw - edge);
+            r.copy_from_slice(&row[pw - edge..]);
+        }
+    }
 }
 
 /// The signed distance from (px, py) to a rounded rectangle (negative inside).
@@ -427,25 +516,35 @@ impl Canvas {
     /// rectangle `dst`, the lower corners rounded by `radius` (desktop/docs/scaling.md step 3): pixel
     /// for pixel when they are the same size on the screen (a 2x buffer at 200 %), each screen pixel
     /// the average of the buffer's under it when the buffer is larger (a 2x buffer at 125 or 150 %),
-    /// the nearest when it is smaller (a 1x buffer at 200 %).
+    /// the nearest when it is smaller (a 1x buffer at 200 %). At 125 % a place on the screen's pixels is one wider or
+    /// narrower as it stands at an odd unit or an even one: a buffer one pixel off is still its own pixels, one for one.
     pub fn picture_into(&mut self, pic: &[u32], pw: usize, src: Rect, dst: Rect, radius: f32) {
         if src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 {
             return;
         }
         let d = self.phys(dst);
-        if d.w == src.w && d.h == src.h {
+        if (d.w - src.w).abs() <= 1 && (d.h - src.h).abs() <= 1 && d.w > 0 && d.h > 0 {
             // the same size: the picture's own pixels, at the physical place
             let (sc, cl) = (self.scale, self.clip);
             let pc = self.phys(cl);
             self.scale = 1.0;
             self.clip = pc;
-            self.picture(pic, pw, src, d.x, d.y, radius * sc);
+            let (w, h, r) = (src.w.min(d.w), src.h.min(d.h), radius * sc);
+            self.picture(pic, pw, Rect::new(src.x, src.y, w, h), d.x, d.y, r);
+            // a pixel short: its last column or row once more, but for the rounded corners
+            let round = r.ceil() as i32;
+            if d.w > w {
+                self.picture(pic, pw, Rect::new(src.x + w - 1, src.y, 1, h - round), d.x + w, d.y, 0.0);
+            }
+            if d.h > h {
+                self.picture(pic, pw, Rect::new(src.x + round, src.y + h - 1, w - 2 * round, 1), d.x + round, d.y + h, 0.0);
+            }
             self.scale = sc;
             self.clip = cl;
             return;
         }
         if d.w > src.w || d.h > src.h {
-            return self.picture_logical(pic, pw, src, dst.x, dst.y, radius);
+            return self.picture_near(pic, pw, src, d, radius);
         }
         // larger: each screen pixel the mean of the buffer's pixels it covers (premultiplied)
         let c = self.visible_px(d);
@@ -495,7 +594,11 @@ impl Canvas {
         if self.scale == 1.0 {
             return self.picture(pic, pw, src, dx, dy, radius);
         }
-        let dst = self.phys(Rect::new(dx, dy, src.w, src.h));
+        self.picture_near(pic, pw, src, self.phys(Rect::new(dx, dy, src.w, src.h)), radius);
+    }
+
+    /// `src` of a picture over `dst`, in the screen's own pixels, each from the nearest of the picture's.
+    fn picture_near(&mut self, pic: &[u32], pw: usize, src: Rect, dst: Rect, radius: f32) {
         let c = self.visible_px(dst);
         let radius = radius * self.scale;
         if dst.w <= 0 || dst.h <= 0 {
@@ -591,6 +694,60 @@ impl Canvas {
                 let Some(&p) = pic.get(sy * pw + sx) else { continue };
                 let i = y as usize * self.w + x as usize;
                 self.px[i] = over(self.px[i], if a < 1.0 { scale(p, a) } else { p });
+            }
+        }
+    }
+
+    /// A window on its way to another size, drawn at `dst`: nothing in it is made larger or smaller (the owner, 2027-01-01, of a
+    /// picture that was stretched: "มันจะใหญ่ แล้วปรับเข้า size ปกติ"). Its upper left stays at the frame's upper left, its edges and
+    /// corners (`edge`) at the frame's edges, its title in the middle and its lights at the right (`title`, the bar's height and
+    /// the room the lights take); what the picture has not yet is its last column and its ground ([`ground`]) again.
+    pub fn picture_fitted(&mut self, pic: Pic<'_>, dst: Rect, edge: f32, title: Option<(f32, f32)>, alpha: f32) {
+        let (px, pw, ph) = pic;
+        if dst.w <= 0 || dst.h <= 0 || alpha <= 0.0 || pw == 0 || ph == 0 || px.len() < pw * ph {
+            return;
+        }
+        let c = self.visible(dst);
+        let (dst, s) = (self.phys(dst), self.scale);
+        let (dw, dh) = (dst.w as usize, dst.h as usize);
+        let edge = ((edge * s).ceil() as usize).min(dw / 2).min(dh / 2).min(pw / 2).min(ph / 2).max(1);
+        let title = title.map(|(h, lights)| ((h * s) as usize, (lights * s) as usize, (150.0 * s) as usize));
+        let a = (alpha.min(1.0) * 256.0) as u32;
+        // its last row above its lower edge, and that row's ground where the frame is taller than the picture
+        let last = ph.saturating_sub(edge + 1);
+        let below = if dh > ph { ground(&px[last * pw..(last + 1) * pw], (160.0 * s) as usize) } else { Vec::new() };
+        let mut row = vec![0u32; dw];
+        let mut low: Vec<u32>;
+        for y in c.y..c.bottom() {
+            let dy = (y - dst.y) as usize;
+            let from = if dy + edge >= dh {
+                let sy = ph - (dh - dy).min(ph);
+                let at = &px[sy * pw..(sy + 1) * pw];
+                if dh > ph {
+                    // the lower edge away from where it was: a button it cut through is not there a second time
+                    low = ground(at, (160.0 * s) as usize);
+                    low[..edge].copy_from_slice(&at[..edge]);
+                    low[pw - edge..].copy_from_slice(&at[pw - edge..]);
+                    &low[..]
+                } else {
+                    at
+                }
+            } else if dy > last {
+                &below[..]
+            } else {
+                &px[dy * pw..(dy + 1) * pw]
+            };
+            fit_row(&mut row, from, edge, title.filter(|t| dy < t.0));
+            let (x0, n) = ((c.x - dst.x) as usize, c.w as usize);
+            let d0 = y as usize * self.w + c.x as usize;
+            let to = &mut self.px[d0..d0 + n];
+            // the corners are clear: laid over; the rows between have none
+            if a >= 256 && (edge..dh.saturating_sub(edge)).contains(&dy) {
+                to.copy_from_slice(&row[x0..x0 + n]);
+            } else {
+                for (d, &p) in to.iter_mut().zip(&row[x0..x0 + n]) {
+                    *d = over(*d, if a >= 256 { p } else { part(p, a) });
+                }
             }
         }
     }
@@ -1173,6 +1330,30 @@ mod speed_tests {
             assert_eq!(fast.px, want.px, "alpha {alpha}");
         }
     }
+
+    /// Only a part of the screen is drawn again, beside the picture, above or below it: nothing of the picture is
+    /// touched, wherever that part is. (The owner's Server fell back to its login page so, 2026-12-31.)
+    #[test]
+    fn a_part_beside_a_picture_draws_nothing_of_it() {
+        for s in [1.0f32, 1.25, 1.5, 2.0] {
+            let dst = Rect::new(20, 10, 24, 16);
+            for y in (0..48).step_by(4) {
+                for x in (0..64).step_by(4) {
+                    let mut c = Canvas::new(128, 96);
+                    c.scale = s;
+                    c.clip = Rect::new(x, y, 4, 4);
+                    let p = c.phys(dst);
+                    let pic = vec![0xFF12_3456u32; (p.w * p.h) as usize];
+                    c.picture_scaled(&pic, p.w as usize, p.h as usize, dst, 1.0);
+                    c.picture_scaled(&pic, p.w as usize, p.h as usize, dst, 0.5);
+                    c.picture_scaled(&pic, 3, 3, dst, 1.0);
+                    let seen = c.visible(dst);
+                    let drawn = c.px.iter().filter(|&&p| p != Canvas::new(1, 1).px[0]).count();
+                    assert_eq!(drawn, (seen.w * seen.h) as usize, "scale {s}, the part at {x}, {y}");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1276,6 +1457,44 @@ mod buffer_scale_tests {
         assert_eq!(a.px, b.px, "1x at 100 %: the old way exactly");
     }
 
+    /// At 125 % wherever a window stands its picture is its own pixels, never larger than its place (the owner, 2027-01-01,
+    /// dragging Firefox: "มันขยายหน้าต่างแว้บๆ": one pixel short, and the whole of it was drawn a quarter larger).
+    #[test]
+    fn a_window_keeps_its_size_wherever_it_is_dragged() {
+        // units and what a program draws for them: rounded up, as Firefox does, down, or to the nearest, at every scale of ตั้งค่า
+        let sizes = [(22, 10), (21, 11), (20, 12), (23, 13)];
+        let scales = [1.0f32, 1.25, 1.5, 1.75, 2.0];
+        let ways: [fn(f32) -> f32; 3] = [f32::ceil, f32::floor, f32::round];
+        for k in 0..scales.len() * sizes.len() * ways.len() {
+            let (s, (w, h), way) = (scales[k % 5], sizes[k / 5 % 4], ways[k / 20]);
+            let (pw, ph) = (way(w as f32 * s) as usize, way(h as f32 * s) as usize);
+            let pic: Vec<u32> = (0..pw * ph).map(|i| 0xFF00_0000 | (i + 1) as u32).collect();
+            for at in 0..8 {
+                let mut c = Canvas::scaled(80, 60, s);
+                c.px.fill(0);
+                let to = Rect::new(4 + at, 3 + at, w, h);
+                c.picture_into(&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), to, 0.0);
+                let d = c.phys(to);
+                for y in 0..60 {
+                    for x in 0..80 {
+                        let (sx, sy) = ((x - d.x).min(pw as i32 - 1), (y - d.y).min(ph as i32 - 1));
+                        let inside = x >= d.x && y >= d.y && x < d.right() && y < d.bottom();
+                        // the one pixel over at the far corner belongs to nobody
+                        let corner = inside && x - d.x >= pw as i32 && y - d.y >= ph as i32;
+                        let want = if inside && !corner { 0xFF00_0000 | (sy * pw as i32 + sx + 1) as u32 } else { 0 };
+                        assert!(corner || c.px[(y * 80 + x) as usize] == want, "{s}: {w}x{h} as {pw}x{ph} at {at}: {x},{y}");
+                    }
+                }
+            }
+        }
+        // a picture much smaller than its place fills it, and not a pixel more
+        let mut c = Canvas::scaled(60, 40, 1.25);
+        c.px.fill(0);
+        c.picture_into(&[0xFFFF_FFFF; 50], 10, Rect::new(0, 0, 10, 5), Rect::new(4, 4, 24, 12), 0.0);
+        let d = c.phys(Rect::new(4, 4, 24, 12));
+        assert!((0..60 * 40).all(|i| (c.px[i as usize] != 0) == (i % 60 >= d.x && i % 60 < d.right() && i / 60 >= d.y && i / 60 < d.bottom())));
+    }
+
     /// Rows copied sixteen at a time: every pixel as one by one, opaque or not, cut by the screen and the clip, a picture
     /// shorter than it says.
     #[test]
@@ -1334,5 +1553,66 @@ mod glass_tests {
             // a frost shorter than the canvas (a size it was not made for): no read past it
             c.glass(Rect::new(0, 0, 60, 40), 0.0, &[0xFF00_0000; 10], 0.0, 0.0);
         }
+    }
+
+    /// A window growing or shrinking: nothing in it changes size, its edges, its title and its lights stay where a window has them.
+    /// A buffer of the new size with the old page in its upper left: only that is drawn.
+    #[test]
+    fn only_what_is_drawn_of_a_picture_counts() {
+        for (w, h, dw, dh) in [(400, 300, 250, 180), (400, 300, 400, 300), (400, 300, 400, 120), (2560, 1440, 300, 200), (3, 2, 2, 2), (1, 1, 1, 1)] {
+            let px: Vec<u32> = (0..w * h).map(|i| if i % w < dw && i / w < dh { 0xff20_3040 } else { 0 }).collect();
+            assert_eq!(solid_part((&px, w, h)), (dw, dh), "{w}x{h}");
+        }
+        assert_eq!(solid_part((&[0x8000_0000; 100], 10, 10)), (0, 0), "nothing solid");
+        assert_eq!(solid_part((&[], 10, 10)), (0, 0));
+        assert_eq!(solid_part((&[], 0, 0)), (0, 0));
+    }
+
+    #[test]
+    fn a_window_on_its_way_is_not_stretched() {
+        // a picture that says where each pixel came from
+        let pic = |w: usize, h: usize, tag: u32| (0..w * h).map(|i| 0xff00_0000 | tag << 20 | (i / w) as u32 % 1024 << 10 | (i % w) as u32).collect::<Vec<u32>>();
+        for scale in [1.0, 1.25, 2.0] {
+            let big = |v: i32| (v as f32 * scale).round() as usize;
+            let (w0, h0) = (big(600), big(400));
+            let old = pic(w0, h0, 0);
+            let mut c = Canvas::scaled(big(1000), big(700), scale);
+            let (e, t) = (10.0, Some((28.0, 96.0)));
+            // at its own size it is itself, every pixel
+            c.picture_fitted((&old, w0, h0), Rect::new(8, 8, 600, 400), e, t, 1.0);
+            let at = |c: &Canvas, r: Rect, x: usize, y: usize| { let p = c.phys(r); c.px[(p.y as usize + y) * c.w + p.x as usize + x] };
+            let r = Rect::new(8, 8, 600, 400);
+            assert!((0..h0).all(|y| (0..w0).all(|x| at(&c, r, x, y) == old[y * w0 + x])), "scale {scale}");
+            for (r, name) in [(Rect::new(8, 8, 800, 520), "larger"), (Rect::new(8, 8, 480, 320), "smaller")] {
+                c.picture_fitted((&old, w0, h0), r, e, t, 1.0);
+                let p = c.phys(r);
+                let (dw, dh) = (p.w as usize, p.h as usize);
+                let (bar, body) = (big(10), big(100));
+                assert_eq!(at(&c, r, 40, body), old[body * w0 + 40], "{name}: what is at the left is where it was");
+                assert_eq!(at(&c, r, dw - 1, body), old[body * w0 + w0 - 1], "{name}: its right edge");
+                assert_eq!(at(&c, r, 40, dh - 1), old[(h0 - 1) * w0 + 40], "{name}: its lower edge");
+                assert_eq!(at(&c, r, dw / 2, bar), old[bar * w0 + w0 / 2], "{name}: its title");
+                assert_eq!(at(&c, r, dw - big(40), bar), old[bar * w0 + w0 - big(40)], "{name}: its lights");
+            }
+        }
+        // any size there can be, and a picture that is less than it says: nothing falls
+        let p = pic(60, 40, 0);
+        let mut c = Canvas::scaled(300, 200, 1.25);
+        for (w, h) in [(1, 1), (2, 3), (5, 200), (230, 1), (400, 300), (61, 39)] {
+            for t in [None, Some((28.0, 96.0)), Some((2.0, 4.0))] {
+                c.picture_fitted((&p, 60, 40), Rect::new(-3, -3, w, h), 10.0, t, 0.7);
+                c.picture_fitted((&p, 1, 1), Rect::new(3, 3, w, h), 10.0, t, 1.0);
+            }
+        }
+        c.picture_fitted((&p, 90, 90), Rect::new(0, 0, 50, 50), 10.0, None, 1.0);
+        // what is small in the last row is not drawn on down the window; what is wide is
+        let mut r = vec![0xff10_1010; 200];
+        r.extend(vec![0xfff0_f0f0; 600]);
+        let plain = r.clone();
+        r[300..360].fill(0xff00_80ff);
+        r[20..30].fill(0xffff_ffff);
+        assert!(ground(&r, 150) == plain);
+        let glass: Vec<u32> = (0..800).map(|x| 0xff00_0000 | x * 7919 % 0xffffff).collect();
+        assert!(ground(&glass, 150) == glass);
     }
 }

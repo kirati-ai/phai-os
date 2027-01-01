@@ -230,11 +230,11 @@ impl Moving {
         }
     }
 
-    /// The picture `t` seconds after the page came up.
-    pub fn frame(&mut self, t: f32, wind: Wind) -> Vec<u32> {
+    /// The picture `t` seconds after the page came up, put into `out`: empty, or an earlier frame of this same picture.
+    pub fn frame_into(&mut self, t: f32, wind: Wind, out: &mut Vec<u32>) {
         match self {
-            Moving::Lake(l) => l.frame(t),
-            Moving::Grove(g) => g.frame(wind),
+            Moving::Lake(l) => l.frame_into(t, out),
+            Moving::Grove(g) => g.frame_into(wind, out),
         }
     }
 
@@ -310,7 +310,7 @@ fn tint_all(mut px: Vec<u32>, tint: phai_surface::look::Tint) -> Vec<u32> {
     if tint.is_none() || px.is_empty() {
         return px;
     }
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    let cores = cores();
     let band = px.len().div_ceil(cores).max(1);
     std::thread::scope(|sc| {
         for part in px.chunks_mut(band) {
@@ -515,13 +515,19 @@ impl Grove {
 
     /// The grove at one moment of `wind`.
     pub fn frame(&mut self, wind: Wind) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.frame_into(wind, &mut out);
+        out
+    }
+
+    /// [`Grove::frame`] into `out`, whatever it held: a frame's memory used again costs the kernel nothing.
+    pub fn frame_into(&mut self, wind: Wind, out: &mut Vec<u32>) {
         let ok = wind.t.is_finite() && wind.strength.is_finite() && wind.strength > 0.0;
-        self.compose(ok.then_some(Wind { strength: wind.strength.min(1.0), ..wind }))
+        self.compose_to(ok.then_some(Wind { strength: wind.strength.min(1.0), ..wind }), cores(), out);
     }
 
     fn compose(&mut self, wind: Option<Wind>) -> Vec<u32> {
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
-        self.compose_in(wind, cores)
+        self.compose_in(wind, cores())
     }
 
     /// Where the wind has everything at one moment, worked out once for the whole screen: the
@@ -596,11 +602,17 @@ impl Grove {
 
     /// The grove drawn in `cores` bands of rows at once (1: all in this thread).
     fn compose_in(&mut self, wind: Option<Wind>, cores: usize) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.compose_to(wind, cores, &mut out);
+        out
+    }
+
+    fn compose_to(&mut self, wind: Option<Wind>, cores: usize, out: &mut Vec<u32>) {
         let (w, h) = (self.w, self.h);
         let hf = h as f32;
         let Plan { back, shift, blows, glints, front } = self.plan(wind);
         let beams_after = self.beams_after();
-        let mut out = vec![0u32; w * h];
+        out.resize(w * h, 0);
         let cores = cores.max(1);
         let band = h.div_ceil(cores).max(1);
         let Grove { sky, culms, beams, vignette, work, tint, .. } = self;
@@ -673,26 +685,14 @@ impl Grove {
                 m.draw(c, w, y0, y1);
             }
             // mist at the foot, the edges darkened
-            let [r, g, b] = rgb(8, 28, 18);
-            let mist = [r, g, b, 0.0];
+            let mist = rgb(8, 28, 18);
             for y in y0..y1 {
                 let t = (((y as f32 / hf) - 0.82).max(0.0) / 0.18) * 0.45;
                 let row = (y - y0) * w..(y - y0 + 1) * w;
-                for ((o, p), &v) in out[row.clone()].iter_mut().zip(&c[row]).zip(&vignette[y * w..(y + 1) * w]) {
-                    let v = v as f32 * (1.0 / 255.0);
-                    let q: [i32; 4] = std::array::from_fn(|k| {
-                        let c = (p[k] + (mist[k] - p[k]) * t) * v;
-                        c.clamp(0.0, 255.0) as i32
-                    });
-                    *o = (q[0] as u32) << 16 | (q[1] as u32) << 8 | q[2] as u32;
-                }
+                finish_row(&mut out[row.clone()], &c[row], &vignette[y * w..(y + 1) * w], mist, t);
             }
             // the theme's colour, this band's alone (so in the bands' threads)
-            if !tint.is_none() {
-                for o in out.iter_mut() {
-                    *o = tint.apply_px(*o);
-                }
-            }
+            tint.apply_row(out);
         };
         // a band put together a piece of PIECE rows at a time in its thread's own small buffer (the
         // job sets every pixel of the piece from the sky first, so what it held does not matter)
@@ -704,7 +704,7 @@ impl Grove {
             }
         };
         if cores == 1 || w * h < 64 * 64 {
-            run(0, &mut out, &mut work[0]);
+            run(0, out, &mut work[0]);
         } else {
             std::thread::scope(|sc| {
                 for (i, (o, piece)) in out.chunks_mut(band * w).zip(work.iter_mut()).enumerate() {
@@ -713,7 +713,35 @@ impl Grove {
                 }
             });
         }
-        out
+    }
+}
+
+/// The threads a frame is shared among.
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8)
+}
+
+/// A row put together turned to the screen's pixels: `t` of the mist laid over it, darkened by its edges' `v` (0..255 of 1). Eight
+/// pixels at a time, so the compiler does them together: one by one it was half of the whole frame.
+fn finish_row(out: &mut [u32], row: &[Px], edges: &[u8], mist: Rgb, t: f32) {
+    const N: usize = 8;
+    let one = |c: f32, k: usize, v: f32| ((c + (mist[k] - c) * t) * v).clamp(0.0, 255.0) as i32 as u32;
+    let (outs, out_end) = out.as_chunks_mut::<N>();
+    let (rows, row_end) = row.as_chunks::<N>();
+    let (edge, edge_end) = edges.as_chunks::<N>();
+    for ((o, p), e) in outs.iter_mut().zip(rows).zip(edge) {
+        let v = e.map(|e| e as f32 * (1.0 / 255.0));
+        let mut q = [0u32; N];
+        for k in 0..3 {
+            let c: [f32; N] = std::array::from_fn(|i| p[i][k]);
+            for i in 0..N {
+                q[i] = q[i] << 8 | one(c[i], k, v[i]);
+            }
+        }
+        *o = q;
+    }
+    for ((o, p), &e) in out_end.iter_mut().zip(row_end).zip(edge_end) {
+        *o = (0..3).fold(0, |q, k| q << 8 | one(p[k], k, e as f32 * (1.0 / 255.0)));
     }
 }
 
@@ -903,7 +931,7 @@ pub fn frost(wall: &[u32], w: usize, h: usize) -> Vec<u32> {
     let small = crate::canvas::blur(&small, qw, qh, 4);
     let mut out = vec![0u32; w * h];
     // enlarged in bands of rows, one for each core
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    let cores = cores();
     let band = h.div_ceil(cores).max(1);
     let job = |first: usize, out: &mut [u32]| {
         for (i, o) in out.chunks_mut(w).enumerate() {
@@ -924,7 +952,7 @@ pub fn frost(wall: &[u32], w: usize, h: usize) -> Vec<u32> {
 }
 
 /// Screen beyond a part of the frost that its blur sees.
-const FROST_ROUND: usize = 64;
+pub const FROST_ROUND: usize = 64;
 
 /// The frost of one part of the screen (`x`, `y`, `pw`, `ph`), put into `out`, the whole screen's: what `frost` puts there, but for a
 /// shade at most, at the cost of that part alone. The glass of the login page covers a tenth of the screen.
@@ -1103,13 +1131,51 @@ mod tests {
         assert!(moved.0 > moved.1 * 3, "{moved:?}");
     }
 
-    /// How long a frame takes on one thread, the grove and its frost (the login page on a machine with no graphics card for it):
-    /// `cargo test -p phai-display --lib --config profile.dev.package.phai-display.opt-level=3 how_fast -- --ignored --nocapture`.
+    /// A frame into the memory of another is the frame made anew.
+    #[test]
+    fn a_frame_goes_into_what_was_there() {
+        let mut g = Grove::new(203, 117, 0x5EED_0B5);
+        let wind = |t| Wind { t, strength: 1.0, seed: 5 };
+        let mut kept = vec![0xFFFF_FFFF; 7];
+        for t in [2.0, 9.0] {
+            g.frame_into(wind(t), &mut kept);
+            assert_eq!(kept, g.frame(wind(t)));
+        }
+    }
+
+    /// Eight at a time gives what one by one does, at any length.
+    #[test]
+    fn a_row_is_finished_the_same_at_any_length() {
+        let row: Vec<Px> = (0..45).map(|i| [i as f32 * 7.3 - 20.0, 300.0 - i as f32 * 4.1, (i * i % 256) as f32, 0.0]).collect();
+        let edges: Vec<u8> = (0..45).map(|i| (i * 37 % 256) as u8).collect();
+        let mist = rgb(8, 28, 18);
+        let mut alone = vec![0; 45];
+        for i in 0..45 {
+            finish_row(&mut alone[i..=i], &row[i..=i], &edges[i..=i], mist, 0.31);
+        }
+        for n in 0..45 {
+            let mut all = vec![0; n];
+            finish_row(&mut all, &row[..n], &edges[..n], mist, 0.31);
+            assert_eq!(all, alone[..n], "{n}");
+        }
+    }
+
+    /// How long a frame takes on one thread, the grove and its frost (the login page on a machine with no graphics card for it), in the
+    /// grove's own green and in another theme's colour:
+    /// `cargo test -p phai-display --lib --config profile.dev.package.phai-display.opt-level=3 --config profile.dev.package.phai-theme.opt-level=3 how_fast -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn how_fast() {
-        let (w, h) = (1366, 768);
-        let mut g = Grove::new(w, h, 0x5EED_0B5);
+        for (w, h) in [(1366, 768), (2560, 1440)] {
+            for tint in [phai_surface::look::Tint::NONE, phai_surface::look::Tint::new(210.0, 0.8, false), phai_surface::look::Tint::new(150.0, 1.0, true)] {
+                println!("{w}x{h}, a theme's colour: {}, light: {}", !tint.is_none(), tint.is_light());
+                a_frame_takes(w, h, tint);
+            }
+        }
+    }
+
+    fn a_frame_takes(w: usize, h: usize, tint: phai_surface::look::Tint) {
+        let mut g = Grove::new_tinted(w, h, 0x5EED_0B5, tint);
         let mut took = [Vec::new(), Vec::new(), Vec::new()];
         let mut out = vec![0; w * h];
         for i in 0..24 {

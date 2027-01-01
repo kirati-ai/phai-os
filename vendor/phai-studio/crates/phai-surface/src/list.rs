@@ -370,11 +370,20 @@ pub struct Column {
     /// a glance (the owner, 2026-12-09: "แสดงเป็น gb, mb, kb", ใส่สีตามหน่วย): TB and GB in the
     /// words' colour and bold, MB in the words' colour, KB and bytes quiet ([`unit_ink`]).
     pub units: bool,
+    /// It takes what the others leave in the first column's place (what each program is for, in ศูนย์โปรแกรม: a wide
+    /// window gives the room to the long words, not to the names); the first is then as wide as its own width says,
+    /// and gives way down to 120 before this one is narrower than its `width`. Several share the room alike.
+    pub share: bool,
 }
 
 impl Column {
     pub fn new(words: impl Into<String>, width: i32) -> Column {
-        Column { words: words.into(), width, right: false, meter: false, check: false, units: false }
+        Column { words: words.into(), width, right: false, meter: false, check: false, units: false, share: false }
+    }
+    /// It takes the room the others leave ([`Column::share`]).
+    pub fn share(mut self) -> Column {
+        self.share = true;
+        self
     }
     /// Its cells inked by their unit (sizes).
     pub fn units(mut self) -> Column {
@@ -409,7 +418,7 @@ pub struct List {
     /// Thin rows (the list's class `compact`; the form keeps it so).
     pub compact: bool,
     /// Roomy rows (Outlook's โปร่ง beside แน่น and ปกติ): [`ROOMY`] more room above and below each row's
-    /// words; a compact list stays compact.
+    /// words, in a rows view and in a details view ([`detail_h`]); a compact list stays compact.
     pub roomy: bool,
     /// How many lines a row's second words take in a rows view (Outlook's ตัวอย่างข้อความ 1, 2 or 3
     /// บรรทัด): wrapped between words (Thai's too, by the painter's breaks), the last cut with "…";
@@ -500,6 +509,12 @@ pub fn head_h(l: &List) -> i32 {
 }
 pub const DETAIL_H: i32 = 28;
 
+/// A details view's row as `l` has it: a roomy list's ([`List::roomy`]) is [`ROOMY`] taller above and below, its
+/// pictures 30 px wide in place of 18 (programs by their own icons).
+pub fn detail_h(l: &List) -> i32 {
+    DETAIL_H + 2 * roomy_pad(l)
+}
+
 /// Where a click lands in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListHit {
@@ -540,7 +555,7 @@ pub struct Geo {
 pub fn geo(r: Rect, l: &List) -> Geo {
     let (cw, ch, head, down) = match l.view {
         View::Rows => (r.w, row_height(l), 0, false),
-        View::Details => (r.w, DETAIL_H, head_h(l), false),
+        View::Details => (r.w, detail_h(l), head_h(l), false),
         View::Icons(px) => {
             let px = px.clamp(16, 256);
             ((px + 28).max(96), picture_h(l, px) + 14 + 36, 0, false)
@@ -946,19 +961,26 @@ pub fn action_rect(c: Rect, w: i32) -> Rect {
 }
 
 /// The header's columns in a details view in `r`: each column's place (the first takes what the
-/// others leave). Columns wider together than the list are cut at its right edge (one past it: no width), so
+/// others leave, or those that [`Column::share`] do). Columns wider together than the list are cut at its right edge (one past it: no width), so
 /// nothing of them is drawn outside it.
 pub fn column_rects(r: Rect, l: &List) -> Vec<Rect> {
     let w = r.w - if bar_shown(r, l) { 8 } else { 0 };
     let fixed: i32 = l.columns.iter().skip(1).map(|c| c.width.max(40)).sum();
-    let first = (w - fixed).max(120);
+    let mut first = (w - fixed).max(120);
+    let sharing = l.columns.iter().skip(1).filter(|c| c.share).count() as i32;
+    let mut more = 0;
+    if sharing > 0 {
+        let own = l.columns[0].width.max(120);
+        more = (first - own).max(0) / sharing;
+        first = first.min(own);
+    }
     let end = r.x + w.max(0);
     let mut x = r.x;
     l.columns
         .iter()
         .enumerate()
         .map(|(k, c)| {
-            let cw = if k == 0 { first } else { c.width.max(40) };
+            let cw = if k == 0 { first } else { c.width.max(40) + if c.share { more } else { 0 } };
             let at = x.min(end);
             let out = Rect::new(at, r.y, (x + cw).min(end) - at, HEAD_H);
             x += cw;
@@ -1560,6 +1582,19 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
             }
             View::Details | View::Rows => {
                 let w = if bar { c.w - 8 } else { c.w };
+                if row.heading && row.fold.is_none() {
+                    // a heading among a details view's rows: across all its columns, as a grid's
+                    let (h, foot) = (c.h, c.y + c.h - 9);
+                    let s = fit(p, &row.words, 13.5, true, (w - 24).max(0) as f32);
+                    let ww = p.width(&s, 13.5, true).ceil() as i32;
+                    p.text(&s, 13.5, c.x + 8, foot, t.accent, true);
+                    if w - ww - 30 > 0 {
+                        p.fill(Rect::new(c.x + 18 + ww, c.y + h - 14, w - ww - 30, 1), crate::rgba(t.rim.0, t.rim.1, t.rim.2, 40));
+                    }
+                    continue;
+                }
+                // the words' foot and the picture's square in a row of any height
+                let (foot, side) = (c.y + c.h / 2 + 5, if c.h >= DETAIL_H + 2 * ROOMY { 30 } else { 18 });
                 if row.check == Some(true) {
                     // a ticked row stands out whether chosen or not (the owner, 2026-12-09:
                     // "ถ้าติ๊กแล้ว ก็ให้สี rows นั้นเปลี่ยน"): a warm wash, under the light of the chosen
@@ -1578,11 +1613,11 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     draw_check(p, parts.check, ticked, t);
                 }
                 let left = parts.left;
-                let sq = Rect::new(left + 8, c.y + (c.h - 18) / 2, 18, 18);
-                let x = if draw_picture(p, row, sq, on, t) { left + 32 } else { left + 10 };
+                let sq = Rect::new(left + 8, c.y + (c.h - side) / 2, side, side);
+                let x = if draw_picture(p, row, sq, on, t) { left + side + 14 } else { left + 10 };
                 let size = words_size(l);
                 let s = fit(p, &row.words, size, false, (first.right() - 8 - x) as f32);
-                p.text(&s, size, x, c.y + 19, t.text, false);
+                p.text(&s, size, x, foot, t.text, false);
                 for (k, (cr, col)) in cols.iter().zip(&l.columns).enumerate().skip(1) {
                     if let (true, Some(v)) = (col.meter, row.meter) {
                         // the share as a bar behind the cell, from its left
@@ -1607,7 +1642,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     let s = fit(p, cell, size, false, (cr.w - 20) as f32);
                     let cw = p.width(&s, size, false) as i32;
                     let x = if col.right { cr.right() - 12 - cw } else { cr.x + 10 };
-                    p.text(&s, size, x, c.y + 19, ink, false);
+                    p.text(&s, size, x, foot, ink, false);
                 }
             }
         }
@@ -2424,6 +2459,29 @@ mod tests {
         assert_eq!((size("a"), size("73 KB"), size("ขนาด")), (12.0, 11.5, 11.0));
         l.font = 2.0;
         assert_eq!(words_size(&l), 8.0, "never too small to read");
+    }
+
+    /// A column that shares takes the room a wide window gives, the first its own width and the sizes their
+    /// place at the right; in a narrow one the first gives way first; a roomy list's rows are taller, hit where drawn.
+    #[test]
+    fn a_column_that_shares_and_roomy_details() {
+        let mut l = List::new(vec![Row::heading("ใช้"), Row::new("a", "ก"), Row::new("b", "ข")]);
+        l.view = View::Details;
+        l.columns = vec![Column::new("ชื่อ", 300), Column::new("ทำอะไร", 200).share(), Column::new("ขนาด", 90).right()];
+        let widths = |l: &List, w: i32| column_rects(Rect::new(0, 0, w, 400), l).iter().map(|c| c.w).collect::<Vec<_>>();
+        assert_eq!(widths(&l, 1600), [300, 1210, 90]);
+        assert_eq!(widths(&l, 590), [300, 200, 90]);
+        assert_eq!(widths(&l, 500), [210, 200, 90], "the names give way first");
+        assert_eq!(widths(&l, 300), [120, 180, 0], "never past the edge");
+        l.columns[1].share = false;
+        assert_eq!(widths(&l, 1600), [1310, 200, 90], "as before without one");
+        assert_eq!(detail_h(&l), DETAIL_H);
+        l.roomy = true;
+        assert_eq!(detail_h(&l), DETAIL_H + 2 * ROOMY);
+        let r = Rect::new(0, 0, 600, 400);
+        assert_eq!(hit_part(r, &l, 50, HEAD_H + detail_h(&l) * 2 + 3), Some(ListHit::Row(2)));
+        l.click(0, false, false);
+        assert_eq!(l.chosen, None, "a heading is never chosen");
     }
 
     #[test]

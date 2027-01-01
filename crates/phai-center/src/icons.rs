@@ -6,7 +6,7 @@
 use std::path::Path;
 
 /// The family's colour icons the list uses, by name (assets/apps).
-const SVGS: [(&str, &str); 31] = [
+const SVGS: [(&str, &str); 39] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("text", include_str!("../../../assets/apps/text.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
@@ -38,10 +38,18 @@ const SVGS: [(&str, &str); 31] = [
     ("clock", include_str!("../../../assets/apps/clock.svg")),
     ("install", include_str!("../../../assets/apps/install.svg")),
     ("cron", include_str!("../../../assets/apps/cron.svg")),
+    ("security", include_str!("../../../assets/apps/security.svg")),
+    ("stick", include_str!("../../../assets/apps/stick.svg")),
+    ("boot", include_str!("../../../assets/apps/boot.svg")),
+    ("bluetooth", include_str!("../../../assets/apps/bluetooth.svg")),
+    ("wifi", include_str!("../../../assets/apps/wifi.svg")),
+    ("sound", include_str!("../../../assets/apps/sound.svg")),
+    ("update", include_str!("../../../assets/apps/update.svg")),
+    ("commands", include_str!("../../../assets/apps/commands.svg")),
 ];
 
 /// Each program's icon of the one set (the dock's and the program panel's where they have one).
-pub const OF: [(&str, &str); 46] = [
+pub const OF: [(&str, &str); 50] = [
     ("phai-display", "window"),
     ("phai-files", "files"),
     ("phai-notes", "text"),
@@ -75,19 +83,23 @@ pub const OF: [(&str, &str); 46] = [
     ("phai-vpn", "vpn"),
     ("phai-fw", "fw"),
     ("phai-ssh", "ssh"),
-    ("phai-wifi", "net"),
-    ("phai-bluetooth", "settings"),
-    ("phai-sound", "music"),
+    ("phai-wifi", "wifi"),
+    ("phai-bluetooth", "bluetooth"),
+    ("phai-sound", "sound"),
     ("phai-ntp", "clock"),
-    ("phai-update", "install"),
+    ("phai-update", "update"),
     ("phai-cron", "cron"),
-    ("phai-init", "server"),
-    ("phai-rc", "terminal"),
-    ("phai-initramfs", "install"),
-    ("phai-splash", "window"),
+    ("phai-init", "boot"),
+    ("phai-rc", "settings"),
+    ("phai-initramfs", "boot"),
+    ("phai-splash", "boot"),
     ("phai-luks", "keys"),
     ("phai-install", "install"),
     ("phai", "terminal"),
+    ("phai-security-window", "security"),
+    ("phai-security", "security"),
+    ("phai-stickfs", "stick"),
+    ("phai-tools", "commands"),
 ];
 
 /// The icons' size drawn (the list shows them smaller; 64 stays sharp at 200 %).

@@ -694,19 +694,79 @@ impl Tint {
         if self.plain {
             return p;
         }
-        static CURVES: std::sync::OnceLock<[Vec<(f32, f32)>; 2]> = std::sync::OnceLock::new();
-        let curves = CURVES.get_or_init(|| [false, true].map(|light| (0..=STEPS).map(|i| turned(i as f32 / STEPS as f32, light)).collect()));
         let c = [(p >> 16 & 0xff) as f32, (p >> 8 & 0xff) as f32, (p & 0xff) as f32].map(|v| v * (1.0 / 255.0));
         let o = self.m.map(|r| (r[0] * c[0] + r[1] * c[1] + r[2] * c[2]).max(0.0));
         let y = luma(&o);
-        let (to, k) = curves[self.light as usize][((y * STEPS as f32 + 0.5) as usize).min(STEPS)];
-        let [r, g, b] = o.map(|v| ((to + (v - y) * k).clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+        let (to, k) = self.curve()[step(y)];
+        let [r, g, b] = o.map(|v| nearest((to + (v - y) * k).clamp(0.0, 1.0) * 255.0));
         r << 16 | g << 8 | b
+    }
+
+    /// [`Tint::apply_px`] on each of `px`, eight at a time: the login page's grove goes through here whole at every frame, and pixel
+    /// by pixel this was most of what the page cost.
+    pub fn apply_row(&self, px: &mut [u32]) {
+        if self.plain {
+            return;
+        }
+        const N: usize = 8;
+        let (curve, m) = (self.curve(), &self.m);
+        let mut eights = px.chunks_exact_mut(N);
+        for e in &mut eights {
+            let mut c = [[0.0f32; N]; 3];
+            for i in 0..N {
+                for (k, c) in c.iter_mut().enumerate() {
+                    c[i] = ((e[i] >> (16 - 8 * k)) & 0xff) as f32 * (1.0 / 255.0);
+                }
+            }
+            let mut o = [[0.0f32; N]; 3];
+            for (o, m) in o.iter_mut().zip(m) {
+                for i in 0..N {
+                    o[i] = (m[0] * c[0][i] + m[1] * c[1][i] + m[2] * c[2][i]).max(0.0);
+                }
+            }
+            let (mut y, mut to, mut k) = ([0.0f32; N], [0.0f32; N], [0.0f32; N]);
+            for i in 0..N {
+                y[i] = luma(&[o[0][i], o[1][i], o[2][i]]);
+            }
+            for i in 0..N {
+                (to[i], k[i]) = curve[step(y[i])];
+            }
+            let mut out = [0u32; N];
+            for o in &o {
+                for i in 0..N {
+                    out[i] = out[i] << 8 | nearest((to[i] + (o[i] - y[i]) * k[i]).clamp(0.0, 1.0) * 255.0);
+                }
+            }
+            e.copy_from_slice(&out);
+        }
+        for p in eights.into_remainder() {
+            *p = self.apply_px(*p);
+        }
+    }
+
+    /// The curve of [`turned`] in [`STEPS`] steps.
+    fn curve(&self) -> &'static [(f32, f32)] {
+        static CURVES: std::sync::OnceLock<[Vec<(f32, f32)>; 2]> = std::sync::OnceLock::new();
+        &CURVES.get_or_init(|| [false, true].map(|light| (0..=STEPS).map(|i| turned(i as f32 / STEPS as f32, light)).collect()))[self.light as usize]
     }
 }
 
 /// Steps of lightness in [`Tint::apply_px`]'s table.
-const STEPS: usize = 4096;
+const STEPS: usize = 1024;
+
+/// The whole number nearest `v`, which is 0 to 8,388,607: at 2^23 a float has no part left. A cast is held to its ends at each number,
+/// and that kept eight from being done together.
+#[inline(always)]
+fn nearest(v: f32) -> u32 {
+    const WHOLE: f32 = 8_388_608.0;
+    (v + WHOLE).to_bits() & 0x7F_FFFF
+}
+
+/// The step of lightness `y` (0 or more) in the curve's table.
+#[inline(always)]
+fn step(y: f32) -> usize {
+    nearest(y.min(1.0) * STEPS as f32) as usize
+}
 
 fn luma(o: &[f32; 3]) -> f32 {
     0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]
@@ -1071,6 +1131,15 @@ mod tests {
         let (sky, culm) = (m.apply([2.0 / 255.0, 8.0 / 255.0, 5.0 / 255.0]), m.apply([0.55, 0.8, 0.6]));
         assert!(y(sky) > 0.93 && y(culm) < y(sky) - 0.3, "{sky:?} {culm:?}");
         assert_eq!(Tint::NONE.apply_px(0x123456), 0x123456);
+        // a row is its pixels one by one, whatever its length
+        let row: Vec<u32> = (0..60_007u32).map(|i| i.wrapping_mul(0x9E37_79B1) >> 8).collect();
+        for tint in [Tint::NONE, Tint::new(210.0, 0.8, false), Tint::new(20.0, 1.0, true), Tint::new(150.0, 0.0, false)] {
+            for part in [&row[..], &row[..7], &row[..8], &row[..0]] {
+                let mut done = part.to_vec();
+                tint.apply_row(&mut done);
+                assert!(done.iter().zip(part).all(|(d, p)| *d == tint.apply_px(*p)), "{tint:?} {}", part.len());
+            }
+        }
         // the table's pixels are the curve's, within a step
         for tint in [m, Tint::new(150.0, 1.0, false), Tint::new(24.0, 1.0, false), Tint::new(272.0, 1.0, true)] {
             for i in 0..20_000u32 {

@@ -478,6 +478,9 @@ pub struct Window {
     pub parent: u32,
     /// It said unset_maximized before it was there: a tool, which opens at its own size.
     pub own: bool,
+    /// The size it was last told, neither maximized nor full screen: the screen chose it, so a change of the keyboard says the
+    /// size it has, never "your own size".
+    pub sized: Option<(i32, i32)>,
 }
 
 /// What a client asked the compositor to do with one of its windows.
@@ -543,7 +546,7 @@ pub struct Client {
     awake: HashMap<u32, u32>,
     pub windows: Vec<Window>,
     /// The size of a window that fills the screen, when a program's first window is to open so; and the programs that open
-    /// at a size of their own instead, by app id (the compositor fills both in).
+    /// at a size of their own instead, by app id, 0 x 0 for one that filled the screen when it closed (the compositor fills both in).
     pub open_large: Option<(i32, i32)>,
     pub open_sizes: std::sync::Arc<HashMap<String, (i32, i32)>>,
     /// The app ids of the windows its process had open by other connections when this one came (the compositor fills it in): a
@@ -1469,7 +1472,20 @@ impl Client {
                 self.parts.remove(&surface);
                 self.changed = true;
             }
-            None => {}
+            None => {
+                // no new picture: a viewport's new size is the surface's from this commit on all the same (viewporter.xml)
+                let (part, (dw, dh)) = self.viewports.get(&surface).copied().unwrap_or(((-1.0, -1.0, -1.0, -1.0), (0, 0)));
+                let to = (dw.max(0) as usize, dh.max(0) as usize);
+                let said = dw > 0 && dh > 0 && part.2 <= 0.0 && crate::picture_fits(to.0, to.1);
+                if let Some(p) = self.pictures.get_mut(&surface).filter(|p| said && p.units() != to) {
+                    p.dest = Some(to);
+                    self.parts.remove(&surface);
+                    if !self.committed.contains(&surface) {
+                        self.committed.push(surface);
+                    }
+                    self.changed = true;
+                }
+            }
         }
         self.waiting_frames.extend(frames.into_iter().map(|cb| (surface, cb)));
         Ok(())
@@ -1560,9 +1576,16 @@ impl Client {
             let own = !states.iter().any(|s| matches!(s, 1 | 2));
             if (w, h) != (0, 0) || !own {
                 win.asked = own.then_some((s, w, h, false));
+                win.sized = own.then_some((w, h));
             } else if let Some(a) = win.asked.as_mut() {
                 (w, h) = (a.1, a.2);
                 (a.0, a.3) = (s, false);
+            } else if let Some(told) = win.sized {
+                // Firefox takes 0 x 0 for its own first size: remembered at 1344 x 670, it opened so and shrank to 500 x 120 as
+                // the keyboard came to it (2027-01-01)
+                let now = win.geometry.map(|g| (g.2, g.3)).filter(|g| g.0 > 0 && g.1 > 0).unwrap_or(told);
+                // never less than it says it can be: one pixel high once, it stayed so
+                (w, h) = (now.0.max(win.least.0), now.1.max(win.least.1));
             }
         }
         let arr: Vec<u8> = states.iter().flat_map(|v| v.to_ne_bytes()).collect();
@@ -1579,7 +1602,12 @@ impl Client {
             return None;
         }
         let first = if w.own { (0, 0, false) } else { (large.0, large.1, true) };
-        Some(self.open_sizes.get(&w.app_id).map_or(first, |s| (s.0, s.1, false)))
+        Some(match self.open_sizes.get(&w.app_id) {
+            // it filled the screen when it was closed, whatever it says itself
+            Some((0, 0)) => (large.0, large.1, true),
+            Some(s) => (s.0, s.1, false),
+            None => first,
+        })
     }
 
     /// Whether a toplevel says it has one size only (its least is its most): no edge of it is pulled.
@@ -2161,6 +2189,17 @@ mod tests {
             assert_eq!(p.units(), (1366, 768));
             assert_eq!(p.film, Some(Film { w: 2, h: 2, bytes: vec![2, 3, 10, 11, 34, 35] }));
             assert_eq!(c.events().iter().filter(|e| e.0 == 9 && e.1 == "release").count(), 1);
+            // the whole picture again, then another size with no new picture: from the commit on, not before
+            c.req(10, "set_source", vec![fixed(-1.0), fixed(-1.0), fixed(-1.0), fixed(-1.0)], &[]);
+            c.req(7, "attach", vec![Arg::Object(9), Arg::Int(0), Arg::Int(0)], &[]);
+            c.req(7, "commit", vec![], &[]);
+            c.req(10, "set_destination", vec![Arg::Int(640), Arg::Int(360)], &[]);
+            assert!(pump(&mut s), "{:?}", s.error);
+            assert_eq!(s.pictures[&7].units(), (1366, 768));
+            s.committed.clear();
+            c.req(7, "commit", vec![], &[]);
+            assert!(pump(&mut s), "{:?}", s.error);
+            assert_eq!((s.pictures[&7].units(), s.committed.contains(&7)), ((640, 360), true));
         }
     }
 
@@ -2230,12 +2269,20 @@ mod tests {
         c.req(10, "ack_configure", vec![Arg::Uint(last)], &[]);
         c.req(7, "commit", vec![], &[]);
         assert!(pump(&mut s) && s.windows[0].asked.is_none());
-        // its own size again: after a picture, and after filling the screen
+        // after a picture too the size it was given, and then the size it says it has; its own only after filling the screen
         s.configure(11, 0, 0, &[4]).unwrap();
+        c.req(10, "set_window_geometry", vec![Arg::Int(0), Arg::Int(0), Arg::Int(1090), Arg::Int(620)], &[]);
+        assert!(pump(&mut s));
+        s.configure(11, 0, 0, &[]).unwrap();
+        (s.windows[0].geometry, s.windows[0].least) = (Some((0, 0, 1, 1)), (500, 120));
+        s.configure(11, 0, 0, &[]).unwrap();
+        s.windows[0].least = (0, 0);
         s.configure(11, 900, 500, &[4]).unwrap();
         s.configure(11, 1366, 700, &[1, 4]).unwrap();
         s.configure(11, 0, 0, &[4]).unwrap();
-        assert_eq!(sizes(&mut c), [size(0, 0), size(900, 500), size(1366, 700), size(0, 0)]);
+        s.configure(11, 0, 0, &[]).unwrap();
+        assert_eq!(sizes(&mut c), [size(1096, 622), size(1090, 620), size(500, 120), size(900, 500), size(1366, 700), size(0, 0), size(0, 0)]);
+        s.windows[0].geometry = None;
         // a program's main window fills the screen, or comes at the size it had; a dialog and a second window do not
         assert_eq!(s.opens(11), None, "nobody asked for it");
         s.open_large = Some((1366, 700));
@@ -2253,6 +2300,8 @@ mod tests {
         assert_eq!(s.opens(11), Some((640, 480, false)));
         let sizes = std::mem::take(&mut s.open_sizes);
         assert_eq!(s.opens(11), Some((0, 0, false)));
+        s.open_sizes = std::sync::Arc::new(HashMap::from([("phai-files".to_string(), (0, 0))]));
+        assert_eq!(s.opens(11), Some((1366, 700, true)), "closed while it filled the screen");
         (s.open_sizes, s.windows[0].own) = (sizes, false);
         // said once it is there, it is the window asking to come back from filling the screen
         c.req(11, "unset_maximized", vec![], &[]);

@@ -36,6 +36,21 @@ pub struct Frame<'a> {
     /// A window that fills the screen with no frame (the installer from the CD while installing): its
     /// glass edge to edge, no shadow, corners, rim, title or lights; `f` is its whole inside.
     pub whole: bool,
+    /// Its corners no rounder than this, whatever the sheet says: a window that reaches the screen's sides has none, and no rim
+    /// either (the owner, 2027-01-01: "ต้องขยายให้สุดเต็มจอเลย"; the wallpaper showed in its four corners). None: the sheet's.
+    pub corners: Option<f32>,
+}
+
+impl Frame<'_> {
+    /// Against the screen's sides: nothing of an edge is drawn.
+    fn square(&self) -> bool {
+        self.corners.is_some_and(|c| c < 0.5)
+    }
+
+    fn radius(&self, st: &sheet::Style) -> f32 {
+        let r = st.border_radius.map_or(RADIUS, |v| v as f32);
+        self.corners.map_or(r, |c| r.min(c.max(0.0)))
+    }
 }
 
 /// The light `k` (0 close, 1 maximize, 2 minimize) of the frame `f`, from the right.
@@ -61,14 +76,16 @@ pub fn draw(p: &mut dyn Painter, f: Rect, title_h: i32, w: &Frame, css: Option<&
         return;
     }
     let st = style(css, w.active);
-    let radius = st.border_radius.map_or(RADIUS, |v| v as f32);
+    let radius = w.radius(&st);
     p.shadow_soft(f, radius, 22.0, 8, if w.active { 0.55 } else { 0.38 });
     // glass where the program's picture will not cover it: the title bar, or all of it when the
     // picture is see-through (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย")
     let only = if w.opaque { Rect::new(f.x, f.y, f.w, title_h + 2) } else { f };
     p.frost_in(f, radius, if w.active { 0.5 } else { 0.62 }, only);
     let rim = st.border_color.map_or(rgba(0x2e, 0x5c, 0x46, 255), |c| rgba(c.r, c.g, c.b, c.a.max(1)));
-    p.round(f, radius, &mut |_, _, d| if d > -1.0 { rim } else { 0 });
+    if !w.square() {
+        p.round(f, radius, &mut |_, _, d| if d > -1.0 { rim } else { 0 });
+    }
     // the title in the middle, clear of the lights on the right
     let size = 13.0;
     let title = fit(p, w.title, size, true, (f.w - 96).max(0) as f32);
@@ -113,11 +130,11 @@ pub fn draw(p: &mut dyn Painter, f: Rect, title_h: i32, w: &Frame, css: Option<&
 /// Over the program's picture, the window in front: a rim of light (`window:focus`'s
 /// `accent-color`, else emerald).
 pub fn draw_over(p: &mut dyn Painter, f: Rect, w: &Frame, css: Option<&Sheet>) {
-    if !w.active || w.whole {
+    if !w.active || w.whole || w.square() {
         return;
     }
     let st = style(css, true);
-    let radius = st.border_radius.map_or(RADIUS, |v| v as f32);
+    let radius = w.radius(&st);
     let ring = st.accent_color.map_or_else(|| crate::look::palette().map_or(rgba(52, 211, 153, 60), |p| rgba(p.accent.r, p.accent.g, p.accent.b, 60)), |c| rgba(c.r, c.g, c.b, c.a));
     p.round(f, radius, &mut |_, _, d| if d > -1.2 { ring } else { 0 });
 }
@@ -133,6 +150,7 @@ mod tests {
         words: Vec<(String, i32, i32, Rgb)>,
         rounds: Vec<(Rect, u32)>,
         fills: usize,
+        radii: Vec<f32>,
     }
 
     impl Painter for Rec {
@@ -143,7 +161,8 @@ mod tests {
             self.rounds.push((r, paint(r.x, r.y + r.h / 2, -0.5)));
         }
         fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
-        fn frost_in(&mut self, r: Rect, _: f32, dark: f32, only: Rect) {
+        fn frost_in(&mut self, r: Rect, radius: f32, dark: f32, only: Rect) {
+            self.radii.push(radius);
             self.frost.push((r, dark, only));
         }
         fn shadow_soft(&mut self, _: Rect, _: f32, _: f32, _: i32, alpha: f32) {
@@ -188,6 +207,23 @@ mod tests {
         draw_over(&mut p, f, &w, None);
         assert_eq!(p.frost, [(f, 0.5, f)]);
         assert!(p.shadow.is_empty() && p.words.is_empty() && p.rounds.is_empty() && p.fills == 0);
+    }
+
+    /// A window that fills the screen: its title and lights as ever, no corners and no rim; on its way there its corners are as
+    /// round as it is told, never rounder than the sheet's.
+    #[test]
+    fn a_window_that_fills_the_screen_has_no_corners() {
+        let f = Rect::new(0, 0, 1280, 800);
+        let mut p = Rec::default();
+        let w = Frame { title: "ไผ่", active: true, corners: Some(0.0), ..Frame::default() };
+        draw(&mut p, f, 28, &w, None);
+        draw_over(&mut p, f, &w, None);
+        assert_eq!((p.rounds.len(), p.words.len(), p.radii[0]), (3, 1, 0.0), "three lights, no rim");
+        for (say, is) in [(Some(4.0), 4.0), (Some(40.0), RADIUS), (Some(-3.0), 0.0), (None, RADIUS)] {
+            let mut p = Rec::default();
+            draw(&mut p, f, 28, &Frame { corners: say, ..w }, None);
+            assert_eq!(p.radii[0], is);
+        }
     }
 
     #[test]

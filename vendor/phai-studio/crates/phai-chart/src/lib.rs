@@ -1578,6 +1578,7 @@ mod tests {
     #[derive(Default)]
     struct Pen {
         clipped: Option<Rect>,
+        clips: Vec<Rect>,
         lines: Vec<Vec<(f32, f32)>>,
         polygons: usize,
         words: Vec<String>,
@@ -1595,6 +1596,7 @@ mod tests {
         }
         fn clip(&mut self, r: Option<Rect>) {
             self.clipped = r;
+            self.clips.extend(r);
         }
         fn area(&mut self, _: &[(f32, f32)], _: f32, _: f32, _: Rgba, _: u8) {}
         fn dot(&mut self, _: f32, _: f32, _: f32, _: Rgba) {}
@@ -1815,6 +1817,23 @@ mod tests {
         c.set("zoom", "none");
         assert!(!c.press(p.left + 10.0, y, false) && c.drag.is_none());
         assert!(!c.wheel(p.left + 10.0, y, 1.0));
+    }
+
+    /// A part shown in a longer line is cut at the drawing's edges on both sides, its base line's own ends; the whole
+    /// has a little room for a marker on the edge.
+    #[test]
+    fn a_part_shown_is_cut_at_the_edges() {
+        let mut c = line_of(62);
+        c.view = Some((1.25, 60.25));
+        let s = drawn(&mut c);
+        let p = c.plot;
+        let cut = *s.clips.last().expect("the data's clip");
+        assert_eq!((cut.left, cut.right), (p.left, p.right));
+        c.view = None;
+        let s = drawn(&mut c);
+        let p = c.plot;
+        let all = *s.clips.last().unwrap();
+        assert!(all.left < p.left && all.right > p.right);
     }
 
     #[test]

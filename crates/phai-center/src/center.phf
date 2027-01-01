@@ -4,7 +4,7 @@ format = 1
 [form]
 name = "Center"
 title = "ศูนย์โปรแกรมไผ่ · Phai Software"
-size = [760, 520]
+size = [980, 640]
 platform = "phai"
 
 [[control]]
@@ -38,27 +38,27 @@ on_click = "page"
 kind = "panel"
 id = "divider"
 class = "line"
-bounds = [230, 10, 1, 500]
+bounds = [230, 10, 1, 620]
 anchor = "left top bottom"
 
 [[control]]
 kind = "label"
 id = "title"
 class = "heading"
-bounds = [248, 17, 496, 36]
+bounds = [248, 17, 716, 36]
 anchor = "left top right"
 
 [[control]]
 kind = "panel"
 id = "page"
-bounds = [248, 66, 496, 390]
+bounds = [248, 66, 716, 510]
 anchor = "all"
 
 [[control]]
 kind = "label"
 id = "now"
 class = "dim"
-bounds = [248, 62, 496, 22]
+bounds = [248, 62, 716, 22]
 anchor = "left top right"
 
 [[control]]
@@ -66,32 +66,32 @@ kind = "label"
 id = "state"
 font_size = 13
 bold = true
-bounds = [248, 88, 496, 30]
+bounds = [248, 88, 716, 30]
 anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "detail"
 class = "dim"
-bounds = [248, 120, 496, 22]
+bounds = [248, 120, 716, 22]
 anchor = "left top right"
 
 [[control]]
 kind = "list"
 id = "news"
-bounds = [248, 152, 496, 250]
+bounds = [248, 152, 716, 370]
 anchor = "all"
 
 [[control]]
 kind = "label"
 id = "doing"
-bounds = [248, 408, 496, 22]
+bounds = [248, 528, 716, 22]
 anchor = "left bottom right"
 
 [[control]]
 kind = "progress"
 id = "bar"
-bounds = [248, 436, 496, 14]
+bounds = [248, 556, 716, 14]
 anchor = "left bottom right"
 
 [[control]]
@@ -99,7 +99,7 @@ kind = "button"
 id = "stop"
 text = "หยุด"
 image = "close"
-bounds = [248, 468, 110, 38]
+bounds = [248, 588, 110, 38]
 anchor = "left bottom"
 on_click = "stop"
 
@@ -108,7 +108,7 @@ kind = "button"
 id = "find"
 text = "หาอัปเดต"
 image = "search"
-bounds = [248, 468, 150, 38]
+bounds = [248, 588, 150, 38]
 anchor = "left bottom"
 on_click = "find"
 
@@ -118,7 +118,7 @@ id = "install"
 text = "ติดตั้งอัปเดต"
 class = "primary"
 image = "install"
-bounds = [408, 468, 180, 38]
+bounds = [408, 588, 180, 38]
 anchor = "left bottom"
 on_click = "install"
 
@@ -128,7 +128,7 @@ id = "restart"
 text = "เริ่มเครื่องใหม่"
 class = "primary"
 image = "restart"
-bounds = [408, 468, 180, 38]
+bounds = [408, 588, 180, 38]
 anchor = "left bottom"
 on_click = "restart"
 
@@ -137,7 +137,7 @@ kind = "button"
 id = "remove"
 text = "ถอนออก"
 image = "delete"
-bounds = [248, 468, 150, 38]
+bounds = [248, 588, 150, 38]
 anchor = "left bottom"
 on_click = "remove"
 
@@ -147,7 +147,7 @@ id = "open"
 text = "เปิด"
 class = "primary"
 image = "play"
-bounds = [248, 468, 120, 38]
+bounds = [248, 588, 120, 38]
 anchor = "left bottom"
 on_click = "open"
 
@@ -155,19 +155,19 @@ on_click = "open"
 kind = "label"
 id = "open_note"
 class = "dim"
-bounds = [382, 476, 362, 22]
+bounds = [382, 596, 582, 22]
 anchor = "left bottom right"
 
 [[control]]
 kind = "list"
 id = "winlist"
 text = "ยังไม่มีโปรแกรมของ Windows"
-bounds = [248, 66, 496, 350]
+bounds = [248, 66, 716, 470]
 anchor = "all"
 
 [[control]]
 kind = "list"
 id = "ours"
 text = "ไม่พบโปรแกรมของไผ่"
-bounds = [248, 66, 496, 390]
+bounds = [248, 66, 716, 510]
 anchor = "all"

@@ -1,0 +1,44 @@
+# กำลังอัดจอ (RecordMark): while the screen is made into a film (Win+Shift+R, จับวิดีโอหน้าจอ), a small card at the bottom
+# right, drawn by phai-display over everything (programs' windows, full-screen ones), so nobody's screen is filmed
+# without their seeing it. How long so far, and หยุด. It is not in the film itself. A form for Phai OS, designed in
+# Phai Studio; record_mark.rs fills it; Studio writes record_mark_ui.rs.
+format = 1
+
+[form]
+name = "RecordMark"
+title = "กำลังอัดจอ"
+size = [214, 40]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card sm"
+bounds = [0, 0, 214, 40]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "picture"
+id = "dot"
+image = "video"
+class = "danger"
+bounds = [12, 10, 20, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอัดจอ 0:12"
+font_size = 11
+bold = true
+bounds = [40, 9, 108, 22]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "stop"
+text = "หยุด"
+class = "danger"
+bounds = [150, 6, 56, 28]
+anchor = "right top"

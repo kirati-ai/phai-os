@@ -535,13 +535,7 @@ impl Lake {
                 let sway = |t: f32| (k * 0.42 + (k * 0.11 + t * 0.35).sin() * 2.6 - t * 1.5).sin();
                 let by = (sway(t) - sway(0.0)) * (0.3 + k * 0.012).min(5.0) * s;
                 let (whole, part) = (by.floor() as i32, ((by - by.floor()) * 256.0) as u32);
-                let from = &self.base[y * w..(y + 1) * w];
-                let g = |x: i32| from[x.clamp(0, w as i32 - 1) as usize];
-                for (x, o) in row.iter_mut().enumerate() {
-                    let (a, b) = (g(x as i32 + whole), g(x as i32 + whole + 1));
-                    let m = |sh: u32| ((a >> sh & 255) * (256 - part) + (b >> sh & 255) * part) >> 8;
-                    *o = m(16) << 16 | m(8) << 8 | m(0);
-                }
+                sway_row(row, &self.base[y * w..(y + 1) * w], whole, part);
             }
         });
     }
@@ -553,14 +547,24 @@ impl Lake {
 
     /// The lake `t` seconds later: 0 is the wallpaper itself.
     pub fn frame(&self, t: f32) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.frame_into(t, &mut out);
+        out
+    }
+
+    /// [`Lake::frame`] into `out`: empty, or an earlier frame of this same lake, whose sky is then left as it is (only the water moves).
+    pub fn frame_into(&self, t: f32, out: &mut Vec<u32>) {
         let (w, h) = (self.w, self.h);
-        let mut out = self.tinted.as_ref().unwrap_or(&self.base).clone();
+        if self.water.is_none() || t == 0.0 || out.len() != w * h {
+            out.clear();
+            out.extend_from_slice(self.tinted.as_ref().unwrap_or(&self.base));
+        }
         if w == 0 || h == 0 {
-            return out;
+            return;
         }
         if let Some(water) = self.water {
-            self.ripple(&mut out, water, t);
-            return out;
+            self.ripple(out, water, t);
+            return;
         }
         let p = Place { w: w as f32, h: h as f32, s: h as f32 / DESIGN, hours: self.hours, ridges: vec![], culms: vec![], leaves: vec![] };
         let lit = |i: usize, k: f32, c: Rgb| {
@@ -599,7 +603,6 @@ impl Lake {
                 }
             }
         }
-        out
     }
 }
 
@@ -628,6 +631,31 @@ pub fn lake(w: usize, h: usize) -> Arc<Vec<u32>> {
     lake_in(w, h, crate::personalize::tint())
 }
 
+/// `from` moved along by `whole` and `part` 256ths of a pixel, its ends held: two parts of a colour in one sum, and no end to look for but
+/// at the ends.
+fn sway_row(row: &mut [u32], from: &[u32], whole: i32, part: u32) {
+    let mix = |a: u32, b: u32| {
+        let two = |sh: u32| (((a >> sh) & 0x00FF_00FF) * (256 - part) + ((b >> sh) & 0x00FF_00FF) * part) >> 8 & 0x00FF_00FF;
+        (two(0) | (two(8) & 0xFF) << 8) & 0x00FF_FFFF
+    };
+    let w = row.len().min(from.len());
+    let g = |x: i64| from[x.clamp(0, w as i64 - 1) as usize];
+    let whole = whole as i64;
+    // both of a pixel's two within the row
+    let first = (-whole).clamp(0, w as i64) as usize;
+    let last = (w as i64 - 1 - whole).clamp(first as i64, w as i64) as usize;
+    for x in (0..first).chain(last..w) {
+        row[x] = mix(g(x as i64 + whole), g(x as i64 + whole + 1));
+    }
+    if first < last {
+        let at = (first as i64 + whole) as usize;
+        let n = last - first;
+        for ((o, &a), &b) in row[first..last].iter_mut().zip(&from[at..at + n]).zip(&from[at + 1..at + 1 + n]) {
+            *o = mix(a, b);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +670,35 @@ mod tests {
     }
 
     /// The published first words of the generator for its usual seed.
+    /// A row of the water is what its pixels are one by one, moved as far as a row and further.
+    #[test]
+    fn a_row_sways_the_same() {
+        let from: Vec<u32> = (0..37u32).map(|i| i.wrapping_mul(0x9E37_79B1) >> 8).collect();
+        for whole in [-60, -37, -36, -3, -1, 0, 1, 5, 35, 36, 37, 90] {
+            for part in [0, 1, 128, 255] {
+                let mut row = vec![0; 37];
+                sway_row(&mut row, &from, whole, part);
+                for (x, &o) in row.iter().enumerate() {
+                    let g = |x: i32| from[x.clamp(0, 36) as usize];
+                    let (a, b) = (g(x as i32 + whole), g(x as i32 + whole + 1));
+                    let m = |sh: u32| ((a >> sh & 255) * (256 - part) + (b >> sh & 255) * part) >> 8;
+                    assert_eq!(o, m(16) << 16 | m(8) << 8 | m(0), "{whole} {part} {x}");
+                }
+            }
+        }
+    }
+
+    /// A frame put over another of the same lake is the frame made anew.
+    #[test]
+    fn a_frame_goes_over_the_one_before() {
+        let l = Lake::new(320, 180);
+        let mut kept = Vec::new();
+        for t in [1.0, 2.5, 7.0] {
+            l.frame_into(t, &mut kept);
+            assert!(kept == l.frame(t), "{t}");
+        }
+    }
+
     #[test]
     fn the_twister_is_the_published_one() {
         let mut t = Twister::new(5489);

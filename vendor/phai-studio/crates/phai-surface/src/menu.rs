@@ -264,8 +264,44 @@ pub enum MenuKey {
     PageDown,
     Home,
     End,
+    /// Into the side menu of the lit row, and back out of it.
+    Right,
+    Left,
     /// Chooses the lit row.
     Enter,
+}
+
+/// How the pointer goes to a side menu ([`Menu::point`]). No part of what a menu is: two menus are equal whatever it says.
+#[derive(Debug, Clone, Default)]
+pub struct Aim {
+    /// Where the pointer was the last time it was asked about.
+    at: Option<(i32, i32)>,
+    /// When it last came nearer the side menu, over rows that are not its own.
+    near: Option<std::time::Instant>,
+    /// The side menu was opened by a key: a pointer that lies still does not close it.
+    keys: bool,
+}
+
+impl PartialEq for Aim {
+    fn eq(&self, _: &Aim) -> bool {
+        true
+    }
+}
+
+/// How long the pointer may rest on another row on its way to a side menu before that row has it.
+const AIM: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether (x, y) lies in the triangle from `from` to the near edge of the side menu `side`, a little wider than its height:
+/// where a pointer passes that goes to any of its rows.
+fn toward(from: (i32, i32), side: Rect, x: i32, y: i32) -> bool {
+    let edge = if side.x >= from.0 { side.x } else { side.right() };
+    let (far, gone) = ((edge - from.0) as i64, (x - from.0) as i64);
+    if gone == 0 || far == 0 || gone.signum() != far.signum() || gone.abs() > far.abs() {
+        return false;
+    }
+    let (far, gone) = (far.abs(), gone.abs());
+    let at = |to: i32| from.1 as i64 * far + (to as i64 - from.1 as i64) * gone;
+    (at(side.y - 8)..=at(side.bottom() + 8)).contains(&(y as i64 * far))
 }
 
 /// The square of a grid row under the pointer, set through `&Menu` (the window is drawn from several
@@ -331,6 +367,10 @@ pub struct Menu {
     pub above: Option<i32>,
     /// The row whose side menu is open ([`MenuItem::sub`], [`Menu::point`]), by its index.
     pub sub_open: Option<usize>,
+    /// The row lit by the keys in the side menu, by its index there.
+    pub sub_lit: Option<usize>,
+    /// How the pointer goes to the side menu.
+    pub aim: Aim,
     /// The title it hangs from, joined to it as one sheet ([`Menu::hanging`]).
     pub tab: Option<Rect>,
     /// Where it may lie when that is not the form's area (a top bar's menu: the screen under it).
@@ -859,16 +899,52 @@ impl Menu {
     }
 
     /// The pointer at (x, y): on a row with a side menu ([`MenuItem::sub`]) it opens it; it stays
-    /// open while the pointer is on that row or in it, and closes when the pointer goes to another
-    /// row or off both. True when one opened or closed (draw again). [`Menu::rest`] asks it too.
+    /// open while the pointer is on that row, in it, or on its way to it: over the paper's edge between them, or
+    /// straight across other rows. It closes when the pointer goes to another row or off both. True when one opened
+    /// or closed (draw again). [`Menu::rest`] asks it too.
     pub fn point(&mut self, area: Rect, x: i32, y: i32) -> bool {
-        if self.sub_frame(area).is_some_and(|(p, _)| p.contains(x, y)) {
+        self.point_at(area, x, y, std::time::Instant::now())
+    }
+
+    fn point_at(&mut self, area: Rect, x: i32, y: i32, now: std::time::Instant) -> bool {
+        let was = self.aim.at.replace((x, y));
+        let moved = was != Some((x, y));
+        if self.aim.keys {
+            if !moved || was.is_none() {
+                return false;
+            }
+            // the pointer is used again: it has the menu
+            self.aim.keys = false;
+            self.sub_lit = None;
+        }
+        let side = self.sub_frame(area).map(|(p, _)| p);
+        if side.is_some_and(|p| p.contains(x, y)) {
+            self.aim.near = None;
             return false;
         }
         let f = self.frame(area);
-        let on = if f.view.contains(x, y) { self.shown(&f).find(|(_, _, r)| r.contains(x, y)).filter(|(_, it, _)| !it.sub.is_empty()).map(|(i, _, _)| i) } else { None };
+        let under = if f.view.contains(x, y) { self.shown(&f).find(|(_, _, r)| r.contains(x, y)).map(|(i, it, _)| (i, !it.sub.is_empty() && !it.off)) } else { None };
+        if let (Some(p), Some(open)) = (side, self.sub_open) {
+            if under.is_some_and(|u| u.0 == open) {
+                self.aim.near = None;
+                return false;
+            }
+            // the paper round the rows belongs to no row: between a row and its side menu lie 6 pixels of it, and a pointer
+            // that crossed them lost the menu it went to (the owner, 2027-01-01: "ด้านขวามันหายไป")
+            if under.is_none() && f.paper.contains(x, y) {
+                return false;
+            }
+            if moved && was.is_some_and(|w| toward(w, p, x, y)) {
+                self.aim.near = Some(now);
+            }
+            if self.aim.near.is_some_and(|t| now.saturating_duration_since(t) < AIM) {
+                return false;
+            }
+        }
+        self.aim.near = None;
+        let on = under.filter(|u| u.1).map(|u| u.0);
         let changed = on != self.sub_open;
-        self.sub_open = on;
+        (self.sub_open, self.sub_lit) = (on, None);
         changed
     }
 
@@ -1101,10 +1177,15 @@ impl Menu {
 
     /// A key on the open menu: ↑ ↓ the row before or after (round from the ends, headings and
     /// lines passed by), PageUp PageDown a view's worth, Home End the first and the last, each
-    /// kept in view; Enter chooses the lit row (`Item`). Else `Inside`.
+    /// kept in view; Enter chooses the lit row (`Item`). → or Enter on a row with a side menu goes into it, where the same
+    /// keys move; ← comes back to its row. Else `Inside`.
     pub fn key(&mut self, area: Rect, k: MenuKey) -> MenuHit {
+        if let Some((i, j)) = self.sub_open.zip(self.sub_lit).filter(|&(i, _)| self.items.get(i).is_some_and(|it| !it.sub.is_empty())) {
+            return self.side_key(i, j, k);
+        }
         let n = self.items.len();
-        let ok = |i: usize| self.items[i].choosable();
+        let side = |i: usize| !self.items[i].sub.is_empty() && !self.items[i].off;
+        let ok = |i: usize| self.items[i].choosable() || side(i);
         let Some(first) = (0..n).find(|&i| ok(i)) else {
             self.lit = None;
             return MenuHit::Inside;
@@ -1112,7 +1193,17 @@ impl Menu {
         let last = (0..n).rev().find(|&i| ok(i)).unwrap_or(first);
         let now = self.lit.filter(|&i| i < n && ok(i));
         let page = (self.frame(area).view.h / row()).max(1);
+        // the row the pointer opened, when no key has lit one
+        let at = now.or(self.sub_open.filter(|&i| i < n && side(i)));
         let to = match k {
+            MenuKey::Right | MenuKey::Enter if at.is_some_and(side) => {
+                self.sub_open = at;
+                self.lit = at;
+                self.aim.keys = true;
+                self.sub_lit = at.and_then(|i| self.items[i].sub.iter().position(MenuItem::choosable));
+                return MenuHit::Inside;
+            }
+            MenuKey::Right | MenuKey::Left => return MenuHit::Inside,
             MenuKey::Enter => {
                 return now.map_or(MenuHit::Inside, |i| if self.items[i].stays { MenuHit::Part(self.items[i].id.clone()) } else { MenuHit::Item(self.items[i].id.clone()) });
             }
@@ -1129,7 +1220,36 @@ impl Menu {
                 Some(i) => (0..i).rev().filter(|&j| ok(j)).take(page as usize).last().unwrap_or(i),
             },
         };
+        if self.sub_open.is_some_and(|i| i != to) {
+            self.sub_open = None;
+        }
+        self.aim.keys = true;
         self.light(area, to);
+        MenuHit::Inside
+    }
+
+    /// A key in the side menu of row `i`, its row `j` lit.
+    fn side_key(&mut self, i: usize, j: usize, k: MenuKey) -> MenuHit {
+        let sub = &self.items[i].sub;
+        let rows: Vec<usize> = (0..sub.len()).filter(|&s| sub[s].choosable()).collect();
+        let Some(at) = rows.iter().position(|&s| s == j) else {
+            self.sub_lit = rows.first().copied();
+            return MenuHit::Inside;
+        };
+        let to = match k {
+            MenuKey::Enter => return if sub[j].stays { MenuHit::Part(sub[j].id.clone()) } else { MenuHit::Item(sub[j].id.clone()) },
+            MenuKey::Left => {
+                (self.sub_open, self.sub_lit, self.lit, self.aim.keys) = (None, None, Some(i), true);
+                return MenuHit::Inside;
+            }
+            MenuKey::Right => at,
+            MenuKey::Home | MenuKey::PageUp => 0,
+            MenuKey::End | MenuKey::PageDown => rows.len() - 1,
+            MenuKey::Down => (at + 1) % rows.len(),
+            MenuKey::Up => (at + rows.len() - 1) % rows.len(),
+        };
+        self.aim.keys = true;
+        self.sub_lit = Some(rows[to]);
         MenuHit::Inside
     }
 }
@@ -1286,8 +1406,8 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
     if let (Some(i), Some((side, places))) = (m.sub_open, m.sub_frame(area)) {
         sheet(p, side, t, look);
         let wx = words_x(&m.items[i].sub);
-        for (s, r) in m.items[i].sub.iter().zip(places) {
-            let k = lit(&s.id);
+        for (j, (s, r)) in m.items[i].sub.iter().zip(places).enumerate() {
+            let k = lit(&s.id).max(if m.sub_lit == Some(j) { 1.0 } else { 0.0 });
             if let (Some(band), false) = (look.lit, s.is_line() || s.heading || s.off || k <= 0.5) {
                 p.fill(Rect::new(side.x + 1, r.y, side.w - 2, r.h), band);
             }
@@ -2695,6 +2815,88 @@ clock | อา. 6 ธ.ค.  14:05";
         let (side, _) = m.sub_frame(area).unwrap();
         assert_eq!(side.right(), paper.x + 1);
         assert!(side.x >= 0);
+    }
+
+    /// From a row to its side menu, as a hand moves: over the edge between them, and across the rows below when it goes to a
+    /// lower row of it; a pointer that stops on another row, or goes down the menu, has that row.
+    #[test]
+    fn the_way_to_a_side_menu_keeps_it_open() {
+        use std::time::{Duration, Instant};
+        let many = |n: usize| (0..n).map(|i| MenuItem::new(&format!("s{i}"), "แถวย่อย")).collect::<Vec<_>>();
+        let items = vec![MenuItem::new("new", "New").sub(many(6)), MenuItem::new("open", "Open").sub(many(5)), MenuItem::new("save", "Save"), MenuItem::new("close", "Close"), MenuItem::new("", "ปิด").off(true).sub(many(2))];
+        let area = Rect::new(0, 0, 1000, 700);
+        for right in [300, 990] {
+            let t0 = Instant::now();
+            let mut m = Menu::new(items.clone(), right, 40);
+            let (_, rows) = m.places(area);
+            let start = (rows[0].x + rows[0].w / 2, rows[0].y + 15);
+            assert!(m.point_at(area, start.0, start.1, t0));
+            let (side, places) = m.sub_frame(area).unwrap();
+            // straight across, a pixel at a time, as slowly as one likes
+            let to = places[0].x + places[0].w / 2;
+            let step = (to - start.0).signum();
+            let mut x = start.0;
+            while x != to {
+                x += step;
+                m.point_at(area, x, start.1, t0 + Duration::from_secs(x.unsigned_abs() as u64));
+                assert_eq!(m.sub_open, Some(0), "x {x}, {right}");
+            }
+            // and to its last row, across Open and Save
+            m.point_at(area, start.0, start.1, t0);
+            let end = (if step > 0 { side.x + 10 } else { side.right() - 10 }, places[5].y + 10);
+            for s in 1..=40 {
+                let p = (start.0 + (end.0 - start.0) * s / 40, start.1 + (end.1 - start.1) * s / 40);
+                m.point_at(area, p.0, p.1, t0 + Duration::from_millis(10 * s as u64));
+                assert_eq!(m.sub_open, Some(0), "step {s}, {right}");
+            }
+            // stopped on Open on the way: after a moment it is Open's
+            m.point_at(area, start.0, start.1, t0);
+            m.point_at(area, start.0 + step * 20, rows[1].y + 5, t0);
+            assert_eq!(m.sub_open, Some(0));
+            assert!(!m.point_at(area, start.0 + step * 20, rows[1].y + 5, t0 + Duration::from_millis(200)));
+            assert!(m.point_at(area, start.0 + step * 20, rows[1].y + 5, t0 + Duration::from_millis(260)) && m.sub_open == Some(1));
+            // straight down the menu: each row at once; one that is off has no side menu
+            m.point_at(area, start.0, start.1, t0);
+            m.point_at(area, start.0, rows[1].y + 5, t0);
+            assert_eq!(m.sub_open, Some(1), "no wait");
+            m.point_at(area, start.0, rows[2].y + 5, t0);
+            assert_eq!(m.sub_open, None);
+            m.point_at(area, start.0, rows[4].y + 5, t0);
+            assert_eq!(m.sub_open, None, "off");
+        }
+    }
+
+    #[test]
+    fn the_keys_go_into_a_side_menu_and_back() {
+        let sub = vec![MenuItem::new("project", "Project..."), MenuItem::line(), MenuItem::new("gone", "-").off(true), MenuItem::new("file", "File...")];
+        let items = vec![MenuItem::new("save", "Save"), MenuItem::new("", "Open").sub(sub), MenuItem::new("", "Empty").sub(vec![MenuItem::line()])];
+        let area = Rect::new(0, 0, 800, 600);
+        let mut m = Menu::new(items, 300, 40);
+        // the pointer lies still on the first row all the while
+        let (_, rows) = m.places(area);
+        let still = (rows[0].x + 9, rows[0].y + 9);
+        m.point(area, still.0, still.1);
+        for (k, lit, open, side) in [(MenuKey::Down, 0, None, None), (MenuKey::Right, 0, None, None), (MenuKey::Down, 1, None, None), (MenuKey::Right, 1, Some(1), Some(0)), (MenuKey::Down, 1, Some(1), Some(3)), (MenuKey::Down, 1, Some(1), Some(0)), (MenuKey::Up, 1, Some(1), Some(3)), (MenuKey::Home, 1, Some(1), Some(0)), (MenuKey::Left, 1, None, None), (MenuKey::Left, 1, None, None), (MenuKey::Enter, 1, Some(1), Some(0))] {
+            assert_eq!(m.key(area, k), MenuHit::Inside, "{k:?}");
+            assert!(!m.rest(area, still.0, still.1, 0.016), "{k:?}: a still pointer changes nothing");
+            assert_eq!((m.lit, m.sub_open, m.sub_lit), (Some(lit), open, side), "{k:?}");
+        }
+        assert_eq!(m.key(area, MenuKey::End), MenuHit::Inside);
+        assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Item("file".into()));
+        // the pointer moved: it has the menu again
+        m.point(area, still.0 + 1, still.1);
+        assert_eq!((m.sub_open, m.sub_lit), (None, None));
+        // a side menu with nothing to choose opens and can be left
+        m.lit = Some(2);
+        m.key(area, MenuKey::Right);
+        assert_eq!((m.sub_open, m.sub_lit), (Some(2), None));
+        m.key(area, MenuKey::Up);
+        assert_eq!((m.sub_open, m.lit), (None, Some(1)));
+        // opened by the pointer, entered by the key
+        m.lit = None;
+        m.point(area, rows[1].x + 9, rows[1].y + 9);
+        m.key(area, MenuKey::Right);
+        assert_eq!((m.sub_open, m.sub_lit), (Some(1), Some(0)));
     }
 
     /// A side menu holding a row of pictures (เอกสารไผ่'s สีขีดเส้นใต้: a palette's squares): wide enough for

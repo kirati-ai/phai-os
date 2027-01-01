@@ -74,7 +74,7 @@ impl Desk {
             || self.tip.now().is_some()
             || self.door_who.is_some();
         // and who sees the desktop but on this screen
-        if over || self.twin.on.is_some() || self.share.share.busy() {
+        if over || self.twin.on.is_some() || self.share.share.busy() || self.record.on.is_some() {
             return None;
         }
         let shown = self.shown();

@@ -348,3 +348,34 @@ fn how_a_tasks_run_ended() {
     let text = "phai-init 0.1.0 up 31.5 s\nphai-fw        done     phai     pid -      restarts 0\n";
     assert_eq!((state_of(text, "phai-fw"), state_of(text, "phai"), state_of(text, "phai-init"), state_of("", "x")), (Some(("done", "phai")), None, None, None));
 }
+
+/// Going down is cut off only when a step stands still.
+#[test]
+fn a_step_that_hangs_is_told_from_a_slow_one() {
+    let most = crate::DOWN_MOST_MS;
+    // nothing to write, nothing moving: cut off at the limit, not before
+    let mut d = crate::Down::default();
+    assert!((0..most / 1000).all(|s| !d.hangs(1, s * 1000, 0)));
+    assert!(d.hangs(1, most, 0));
+    // the next step has its own time
+    assert!(!d.hangs(2, 0, 0) && !d.hangs(2, most - 1, 0) && d.hangs(2, most, 0));
+    // a slow stick still writing for an hour is left to it; standing still, it is cut off
+    let mut d = crate::Down::default();
+    assert!((0..3600u64).all(|s| !d.hangs(1, s * 1000, 4_000_000 - s * 100)));
+    let stood = 3599 * 1000;
+    assert!(!d.hangs(1, stood + most - 1, 4_000_000 - 359_900) && d.hangs(1, stood + most, 4_000_000 - 359_900));
+    // more to write is not a move: a program that goes on writing does not hold the machine up for ever
+    let mut d = crate::Down::default();
+    assert!((0..most / 1000).all(|s| !d.hangs(1, s * 1000, s * 500)));
+    assert!(d.hangs(1, most, 1_000_000));
+    // the clock gone odd
+    assert!(!crate::Down::default().hangs(1, 0, u64::MAX));
+}
+
+#[test]
+fn what_is_not_written_yet_is_read_from_meminfo() {
+    assert_eq!(crate::unwritten_kb("MemFree:  12 kB\nDirty:                40 kB\nWriteback:             2 kB\nWritebackTmp:  9 kB\n"), 42);
+    assert_eq!(crate::unwritten_kb("Dirty: x kB\n"), 0);
+    assert_eq!(crate::unwritten_kb(""), 0);
+    assert_eq!(crate::unwritten_kb("Dirty: 18446744073709551615 kB\nWriteback: 5 kB"), u64::MAX);
+}

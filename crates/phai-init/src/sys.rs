@@ -84,12 +84,14 @@ fn uptime() -> f64 {
 /// To the kernel's log (dmesg; the console shows it only when it is above the quiet level) and to
 /// /run/phai-init/log (later also /var/log/phai-init.log).
 pub fn log(s: &str) {
+    use std::os::unix::fs::OpenOptionsExt;
     let line = format!("[{:8.3}] {s}\n", uptime());
     if let Ok(mut k) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
         let _ = k.write_all(format!("<6>phai-init: {s}\n").as_bytes());
     }
     for p in [format!("{STATE}/log"), "/var/log/phai-init.log".into()] {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        // O_NONBLOCK: a pipe that nobody reads in the log's place must not hold the whole start (a trial's own did)
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).custom_flags(0o4000).open(&p) {
             let _ = f.write_all(line.as_bytes());
         }
     }
@@ -1158,8 +1160,10 @@ impl Init {
         out
     }
 
-    /// Stops everything, in reverse, at most 10 s; then the shutdown runlevel; then reboot(2).
+    /// Stops everything, in reverse, at most 10 s; then the shutdown runlevel; then reboot(2). Each step is watched ([`watch_down`]).
     fn shutdown(&mut self, how: i32) -> ! {
+        // before all else: the log's own disk may be the one that hangs
+        let at = watch_down(how);
         log(match how {
             RB_POWER_OFF => "powering off",
             RB_HALT => "halting",
@@ -1171,6 +1175,7 @@ impl Init {
             _ => "reboot",
         };
         let down = Splash::down(kind);
+        at.next("the services");
         let words = down_words(kind);
         let say = |k: f32, step: &str| {
             if down.is_some() {
@@ -1184,9 +1189,11 @@ impl Init {
                 if self.svcs[i].kind == Kind::OpenRc {
                     say(0.02, &self.svcs[i].name.clone());
                 }
+                at.next(&self.svcs[i].name);
                 self.stop(i);
             }
         }
+        at.next("the services' ends");
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until && self.svcs.iter().any(|s| s.pid.is_some()) {
             for (pid, _) in reap_all().0 {
@@ -1217,10 +1224,12 @@ impl Init {
         for (k, name) in last.iter().enumerate() {
             if let Ok(Step::Builtin(b)) = step(name, None) {
                 say(0.85 + 0.15 * k as f32 / last.len().max(1) as f32, name);
+                at.next(name);
                 builtin(&b);
             }
         }
         say(1.0, "");
+        at.next("the disks");
         // SAFETY: sync(2), then reboot(2) with one of its documented commands.
         unsafe {
             sync();
@@ -1231,6 +1240,44 @@ impl Init {
             std::thread::sleep(Duration::from_secs(3600));
         }
     }
+}
+
+/// The step going down is at: its number, its name, since when.
+struct DownAt(std::sync::Arc<std::sync::Mutex<(u64, String, Instant)>>);
+
+impl DownAt {
+    fn next(&self, name: &str) {
+        let mut at = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *at = (at.0 + 1, name.to_string(), Instant::now());
+    }
+}
+
+/// Watches going down from beside it: a step that hangs (a disk that no longer answers, a file server that is gone) is not
+/// waited for without end, or the machine stays on with a black screen until someone holds its button. Nothing here waits for a
+/// disk itself: what may (the log, a last sync) is done by threads of their own, given 5 s.
+fn watch_down(how: i32) -> DownAt {
+    let at = std::sync::Arc::new(std::sync::Mutex::new((0, "the screen".to_string(), Instant::now())));
+    let seen = at.clone();
+    let watch = move || {
+        let mut down = crate::Down::default();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let (step, name, since) = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let unwritten = crate::unwritten_kb(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default());
+            if !down.hangs(step, since.elapsed().as_millis() as u64, unwritten) {
+                continue;
+            }
+            let _ = std::thread::Builder::new().spawn(move || log(&format!("going down: {name} stood still for {} s ({unwritten} kB not written): not waited for", crate::DOWN_MOST_MS / 1000)));
+            // SAFETY: sync(2) takes nothing.
+            let _ = std::thread::Builder::new().spawn(|| unsafe { sync() });
+            std::thread::sleep(Duration::from_secs(5));
+            // SAFETY: reboot(2) with one of its documented commands.
+            unsafe { reboot(how) };
+        }
+    };
+    // no thread to be had: it goes down as it did before, unwatched
+    let _ = std::thread::Builder::new().name("down".into()).spawn(watch);
+    DownAt(at)
 }
 
 fn level_names(level: &str) -> Vec<String> {

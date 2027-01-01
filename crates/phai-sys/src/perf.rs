@@ -7,8 +7,11 @@
 //! empty, never made up); the clock is set back (a new minute begins, nothing filled); a gap of more than an hour
 //! (the hour starts empty); it runs for months (each series stays at most its length).
 
-/// How many seconds the graphs keep.
+/// How many seconds the graphs show.
 pub const PERF_SECONDS: usize = 60;
+/// How many readings are kept: two more than shown, for a graph that flows between readings draws one coming in at
+/// the right and one going out at the left.
+pub const PERF_KEPT: usize = PERF_SECONDS + 2;
 
 /// The counters read once a second from /proc (proc(5)): CPU time, memory, network and disk bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -115,7 +118,10 @@ pub fn read_raw() -> Raw {
     Raw { cpu_busy, cpu_total, cpus, cores: cores(), mem_used_kib: mem.as_ref().map(|m| m.used_kib()).unwrap_or(0), mem_total_kib: mem.as_ref().map(|m| m.total_kib).unwrap_or(0), rx, tx, read, written }
 }
 
-/// The last minute, a value a second: CPU and memory as 0..1, the rest in bytes a second.
+/// The last minute, a value a second: CPU and memory as 0..1, the rest in bytes a second. Each value goes half the way from the
+/// one before to what was read ([`soft`]): a graph and the figure beside it rise and come down over some seconds together. With
+/// the bare readings a figure ran for one second and stood still as its graph flowed on (the owner, 2027-01-01: "ตัวเลขวิ่งปื๊ดเดียว
+/// แล้วหยุด มันควรจะสัมพันธ์กัน"). What lasts is shown in full within four seconds; a peak of one second is shown half as high.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Perf {
     pub cpu: Vec<f32>,
@@ -137,11 +143,13 @@ impl Perf {
         if let Some(p) = self.last {
             let secs = secs.max(0.001);
             let dt = now.cpu_total.saturating_sub(p.cpu_total).max(1) as f32;
-            push(&mut self.cpu, now.cpu_busy.saturating_sub(p.cpu_busy) as f32 / dt);
-            push(&mut self.rx, now.rx.saturating_sub(p.rx) as f64 / secs);
-            push(&mut self.tx, now.tx.saturating_sub(p.tx) as f64 / secs);
-            push(&mut self.read, now.read.saturating_sub(p.read) as f64 / secs);
-            push(&mut self.written, now.written.saturating_sub(p.written) as f64 / secs);
+            let busy = now.cpu_busy.saturating_sub(p.cpu_busy) as f32 / dt;
+            let was = self.cpu.last().copied().unwrap_or(busy);
+            push(&mut self.cpu, was + (busy - was) * SOFT as f32);
+            soft(&mut self.rx, now.rx.saturating_sub(p.rx) as f64 / secs);
+            soft(&mut self.tx, now.tx.saturating_sub(p.tx) as f64 / secs);
+            soft(&mut self.read, now.read.saturating_sub(p.read) as f64 / secs);
+            soft(&mut self.written, now.written.saturating_sub(p.written) as f64 / secs);
         }
         push(&mut self.mem, if now.mem_total_kib > 0 { now.mem_used_kib as f32 / now.mem_total_kib as f32 } else { 0.0 });
         self.cpus = now.cpus;
@@ -152,9 +160,19 @@ impl Perf {
     }
 }
 
+/// How far of the way to a new reading a value goes in one second.
+const SOFT: f64 = 0.5;
+
+/// A rate's next value; under a byte a second it is nothing (half of half never gets there).
+fn soft(v: &mut Vec<f64>, x: f64) {
+    let was = v.last().copied().unwrap_or(x);
+    let now = was + (x - was) * SOFT;
+    push(v, if now < 1.0 { 0.0 } else { now });
+}
+
 fn push<T>(v: &mut Vec<T>, x: T) {
     v.push(x);
-    if v.len() > PERF_SECONDS {
+    if v.len() > PERF_KEPT {
         v.remove(0);
     }
 }
@@ -251,7 +269,26 @@ mod tests {
         for i in 0..100u64 {
             q.add(Raw { cpu_busy: i, cpu_total: i * 2, ..a }, 1.0);
         }
-        assert_eq!(q.cpu.len(), PERF_SECONDS, "a minute kept");
+        assert_eq!(q.cpu.len(), PERF_KEPT, "a minute kept");
+    }
+
+    /// A peak of one second rises at once and comes down over some; what lasts is shown in full soon; nothing stays nothing.
+    #[test]
+    fn values_change_over_some_seconds() {
+        let mut p = Perf::default();
+        let (mut raw, mut peak) = (Raw { mem_total_kib: 4, ..Raw::default() }, Vec::new());
+        for got in [0, 0, 8000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0u64] {
+            (raw.rx, raw.cpu_total) = (raw.rx + got, raw.cpu_total + 100);
+            p.add(raw, 1.0);
+            peak.push(p.rx.last().copied().unwrap_or(0.0));
+        }
+        assert_eq!(peak[1..7], [0.0, 4000.0, 2000.0, 1000.0, 500.0, 250.0]);
+        assert_eq!(peak[16], 0.0);
+        for _ in 0..4 {
+            (raw.rx, raw.cpu_busy, raw.cpu_total) = (raw.rx + 1000, raw.cpu_busy + 100, raw.cpu_total + 100);
+            p.add(raw, 1.0);
+        }
+        assert!(*p.rx.last().unwrap() > 930.0 && *p.cpu.last().unwrap() > 0.93);
     }
 
     /// An hour a minute: the average of each minute's readings; minutes with none empty; the clock set back starts

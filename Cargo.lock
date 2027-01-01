@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "phai"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-discover",
  "phai-ipc",
@@ -1114,11 +1114,11 @@ dependencies = [
 
 [[package]]
 name = "phai-a2dp"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-admin"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-directory",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "phai-audio"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-av1"
@@ -1143,7 +1143,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-backup"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-sys",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "phai-beneath"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-block"
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "phai-bluetooth"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-a2dp",
 ]
@@ -1175,11 +1175,11 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-box"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-bt-sim"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-a2dp",
  "phai-crypto",
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "phai-bundle"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-beneath",
  "phai-box",
@@ -1200,15 +1200,23 @@ dependencies = [
 
 [[package]]
 name = "phai-calc"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-surface",
  "phai-ui",
 ]
 
 [[package]]
+name = "phai-capture"
+version = "1.5.7"
+dependencies = [
+ "phai-video",
+ "phai-video-write",
+]
+
+[[package]]
 name = "phai-center"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-icon",
@@ -1225,7 +1233,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-clean"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-sys",
 ]
@@ -1236,7 +1244,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-cron"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-init",
  "phai-sys",
@@ -1244,15 +1252,15 @@ dependencies = [
 
 [[package]]
 name = "phai-crypto"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-dbus"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-dhcp"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-discover",
  "phai-netlink",
@@ -1261,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "phai-directory"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-json",
@@ -1270,11 +1278,11 @@ dependencies = [
 
 [[package]]
 name = "phai-discover"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-display"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-bluetooth",
  "phai-crypto",
@@ -1299,6 +1307,7 @@ dependencies = [
  "phai-sys",
  "phai-theme",
  "phai-video",
+ "phai-video-write",
  "phai-wayland",
  "phai-wifi",
  "phai-x11",
@@ -1306,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "phai-dns"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-dhcp",
  "phai-discover",
@@ -1315,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "phai-drm"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-exfat"
@@ -1340,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "phai-files"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-display",
  "phai-image",
@@ -1359,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "phai-font"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-icon",
@@ -1368,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "phai-font-manager"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-font",
  "phai-surface",
@@ -1377,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "phai-fs"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-ext4",
@@ -1386,11 +1395,11 @@ dependencies = [
 
 [[package]]
 name = "phai-fuse"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-fuzz"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-audio",
  "phai-backup",
@@ -1430,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "phai-fw"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-filter",
 ]
@@ -1449,7 +1458,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-help"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-surface",
  "phai-ui",
@@ -1461,7 +1470,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-http"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-gzip",
  "phai-tls",
@@ -1485,7 +1494,7 @@ dependencies = [
 
 [[package]]
 name = "phai-init"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-initramfs",
  "phai-luks",
@@ -1494,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "phai-initramfs"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-gzip",
  "phai-input",
@@ -1504,11 +1513,11 @@ dependencies = [
 
 [[package]]
 name = "phai-input"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-install"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-block",
  "phai-crypto",
@@ -1520,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ipc"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-json",
  "phai-sys",
@@ -1528,11 +1537,11 @@ dependencies = [
 
 [[package]]
 name = "phai-json"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-keys"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-qr",
  "phai-ssh",
@@ -1543,22 +1552,22 @@ dependencies = [
 
 [[package]]
 name = "phai-libm"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-libr"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-link"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
 ]
 
 [[package]]
 name = "phai-luks"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-json",
@@ -1568,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "phai-mail-server"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-dhcp",
@@ -1582,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "phai-mixer"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-json",
  "phai-sound",
@@ -1591,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "phai-music"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-audio",
  "phai-dbus",
@@ -1612,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "phai-notes"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-surface",
  "phai-ui",
@@ -1620,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ntp"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-discover",
@@ -1629,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "phai-player"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-audio",
  "phai-dbus",
@@ -1641,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "phai-print"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-discover",
@@ -1655,18 +1664,18 @@ dependencies = [
 
 [[package]]
 name = "phai-qr"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-rc"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-init",
 ]
 
 [[package]]
 name = "phai-roles"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-admin",
  "phai-backup",
@@ -1696,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "phai-second"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
 ]
@@ -1707,7 +1716,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-smb"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-beneath",
  "phai-crypto",
@@ -1719,14 +1728,14 @@ dependencies = [
 
 [[package]]
 name = "phai-sound"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-a2dp",
 ]
 
 [[package]]
 name = "phai-splash"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-display",
  "phai-drm",
@@ -1757,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ssh"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-sys",
@@ -1765,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "phai-stick"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
 ]
@@ -1782,11 +1791,11 @@ dependencies = [
 
 [[package]]
 name = "phai-sys"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-tar"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-theme"
@@ -1794,7 +1803,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-tls"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-gzip",
@@ -1802,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "phai-tools"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-gzip",
@@ -1812,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "phai-tpm"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-sys",
@@ -1839,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "phai-universal"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-beneath",
  "phai-box",
@@ -1857,11 +1866,11 @@ dependencies = [
 
 [[package]]
 name = "phai-unwind"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-update"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-backup",
  "phai-bootpick",
@@ -1877,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "phai-usb"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-stick",
  "phai-surface",
@@ -1886,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "phai-users"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-install",
@@ -1897,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "phai-video"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-audio",
  "phai-av1",
@@ -1905,8 +1914,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-video-write"
+version = "1.5.7"
+dependencies = [
+ "phai-video",
+]
+
+[[package]]
 name = "phai-view"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-image",
  "phai-surface",
@@ -1915,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "phai-vpn"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-admin",
  "phai-crypto",
@@ -1932,14 +1948,14 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-wayland"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-xml",
 ]
 
 [[package]]
 name = "phai-web"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-dhcp",
@@ -1957,7 +1973,7 @@ version = "0.2.31"
 
 [[package]]
 name = "phai-wifi"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-crypto",
  "phai-dbus",
@@ -1966,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "phai-win"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-box",
  "phai-icon",
@@ -1977,15 +1993,15 @@ dependencies = [
 
 [[package]]
 name = "phai-x11"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-xml"
-version = "1.5.6"
+version = "1.5.7"
 
 [[package]]
 name = "phai-xserver"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-font",
  "phai-input",
@@ -1996,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "phaid"
-version = "1.5.6"
+version = "1.5.7"
 dependencies = [
  "phai-admin",
  "phai-backup",

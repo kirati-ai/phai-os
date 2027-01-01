@@ -1,18 +1,18 @@
 # What vendor/ holds and where it came from: repository commit crate licence (tools/vendor-sync.sh writes it).
 # Inside Phai OS every crate here is taken under Phai OS's own licence (LICENSE, NOTICE).
-phai-studio 1739011f crates/phai-av1 LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-chart LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-counter LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-data LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-gpu LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-gzip LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-hevc LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-icon LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-image LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-surface LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-theme LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-ui LicenseRef-Phai-1.2 OR GPL-2.0-or-later
-phai-studio 1739011f crates/phai-webview LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-av1 LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-chart LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-counter LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-data LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-gpu LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-gzip LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-hevc LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-icon LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-image LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-surface LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-theme LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-ui LicenseRef-Phai-1.2 OR GPL-2.0-or-later
+phai-studio e1f86c04 crates/phai-webview LicenseRef-Phai-1.2 OR GPL-2.0-or-later
 phai-phs 26080fd crates/phai-alloc GPL-2.0-or-later
 phai-phs 26080fd crates/phs GPL-2.0-or-later
 phai-phs 26080fd crates/phs-db GPL-2.0-or-later

@@ -337,6 +337,11 @@ pub trait Program {
     fn busy(&self) -> bool {
         false
     }
+    /// Whether a busy window is drawn at every step. A program that only comes back often for its timers says no: it is
+    /// drawn when a tick changed something (Studio, left alone, took nearly half a processor for a timer of 250 ms).
+    fn moving(&self) -> bool {
+        self.busy()
+    }
     /// Whether the window takes no clicks or keys now (it is still drawn, moved and closed): a window under one
     /// of its program's dialogs (`show_dialog`), as Windows disables a modal dialog's owner.
     fn inert(&self) -> bool {
@@ -1864,6 +1869,8 @@ pub fn menu_key_in(prog: &mut dyn Program, area: Rect, k: Key) -> bool {
         Key::PageDown => M::PageDown,
         Key::Home => M::Home,
         Key::End => M::End,
+        Key::Left => M::Left,
+        Key::Right => M::Right,
         Key::Enter => M::Enter,
         _ => return false,
     };
@@ -3222,9 +3229,9 @@ mod run_unix {
                 });
             }
             // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
-            let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
+            let (stepped_springs, moving, ticked) = (springs.step(dt), prog.moving(), prog.tick());
             let docs = form.doc_auto_step(area, prog.live_mut(), dt) | ribbon_tip_step(prog, area);
-            if stepped_springs || busy || ticked || blink || docs {
+            if stepped_springs || moving || ticked || blink || docs {
                 dirty = true;
             }
             if let Some(manager) = awake {

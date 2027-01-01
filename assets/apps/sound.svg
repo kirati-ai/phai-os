@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- เสียงของระบบ: a speaker and what comes out of it -->
+<polygon points="2.4,8.8 6.6,8.8 12.6,3.6 12.6,20.4 6.6,15.2 2.4,15.2" fill="#f5a623"/>
+<polygon points="6.6,8.8 12.6,3.6 12.6,20.4 6.6,15.2" fill="#ffc25c"/>
+<path d="M15.4 8.8a4.6 4.6 0 0 1 0 6.4" fill="none" stroke="#2fbf82" stroke-width="2" stroke-linecap="round"/>
+<path d="M18.2 6a8.6 8.6 0 0 1 0 12" fill="none" stroke="#5ad6a0" stroke-width="2" stroke-linecap="round"/>
+</svg>

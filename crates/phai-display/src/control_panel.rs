@@ -2196,7 +2196,7 @@ mod tests {
         set.saver_at = 100;
         set.critical = Act::Shutdown;
         set.keep_full = false;
-        let battery = Some(Reading { percent: 76, plugged: false, charging: false, minutes: Some(195), health: Some(91) });
+        let battery = Some(Reading { percent: 76, plugged: false, charging: false, minutes: Some(195), health: Some(91), unread: false });
         let v = View { page: 10, power: set.clone(), power_caps: caps.clone(), battery, saver: true, ..View::default() };
         let mut l = Live::default();
         refresh(&mut l, &v);
