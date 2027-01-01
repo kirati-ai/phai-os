@@ -6,7 +6,7 @@ Every number has its measurement in docs/numbers-1.5.6.md."""
 import sys
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
-HEAD = ("สถานะตอนนี้: 1.5.6 Alpha", "Where it stands now: 1.5.6 Alpha")
+HEAD = ("สถานะตอนนี้: แผ่น 1.5.6 Alpha อัปเดต 1.5.7", "Where it stands now: images 1.5.6 Alpha, update 1.5.7")
 NOTE = ("วัดและลองเมื่อ 31 ธันวาคม 2569", "Measured and tried on 31 December 2026")
 ROWS = [
  (("ใช้ทำอะไรได้", "What it is for"),
@@ -21,10 +21,12 @@ ROWS = [
   ("โปรแกรมจากค่ายอื่น 24 ตัวเปิดใช้ได้ในเครื่องจำลอง ยังไม่เคยลองบนเครื่องจริง ยังไม่มีเสียงและการ์ดจอให้โปรแกรมพวกนี้", "24 programs of other families run in a virtual machine; never yet on a real one. They have no sound or graphics card yet.")),
  (("หนามไผ่ · Phai Security", "Phai Security"),
   ("มีเฉพาะแผ่น Phai Kernel ปิดอยู่จนกว่าจะเปิดเองด้วยรหัสจากมือถือ ลองในเครื่องจำลองเท่านั้น ยังไม่มีหน้าขึ้นมาถาม", "On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet.")),
+ (("อาการที่เจอหลังทำแผ่น", "Found after the images were made"),
+  ("แผ่น Phai Kernel: สั่งปิดเครื่องแล้วเครื่องอาจไม่ดับ ค้างอยู่ที่หน้าปิดเครื่อง รอสองนาที ถ้ายังไม่ดับ กดปุ่มเปิดเครื่องค้างไว้จนดับ<br>ทั้ง 4 แผ่น: หน้าจออาจเด้งกลับไปหน้าเข้าระบบเอง โปรแกรมที่เปิดอยู่จะปิดหมด งานที่ยังไม่บันทึกจะหาย บันทึกงานบ่อยๆ<br>เจออย่างละหนึ่งครั้งบนพีซีเครื่องเดียวกัน หลังทำแผ่นเสร็จแล้ว แก้แล้วในอัปเดต 1.5.7 ลองในเครื่องจำลองแล้ว", "Phai Kernel images: after Shut down the machine may not go off and stay on the closing screen. Wait two minutes; if it is still on, hold the power button until it goes off.<br>All four images: the desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.<br>Each was seen once, on the same PC, after the images were made. Mended in the 1.5.7 update, tried in a virtual machine.")),
  (("ช่องโหว่ที่รู้แล้ว", "Known holes"),
   ("FFmpeg 8.1.4 บนแผ่นเดสก์ท็อปมีช่องโหว่สองข้อที่ยังเปิดอยู่ รายละเอียดอยู่ใน SECURITY.md บน GitHub และยังไม่มีคนนอกมาตรวจความปลอดภัยของไผ่", "FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet.")),
  (("อัปเดต", "Updates"),
-  ("ยังไม่มีให้โหลด รุ่นถัดไปอาจต้องลงใหม่ทั้งเครื่อง", "None to download yet; the next release may need a fresh install.")),
+  ("1.5.7 โหลดผ่านเน็ตในเครื่องได้แล้ว ลงลายเซ็นของไผ่ ลองในเครื่องจำลองครบทั้งสี่แบบ (เดสก์ท็อปและเซิร์ฟเวอร์ บน Linux Kernel และ Phai Kernel) แผ่นติดตั้งยังเป็น 1.5.6", "1.5.7 comes over the internet, signed by Phai. Tried in virtual machines in all four kinds (Desktop and Server, on the Linux Kernel and on Phai Kernel). The install images are still 1.5.6.")),
  (("แรมที่ใช้", "Memory used"),
   ("215 MiB จาก 32,353 MiB: เซิร์ฟเวอร์ไผ่ · Phai Kernel บนพีซีเครื่องนั้น หลังเปิดเครื่อง 55 นาที", "215 of 32,353 MiB: Phai Server with Phai Kernel on that PC, 55 minutes after starting.")),
  (("ความเร็วดิสก์", "Disk speed"),
@@ -35,7 +37,7 @@ ROWS = [
 def readme(i):
     return "\n".join([f"## {HEAD[i]}", "", f"{NOTE[i]} · " + (["วิธีวัดและเลขดิบ", "how, and the raw numbers"][i]) + ": [docs/numbers-1.5.6.md](docs/numbers-1.5.6.md)", "",
         ["| เรื่อง | ตอนนี้ |", "| What | Now |"][i], "|---|---|"] + [f"| **{a[i]}** | {b[i]} |" for a, b in ROWS])
-def t(p): return f'<?t "{p[0]}" | "{p[1]}" ?>'
+def t(p): return "<br>".join(f'<?t "{a}" | "{b}" ?>' for a, b in zip(p[0].split("<br>"), p[1].split("<br>"), strict=True))
 def page():
     return "\n".join(['<section id="status" class="chapter light">', '  <div class="wrap">', f'    <h2 class="headline reveal-me">{t(HEAD)}</h2>',
         f'    <p class="lede reveal-me">{t(NOTE)} · <a class="more" href="https://github.com/kirati-ai/phai-os/blob/main/docs/numbers-1.5.6.md" target="_blank" rel="noopener">{t(("วิธีวัดและเลขดิบ", "How, and the raw numbers"))} ›</a></p>',

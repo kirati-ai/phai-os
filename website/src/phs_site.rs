@@ -6,7 +6,7 @@ pub mod site;
 pub type Db = ();
 
 /// Which build of the site this is (phs build writes it from what the site is made of).
-pub const BUILD: phs::Build = phs::Build { id: "6c24df6f6e85", at: 1798725074 };
+pub const BUILD: phs::Build = phs::Build { id: "14de883aaa8e", at: 1798780487 };
 
 /// What every page and `.rs` of this site sees.
 pub mod prelude {
@@ -16,28 +16,33 @@ pub mod prelude {
     pub use super::BUILD;
 }
 
+#[path = "../parts/new157_part.rs"]
+pub mod part_1_new157_part;
 #[path = "../parts/programs_part.rs"]
-pub mod part_1_programs_part;
+pub mod part_2_programs_part;
 #[path = "../pages/index.rs"]
 pub mod page_1_index;
 #[path = "../pages/index_page.rs"]
 pub mod page_1_index_page;
 #[path = "../pages/download_page.rs"]
 pub mod page_2_download_page;
+#[path = "../pages/home.rs"]
+pub mod page_3_home;
 #[path = "../pages/install_page.rs"]
-pub mod page_3_install_page;
+pub mod page_4_install_page;
 #[path = "../pages/kernel_page.rs"]
-pub mod page_4_kernel_page;
+pub mod page_5_kernel_page;
 #[path = "../pages/programs_page.rs"]
-pub mod page_5_programs_page;
+pub mod page_6_programs_page;
 #[path = "../pages/v1.rs"]
-pub mod page_6_v1;
+pub mod page_7_v1;
 #[path = "../pages/v1_page.rs"]
-pub mod page_6_v1_page;
+pub mod page_7_v1_page;
 
 pub static ROUTES: &[phs::Route] = &[
     phs::Route { segs: &[], file: "pages/index.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("download")], file: "pages/download.phs", open: false },
+    phs::Route { segs: &[phs::Seg::Lit("home")], file: "pages/home.rs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("install")], file: "pages/install.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("kernel")], file: "pages/kernel.phs", open: false },
     phs::Route { segs: &[phs::Seg::Lit("programs")], file: "pages/programs.phs", open: false },
@@ -56,6 +61,7 @@ fn call(i: usize, req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs
         3 => page_4(req, db, ans),
         4 => page_5(req, db, ans),
         5 => page_6(req, db, ans),
+        6 => page_7(req, db, ans),
         _ => Err(phs::not_found()),
     }
 }
@@ -75,26 +81,32 @@ fn page_2(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result
 }
 fn page_3(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { ans.page(200, |out| page_3_install_page::render(req, out)) }
-        _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
+        "GET" | "HEAD" => { let r = page_3_home::get(req, db)?; ans.reply(r) }
+        _ => ans.reply(phs::Reply::status(405).with("Allow", "GET")),
     }
 }
 fn page_4(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { ans.page(200, |out| page_4_kernel_page::render(req, out)) }
+        "GET" | "HEAD" => { ans.page(200, |out| page_4_install_page::render(req, out)) }
         _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
     }
 }
 fn page_5(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { ans.page(200, |out| page_5_programs_page::render(req, out)) }
+        "GET" | "HEAD" => { ans.page(200, |out| page_5_kernel_page::render(req, out)) }
         _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
     }
 }
 fn page_6(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
     match req.method() {
-        "GET" | "HEAD" => { let page = page_6_v1::load(req, db)?;
-ans.page(200, |out| page_6_v1_page::render(&page, req, out)) }
+        "GET" | "HEAD" => { ans.page(200, |out| page_6_programs_page::render(req, out)) }
+        _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
+    }
+}
+fn page_7(req: &mut phs::Request, db: &Db, ans: &mut phs::Answer) -> phs::Result<()> {
+    match req.method() {
+        "GET" | "HEAD" => { let page = page_7_v1::load(req, db)?;
+ans.page(200, |out| page_7_v1_page::render(&page, req, out)) }
         _ => ans.reply(phs::Reply::status(405).with("Allow", "GET, HEAD")),
     }
 }

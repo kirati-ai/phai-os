@@ -240,10 +240,12 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     phs_put!(out, (req.tr("เลือกได้สองตัว คือเคอร์เนลไผ่ที่เราเขียนเอง หรือ Linux หน้าจอ ตัวติดตั้ง และบริการของเซิร์ฟเวอร์เราก็เขียนเอง ส่วนโปรแกรมพื้นฐานที่ยังมาจาก Alpine Linux เราค่อยๆ แทนทีละชิ้น", "Choose between Phai Kernel, which we wrote, and Linux. The screen, the installer and the server's services are ours too; the basic programs that still come from Alpine Linux we replace piece by piece.")))?;
     out.text("<sup><a href=\"#n2\" class=\"info\" aria-label=\"")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Note")))?;
-    out.text("\">i</a></sup></p>\n    <h3 class=\"why-h reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    out.text("\">i</a></sup></p>\n    ")?;
+    crate::phs_site::part_1_new157_part::render(req, out)?;
+    out.text("\n    <h3 class=\"why-h reveal-me\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#update\"/></svg>")?;
-    phs_put!(out, (req.tr("ของใหม่ในรุ่นนี้", "New in this release")))?;
+    phs_put!(out, (req.tr("ของใหม่ในรุ่น 1.5.6", "New in 1.5.6")))?;
     out.text("</h3>\n    <div class=\"why cards svc\" id=\"new\">\n      <div class=\"reveal-me\"><span class=\"ibox\"><svg class=\"i big\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#memory\"/></svg></span><p><b>")?;
@@ -1173,7 +1175,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</dt><dd>")?;
     phs_put!(out, (req.tr("ใช้แทนตัวเดิมของ Alpine แล้ว ลองแล้วบนเครื่องจำลอง", "In use in place of Alpine's own; tried on virtual machines.")))?;
     out.text("</dd></dl></div></div>\n    </div>\n  </div>\n</section>\n\n<!-- now -->\n<section id=\"status\" class=\"chapter light\">\n  <div class=\"wrap\">\n    <h2 class=\"headline reveal-me\">")?;
-    phs_put!(out, (req.tr("สถานะตอนนี้: 1.5.6 Alpha", "Where it stands now: 1.5.6 Alpha")))?;
+    phs_put!(out, (req.tr("สถานะตอนนี้: แผ่น 1.5.6 Alpha อัปเดต 1.5.7", "Where it stands now: images 1.5.6 Alpha, update 1.5.7")))?;
     out.text("</h2>\n    <p class=\"lede reveal-me\">")?;
     phs_put!(out, (req.tr("วัดและลองเมื่อ 31 ธันวาคม 2569", "Measured and tried on 31 December 2026")))?;
     out.text(" · <a class=\"more\" href=\"https://github.com/kirati-ai/phai-os/blob/main/docs/numbers-1.5.6.md\" target=\"_blank\" rel=\"noopener\">")?;
@@ -1209,7 +1211,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("<br>")?;
     phs_put!(out, (req.tr("ทั้ง 4 แผ่น: หน้าจออาจเด้งกลับไปหน้าเข้าระบบเอง โปรแกรมที่เปิดอยู่จะปิดหมด งานที่ยังไม่บันทึกจะหาย บันทึกงานบ่อยๆ", "All four images: the desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.")))?;
     out.text("<br>")?;
-    phs_put!(out, (req.tr("เจออย่างละหนึ่งครั้งบนพีซีเครื่องเดียวกัน หลังทำแผ่นเสร็จแล้ว แก้แล้วและลองในเครื่องจำลอง จะอยู่ในแผ่นรุ่นหน้า", "Each was seen once, on the same PC, after the images were made. Mended and tried in a virtual machine; the mends come with the next images.")))?;
+    phs_put!(out, (req.tr("เจออย่างละหนึ่งครั้งบนพีซีเครื่องเดียวกัน หลังทำแผ่นเสร็จแล้ว แก้แล้วในอัปเดต 1.5.7 ลองในเครื่องจำลองแล้ว", "Each was seen once, on the same PC, after the images were made. Mended in the 1.5.7 update, tried in a virtual machine.")))?;
     out.text("</li>\n      <li><b>")?;
     phs_put!(out, (req.tr("ช่องโหว่ที่รู้แล้ว", "Known holes")))?;
     out.text("</b> ")?;
@@ -1217,7 +1219,7 @@ pub fn render(page: &Page, req: &Request, out: &mut Out<'_>) -> ::std::io::Resul
     out.text("</li>\n      <li><b>")?;
     phs_put!(out, (req.tr("อัปเดต", "Updates")))?;
     out.text("</b> ")?;
-    phs_put!(out, (req.tr("ยังไม่มีให้โหลด รุ่นถัดไปอาจต้องลงใหม่ทั้งเครื่อง", "None to download yet; the next release may need a fresh install.")))?;
+    phs_put!(out, (req.tr("1.5.7 โหลดผ่านเน็ตในเครื่องได้แล้ว ลงลายเซ็นของไผ่ ลองในเครื่องจำลองครบทั้งสี่แบบ (เดสก์ท็อปและเซิร์ฟเวอร์ บน Linux Kernel และ Phai Kernel) แผ่นติดตั้งยังเป็น 1.5.6", "1.5.7 comes over the internet, signed by Phai. Tried in virtual machines in all four kinds (Desktop and Server, on the Linux Kernel and on Phai Kernel). The install images are still 1.5.6.")))?;
     out.text("</li>\n      <li><b>")?;
     phs_put!(out, (req.tr("แรมที่ใช้", "Memory used")))?;
     out.text("</b> ")?;

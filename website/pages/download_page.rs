@@ -118,7 +118,9 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     phs_put!(out, (req.tr("รุ่นสำหรับลอง ยังไม่ใช่สำหรับงานจริง", "For trying, not for real work yet.")))?;
     out.text("</b> ")?;
     phs_put!(out, (req.tr("ใช้ในวงแลน อย่าเปิดสู่อินเทอร์เน็ต ข้อมูลอาจหาย และการติดตั้งจะล้างดิสก์ที่เลือกทั้งลูก (กู้คืนไม่ได้)", "Use it on a LAN, never open to the internet. Data may be lost, and installing erases the whole disk you choose; it cannot be undone.")))?;
-    out.text("</p>\n    <div class=\"need\" id=\"choose\">\n      <h2><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
+    out.text("</p>\n    ")?;
+    crate::phs_site::part_1_new157_part::render(req, out)?;
+    out.text("\n    <div class=\"need\" id=\"choose\">\n      <h2><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#help\"/></svg>")?;
     phs_put!(out, (req.tr("เลือกแผ่นไหนดี", "Which one to take")))?;
@@ -261,7 +263,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("          <dl>\n            <dt>")?;
     phs_put!(out, (req.tr("ยังไม่เสร็จ", "Not finished")))?;
     out.text("</dt><dd>")?;
-    phs_put!(out, (req.tr("ลงคู่กับระบบเดิมไม่ได้ เปิดแบบ Secure Boot ไม่ได้ เปิด zip ไม่ได้ ยังไม่มีแว่นขยาย แป้นพิมพ์บนจอ และอัปเดตให้โหลด เครื่องพิมพ์จริงและกล้องยังไม่เคยลอง", "No installing beside another system, no Secure Boot, no opening zip files; no magnifier, on-screen keyboard or updates to download yet; real printers and cameras never tried.")))?;
+    phs_put!(out, (req.tr("ลงคู่กับระบบเดิมไม่ได้ เปิดแบบ Secure Boot ไม่ได้ เปิด zip ไม่ได้ ยังไม่มีแว่นขยาย และแป้นพิมพ์บนจอ เครื่องพิมพ์จริงและกล้องยังไม่เคยลอง", "No installing beside another system, no Secure Boot, no opening zip files; no magnifier or on-screen keyboard yet; real printers and cameras never tried.")))?;
     out.text("</dd>\n            <dt>")?;
     phs_put!(out, (req.tr("อาการที่เจอหลังทำแผ่น", "Found after it was made")))?;
     out.text("</dt><dd>")?;
@@ -271,7 +273,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
      } 
     phs_put!(out, (req.tr("หน้าจออาจเด้งกลับไปหน้าเข้าระบบเอง โปรแกรมที่เปิดอยู่จะปิดหมด งานที่ยังไม่บันทึกจะหาย บันทึกงานบ่อยๆ", "The desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.")))?;
     out.text("<br>")?;
-    phs_put!(out, (req.tr("แก้แล้วและลองในเครื่องจำลอง จะอยู่ในแผ่นรุ่นหน้า", "Mended and tried in a virtual machine; the mend comes with the next images.")))?;
+    phs_put!(out, (req.tr("แก้แล้วในอัปเดต 1.5.7 ลองในเครื่องจำลองแล้ว", "Mended in the 1.5.7 update, tried in a virtual machine.")))?;
     out.text("</dd>\n            ")?;
      if d.phai { 
     out.text("<dt>")?;
@@ -479,7 +481,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("</span><sup><a href=\"#n2\" class=\"info\" aria-label=\"")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Note")))?;
     out.text("\">i</a></sup></span></h2>\n    ")?;
-    crate::phs_site::part_1_programs_part::render(req, out)?;
+    crate::phs_site::part_2_programs_part::render(req, out)?;
     out.text("\n    <div class=\"links left\"><a class=\"more\" href=\"/install\"><svg class=\"i\" aria-hidden=\"true\"><use href=\"")?;
     phs_put_url!(out, ( BUILD.asset("/icons.svg") ))?;
     out.text("#help\"/></svg>")?;

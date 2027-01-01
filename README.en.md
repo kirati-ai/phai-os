@@ -34,6 +34,20 @@ data on the machine. How the editions differ: [docs/editions.md](docs/editions.m
 > **Alpha** means for trying only: not for production, on a LAN only, never open to the internet; data may be lost.
 > Stages: Preview → Alpha → Beta → RC → 1.0.
 
+## Update 1.5.7 is out: what is new
+
+The install images are still 1.5.6. Install, go online, and about two minutes after you sign in a card says that 1.5.7 is out: press View and install, then restart once. Your files stay. No card? Open Phai Software and press Updates.
+
+- **Mended: the desktop could fall back to the sign-in page by itself.** It happened as a part beside a picture was drawn again, and closed the open programs.
+- **Mended: turning the machine off could stand still.** A step that hangs for 90 seconds with nothing being written to the disk is no longer waited for.
+- **Windows grow and shrink smoothly.** The window stretches itself and is laid out again on the way, meets the screen's edges, and opens where and as large as it was.
+- **Side menus stay as the pointer goes to them.** The arrow keys go into a side menu and back too.
+- **The screen made into a film.** A WebM file, without sound for now.
+- **The software centre is a table.** What each program is for, and its size.
+- **The performance page runs evenly.** The graphs and their figures go together.
+- **A charger whose power cannot be read is said.** Some notebooks become very slow then: pull it out and put it in again.
+- **Still an Alpha.** Tried in virtual machines, not yet on many real ones: keep a copy of what matters.
+
 ## New: 1.5.6 Alpha and Phai Kernel
 
 **Out now** ([download](#download)). The source of this release of Phai OS is in this repository. It comes as four images: Desktop or Server, each with the
@@ -137,7 +151,7 @@ Every file and the release notes: <https://github.com/kirati-ai/phai-os/releases
 Drawn by Phai OS's own code, and from earlier test CDs in QEMU; what the screens show is sample data.
 
 <!-- now -->
-## Where it stands now: 1.5.6 Alpha
+## Where it stands now: images 1.5.6 Alpha, update 1.5.7
 
 Measured and tried on 31 December 2026 · how, and the raw numbers: [docs/numbers-1.5.6.md](docs/numbers-1.5.6.md)
 
@@ -149,9 +163,9 @@ Measured and tried on 31 December 2026 · how, and the raw numbers: [docs/number
 | **Not yet on Phai Kernel** | Of Wi-Fi cards only the Intel 3165 is known to work, and slowly. No sleep, no second screen, no HDMI sound, no NVIDIA or AMD graphics driver, no disk encryption. |
 | **Phai Universal** | 24 programs of other families run in a virtual machine; never yet on a real one. They have no sound or graphics card yet. |
 | **Phai Security** | On the Phai Kernel images alone, off until you turn it on with your phone's code. Tried in a virtual machine only; no page comes up to ask you yet. |
-| **Found after the images were made** | Phai Kernel images: after Shut down the machine may not go off and stay on the closing screen. Wait two minutes; if it is still on, hold the power button until it goes off.<br>All four images: the desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.<br>Each was seen once, on the same PC, after the images were made. Mended and tried in a virtual machine; the mends come with the next images. |
+| **Found after the images were made** | Phai Kernel images: after Shut down the machine may not go off and stay on the closing screen. Wait two minutes; if it is still on, hold the power button until it goes off.<br>All four images: the desktop may fall back to the sign-in page by itself. Open programs close and unsaved work is lost: save often.<br>Each was seen once, on the same PC, after the images were made. Mended in the 1.5.7 update, tried in a virtual machine. |
 | **Known holes** | FFmpeg 8.1.4 on the Desktop images has two holes still open; SECURITY.md on GitHub tells of them. No one from outside has checked Phai's security yet. |
-| **Updates** | None to download yet; the next release may need a fresh install. |
+| **Updates** | 1.5.7 comes over the internet, signed by Phai. Tried in virtual machines in all four kinds (Desktop and Server, on the Linux Kernel and on Phai Kernel). The install images are still 1.5.6. |
 | **Memory used** | 215 of 32,353 MiB: Phai Server with Phai Kernel on that PC, 55 minutes after starting. |
 | **Disk speed** | 1.3 GB a second written, 2.2 GB read: a 2 GB file on the same PC, an NVMe disk. |
 | **Code we wrote** | 477,316 lines of Rust: Phai OS 331,949 in 89 parts, Phai Kernel 145,367 in 81 parts. Blank lines, comments, test files and what builds on FreeBSD and OpenBSD code are left out. |
@@ -217,7 +231,7 @@ Other Phai programs (Phai SQL, Phai Studio, Phai DB Studio, Phai Desk, PHS) are 
 - Tried on only a few real machines (the table above). Other machines may show problems we have not seen.
 - The boot loader is not signed yet: Secure Boot must be off.
 - No Windows client has connected to Phai's SMB server yet.
-- Phai's updates do not replace the kernel yet, and on the Desktop the boot partition (252 MB) has about 43 MB left.
+- Phai's updates can replace Phai Kernel, but not the Linux kernel yet, and on the Linux Kernel Desktop the boot partition (252 MB) has about 43 MB left.
 - The Preview CDs use Alpine's kernel and packages, so Alpine's vulnerabilities are theirs too until an update is shipped.
 
 ## Security

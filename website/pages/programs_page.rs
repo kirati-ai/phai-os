@@ -113,7 +113,7 @@ pub fn render(req: &Request, out: &mut Out<'_>) -> ::std::io::Result<()> {
     out.text("\">i</a></sup></h1>\n    <p class=\"lede\">")?;
     phs_put!(out, (req.tr("บนแผ่นรุ่นนี้มีโปรแกรม Rust ของไผ่ 28 ตัว ออกแบบในสตูดิโอไผ่ ส่วนเทอร์มินัลยังเป็นของ Alpine เบราว์เซอร์ไผ่และฐานข้อมูลไผ่จะมีในรุ่นต่อๆ ไป", "This release's images carry 28 of Phai's Rust programs, designed in Phai Studio. The terminal is still Alpine's; Phai Browser and Phai SQL come in a later release.")))?;
     out.text("</p>\n    ")?;
-    crate::phs_site::part_1_programs_part::render(req, out)?;
+    crate::phs_site::part_2_programs_part::render(req, out)?;
     out.text("\n  </div>\n</section>\n")?;
     out.text("</main>\n<footer class=\"gfoot\">\n  <div class=\"fwrap\">\n    <p class=\"notes-h\">")?;
     phs_put!(out, (req.tr("หมายเหตุ", "Notes")))?;

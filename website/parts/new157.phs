@@ -1,0 +1,16 @@
+<?# what is new in the 1.5.7 update: the same words as the update's own page (phai-kernel docs/alpha-1.5.7/news.txt) and the READMEs ?>
+    <div class="need" id="new157">
+      <h2><svg class="i" aria-hidden="true"><use href="<?= BUILD.asset("/icons.svg") ?>#update"/></svg><?t "อัปเดต 1.5.7 ออกแล้ว มีอะไรใหม่" | "Update 1.5.7 is out: what is new" ?></h2>
+      <p><?t "แผ่นติดตั้งยังเป็น 1.5.6 ติดตั้งแล้วต่อเน็ต รอสักสองนาทีหลังเข้าระบบ การ์ด มีรุ่นใหม่ 1.5.7 จะขึ้นมาเอง กด ดูและติดตั้ง แล้วเริ่มเครื่องใหม่หนึ่งครั้ง ไฟล์ของคุณยังอยู่ ถ้าการ์ดไม่ขึ้น เปิดศูนย์โปรแกรมไผ่ แล้วกด อัปเดต" | "The install images are still 1.5.6. Install, go online, and about two minutes after you sign in a card says that 1.5.7 is out: press View and install, then restart once. Your files stay. No card? Open Phai Software and press Updates." ?></p>
+      <ul>
+        <li><b><?t "แก้: จอที่อาจหลุดกลับไปหน้าเข้าเครื่องเอง" | "Mended: the desktop could fall back to the sign-in page by itself." ?></b> <?t "เกิดตอนวาดส่วนข้างรูปใหม่ โปรแกรมที่เปิดอยู่จะปิดไปด้วย" | "It happened as a part beside a picture was drawn again, and closed the open programs." ?></li>
+        <li><b><?t "แก้: ปิดเครื่องแล้วอาจค้าง" | "Mended: turning the machine off could stand still." ?></b> <?t "ถ้าขั้นใดค้างเกิน 90 วินาทีโดยไม่ได้เขียนดิสก์ เครื่องจะปิดต่อเอง" | "A step that hangs for 90 seconds with nothing being written to the disk is no longer waited for." ?></li>
+        <li><b><?t "หน้าต่างขยายและย่อลื่นขึ้น" | "Windows grow and shrink smoothly." ?></b> <?t "หน้าต่างยืดเองและจัดหน้าใหม่ไประหว่างทาง ชิดขอบจอพอดี จำที่และขนาดเดิมไว้เมื่อเปิดใหม่" | "The window stretches itself and is laid out again on the way, meets the screen's edges, and opens where and as large as it was." ?></li>
+        <li><b><?t "เมนูย่อยไม่หายตอนเลื่อนเมาส์ไปหา" | "Side menus stay as the pointer goes to them." ?></b> <?t "ใช้ปุ่มลูกศรเข้าและออกจากเมนูย่อยได้ด้วย" | "The arrow keys go into a side menu and back too." ?></li>
+        <li><b><?t "บันทึกจอเป็นวิดีโอ" | "The screen made into a film." ?></b> <?t "ได้ไฟล์ WebM ยังไม่อัดเสียง" | "A WebM file, without sound for now." ?></li>
+        <li><b><?t "ศูนย์โปรแกรมเป็นตาราง" | "The software centre is a table." ?></b> <?t "บอกว่าแต่ละโปรแกรมทำอะไรและขนาดเท่าไร" | "What each program is for, and its size." ?></li>
+        <li><b><?t "หน้าประสิทธิภาพเดินเรียบขึ้น" | "The performance page runs evenly." ?></b> <?t "กราฟและตัวเลขไปพร้อมกัน" | "The graphs and their figures go together." ?></li>
+        <li><b><?t "เตือนเมื่ออ่านกำลังไฟของสายชาร์จไม่ได้" | "A charger whose power cannot be read is said." ?></b> <?t "โน้ตบุ๊กบางรุ่นจะช้าลงมากเมื่อเป็นแบบนี้ ลองถอดแล้วเสียบใหม่" | "Some notebooks become very slow then: pull it out and put it in again." ?></li>
+        <li><b><?t "ยังเป็นรุ่น Alpha" | "Still an Alpha." ?></b> <?t "ลองในเครื่องทดลองแล้ว แต่ยังไม่ได้ลองกับเครื่องจริงหลายรุ่น สำรองงานสำคัญไว้ก่อนเสมอ" | "Tried in virtual machines, not yet on many real ones: keep a copy of what matters." ?></li>
+      </ul>
+    </div>
