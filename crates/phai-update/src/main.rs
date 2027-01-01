@@ -74,6 +74,13 @@ fn paper(seed: &[u8; 32], made: &str) -> Result<String, String> {
     ))
 }
 
+/// What runs is 0755, the rest 0644: the place says it (bin, sbin, init.d), or the file itself (a script's first line, a Linux program).
+/// The disk it is packed on does not know (Windows), and cron passes over a daily job that may not run.
+fn mode_of(rel: &str, data: &[u8]) -> u32 {
+    let runs = rel.contains("/bin/") || rel.contains("/sbin/") || rel.starts_with("etc/init.d/") || data.starts_with(b"#!") || data.starts_with(b"\x7fELF");
+    if runs { 0o755 } else { 0o644 }
+}
+
 fn files_under(root: &Path) -> Result<Vec<(String, u32, Vec<u8>)>, String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, u32, Vec<u8>)>) -> Result<(), String> {
         let mut entries: Vec<_> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten().collect();
@@ -84,9 +91,8 @@ fn files_under(root: &Path) -> Result<Vec<(String, u32, Vec<u8>)>, String> {
                 walk(&p, root, out)?;
             } else {
                 let rel = p.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-                // what runs is 0755 (bin, sbin, init.d), the rest 0644
-                let mode = if rel.contains("/bin/") || rel.contains("/sbin/") || rel.starts_with("etc/init.d/") { 0o755 } else { 0o644 };
-                out.push((rel, mode, std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
+                let data = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                out.push((rel.clone(), mode_of(&rel, &data), data));
             }
         }
         Ok(())
@@ -272,6 +278,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2027-01-01, 1.5.7 tried before it went out: the daily jobs came without their right to run, and cron passed over them.
+    #[test]
+    fn what_runs_keeps_its_right_to_run() {
+        for (rel, data) in [("usr/local/bin/phai", &b""[..]), ("etc/init.d/phaid", b""), ("etc/periodic/daily/phai-logs", b"#!/bin/sh\n"), ("etc/local.d/phai.start", b"#!/bin/sh\n"), ("usr/lib/phai/helper", b"\x7fELF\x02")] {
+            assert_eq!(super::mode_of(rel, data), 0o755, "{rel}");
+        }
+        for (rel, data) in [("etc/phai-release", &b"NAME=x\n"[..]), ("etc/phai/services/phaid", b"# a service\n"), ("boot/phai-kernel.efi", b"MZ"), ("etc/empty", b"")] {
+            assert_eq!(super::mode_of(rel, data), 0o644, "{rel}");
+        }
+    }
+
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("phai-update-test-{}-{name}", std::process::id()));
